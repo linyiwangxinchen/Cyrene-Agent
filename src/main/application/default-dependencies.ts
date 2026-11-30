@@ -85,6 +85,7 @@ import { registerAppUpdateIpc } from "../updater/app-update-ipc";
 import { createGitHubAppUpdateService, scheduleStartupUpdateCheck } from "../updater/github-app-updater";
 import { enqueueLLMTask } from "../llm-queue";
 import { memoryStore } from "../memory/memory-store";
+import { memoryScheduler } from "../memory/memory-scheduler";
 import { reconcileUserMemoryIndex as reconcileVectorIndex } from "../memory/memory-vector-runtime";
 import { initReranker, resetReranker } from "../rag/reranker";
 import { broadcastCompactionPhase, registerChatsIpc } from "../chats/chats-ipc";
@@ -193,6 +194,7 @@ async function switchMemoryMode(mode: MemoryMode, discardPending: () => Promise<
     await initVectorMemory("auto", undefined, undefined, modelSettings.embeddingModel, modelSettings.embeddingDimensions);
     await initReranker(modelSettings.rerankerMode);
     await reconcileUserMemoryIndex();
+    void memoryScheduler.resumePending().catch(error => logger.warn(LogTag.RAG, "vector memory recovery failed:", formatMemoryLlmError(error)));
   } catch (error) {
     setMemoryMode("off");
     resetReranker();
@@ -334,6 +336,9 @@ export async function createRuntimeDependencies(
     }
     signal.throwIfAborted();
     logger.info(LogTag.RAG, "RAG initialized OK");
+    if (isMemoryEnabled()) {
+      void memoryScheduler.resumePending().catch(error => logger.warn(LogTag.RAG, "vector memory recovery failed:", formatMemoryLlmError(error)));
+    }
   });
   const vectorReady = startupTask("vector-memory", async (signal) => {
     await memoryReady();

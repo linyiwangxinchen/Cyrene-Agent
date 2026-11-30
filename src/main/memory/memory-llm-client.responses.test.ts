@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createServer } from "node:http";
 import { invokeMemoryLlm, invokeMemoryStructuredOutput } from "./memory-llm-client";
 import { formatMemoryLlmError } from "./memory-llm-errors";
-import { parseWikiExtractionResult, validateWikiExtractionBusiness, WIKI_MEMORY_JSON_SCHEMA } from "./memory-schemas";
+import { parseMemoryJudgeResult, validateMemoryJudgeBusiness, parseWikiExtractionResult, validateWikiExtractionBusiness, WIKI_MEMORY_JSON_SCHEMA } from "./memory-schemas";
 import { recordRequest, recordUsage } from "../token-usage-store";
 import { jsonResponse, responseBody, sseResponse, streamEvents } from "../orchestrator/vendors/sdk-stream/model-fixtures";
 
@@ -73,7 +74,8 @@ describe("Memory Responses 的实际 SDK 兼容", () => {
     await expect(invokeMemoryStructuredOutput({ ...options, config: { ...config, model: "gpt-5-sol",
       baseUrl: "https://api.openai.com/v1", explicitTransport: "openai" } })).resolves.toEqual({ candidates: [] });
     expect(sent).not.toHaveProperty("max_tokens");
-    expect(sent).toMatchObject({ stream: false, max_completion_tokens: 5000,
+    expect(sent.stream).not.toBe(true);
+    expect(sent).toMatchObject({ max_completion_tokens: 5000,
       response_format: { type: "json_schema", json_schema: { name: "memory_wiki", strict: true, schema: WIKI_MEMORY_JSON_SCHEMA } } });
   });
 
@@ -87,15 +89,38 @@ describe("Memory Responses 的实际 SDK 兼容", () => {
     expect(recordUsage).not.toHaveBeenCalled();
   });
 
-  it("认证失败保留 HTTP 诊断且不重复请求或把私密正文写入日志", async () => {
+  it.each(["openai", "anthropic", "responses"] as const)("%s 认证失败保留 HTTP 诊断且不重复请求或把私密正文写入日志", async transport => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: {
       message: "fixture-secret private-prompt", code: "invalid_api_key", type: "authentication_error",
     } }), { status: 401, headers: { "content-type": "application/json" } })));
-    const error = await invokeMemoryStructuredOutput(options).catch(error => error);
+    const error = await invokeMemoryStructuredOutput({ ...options, config: { ...config, explicitTransport: transport } }).catch(error => error);
     expect(error).toMatchObject({ failureCode: "MODEL_HTTP_ERROR", diagnostics: { category: "AUTH", httpStatus: 401 } });
     expect(formatMemoryLlmError(error)).toContain("HTTP 401");
     expect(formatMemoryLlmError(error)).not.toContain("fixture-secret");
     expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("private-prompt");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(recordRequest).not.toHaveBeenCalled();
+  });
+
+  it.each(["openai", "anthropic", "responses"] as const)("%s 已接受请求但返回损坏协议时不协商或重发", async transport => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("invalid wire response", {
+      headers: { "content-type": transport === "responses" ? "text/event-stream" : "application/json" },
+    })));
+    await expect(invokeMemoryStructuredOutput({ ...options, config: { ...config, explicitTransport: transport } }))
+      .rejects.toMatchObject({ failureCode: "MODEL_RESPONSE_PARSE_FAILED" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(recordRequest).not.toHaveBeenCalled();
+    expect(recordUsage).not.toHaveBeenCalled();
+  });
+
+  it.each(["openai", "anthropic"] as const)("%s 旧文本入口不会保存达到输出上限的半份结果", async transport => {
+    const body = responseBody(transport, { text: "partial" });
+    if (transport === "openai") (body.choices as Array<Record<string, unknown>>)[0]!.finish_reason = "length";
+    else body.stop_reason = "max_tokens";
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(body)));
+    await expect(invokeMemoryLlm({ operation: "compress", config: { ...config, explicitTransport: transport },
+      messages: [{ role: "user", content: "test" }], maxOutputTokens: 500,
+    })).rejects.toMatchObject({ failureCode: "TRUNCATED_OUTPUT" });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(recordRequest).not.toHaveBeenCalled();
   });
@@ -122,5 +147,55 @@ describe("Memory Responses 的实际 SDK 兼容", () => {
     await expect(invokeMemoryLlm({ operation: "compress", config, messages: [{ role: "user", content: "test" }], maxOutputTokens: 500 }))
       .rejects.toMatchObject({ failureCode: "TRUNCATED_OUTPUT" });
     expect(recordRequest).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Memory Judge 的真实 HTTP 协议协商", () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  it.each([
+    { transport: "openai" as const, streaming: true },
+    { transport: "anthropic" as const, streaming: true },
+    { transport: "responses" as const, streaming: false },
+  ])("$transport 可以通过仅接受 stream=$streaming 的端点完成 judge 和 repair", async ({ transport, streaming }) => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+    const sent: Array<Record<string, unknown>> = [];
+    let generations = 0;
+    const server = createServer(async (request, response) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(Buffer.from(chunk));
+      const body = JSON.parse(Buffer.concat(chunks).toString()) as Record<string, unknown>;
+      sent.push(body);
+      if ((body.stream === true) !== streaming) {
+        response.writeHead(400, { "content-type": "application/json" });
+        response.end(JSON.stringify({ error: { message: `stream must be ${streaming}` } }));
+        return;
+      }
+      const text = ++generations === 1 ? "not JSON" : '{"candidates":[],"entities":[]}';
+      const reply = streaming ? sseResponse(streamEvents(transport, { text })) : jsonResponse(responseBody(transport, { text }));
+      response.writeHead(200, { "content-type": reply.headers.get("content-type")! });
+      response.end(await reply.text());
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address() as { port: number };
+      await expect(invokeMemoryStructuredOutput({ ...options, operation: "judge",
+        config: { ...config, model: "fixture-model", explicitTransport: transport, baseUrl: `http://127.0.0.1:${address.port}/v1` },
+        parseSchema: parseMemoryJudgeResult, validateBusiness: validateMemoryJudgeBusiness,
+      })).resolves.toEqual({ candidates: [], entities: [] });
+      expect(sent.map(body => body.stream === true)).toEqual([!streaming, streaming, streaming]);
+      expect(JSON.stringify(sent[2])).toContain("NO_JSON_OBJECT");
+      expect(generations).toBe(2);
+      expect(recordRequest).toHaveBeenCalledTimes(2);
+      expect(recordUsage).toHaveBeenCalledTimes(2);
+      await expect(invokeMemoryLlm({ operation: "compress", messages: [{ role: "user", content: "test" }], maxOutputTokens: 500,
+        config: { ...config, model: "fixture-model", explicitTransport: transport, baseUrl: `http://127.0.0.1:${address.port}/v1` },
+      })).resolves.toMatchObject({ text: '{"candidates":[],"entities":[]}' });
+      expect(sent.map(body => body.stream === true)).toEqual([!streaming, streaming, streaming, !streaming, streaming]);
+      expect(generations).toBe(3);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    }
   });
 });

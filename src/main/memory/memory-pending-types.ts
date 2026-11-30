@@ -18,6 +18,7 @@ export interface PendingMemoryBatch {
 
 export interface MemoryPendingStore {
   record(turn: MemoryJudgeTurn & MemoryTurnSource & { conversationId: string }, legacyCount: number): Promise<{ roundCount: number; added: boolean; seq?: number }>
+  listReady(): Promise<Array<{ conversationId: string; throughSeq: number }>>
   batch(conversationId: string, throughSeq?: number): Promise<PendingMemoryBatch | null>
   current(turns: PendingMemoryTurn[]): Promise<boolean>
   consume(batch: PendingMemoryBatch): Promise<boolean>

@@ -157,8 +157,18 @@ export function runMemoryCommand(database: ConversationDatabase, method: string,
     const lookups = args[0] as MemorySourceLocator[];
     const ownerOnly = args[1] === true;
     const activeByConversation = new Map<string, Set<string>>();
+    const globalChannelSources = new Map<string, Set<string>>();
     return lookups.filter(({ conversationId, messageId }) => {
-      if (ownerOnly && !messageId.startsWith('user:v1:')) return false;
+      if (ownerOnly && !messageId.startsWith('user:v1:')) {
+        if (!messageId.startsWith('channel:')) return false;
+        if (!globalChannelSources.has(conversationId)) {
+          // 全局三层写入账本保留已获准的来源；不能仅凭 channel 前缀接受任意渠道历史。
+          reconcileMemoryTurns(database, conversationId);
+          const rows = database.db.prepare('SELECT user_entry_id FROM memory_pending_turns WHERE conversation_id=? AND active=1').all(conversationId);
+          globalChannelSources.set(conversationId, new Set(rows.map(row => row.user_entry_id as string)));
+        }
+        if (!globalChannelSources.get(conversationId)!.has(messageId)) return false;
+      }
       if (!activeByConversation.has(conversationId)) {
         const deleted = database.db.prepare('SELECT deleted FROM conversations WHERE id=?').get(conversationId)?.deleted;
         const nodes = deleted ? [] : reduceTranscriptProjection(database.entries(conversationId, true)).state?.nodes ?? [];
@@ -185,6 +195,13 @@ export function runMemoryCommand(database: ConversationDatabase, method: string,
         JSON.stringify({ userInput: turn.userInput, assistantReply: source.historyDependent ? "" : turn.assistantReply }));
     const row = database.db.prepare('SELECT seq FROM memory_pending_turns WHERE conversation_id=? AND user_turn_id=?').get(turn.conversationId, turn.userTurnId)!;
     return { roundCount: roundCount(database), added: !old, seq: Number(row.seq) };
+  }
+  if (method === 'memory.listReady') {
+    const ids = database.db.prepare('SELECT DISTINCT conversation_id FROM memory_pending_turns WHERE active=1 AND processed=0').all();
+    for (const row of ids) reconcileMemoryTurns(database, row.conversation_id as string);
+    return database.db.prepare(`SELECT conversation_id,MAX(seq) AS through_seq FROM memory_pending_turns
+      WHERE active=1 AND processed=0 GROUP BY conversation_id HAVING COUNT(*)>=6 ORDER BY MIN(seq)`).all()
+      .map(row => ({ conversationId: row.conversation_id as string, throughSeq: Number(row.through_seq) }));
   }
   if (method === 'memory.batch') {
     const id = args[0] as string;

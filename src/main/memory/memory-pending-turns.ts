@@ -5,6 +5,7 @@ import type { MemoryPendingStore } from "./memory-pending-types"
 // Lazy: importing the scheduler must not open a production database (including tests).
 export const memoryPendingTurns: MemoryPendingStore = {
   record: (turn, legacyCount) => getConversationDatabase(app.getPath("userData")).call("memory.record", turn, legacyCount),
+  listReady: () => getConversationDatabase(app.getPath("userData")).call("memory.listReady"),
   batch: (conversationId, throughSeq) => getConversationDatabase(app.getPath("userData")).call("memory.batch", conversationId, throughSeq),
   current: turns => getConversationDatabase(app.getPath("userData")).call("memory.current", turns),
   consume: batch => getConversationDatabase(app.getPath("userData")).call("memory.consume", batch),

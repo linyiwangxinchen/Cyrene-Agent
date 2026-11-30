@@ -9,6 +9,8 @@ import { MemoryScheduler } from "./memory-scheduler"
 import type { MemorySchedulerDeps } from "./memory-scheduler"
 import type { MemoryJudgeResult } from "./memory-schemas"
 import type { MemoryCandidate, MemoryJudgeTurn } from "./memory-types"
+import { setMemoryMode } from "./memory-mode"
+import { MemoryLlmProtocolError } from "./memory-llm-errors"
 
 vi.mock("../llm-queue", () => ({ enqueueLLMTask: vi.fn() }))
 vi.mock("./memory-compressor", () => ({ runReflectionAndCompression: vi.fn() }))
@@ -21,6 +23,8 @@ vi.mock("./memory-pending-turns", () => ({ memoryPendingTurns: {} }))
 
 const fixtures: Array<{ db: ConversationDatabase; root: string }> = []
 afterEach(() => {
+  vi.useRealTimers()
+  setMemoryMode("vector")
   for (const { db, root } of fixtures.splice(0)) {
     db.close()
     fs.rmSync(root, { recursive: true, force: true })
@@ -29,8 +33,9 @@ afterEach(() => {
 
 function createScheduler(overrides: Partial<MemorySchedulerDeps> = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "memory-scheduler-"))
-  const db = new ConversationDatabase(root)
-  fixtures.push({ db, root })
+  let db = new ConversationDatabase(root)
+  const fixture = { db, root }
+  fixtures.push(fixture)
   const command = async <T>(method: string, ...args: unknown[]): Promise<T> => db.transaction(() => runMemoryCommand(db, method, args)) as T
   const calls: string[] = []
   const enqueueLabels: string[] = []
@@ -39,6 +44,7 @@ function createScheduler(overrides: Partial<MemorySchedulerDeps> = {}) {
   const deps: MemorySchedulerDeps = {
     pending: {
       record: (turn, count) => command("memory.record", turn, count),
+      listReady: () => command("memory.listReady"),
       batch: (id, throughSeq) => command("memory.batch", id, throughSeq),
       current: turns => command("memory.current", turns),
       consume: batch => command("memory.consume", batch),
@@ -97,7 +103,13 @@ function createScheduler(overrides: Partial<MemorySchedulerDeps> = {}) {
       rawScheduler.scheduleMemoryWrite(userInput, assistantReply, conversationId, source)
     },
   }
-  return { scheduler, rawScheduler, deps, calls, enqueueLabels, db, root, command }
+  const restart = () => {
+    db.close()
+    db = new ConversationDatabase(root)
+    fixture.db = db
+    return new MemoryScheduler(deps)
+  }
+  return { scheduler, rawScheduler, deps, calls, enqueueLabels, db, root, command, restart }
 }
 
 describe("MemoryScheduler", () => {
@@ -231,6 +243,96 @@ describe("MemoryScheduler", () => {
     await vi.waitFor(() => expect(deps.replaceL1Field).toHaveBeenCalledTimes(7))
     expect(deps.judgeMemory).toHaveBeenCalledTimes(2)
     expect(vi.mocked(deps.judgeMemory).mock.calls[1][0].map(t => t.userInput)).toEqual(["U1", "U2", "U3", "U4", "U5", "U6"])
+  })
+
+  it("resumes a failed full batch after reopening the database without a seventh reply", async () => {
+    const judge = vi.fn(async (_turns: MemoryJudgeTurn[]) => ({ candidates: [], entities: [] }) as MemoryJudgeResult)
+      .mockRejectedValueOnce(new Error("provider unavailable"))
+    const { scheduler, deps, restart } = createScheduler({ judgeMemory: judge })
+    for (let i = 1; i <= 6; i++) scheduler.scheduleMemoryWrite(`U${i}`, `A${i}`)
+    await vi.waitFor(() => expect(deps.replaceL1Field).toHaveBeenCalledTimes(6))
+    expect((await deps.pending.batch("c1"))?.pending).toHaveLength(6)
+    const resumed = restart()
+    await resumed.resumePending()
+    expect(judge).toHaveBeenCalledTimes(2)
+    expect(judge.mock.calls[1][0]).toEqual(judge.mock.calls[0][0])
+    expect(await deps.pending.batch("c1")).toBeNull()
+    expect(await deps.pending.count()).toBe(6)
+    expect(deps.runResolverQueueOnce).toHaveBeenCalledTimes(1)
+    expect(deps.runReflectionAndCompression).not.toHaveBeenCalled()
+    await resumed.resumePending()
+    expect(judge).toHaveBeenCalledTimes(2)
+  })
+
+  it("lets the LLM queue retry a rate-limited full batch without another reply", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const { enqueueLLMTask } = await vi.importActual<typeof import("../llm-queue")>("../llm-queue")
+    const judge = vi.fn(async () => ({ candidates: [], entities: [] }) as MemoryJudgeResult)
+      .mockRejectedValueOnce(new MemoryLlmProtocolError("judge", "structured output failed: MODEL_HTTP_ERROR", {
+        diagnostics: { httpStatus: 429, category: "RATE_LIMIT" }, failureCode: "MODEL_HTTP_ERROR",
+      }))
+    const { scheduler, deps } = createScheduler({
+      enqueueTask: enqueueLLMTask, judgeMemory: judge,
+      getL1: vi.fn(async () => ({ recentGoals: "", recentPreferences: "", currentProject: "", generatedAt: 0, roundCount: 14 })),
+    })
+    for (let i = 1; i <= 6; i++) scheduler.scheduleMemoryWrite(`U${i}`, `A${i}`)
+    await vi.waitFor(() => expect(judge).toHaveBeenCalledTimes(1))
+    expect((await deps.pending.batch("c1"))?.pending).toHaveLength(6)
+    expect(deps.runReflectionAndCompression).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(judge).toHaveBeenCalledTimes(2)
+    expect(await deps.pending.batch("c1")).toBeNull()
+    expect(await deps.pending.count()).toBe(20)
+    expect(deps.runReflectionAndCompression).toHaveBeenCalledTimes(1)
+    expect(deps.runResolverQueueOnce).toHaveBeenCalledTimes(2)
+  })
+
+  it("retries a rejected maintenance phase without repeating completed extraction or resolver work", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const { enqueueLLMTask } = await vi.importActual<typeof import("../llm-queue")>("../llm-queue")
+    const reflection = vi.fn(async () => {}).mockRejectedValueOnce(new MemoryLlmProtocolError("reflect", "structured output failed: MODEL_HTTP_ERROR", {
+      diagnostics: { httpStatus: 429 }, failureCode: "MODEL_HTTP_ERROR",
+    }))
+    const { scheduler, deps } = createScheduler({
+      enqueueTask: enqueueLLMTask, runReflectionAndCompression: reflection,
+      getL1: vi.fn(async () => ({ recentGoals: "", recentPreferences: "", currentProject: "", generatedAt: 0, roundCount: 14 })),
+    })
+    for (let i = 1; i <= 6; i++) scheduler.scheduleMemoryWrite(`U${i}`, `A${i}`)
+    await vi.waitFor(() => expect(reflection).toHaveBeenCalledTimes(1))
+    expect(await deps.pending.batch("c1")).toBeNull()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(reflection).toHaveBeenCalledTimes(2)
+    expect(deps.judgeMemory).toHaveBeenCalledTimes(1)
+    expect(deps.runResolverQueueOnce).toHaveBeenCalledTimes(2)
+    expect(await deps.pending.count()).toBe(20)
+  })
+
+  it("keeps recovery pending across a mode change and resumes only the current version", async () => {
+    const { scheduler, rawScheduler, deps } = createScheduler({
+      judgeMemory: vi.fn(async () => ({ candidates: [], entities: [] }) as MemoryJudgeResult)
+        .mockRejectedValueOnce(new Error("provider unavailable")),
+    })
+    for (let i = 1; i <= 6; i++) scheduler.scheduleMemoryWrite(`U${i}`, `A${i}`)
+    await vi.waitFor(() => expect(deps.replaceL1Field).toHaveBeenCalledTimes(6))
+    let release!: () => void
+    const listReady = deps.pending.listReady
+    vi.spyOn(deps.pending, "listReady").mockImplementationOnce(async () => {
+      const ready = await listReady()
+      await new Promise<void>(resolve => { release = resolve })
+      return ready
+    })
+    const recovery = rawScheduler.resumePending()
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"))
+    setMemoryMode("off")
+    release()
+    await recovery
+    await rawScheduler.resumePending()
+    expect(deps.judgeMemory).toHaveBeenCalledTimes(1)
+    expect((await deps.pending.batch("c1"))?.pending).toHaveLength(6)
+    setMemoryMode("vector")
+    await rawScheduler.resumePending()
+    expect(deps.judgeMemory).toHaveBeenCalledTimes(2)
+    expect(await deps.pending.batch("c1")).toBeNull()
   })
 
   it("runs reflection and compression on every twentieth round", async () => {

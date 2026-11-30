@@ -22,7 +22,7 @@ import { ConversationTranscriptStore } from "./conversation-transcript-store"
 import { ConversationJournalService } from "./conversation-journal-service"
 import { closeConversationDatabases } from "../storage/conversation-database-client"
 import { includesExternalConversation } from "../chats/conversation-reference"
-import { setMemoryMode } from "../memory/memory-mode"
+import { getMemoryModeVersion, setMemoryMode } from "../memory/memory-mode"
 
 vi.mock("../chats/conversation-reference", () => ({ includesExternalConversation: vi.fn(() => false) }))
 
@@ -1577,6 +1577,97 @@ describe("build-options", () => {
       assistantTurn: { id: "assistant-1", role: "assistant", text: "海风确实很舒服。" },
       retrievedAtoms,
       now: 100,
+    })
+  })
+
+  describe("verified channel private turns write shared vector memory", () => {
+    const vectorSource = { userTurnId: "channel-user", assistantEntryId: "channel-reply" }
+    const peer = "peer:channel-fixture"
+    const context = {
+      source: "channel" as const, privateRelationshipContext: true, memoryScope: peer,
+      globalVectorMemoryScope: peer, vectorMemorySource: vectorSource,
+    }
+    function createDeps(memoryMode: "vector" | "summary" | "wiki" | "off" = "vector") {
+      const deps: OnRunFinishedDeps = {
+        loadModelSettings: () => ({ provider: "fixture", baseUrl: "", model: "", apiKey: "", memoryMode, runtimeSync: "off" }),
+        scheduleMemoryWrite: vi.fn(), scheduleSummaryTurn: vi.fn(), scheduleWikiTurn: vi.fn(),
+        scheduleSocialAtomExtraction: vi.fn(), scheduleMomentsTurn: vi.fn(),
+        inferRuntimeState: () => ({}), runtimeState: { status: "", feeling: "", expression: 0, updatedAt: 0 },
+        feelingToExpression: {}, setRuntimeState: () => {}, stickerTextIndex: [], matchSticker: () => null,
+        loadStickerSettings: () => ({}), broadcastRuntimeStateChanged: () => {}, observeRuntimeState: async () => {},
+        recordRelationshipTurn: async () => {},
+      }
+      return deps
+    }
+    const result = { reply: "记住啦。", toolResults: [], executionMode: "chat" as const,
+      socialContext: { enabled: true as const, conversationId: "channel-chat", userTurnId: "channel-user",
+        assistantTurnId: "channel-assistant", retrievedAtoms: [], now: 100 } }
+
+    it.each(["feishu", "wechat", "qq", "qqbot"] as const)("writes %s private turns without changing the peer social scope", async channel => {
+      const deps = createDeps()
+      await onAgentRunFinished(result, "我在做摄影集。", deps, channel, "channel-chat", context)
+      expect(deps.scheduleMemoryWrite).toHaveBeenCalledExactlyOnceWith("我在做摄影集。", "记住啦。", "channel-chat", vectorSource)
+      expect(deps.scheduleSocialAtomExtraction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ memoryScope: peer }))
+      expect(deps.scheduleSummaryTurn).not.toHaveBeenCalled()
+      expect(deps.scheduleWikiTurn).not.toHaveBeenCalled()
+      expect(deps.scheduleMomentsTurn).not.toHaveBeenCalled()
+    })
+
+    it("writes an explicitly verified private turn bound to Work without enabling companion side effects", async () => {
+      const deps = createDeps()
+      await onAgentRunFinished({ reply: "项目已确认。", toolResults: [], executionMode: "work" }, "我在做摄影集。", deps, "wechat", "bound-work", {
+        ...context, privateRelationshipContext: false, memoryScope: undefined, mode: "work",
+      })
+      expect(deps.scheduleMemoryWrite).toHaveBeenCalledExactlyOnceWith("我在做摄影集。", "项目已确认。", "bound-work", vectorSource)
+      expect(deps.scheduleSocialAtomExtraction).not.toHaveBeenCalled()
+      expect(deps.scheduleMomentsTurn).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ["group or unverified recipient", { globalVectorMemoryScope: undefined, privateRelationshipContext: false, memoryScope: undefined }],
+      ["missing verification despite companion scope", { globalVectorMemoryScope: undefined }],
+      ["invalid verified scope", { globalVectorMemoryScope: "owner" }],
+      ["malformed verified scope", { globalVectorMemoryScope: "peer:" }],
+      ["missing channel origin", { source: undefined }],
+      ["desktop or plugin origin", { source: "desktop" as const }],
+    ] as const)("does not write global memory for %s", async (_label, overrides) => {
+      const deps = createDeps()
+      await onAgentRunFinished(result, "不应成为全局资料", deps, "feishu", "channel-chat", { ...context, ...overrides })
+      expect(deps.scheduleMemoryWrite).not.toHaveBeenCalled()
+    })
+
+    it.each(["off", "summary", "wiki"] as const)("does not force vector writing when the selected mode is %s", async memoryMode => {
+      const deps = createDeps(memoryMode)
+      await onAgentRunFinished(result, "我在做摄影集。", deps, "qq", "channel-chat", context)
+      expect(deps.scheduleMemoryWrite).not.toHaveBeenCalled()
+      expect(deps.scheduleSummaryTurn).not.toHaveBeenCalled()
+      expect(deps.scheduleWikiTurn).not.toHaveBeenCalled()
+    })
+
+    it("rejects a completion from an earlier memory-mode version", async () => {
+      const deps = createDeps()
+      await onAgentRunFinished({ ...result, memoryModeVersion: getMemoryModeVersion() - 1 }, "我在做摄影集。", deps, "wechat", "channel-chat", context)
+      expect(deps.scheduleMemoryWrite).not.toHaveBeenCalled()
+    })
+
+    it.each(["feishu", "wechat", "qq", "qqbot"] as const)("keeps %s global read tools and owner prompt injection isolated", async channel => {
+      const deps = createBuildDeps()
+      deps.loadModelSettings = () => ({ provider: "fixture", baseUrl: "https://fixture.invalid/v1", model: "fixture", apiKey: "fixture", memoryMode: "vector" })
+      deps.buildAlwaysOnContext = vi.fn(async () => "worldbook")
+      deps.buildVectorMemoryContext = vi.fn(async () => "owner-only-episode")
+      const ownerToolIds = ["user_memory", "read_memory", "write_memory", "search_chat_history", "read_chat_history", "wiki_search", "wiki_read_page"]
+      deps.toolRegistry.getEnabled = () => [...ownerToolIds, "memory_recall"].map(id => ({ id, enabled: true, name: id, chatBuiltin: true, privateContextOnly: true }))
+      const currentUser = { turnId: "channel-user", text: "记得我吗？", visibleContent: "记得我吗？" }
+      const { options } = await buildAgentRunOptions({ channel, sessionId: "channel-chat", mode: "chat", executionMode: "chat",
+        privateRelationshipContext: true, memoryScope: peer, currentUser,
+        modelContext: { messages: [{ role: "user", content: currentUser.text }], uncertainEffects: [], throughSeq: 1 },
+      }, deps)
+      expect(options.memoryScope).toBe(peer)
+      expect(deps.buildAlwaysOnContext).toHaveBeenCalledWith(currentUser.text, expect.any(Array), false)
+      expect(deps.buildVectorMemoryContext).not.toHaveBeenCalled()
+      expect(options.soulRuntimeContext).not.toContain("owner-only-episode")
+      for (const id of ownerToolIds) expect(options.capabilities?.toolIds.has(id)).toBe(false)
+      expect(options.capabilities?.toolIds.has("memory_recall")).toBe(true)
     })
   })
 

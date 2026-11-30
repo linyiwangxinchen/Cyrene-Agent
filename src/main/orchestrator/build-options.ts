@@ -87,7 +87,7 @@ import {
 import { MAX_PARALLEL_TOOL_CALLS } from "../../shared/task-session";
 import { getMemoryModeVersion, isPersonalMemoryEnabled, normalizeMemoryMode } from "../memory/memory-mode";
 import { isDesktopBrowserTool, withoutDesktopBrowserHistory } from "../browser/browser-tool-policy";
-import { CHAT_HISTORY_TOOL_IDS, isOwnerMemoryScope, OWNER_MEMORY_TOOL_IDS, PERSON_MEMORY_TOOL_IDS, resolvePersonalMemoryScope } from "../memory/memory-scope";
+import { canWriteGlobalVectorMemoryFromChannel, CHAT_HISTORY_TOOL_IDS, isOwnerMemoryScope, OWNER_MEMORY_TOOL_IDS, PERSON_MEMORY_TOOL_IDS, resolvePersonalMemoryScope } from "../memory/memory-scope";
 import { includesExternalConversation } from "../chats/conversation-reference";
 import { getTranscriptCompactionDiagnostics, getTranscriptCompactionDisplayMessage } from "../../shared/transcript-compaction-error";
 import { XILIAN_IMAGE_GENERATION_PROMPT } from "../persona/xilian-image-prompt";
@@ -1544,6 +1544,8 @@ export async function onAgentRunFinished(
     speechScope?: string;
     runId?: string;
     source?: "desktop" | "channel";
+    /** 渠道入口独立核验的私聊写入资格，包括绑定到 Work 的私聊。 */
+    globalVectorMemoryScope?: string;
     privateRelationshipContext?: boolean;
     memoryScope?: string;
     mode?: string;
@@ -1588,6 +1590,9 @@ export async function onAgentRunFinished(
     });
   }
   const ownerMemory = isOwnerMemoryScope(memoryScope);
+  const channelVectorMemory = memoryIsCurrent
+    && (result.terminal?.status === undefined || result.terminal.status === "success")
+    && canWriteGlobalVectorMemoryFromChannel({ ...finishedContext, channel });
   if (ownerMemory && memoryMode === "wiki" && conversationId) {
     deps.scheduleWikiTurn?.({ conversationId, userText: sideEffectUserText });
   } else if (ownerMemory && memoryMode === "summary" && conversationId && finishedContext?.assistantEntryId) {
@@ -1598,7 +1603,7 @@ export async function onAgentRunFinished(
       userText: sideEffectUserText,
       assistantText: chatContent,
     });
-  } else if (ownerMemory && memoryMode === "vector") {
+  } else if ((ownerMemory || channelVectorMemory) && memoryMode === "vector") {
     // Social atoms serve the enhanced chat context. The selected memory mode
     // still governs the durable profile and episode stores.
     await deps.scheduleMemoryWrite(sideEffectUserText, chatContent, conversationId,

@@ -1,5 +1,5 @@
 import { MemoryRecordActions, MemoryExportButton } from "./MemoryRecordActions";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Empty, Input, Radio, Spin } from "antd";
 import { Brain, Clock3, FileSearch, History, Pencil } from "lucide-react";
 import { siObsidian } from "simple-icons";
@@ -36,14 +36,29 @@ export function MemorySettingsPanel() {
   const [busy, setBusy] = useState("");
   const [modeSaving, setModeSaving] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const dataRequest = useRef<Promise<MemoryPanelPayload> | null>(null);
+  const editingTier = useRef(editing);
+  useEffect(() => { editingTier.current = editing; }, [editing]);
+
+  const applyMemoryData = useCallback((next: MemoryPanelPayload) => {
+    setData(next);
+    if (editingTier.current !== "l0") setDraftL0({ ...next.l0 });
+    if (editingTier.current !== "l1") setDraftL1({ ...next.l1 });
+  }, []);
+
+  const readMemoryData = useCallback(() => {
+    if (!window.memoryPanel) return Promise.reject(new Error("Memory API unavailable"));
+    if (!dataRequest.current) {
+      dataRequest.current = window.memoryPanel.getData().finally(() => { dataRequest.current = null; });
+    }
+    return dataRequest.current;
+  }, []);
 
   const reloadData = useCallback(async () => {
-    if (!window.memoryPanel) throw new Error("Memory API unavailable");
-    const next = await window.memoryPanel.getData();
-    setData(next);
-    setDraftL0({ ...next.l0 });
-    setDraftL1({ ...next.l1 });
-  }, []);
+    // Mutation callbacks need a fresh snapshot after an older background read settles.
+    await dataRequest.current?.catch(() => undefined);
+    applyMemoryData(await readMemoryData());
+  }, [applyMemoryData, readMemoryData]);
 
   const reloadVault = useCallback(async () => {
     if (!window.memoryPanel) throw new Error("Memory API unavailable");
@@ -51,9 +66,9 @@ export function MemorySettingsPanel() {
   }, []);
 
   const refreshVectorRecords = useCallback(async () => {
-    const next = await window.memoryPanel?.getData();
+    const next = await readMemoryData();
     if (next) setData((current) => current ? { ...current, l2: next.l2 } : next);
-  }, []);
+  }, [readMemoryData]);
 
   const reloadSummaryMemory = useCallback(async () => {
     if (!window.memoryPanel) throw new Error("Memory API unavailable");
@@ -68,12 +83,10 @@ export function MemorySettingsPanel() {
       return;
     }
     const settingsPromise = window.settings?.getConfig() ?? Promise.reject(new Error("Settings API unavailable"));
-    void Promise.allSettled([window.memoryPanel.getData(), window.memoryPanel.getVaultConfig(), settingsPromise, window.memoryPanel.getSummaryMemory()]).then(([memoryResult, vaultResult, settingsResult, summaryResult]) => {
+    void Promise.allSettled([readMemoryData(), window.memoryPanel.getVaultConfig(), settingsPromise, window.memoryPanel.getSummaryMemory()]).then(([memoryResult, vaultResult, settingsResult, summaryResult]) => {
       if (!active) return;
       if (memoryResult.status === "fulfilled") {
-        setData(memoryResult.value);
-        setDraftL0({ ...memoryResult.value.l0 });
-        setDraftL1({ ...memoryResult.value.l1 });
+        applyMemoryData(memoryResult.value);
       } else setNotice({ type: "error", text: t("settingsPage.memory.loadFailed") });
       if (vaultResult.status === "fulfilled") setVault(vaultResult.value);
       if (settingsResult.status === "fulfilled") {
@@ -86,7 +99,27 @@ export function MemorySettingsPanel() {
       setLoading(false);
     });
     return () => { active = false; };
-  }, [t]);
+  }, [t, applyMemoryData, readMemoryData]);
+
+  useEffect(() => {
+    if (loading || memoryMode === "wiki" || !window.memoryPanel) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const next = await readMemoryData();
+        if (!active) return;
+        applyMemoryData(next);
+      } catch {
+        // A transient background read failure leaves the last visible snapshot intact.
+      } finally {
+        if (active) timer = setTimeout(() => void refresh(), 3000);
+      }
+    }
+    // Schedule after each completed read so a slow request cannot build up a backlog.
+    timer = setTimeout(() => void refresh(), 3000);
+    return () => { active = false; clearTimeout(timer); };
+  }, [loading, memoryMode, applyMemoryData, readMemoryData]);
 
   async function changeMemoryMode(mode: ModelSettings["memoryMode"]) {
     const api = window.settings;

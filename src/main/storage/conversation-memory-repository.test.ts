@@ -38,6 +38,42 @@ describe("durable pending memory turns in the database worker", () => {
     const next = await client.call<PendingMemoryBatch>("memory.batch", "c1");
     expect(next.turns.map(t => t.userInput)).toEqual(["U5", "U6", "U7", "U8", "U9", "U10", "U11", "U12"]);
   });
+  it("lists full pending conversations after a worker restart and excludes invalidated sources", async () => {
+    for (let i = 1; i <= 6; i++) await record(i, "ready");
+    for (let i = 1; i <= 5; i++) await record(i, "incomplete");
+    for (let i = 1; i <= 6; i++) await record(i, "withdrawn");
+    await client.call("transcript.append", "withdrawn", { id: "withdraw", kind: "turn_tombstone", at: 10, payload: { targetUserTurnId: "u6", reason: "pending_withdrawn" } });
+    await client.close();
+    client = new ConversationDatabaseClient(root);
+    const ready = await client.call<Array<{ conversationId: string; throughSeq: number }>>("memory.listReady");
+    expect(ready).toEqual([{ conversationId: "ready", throughSeq: 6 }]);
+    const batch = await client.call<PendingMemoryBatch>("memory.batch", "ready", ready[0].throughSeq);
+    expect(await client.call("memory.consume", batch)).toBe(true);
+    expect(await client.call("memory.listReady")).toEqual([]);
+  });
+  it("allows desktop recall only for channel sources admitted to global vector memory", async () => {
+    const conversationId = "channel-private";
+    for (let n = 1; n <= 7; n++) {
+      await client.call("transcript.append", conversationId, { id: `channel:user-${n}`, kind: "user", turnId: `u${n}`,
+        revision: 1, at: n, payload: { text: `U${n}` } });
+      await client.call("transcript.append", conversationId, { id: `reply-${n}`, kind: "assistant", turnId: `a${n}`,
+        at: n, payload: { role: "assistant", content: `A${n}` } });
+      if (n <= 6) await client.call("memory.record", { conversationId, userTurnId: `u${n}`, assistantEntryId: `reply-${n}`,
+        userInput: `U${n}`, assistantReply: `A${n}` }, 0);
+    }
+    const admitted = { conversationId, messageId: "channel:user-1" };
+    const unadmitted = { conversationId, messageId: "channel:user-7" };
+    expect(await client.call("memory.activeSources", [admitted, unadmitted], true)).toEqual([admitted]);
+    const batch = await client.call<PendingMemoryBatch>("memory.batch", conversationId);
+    expect(await client.call("memory.consume", batch)).toBe(true);
+    await client.close();
+    client = new ConversationDatabaseClient(root);
+    // Consumption prunes old text, but preserves the admission and immutable source identity.
+    expect(await client.call("memory.activeSources", [admitted, unadmitted], true)).toEqual([admitted]);
+    await client.call("transcript.append", conversationId, { id: "withdraw", kind: "turn_tombstone", at: 10,
+      payload: { targetUserTurnId: "u1", reason: "pending_withdrawn" } });
+    expect(await client.call("memory.activeSources", [admitted, unadmitted], true)).toEqual([]);
+  });
   it("rewind invalidates the stored version and rejects delayed old completions", async () => {
     for (let i = 1; i <= 6; i++) await record(i);
     const batch = await client.call<PendingMemoryBatch>("memory.batch", "c1");

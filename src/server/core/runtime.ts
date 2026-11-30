@@ -62,6 +62,7 @@ import { setMemoryMode, isMemoryEnabled, isPersonalMemoryEnabled, isSummaryMemor
 import { initWorldbook, initVectorMemory, disposeVectorMemory, flushRAGStore } from "../../main/rag";
 import { initReranker, resetReranker } from "../../main/rag/reranker";
 import { memoryStore } from "../../main/memory/memory-store";
+import { memoryScheduler } from "../../main/memory/memory-scheduler";
 import { reconcileUserMemoryIndex as reconcileVectorIndex } from "../../main/memory/memory-vector-runtime";
 import { bootstrapMusicService } from "../../main/music/bootstrap";
 import { resolveMusicPaths } from "../../main/music/paths";
@@ -180,6 +181,7 @@ export async function startHeadlessCore() {
       await initVectorMemory("auto", undefined, undefined, settings.embeddingModel, settings.embeddingDimensions);
       await initReranker(settings.rerankerMode);
       await reconcileUserMemoryIndex();
+      void memoryScheduler.resumePending().catch(error => console.warn("[VectorMemory] recovery failed", formatMemoryLlmError(error)));
     } else { resetReranker(); await disposeVectorMemory(); }
   }
   const reconcileUserMemoryIndex = () => reconcileVectorIndex(root);

@@ -136,6 +136,23 @@ describe("AgentRuntime 插件宿主事件", () => {
     );
   });
 
+  it("透传渠道全局三层写入资格，同时保留 Work 的陪伴隔离", async () => {
+    const runtime = createAgentRuntime(createDeps(vi.fn(async () => {})));
+    const scope = "peer:" + "a".repeat(64);
+    await runtime.onRunFinished({ reply: "已整理", toolResults: [] }, "我的项目", {
+      source: "channel", channel: "feishu", mode: "work", conversationId: "bound-work", runId: "r1",
+      privateRelationshipContext: false, globalVectorMemoryScope: scope,
+      userTurnId: "channel-user", assistantEntryId: "channel-assistant",
+    });
+    expect(mocks.onAgentRunFinished).toHaveBeenCalledWith(
+      expect.anything(), "我的项目", expect.anything(), "feishu", "bound-work",
+      expect.objectContaining({
+        privateRelationshipContext: false, memoryScope: undefined, globalVectorMemoryScope: scope,
+        vectorMemorySource: { userTurnId: "channel-user", assistantEntryId: "channel-assistant" },
+      }),
+    );
+  });
+
   it.each(["timeout", "cancelled", "runtime_error"] as const)(
     "非成功终态 %s 不发布轮次完成事件",
     async (status) => {

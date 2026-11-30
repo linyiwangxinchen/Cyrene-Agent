@@ -13,6 +13,8 @@ import { memoryPendingTurns } from "./memory-pending-turns"
 import type { MemoryPendingStore, MemoryTurnSource, PendingMemoryTurn } from "./memory-pending-types"
 import { attachCandidateSources, isForgottenSource } from "./memory-source-policy"
 
+type MaintenancePhase = "resolver" | "reflection" | "decay"
+
 export interface MemorySchedulerDeps {
   enqueueTask: <T>(label: string, task: () => Promise<T>) => Promise<T>
   judgeMemory: (turns: MemoryJudgeTurn[], conversationId: string) => Promise<MemoryJudgeResult>
@@ -33,6 +35,23 @@ export class MemoryScheduler {
 
   constructor(private readonly deps: MemorySchedulerDeps) {}
 
+  /** Resume durable full batches without manufacturing a new conversational round. */
+  async resumePending(): Promise<void> {
+    if (!isMemoryEnabled()) return
+    const version = getMemoryModeVersion()
+    await this.persistence
+    const ready = await this.deps.pending.listReady()
+    if (!isMemoryEnabled() || getMemoryModeVersion() !== version) return
+    await Promise.all(ready.map(({ conversationId, throughSeq }) =>
+      this.enqueueMemoryWrite(conversationId, { roundCount: 0, added: false, seq: throughSeq }, version)))
+  }
+
+  private enqueueMemoryWrite(conversationId: string, recorded: { roundCount: number; added: boolean; seq?: number }, version: number): Promise<void> {
+    const completedMaintenance = new Set<MaintenancePhase>()
+    return this.deps.enqueueTask("MemoryMaintenance", () => this.runQueuedMemoryWrite(conversationId, recorded, version, completedMaintenance))
+      .catch(e => console.error("[PMRS/Scheduler] 记忆维护失败", e))
+  }
+
   async scheduleMemoryWrite(userInput: string, assistantReply: string, conversationId?: string, source?: MemoryTurnSource): Promise<void> {
     if (!isMemoryEnabled()) return;
     const version = getMemoryModeVersion()
@@ -46,17 +65,17 @@ export class MemoryScheduler {
       const l1 = await this.deps.getL1()
       if (getMemoryModeVersion() !== version) return
       const recorded = await this.deps.pending.record({ userInput, assistantReply, conversationId, ...source }, l1.roundCount || 0)
-      void this.deps.enqueueTask("MemoryMaintenance", () => this.runQueuedMemoryWrite(conversationId, recorded, version))
-        .catch(e => console.error("[PMRS/Scheduler] 记忆维护失败", e))
+      void this.enqueueMemoryWrite(conversationId, recorded, version)
     }).catch((e) => {
       console.error("[PMRS/Scheduler] 记忆写入失败，不影响主流程", e)
     })
     await this.persistence
   }
 
-  private async runQueuedMemoryWrite(conversationId: string, recorded: { roundCount: number; added: boolean; seq?: number }, version: number): Promise<void> {
+  private async runQueuedMemoryWrite(conversationId: string, recorded: { roundCount: number; added: boolean; seq?: number }, version: number, completedMaintenance: Set<MaintenancePhase>): Promise<void> {
     const isCurrent = () => isMemoryEnabled() && getMemoryModeVersion() === version;
     if (!isCurrent()) return;
+    let batchFailure: { error: unknown } | undefined
     // Six pending live user turns per conversation, plus two processed context turns.
     while (recorded.seq !== undefined && isCurrent()) {
       const batch = await this.deps.pending.batch(conversationId, recorded.seq)
@@ -83,6 +102,7 @@ export class MemoryScheduler {
         if (!await this.deps.pending.consume(batch)) break
       } catch (err) {
         console.error("[PMRS/Scheduler] Judge/Manager 失败或来源失效，保留有效待处理轮次", err)
+        batchFailure = { error: err }
         break
       }
     }
@@ -91,30 +111,41 @@ export class MemoryScheduler {
     const newCount = await this.deps.pending.count()
     if (!isCurrent()) return
     await this.deps.replaceL1Field("roundCount", newCount)
-    if (!recorded.added || newCount < recorded.roundCount) return
-    const maintenanceCount = recorded.roundCount
-    if (maintenanceCount % 5 === 0) {
+    const needsMaintenance = recorded.added && newCount >= recorded.roundCount
+    // A queue retry resumes the failed phase without repeating completed maintenance.
+    if (needsMaintenance) await this.runPeriodicMaintenance(recorded.roundCount, version, completedMaintenance)
+    recorded.added = false
+    // Keep the durable count current, but let the queue see rate limits and apply its bounded retry.
+    if (batchFailure) throw batchFailure.error
+  }
+
+  private async runPeriodicMaintenance(maintenanceCount: number, version: number, completed: Set<MaintenancePhase>): Promise<void> {
+    const isCurrent = () => isMemoryEnabled() && getMemoryModeVersion() === version;
+    if (maintenanceCount % 5 === 0 && !completed.has("resolver")) {
       if (!isCurrent()) return;
       try {
         await this.deps.runResolverQueueOnce()
       } catch (err) {
         console.warn("[PMRS/Scheduler] Resolver 队列处理失败，不影响主流程", err)
       }
+      completed.add("resolver")
     }
 
-    if (maintenanceCount % 20 === 0) {
+    if (maintenanceCount % 20 === 0 && !completed.has("reflection")) {
       if (!isCurrent()) return;
       console.log("[PMRS/Scheduler] 达到 20 轮，触发回顾 + 片段压缩")
       await this.deps.runReflectionAndCompression()
+      completed.add("reflection")
     }
 
-    if (maintenanceCount % 50 === 0) {
+    if (maintenanceCount % 50 === 0 && !completed.has("decay")) {
       if (!isCurrent()) return;
       try {
         await this.deps.runDecay()
       } catch (err) {
         console.warn("[PMRS/Scheduler] L2 权重衰减失败，不影响主流程", err)
       }
+      completed.add("decay")
     }
   }
 }

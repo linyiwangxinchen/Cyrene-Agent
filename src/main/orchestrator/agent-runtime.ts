@@ -154,6 +154,8 @@ export interface AgentRunFinishedContext {
   assistantEntryId?: string;
   privateRelationshipContext?: boolean;
   memoryScope?: string;
+  /** 已由渠道验证的全局三层写入来源；不改变对端读取或陪伴权限。 */
+  globalVectorMemoryScope?: string;
   speechScope?: string;
   userTurnId?: string;
   companionFeedback?: CompanionFeedbackInput;
@@ -490,6 +492,7 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
           companionTurnId: context.speechScope && (terminalStatus === undefined || terminalStatus === "success") && (context.mode === "chat" || (context.source === "channel" && ["wechat","qq"].includes(context.channel ?? ""))) && context.privateRelationshipContext !== false ? context.userTurnId : undefined,
           privateRelationshipContext: context.privateRelationshipContext,
           memoryScope: context.memoryScope,
+          globalVectorMemoryScope: context.globalVectorMemoryScope,
           assistantEntryId: context.assistantEntryId, userTurnId: context.userTurnId,
           ...(companionFeedback ? { companionFeedback } : {}),
           vectorMemorySource: context.userTurnId && context.assistantEntryId

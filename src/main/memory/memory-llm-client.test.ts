@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import {
   MemoryLlmTimeoutError,
   MemoryLlmHttpError,
@@ -11,6 +11,7 @@ import {
 const mockConfig = vi.hoisted(() => ({
   value: { provider: "test", baseUrl: "https://test.api/v1", model: "test-model", apiKey: "sk-test" },
   requests: [] as Array<Record<string, unknown>>,
+  timeoutMs: 30_000,
 }));
 
 // ── Mocks ──
@@ -19,7 +20,7 @@ vi.mock("electron", () => ({
 }));
 
 vi.mock("../runtime-policy", () => ({
-  resolveTimeoutPolicy: () => ({ totalMs: 30_000 }),
+  resolveTimeoutPolicy: () => ({ totalMs: mockConfig.timeoutMs }),
   resolveMaxOutputTokens: ({ stage }: { stage: string }) => {
     const map: Record<string, number> = {
       "memory-judge": 800,
@@ -41,24 +42,6 @@ vi.mock("../token-usage-store", () => ({
   recordRequest: vi.fn(),
 }));
 
-vi.mock("../orchestrator/vendors", () => ({
-  resolveTransport: () => "openai",
-  getAdapterForConfig: () => ({
-    buildRequest: (req: Record<string, unknown>, cfg: { model: string }) => {
-      mockConfig.requests.push(req);
-      return {
-        url: `https://test.api/v1/chat/completions`,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: cfg.model }),
-      };
-    },
-    parseResponse: (data: unknown) => {
-      const d = data as { text?: string; finishReason?: string; usage?: { input: number; output: number } };
-      return { text: d.text ?? "", finishReason: d.finishReason ?? "stop", usage: d.usage };
-    },
-  }),
-}));
-
 // ── Import after mocks ──
 import {
   getDefaultMaxOutputTokens,
@@ -72,12 +55,17 @@ import {
   validateMemoryReflectionBusiness,
 } from "./memory-schemas";
 
+import { jsonResponse, responseBody } from "../orchestrator/vendors/sdk-stream/model-fixtures";
+
 // ── Tests ──
+
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 beforeEach(() => {
   vi.restoreAllMocks();
   mockConfig.value = { provider: "test", baseUrl: "https://test.api/v1", model: "test-model", apiKey: "sk-test" };
   mockConfig.requests = [];
+  mockConfig.timeoutMs = 30_000;
 });
 
 describe("invokeMemoryStructuredOutput — repair context", () => {
@@ -98,10 +86,10 @@ describe("invokeMemoryStructuredOutput — repair context", () => {
       { text: "not json", finishReason: "stop" },
       { text: '{"candidates":[]}', finishReason: "stop" },
     ];
-    vi.stubGlobal("fetch", vi.fn(async () => ({
-      ok: true,
-      json: async () => responses.shift(),
-    })));
+    vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
+      mockConfig.requests.push(JSON.parse(init.body as string));
+      return jsonResponse(responseBody("openai", responses.shift()));
+    }));
 
     await expect(invokeMemoryStructuredOutput({
       operation: "judge",
@@ -122,10 +110,10 @@ describe("invokeMemoryStructuredOutput — repair context", () => {
       { text: "bad", finishReason: "stop" },
       { text: '{"updates":[]}', finishReason: "stop" },
     ];
-    vi.stubGlobal("fetch", vi.fn(async () => ({
-      ok: true,
-      json: async () => responses.shift(),
-    })));
+    vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
+      mockConfig.requests.push(JSON.parse(init.body as string));
+      return jsonResponse(responseBody("openai", responses.shift()));
+    }));
 
     await expect(invokeMemoryStructuredOutput({
       operation: "reflect",
@@ -225,6 +213,23 @@ describe("invokeMemoryLlm — configuration validation", () => {
 });
 
 describe("invokeMemoryLlm — error distinction", () => {
+  it.each([false, true])("response body timeout stays classified after HTTP headers arrive (structured=%s)", async structured => {
+    mockConfig.timeoutMs = 20;
+    vi.stubGlobal("fetch", vi.fn(async (_url, init: RequestInit) => new Response(new ReadableStream({
+      start(controller) {
+        init.signal?.addEventListener("abort", () => controller.error(new DOMException("aborted", "AbortError")), { once: true });
+      },
+    }), { headers: { "content-type": "application/json" } })));
+    const request = structured
+      ? invokeMemoryStructuredOutput({ operation: "judge", systemPrompt: "system", userPrompt: "test", maxOutputTokens: 800,
+          parseSchema: parseMemoryJudgeResult, validateBusiness: validateMemoryJudgeBusiness })
+      : invokeMemoryLlm({ operation: "compress", messages: [{ role: "user", content: "test" }], maxOutputTokens: 500 });
+    await expect(request).rejects.toMatchObject(structured
+      ? { failureCode: "MODEL_REQUEST_TIMEOUT", diagnostics: { category: "TIMEOUT" } }
+      : { name: "MemoryLlmTimeoutError", timeoutMs: 20, operation: "compress" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("external signal abort is NOT wrapped as MemoryLlmTimeoutError", async () => {
     // fetch hangs until signal aborts
     vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
@@ -254,10 +259,8 @@ describe("invokeMemoryLlm — error distinction", () => {
 
   it("HTTP error body is truncated to 1500 chars", async () => {
     const longMessage = "x".repeat(5000);
-    vi.stubGlobal("fetch", vi.fn(async () => ({
-      ok: false,
-      status: 500,
-      json: async () => ({ error: { message: longMessage } }),
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { message: longMessage } }), {
+      status: 500, headers: { "content-type": "application/json" },
     })));
 
     try {

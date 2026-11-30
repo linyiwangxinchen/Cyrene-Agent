@@ -11,9 +11,11 @@
  */
 
 import { getAdapterForConfig, resolveTransport } from "../orchestrator/vendors";
-import { streamChatWithAiSdk } from "../orchestrator/vendors/model-runtime";
+import { generateChatWithAiSdk, streamChatWithAiSdk } from "../orchestrator/vendors/model-runtime";
+import { createSummaryRequester } from "../orchestrator/vendors/summary-request";
+import { getModelRequestDiagnostics } from "../../shared/model-request-diagnostics";
 import { fitModelRequestToWindow } from "../orchestrator/harness/request-budget";
-import type { VendorConfig, ChatMessage, ChatRequest } from "../orchestrator/vendors";
+import type { VendorConfig, ChatMessage, ChatRequest, ChatResponse } from "../orchestrator/vendors";
 import { recordUsage, recordRequest } from "../token-usage-store";
 import { resolveTimeoutPolicy, resolveMaxOutputTokens } from "../runtime-policy";
 import type { RuntimeStage } from "../runtime-policy";
@@ -169,6 +171,8 @@ export async function invokeMemoryStructuredOutput<T>(options: InvokeMemoryStruc
   const cfg = buildVendorConfig(config);
   const adapter = getAdapterForConfig(cfg);
   const soStage = OPERATION_TO_SO_STAGE[operation];
+  // 本轮校验修复复用协商结果；只有明确拒绝协议模式才允许切换。
+  const requestModel = createSummaryRequester(adapter.transport, generateChatWithAiSdk, streamChatWithAiSdk);
 
   const result = await runStructuredOutput<T, ChatRequest>({
     stage: soStage,
@@ -192,85 +196,12 @@ export async function invokeMemoryStructuredOutput<T>(options: InvokeMemoryStruc
       });
     },
     generate: async (request, generateSignal) => {
-      if (adapter.transport === "responses") {
-        // 与主会话一样消费完整 SSE；不向外流出片段，截断流也不能变成可保存的记忆。
-        const parsed = await streamChatWithAiSdk({
-          adapter, config: cfg, request, signal: generateSignal,
-          timeoutMs: resolveTimeoutPolicy({ stage: "memory-llm" }).totalMs,
-        });
-        recordRequest(cfg.model);
-        if (parsed.usage) {
-          try {
-            recordUsage(parsed.usage.input, parsed.usage.output, 1, parsed.usage.cachedInput, cfg.model, parsed.usage.cacheCreation);
-          } catch { /* ignore */ }
-        }
-        return parsed;
-      }
-      const http = adapter.buildRequest(request, cfg);
-
-      const timeoutMs = resolveTimeoutPolicy({ stage: "memory-llm" }).totalMs;
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-      // 合并外部 signal
-      if (generateSignal.aborted) controller.abort();
-      const onExternalAbort = () => controller.abort();
-      generateSignal.addEventListener("abort", onExternalAbort);
-
-      let response: Response;
-      try {
-        response = await fetch(http.url, {
-          method: "POST",
-          signal: controller.signal,
-          headers: http.headers,
-          body: http.body,
-        });
-      } catch (err) {
-        if (err instanceof Error && err.name === "AbortError") {
-          if (generateSignal.aborted) {
-            throw new Error(`Memory LLM [${operation}] cancelled by external signal`);
-          }
-          throw new MemoryLlmTimeoutError(timeoutMs, operation);
-        }
-        throw err;
-      } finally {
-        clearTimeout(timer);
-        generateSignal.removeEventListener("abort", onExternalAbort);
-      }
-
-      if (!response.ok) {
-        let responseBody: string | undefined;
-        try {
-          const errorData = await response.json() as Record<string, unknown>;
-          const rawMessage = (errorData as { error?: { message?: string } }).error?.message;
-          responseBody = rawMessage && rawMessage.length > 1500 ? rawMessage.slice(0, 1500) + "…(truncated)" : rawMessage;
-        } catch { /* ignore */ }
-        throw new MemoryLlmHttpError(response.status, operation, responseBody);
-      }
-
-      let data: unknown;
-      try {
-        data = await response.json();
-      } catch {
-        throw new MemoryLlmProtocolError(operation, "failed to parse response JSON");
-      }
-
-      const parsed = adapter.parseResponse(data);
-
-      // best-effort usage recording
-      recordRequest(cfg.model);
-      if (parsed.usage) {
-        try {
-          recordUsage(parsed.usage.input, parsed.usage.output, 1, parsed.usage.cachedInput, cfg.model, parsed.usage.cacheCreation);
-        } catch { /* ignore */ }
-      }
-
-      return {
-        text: parsed.text ?? "",
-        finishReason: parsed.finishReason,
-        refusal: parsed.refusal,
-        structuredValue: parsed.structuredValue,
-      };
+      const parsed = await requestModel({
+        adapter, config: cfg, request, signal: generateSignal,
+        timeoutMs: resolveTimeoutPolicy({ stage: "memory-llm" }).totalMs,
+      });
+      recordMemoryUsage(parsed, cfg.model);
+      return parsed;
     },
     parseSchema,
     validateBusiness,
@@ -329,80 +260,58 @@ export async function invokeMemoryLlm(request: MemoryLlmRequest): Promise<Memory
   const chatRequest = fitModelRequestToWindow(adapter, cfg, {
     model: cfg.model, messages, maxTokens: maxOutputTokens, stream: adapter.transport === "responses",
   });
-  if (adapter.transport === "responses") {
-    const parsed = await streamChatWithAiSdk({
-      adapter, config: cfg, signal,
-      request: chatRequest,
-      timeoutMs: resolveTimeoutPolicy({ stage: "memory-llm" }).totalMs,
-    });
-    if (parsed.finishReason !== "stop" || parsed.refusal) {
-      throw new MemoryLlmProtocolError(operation, "incomplete or refused response", {
-        failureCode: parsed.refusal ? "REFUSED" : "TRUNCATED_OUTPUT",
+  const timeoutMs = resolveTimeoutPolicy({ stage: "memory-llm" }).totalMs;
+  const requestModel = createSummaryRequester(adapter.transport, generateChatWithAiSdk, streamChatWithAiSdk);
+  let parsed: ChatResponse;
+  try {
+    parsed = await requestModel({ adapter, config: cfg, request: chatRequest, signal, timeoutMs });
+  } catch (error) {
+    if (signal?.aborted) throw new Error(`Memory LLM [${operation}] cancelled by external signal`);
+    const diagnostics = getModelRequestDiagnostics(error);
+    let memoryError: Error;
+    if (diagnostics.category === "TIMEOUT") {
+      memoryError = new MemoryLlmTimeoutError(timeoutMs, operation);
+    } else if (diagnostics.httpStatus !== undefined && diagnostics.httpStatus >= 400) {
+      memoryError = new MemoryLlmHttpError(diagnostics.httpStatus, operation, readHttpErrorMessage(error));
+    } else {
+      memoryError = new MemoryLlmProtocolError(operation, "model request failed", {
+        diagnostics, failureCode: diagnostics.runtimeCode === "E_MODEL_RESPONSE_PARSE_FAILED"
+          ? "MODEL_RESPONSE_PARSE_FAILED" : "MODEL_REQUEST_FAILED",
       });
     }
-    recordRequest(cfg.model);
-    if (parsed.usage) {
-      try {
-        recordUsage(parsed.usage.input, parsed.usage.output, 1, parsed.usage.cachedInput, cfg.model, parsed.usage.cacheCreation);
-      } catch { /* ignore */ }
-    }
-    return { text: stripThinkBlocks(parsed.text ?? ""), provider: config.provider, model: config.model };
+    throw memoryError;
   }
-  const http = adapter.buildRequest(chatRequest, cfg);
-
-  const timeoutMs = resolveTimeoutPolicy({ stage: "memory-llm" }).totalMs;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-  if (signal?.aborted) controller.abort();
-  const onExternalAbort = () => controller.abort();
-  signal?.addEventListener("abort", onExternalAbort);
-
-  let response: Response;
-  try {
-    response = await fetch(http.url, {
-      method: "POST",
-      signal: controller.signal,
-      headers: http.headers,
-      body: http.body,
+  if (parsed.finishReason !== "stop" || parsed.refusal || parsed.toolCalls?.length) {
+    throw new MemoryLlmProtocolError(operation, "incomplete or refused response", {
+      failureCode: parsed.refusal ? "REFUSED" : parsed.toolCalls?.length ? "UNEXPECTED_TOOL_CALL" : "TRUNCATED_OUTPUT",
     });
-  } catch (err) {
-    if (err instanceof Error && err.name === "AbortError") {
-      if (signal?.aborted) throw new Error(`Memory LLM [${operation}] cancelled by external signal`);
-      throw new MemoryLlmTimeoutError(timeoutMs, operation);
+  }
+  recordMemoryUsage(parsed, cfg.model);
+  return { text: stripThinkBlocks(parsed.text ?? ""), provider: config.provider, model: config.model };
+}
+
+function recordMemoryUsage(response: ChatResponse, model: string): void {
+  recordRequest(model);
+  if (response.usage) {
+    try {
+      recordUsage(response.usage.input, response.usage.output, 1, response.usage.cachedInput, model, response.usage.cacheCreation);
+    } catch { /* ignore */ }
+  }
+}
+
+/** 兼容旧 Memory HTTP 异常字段；错误正文不写日志，且不保留完整响应或请求。 */
+function readHttpErrorMessage(error: unknown): string | undefined {
+  const visited = new Set<unknown>();
+  for (let depth = 0; depth < 8 && error && typeof error === "object" && !visited.has(error); depth++) {
+    visited.add(error);
+    const current = error as { responseBody?: unknown; cause?: unknown };
+    if (typeof current.responseBody === "string") {
+      try {
+        const message = (JSON.parse(current.responseBody) as { error?: { message?: unknown } }).error?.message;
+        if (typeof message === "string") return message.length > 1500 ? message.slice(0, 1500) + "…(truncated)" : message;
+      } catch { /* 非 JSON 错误正文不透传 */ }
     }
-    throw err;
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener("abort", onExternalAbort);
+    error = current.cause;
   }
-
-  if (!response.ok) {
-    let responseBody: string | undefined;
-    try {
-      const errorData = await response.json() as Record<string, unknown>;
-      const rawMessage = (errorData as { error?: { message?: string } }).error?.message;
-      responseBody = rawMessage && rawMessage.length > 1500 ? rawMessage.slice(0, 1500) + "…(truncated)" : rawMessage;
-    } catch { /* ignore */ }
-    throw new MemoryLlmHttpError(response.status, operation, responseBody);
-  }
-
-  let data: unknown;
-  try { data = await response.json(); } catch {
-    throw new MemoryLlmProtocolError(operation, "failed to parse response JSON");
-  }
-
-  const parsed = adapter.parseResponse(data);
-  recordRequest(cfg.model);
-  if (parsed.usage) {
-    try {
-      recordUsage(parsed.usage.input, parsed.usage.output, 1, parsed.usage.cachedInput, cfg.model, parsed.usage.cacheCreation);
-    } catch { /* ignore */ }
-  }
-
-  return {
-    text: stripThinkBlocks(parsed.text ?? ""),
-    provider: config.provider,
-    model: config.model,
-  };
+  return undefined;
 }

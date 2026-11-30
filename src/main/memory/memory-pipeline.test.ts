@@ -26,6 +26,10 @@ vi.mock("./obsidian-exporter", () => ({ notifyMemoryChanged: vi.fn() }))
 vi.mock("../rag/index", () => ({
   addL2MemoryVector: vi.fn(async () => "fixture-vector"),
   searchMemoryEntries: vi.fn(async () => []),
+  getPermanentWorldbookEntries: () => [],
+  updateWorldbookActivation: async () => {},
+  getActiveWorldbookEntries: () => [],
+  getCascadeWorldbookEntries: () => [],
 }))
 
 beforeEach(() => {
@@ -60,17 +64,23 @@ function createFinishedDeps(scheduleMemoryWrite: OnRunFinishedDeps["scheduleMemo
   }
 }
 
-it("writes all three vector memory layers after six canonical private chat turns with social context", async () => {
+it.each(["desktop", "feishu", "wechat", "qq", "qqbot"] as const)("writes all three vector memory layers after six canonical %s private turns with social context", async source => {
   const { onAgentRunFinished } = await import("../orchestrator/build-options")
   const { scheduleMemoryWrite } = await import("../orchestrator/context-builder")
   const { getConversationDatabase } = await import("../storage/conversation-database-client")
   const { createTranscriptSink } = await import("../orchestrator/transcript-sink")
   const { ConversationTranscriptStore } = await import("../orchestrator/conversation-transcript-store")
+  const { ConversationJournalService } = await import("../orchestrator/conversation-journal-service")
   const { formatMemoryOverview } = await import("../orchestrator/tools/registry/tool-registry")
   const { memoryStore } = await import("./memory-store")
   const client = getConversationDatabase(state.root)
   const { id: conversationId } = await client.call<{ id: string }>("chats.createSession", { mode: "chat" })
   const transcript = new ConversationTranscriptStore(state.root)
+  const journal = new ConversationJournalService(transcript)
+  const channel = source === "desktop" ? undefined : source
+  const userTurnIdAt = (index: number) => channel ? `${channel}:private-peer:message-${index}:user` : `user-${index}`
+  const userEntryIdAt = (index: number) => channel ? `channel:${userTurnIdAt(index)}` : `user:v1:${userTurnIdAt(index)}:r1`
+  const memoryScope = channel ? `peer:${channel}-fixture` : "owner"
   const scheduleSocialAtomExtraction = vi.fn()
   const deps = { ...createFinishedDeps(scheduleMemoryWrite), scheduleSocialAtomExtraction }
   const userTexts = [
@@ -92,30 +102,37 @@ it("writes all three vector memory layers after six canonical private chat turns
   ] })
 
   for (const [index, userText] of userTexts.entries()) {
-    const userTurnId = `user-${index}`
+    const userTurnId = userTurnIdAt(index)
     const assistantTurnId = `assistant-${index}`
     const runId = `run-${index}`
     const reply = `回复 ${index + 1}`
-    await client.call("runs.admit", conversationId, userTurnId,
-      { currentUser: { turnId: userTurnId, text: userText, visibleContent: userText } }, runId)
+    if (channel) {
+      // Match dispatcher: channel users are journal entries, not desktop runs.admit user:v1 entries.
+      await journal.appendUser(conversationId, { id: userEntryIdAt(index), turnId: userTurnId, text: userText })
+    } else {
+      await client.call("runs.admit", conversationId, userTurnId,
+        { currentUser: { turnId: userTurnId, text: userText, visibleContent: userText } }, runId)
+    }
     const sink = createTranscriptSink({
       store: transcript, conversationId, runId, assistantTurnId,
       ...(index === 4 ? { historyReadProvenance: () => ({ historySources: [{
-        conversationId, userTurnId: "user-0", userEntryId: "user:v1:user-0:r1", assistantEntryId: "run-0:assistant:final",
+        conversationId, userTurnId: userTurnIdAt(0), userEntryId: userEntryIdAt(0), assistantEntryId: "run-0:assistant:final",
       }] }) } : {}),
     })
     const assistantEntryId = await sink.appendAssistant({ message: { role: "assistant", content: reply }, roundId: "final" })
-    await client.call("runs.terminal", runId, "completed")
+    if (!channel) await client.call("runs.terminal", runId, "completed")
     await onAgentRunFinished({ reply, toolResults: [], executionMode: "chat",
       socialContext: { enabled: true, conversationId, userTurnId, assistantTurnId, retrievedAtoms: [], now: Date.now() },
-    }, userText, deps, undefined, conversationId, {
-      mode: "chat", source: "desktop", runId, userTurnId, assistantEntryId, privateRelationshipContext: true,
+    }, userText, deps, channel, conversationId, {
+      mode: "chat", source: channel ? "channel" : "desktop", memoryScope, runId, userTurnId, assistantEntryId, privateRelationshipContext: true,
+      ...(channel ? { globalVectorMemoryScope: memoryScope } : {}),
       vectorMemorySource: { userTurnId, assistantEntryId },
     })
   }
   await state.queue
 
   expect(scheduleSocialAtomExtraction).toHaveBeenCalledTimes(6)
+  expect(scheduleSocialAtomExtraction.mock.calls.every(([input]) => input.memoryScope === memoryScope)).toBe(true)
   expect(await client.call("memory.count")).toBe(6)
   expect(state.judge).toHaveBeenCalledExactlyOnceWith(userTexts.map((userInput, index) => ({
     userInput, assistantReply: index === 4 ? "" : `回复 ${index + 1}`,
@@ -127,7 +144,7 @@ it("writes all three vector memory layers after six canonical private chat turns
     l0: { preferredName: "小屿" },
     l1: { currentProject: "制作夜景摄影集", roundCount: 6 },
     l2: [{
-      slug: "河边拍星轨", sourceConversationId: conversationId, sourceMessageIds: ["user:v1:user-5:r1"],
+      slug: "河边拍星轨", sourceConversationId: conversationId, sourceMessageIds: [userEntryIdAt(5)],
       gist: "在河边拍到第一张星轨照片。", eventDate: "2026-11-20",
     }],
   })
@@ -140,10 +157,13 @@ it("writes all three vector memory layers after six canonical private chat turns
   expect(overview).toContain("对话记忆（L2，共 1 条")
   expect(overview).toContain("河边拍星轨")
   expect(l2[0].sourceQuote).toBe(userTexts[5])
-  const { buildVectorMemoryContext } = await import("../orchestrator/index")
+  const { buildAlwaysOnContext, buildVectorMemoryContext } = await import("../orchestrator/index")
+  const desktopProfile = await buildAlwaysOnContext("我最近在做什么？", [])
+  expect(desktopProfile).toContain("称呼：小屿")
+  expect(desktopProfile).toContain("当前项目：制作夜景摄影集")
   expect(await buildVectorMemoryContext("你还记得我拍过星轨照片吗？")).toContain("第一张星轨照片")
   await client.call("transcript.append", conversationId, { id: "withdraw-episode", kind: "turn_tombstone", at: Date.now(),
-    payload: { targetUserTurnId: "user-5", reason: "pending_withdrawn" } })
+    payload: { targetUserTurnId: userTurnIdAt(5), reason: "pending_withdrawn" } })
   expect(await buildVectorMemoryContext("你还记得我拍过星轨照片吗？")).toBe("")
 })
 

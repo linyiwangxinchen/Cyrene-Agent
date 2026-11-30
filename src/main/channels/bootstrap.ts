@@ -162,9 +162,10 @@ export function createChannelsSubsystem(
       : null;
     let companionFeedback: AgentRunFinishedContext["companionFeedback"];
     let memoryScope: string | undefined;
+    let globalVectorMemoryScope: string | undefined;
     // 开放工具的私聊仍是私聊：纠正和表达习惯照常学习。
     const trustedRecipientScope = resolveTrustedRecipientScope(msg);
-    if (trustedRecipientScope && (!isBound || (boundSession?.mode === "chat" && !boundSession.purpose))) {
+    if (trustedRecipientScope && (!isBound || boundSession)) {
       try {
         const conversationId = channelInput.target.conversationId;
         const wasShared = isGroupBoundConversation(conversationId) || (boundSession
@@ -172,15 +173,19 @@ export function createChannelsSubsystem(
             .some(message => message.channelSource?.chatType === "group")
           : false);
         if (!wasShared) {
-          memoryScope = trustedRecipientScope;
-          if (memoryScope && msg.text?.trim() && channelInput.userEntryId && channelInput.userRevision === 1) {
-            const store = getRelationshipStore();
-            const source = { userEntryId: channelInput.userEntryId, userRevision: channelInput.userRevision };
-            store.recordAcceptedCompanionFeedback({
-              conversationId, userTurnId: channelInput.userTurnId, ...source,
-              speechScope: memoryScope, text: msg.text, channel: msg.channel,
-            });
-            companionFeedback = { text: msg.text, userTurnId: channelInput.userTurnId, revision: store.getControls().learningRevision, source };
+          // 三层记忆接收可信私聊事实；Work 绑定不因此获得陪伴或全局读取权限。
+          globalVectorMemoryScope = trustedRecipientScope;
+          if (!isBound || (boundSession?.mode === "chat" && !boundSession.purpose)) {
+            memoryScope = trustedRecipientScope;
+            if (memoryScope && msg.text?.trim() && channelInput.userEntryId && channelInput.userRevision === 1) {
+              const store = getRelationshipStore();
+              const source = { userEntryId: channelInput.userEntryId, userRevision: channelInput.userRevision };
+              store.recordAcceptedCompanionFeedback({
+                conversationId, userTurnId: channelInput.userTurnId, ...source,
+                speechScope: memoryScope, text: msg.text, channel: msg.channel,
+              });
+              companionFeedback = { text: msg.text, userTurnId: channelInput.userTurnId, revision: store.getControls().learningRevision, source };
+            }
           }
         }
       } catch {
@@ -331,12 +336,16 @@ export function createChannelsSubsystem(
         // 显式附件发送（包括失败/未确认）由工具报告结果，不能在轮次结束后自动重发。
         for (const filePath of explicitImagePaths) generatedImages.delete(filePath);
         if (generatedImages.size > 0) channelResult.attachments = [...generatedImages.values()];
-        const finishedScope = memoryScope && channelManager.getAdapter(msg.channel)?.getMemoryAccountId?.() === msg.accountId
-          && !isGroupBoundConversation(channelInput.target.conversationId) ? memoryScope : undefined;
+        const privateMemoryStillCurrent = Boolean(memoryScope || globalVectorMemoryScope)
+          && channelManager.getAdapter(msg.channel)?.getMemoryAccountId?.() === msg.accountId
+          && !isGroupBoundConversation(channelInput.target.conversationId);
+        const finishedScope = privateMemoryStillCurrent ? memoryScope : undefined;
+        const finishedGlobalVectorScope = privateMemoryStillCurrent ? globalVectorMemoryScope : undefined;
         const finished = await deps.agentRuntime.onRunFinished(agent.lastResult, agentUserText, {
           source: "channel",
           speechScope: finishedScope,
           memoryScope: finishedScope,
+          ...(finishedGlobalVectorScope ? { globalVectorMemoryScope: finishedGlobalVectorScope } : {}),
           privateRelationshipContext: finishedScope !== undefined,
           runId,
           mode,

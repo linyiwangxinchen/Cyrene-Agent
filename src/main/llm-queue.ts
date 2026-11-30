@@ -9,6 +9,8 @@
 // - 队列里检测限流错误，退避 5s 重试 1 次；其他错误直接放弃
 // - 不依赖第三方限流库（p-queue 等），项目内 ~50 行能搞定
 
+import { getModelRequestDiagnostics, type ModelRequestDiagnostics } from "../shared/model-request-diagnostics";
+
 const LOG_PREFIX = "[LLMQueue]";
 const RETRY_DELAY_MS = 5_000;
 
@@ -25,6 +27,11 @@ const RATE_LIMIT_KEYWORDS = [
 
 /** 判断错误是否为限流（可退避重试）。 */
 function isRateLimitError(err: unknown): boolean {
+  const diagnostics = getModelRequestDiagnostics(err);
+  const structured = err && typeof err === "object"
+    ? (err as { diagnostics?: ModelRequestDiagnostics }).diagnostics : undefined;
+  if (diagnostics.httpStatus === 429 || diagnostics.category === "RATE_LIMIT"
+    || structured?.httpStatus === 429 || structured?.category === "RATE_LIMIT") return true;
   const msg = err instanceof Error ? err.message : String(err);
   const lower = msg.toLowerCase();
   return RATE_LIMIT_KEYWORDS.some(k => lower.includes(k.toLowerCase()));

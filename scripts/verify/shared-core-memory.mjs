@@ -60,6 +60,7 @@ const results = [], logs = [], requests = [], ignoredRequests = [], aguiEvents =
 const recallPrompts = new Map();
 let mode = 'unauthorized', handle, socket, baseUrl, cookie = '', clientToken = '';
 let vectorDataDir, vectorSessionId;
+let vectorJudgeUnavailable = false;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 // Bound the acceptance run even if the child process dies with an unresolved IPC.
 const watchdog = setTimeout(() => { console.error('FAIL memory acceptance exceeded 60 seconds'); process.exit(1); }, 60_000);
@@ -79,7 +80,11 @@ function respondVector(request, response, body) {
     assert.ok(vectorSessionId && prompt.includes(`conversationId: ${vectorSessionId}`));
     assert.deepEqual(Array.from(prompt.matchAll(/^用户：(.+)$/gm), match => match[1]), vectorTurns);
     assert.deepEqual(Array.from(prompt.matchAll(/^AI：(.+)$/gm), match => match[1]), vectorTurns.map(() => vectorReply));
-    vectorRequests.push({ kind: 'judge', path: request.url, stream: body.stream });
+    vectorRequests.push({ kind: 'judge', path: request.url, stream: body.stream, unavailable: vectorJudgeUnavailable });
+    if (vectorJudgeUnavailable) {
+      response.writeHead(401, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: { message: 'fixture memory authentication failure' } }));
+      return;
+    }
     text = JSON.stringify({
       candidates: vectorCandidates.map(({ evidenceIndex, ...candidate }) => ({
         ...candidate,
@@ -283,6 +288,7 @@ function fixtureSettings(memoryMode, general) {
 async function verifyVectorMemory() {
   await close();
   mode = 'vector';
+  vectorJudgeUnavailable = true;
   vectorDataDir = await mkdtemp(path.join(os.tmpdir(), 'cyrene-vector-memory-'));
   await writeFile(path.join(vectorDataDir, 'web-data.json'), JSON.stringify(fixtureSettings('vector', { chatSocialContextEnabled: true })));
   await launch(true, vectorDataDir);
@@ -309,11 +315,29 @@ async function verifyVectorMemory() {
     try { return JSON.parse(await readFile(memoryPath, 'utf8')); }
     catch (error) { if (error.code === 'ENOENT') return undefined; throw error; }
   }
+  await check('A failed sixth-turn extraction preserves the chat and leaves all three memory layers unchanged', async () => {
+    await waitFor(async () => vectorRequests.length === 1 && (await readMemory())?.l1.roundCount === 6,
+      'failed sixth-turn extraction is accounted for');
+    const before = await readMemory();
+    assert.ok(!before.l0.preferredName);
+    assert.ok(!before.l1.currentProject);
+    assert.equal(before.l2.length, 0);
+    assert.ok(vectorRequests[0].unavailable);
+  });
+  await check('Switching back to vector retries a retained full batch without a seventh chat turn', async () => {
+    assert.equal((await invoke('settings:save-config', { memoryMode: 'off' })).memoryMode, 'off');
+    assert.equal((await invoke('settings:save-config', { memoryMode: 'vector' })).memoryMode, 'vector');
+    await waitFor(() => vectorRequests.length === 2, 'mode switch resumes pending vector batch');
+    assert.ok(vectorRequests[1].unavailable);
+  });
+  await close();
+  vectorJudgeUnavailable = false;
+  await launch(false, vectorDataDir);
   await waitFor(async () => {
     const memory = await readMemory();
     return memory?.l1.roundCount === vectorTurns.length
       && memory.l2.filter(entry => ['synced', 'sync_failed'].includes(entry.syncStatus)).length >= 2;
-  }, 'vector judge persisted L2 and finalized the sixth turn');
+  }, 'restart recovered the six pending turns and persisted L0/L1/L2');
   const memory = await readMemory();
   assert.equal(memory.l0.preferredName, '小屿');
   assert.equal(memory.l1.currentProject, '制作夜景摄影集');
@@ -328,7 +352,8 @@ async function verifyVectorMemory() {
   assert.deepEqual(entry?.sourceMessageIds, [`user:v1:${turnIds[5]}:r1`]);
   assert.deepEqual(memory.profileSources['L0.preferredName'].sources, [{ conversationId: session.id, messageId: `user:v1:${turnIds[0]}:r1` }]);
   assert.deepEqual(memory.profileSources['L1.currentProject'].sources, [{ conversationId: session.id, messageId: `user:v1:${turnIds[1]}:r1` }]);
-  assert.equal(vectorRequests.length, 1);
+  assert.equal(vectorRequests.length, 3);
+  assert.equal(vectorRequests[2].unavailable, false);
   assert.ok(!logs.some(line => String(line).includes('Fixture error:')), 'fixture assertions must all pass');
   console.log(`Vector store: L2 ${entry.syncStatus}; isolated memory: ${memoryPath}`);
   const vectorStatus = () => invoke('memory-panel:get-vector-index');

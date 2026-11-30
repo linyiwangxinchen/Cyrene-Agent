@@ -449,6 +449,7 @@ describe("createChannelsSubsystem lifecycle", () => {
         privateRelationshipContext: Boolean(fixture.finishPrivate),
         speechScope: fixture.finishPrivate ? memoryScope : undefined,
         memoryScope: fixture.finishPrivate ? memoryScope : undefined,
+        ...(fixture.finishPrivate ? { globalVectorMemoryScope: memoryScope } : {}),
         runId: "channel-run",
         mode: "chat",
         conversationId: "channel-session",
@@ -483,6 +484,52 @@ describe("createChannelsSubsystem lifecycle", () => {
       status: "success",
     });
     expect(typeof finishedPayload.durationMs).toBe("number");
+  });
+
+  it.each(["feishu", "wechat", "qq", "qqbot"].flatMap(channel => [
+    "未绑定私聊", "绑定 Work 私聊", "群聊", "账号未验证", "运行中换账号", "运行中绑定群聊", "历史包含群聊",
+  ].map(scenario => ({ channel, scenario }))))("$channel 三层写入资格：$scenario", async ({ channel, scenario }) => {
+    const onRunFinished = vi.fn(async () => ({ sticker: null }));
+    const runtime = makeAgentRuntime(onRunFinished);
+    const boundWork = scenario === "绑定 Work 私聊" || scenario === "历史包含群聊";
+    if (boundWork) {
+      channelMocks.getSessionRecord.mockResolvedValue({ id: "desktop-work", mode: "work", messages:
+        scenario === "历史包含群聊" ? [{ channelSource: { chatType: "group" } }] : [] });
+      vi.mocked(runtime.buildOptions).mockResolvedValue({ options: { executionMode: "work", conversationMode: "work" }, latestUserText: "unused" });
+    }
+    const accountId = "fixture-bot";
+    channelMocks.getMemoryAccountId.mockReturnValue(scenario === "账号未验证" ? undefined : accountId);
+    if (scenario === "运行中换账号") channelMocks.getMemoryAccountId.mockReturnValueOnce(accountId).mockReturnValue("changed-account");
+    if (scenario === "运行中绑定群聊") channelMocks.isGroupBoundConversation.mockReturnValueOnce(false).mockReturnValue(true);
+    createChannelsSubsystem({ ...makeChannelsDeps(), agentRuntime: runtime });
+    const conversationId = boundWork ? "desktop-work" : "channel-session";
+    const senderId = "fixture-person";
+    await channelMocks.buildAndRunAgent!({
+      channel, chatType: scenario === "群聊" ? "group" : "private", accountId, senderId, chatId: senderId,
+      text: "我最近在整理摄影集", at: new Date(0),
+    }, {
+      sessionId: "channel-session", target: { conversationId },
+      modelContext: { messages: [], uncertainEffects: [], throughSeq: 0 },
+      userTurnId: "user-turn", userEntryId: "channel:user-entry", userRevision: 1,
+      assistantTurnId: "assistant-turn", runId: "private-run",
+      transcriptSink: { getLastAssistantEntryId: () => "assistant-entry" },
+    });
+    const eligible = scenario === "未绑定私聊" || scenario === "绑定 Work 私聊";
+    const scope = "peer:" + createHash("sha256").update(JSON.stringify([channel, accountId, senderId])).digest("hex");
+    const context = onRunFinished.mock.calls[0]?.[2];
+    expect(context).toMatchObject({ source: "channel", channel, conversationId,
+      userTurnId: "user-turn", assistantEntryId: "assistant-entry",
+      privateRelationshipContext: scenario === "未绑定私聊",
+    });
+    expect(context?.globalVectorMemoryScope).toBe(eligible ? scope : undefined);
+    // Work 绑定只增加三层写入资格，不开启私聊陪伴、社交读取或反馈学习。
+    if (boundWork) {
+      expect(runtime.buildOptions).toHaveBeenCalledWith(expect.objectContaining({
+        privateRelationshipContext: false, memoryScope: undefined, speechScope: undefined,
+      }));
+      expect(context?.memoryScope).toBeUndefined();
+      expect(channelMocks.recordAcceptedCompanionFeedback).not.toHaveBeenCalled();
+    }
   });
 
   it("渠道生成图片事件跨轮次去重后交给出站消息，不丢失 Web 已保存的附件", async () => {
