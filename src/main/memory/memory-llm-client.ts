@@ -12,6 +12,7 @@
 
 import { getAdapterForConfig, resolveTransport } from "../orchestrator/vendors";
 import { streamChatWithAiSdk } from "../orchestrator/vendors/model-runtime";
+import { fitModelRequestToWindow } from "../orchestrator/harness/request-budget";
 import type { VendorConfig, ChatMessage, ChatRequest } from "../orchestrator/vendors";
 import { recordUsage, recordRequest } from "../token-usage-store";
 import { resolveTimeoutPolicy, resolveMaxOutputTokens } from "../runtime-policy";
@@ -145,6 +146,7 @@ function buildVendorConfig(config: MemoryModelConfig): VendorConfig {
     model: config.model,
     apiKey: config.apiKey,
     explicitTransport: config.explicitTransport,
+    contextWindowTokens: config.contextWindowTokens,
   };
 }
 
@@ -180,14 +182,14 @@ export async function invokeMemoryStructuredOutput<T>(options: InvokeMemoryStruc
       ];
       const repairMessage = buildRepairMessage(operation, repair);
       if (repairMessage) messages.push(repairMessage);
-      return {
+      return fitModelRequestToWindow(adapter, cfg, {
         model: cfg.model,
         messages,
         stream: adapter.transport === "responses",
         maxTokens: maxOutputTokens,
         structuredOutput,
         ...(profile.requestHints.reasoningSplit ? { extraBody: { reasoning_split: true } } : {}),
-      };
+      });
     },
     generate: async (request, generateSignal) => {
       if (adapter.transport === "responses") {
@@ -324,10 +326,13 @@ export async function invokeMemoryLlm(request: MemoryLlmRequest): Promise<Memory
 
   const cfg = buildVendorConfig(config);
   const adapter = getAdapterForConfig(cfg);
+  const chatRequest = fitModelRequestToWindow(adapter, cfg, {
+    model: cfg.model, messages, maxTokens: maxOutputTokens, stream: adapter.transport === "responses",
+  });
   if (adapter.transport === "responses") {
     const parsed = await streamChatWithAiSdk({
       adapter, config: cfg, signal,
-      request: { model: cfg.model, messages: messages as ChatMessage[], maxTokens: maxOutputTokens, stream: true },
+      request: chatRequest,
       timeoutMs: resolveTimeoutPolicy({ stage: "memory-llm" }).totalMs,
     });
     if (parsed.finishReason !== "stop" || parsed.refusal) {
@@ -343,12 +348,7 @@ export async function invokeMemoryLlm(request: MemoryLlmRequest): Promise<Memory
     }
     return { text: stripThinkBlocks(parsed.text ?? ""), provider: config.provider, model: config.model };
   }
-  const http = adapter.buildRequest({
-    model: cfg.model,
-    messages: messages as ChatMessage[],
-    maxTokens: maxOutputTokens,
-    stream: false,
-  }, cfg);
+  const http = adapter.buildRequest(chatRequest, cfg);
 
   const timeoutMs = resolveTimeoutPolicy({ stage: "memory-llm" }).totalMs;
   const controller = new AbortController();

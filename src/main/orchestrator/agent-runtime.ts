@@ -9,7 +9,7 @@ import type { ChannelId } from "../channels/types";
 import type { ModelSettings } from "../settings/model-settings";
 import type { GeneralSettings } from "../settings/general-settings";
 import type { UserProfile } from "../settings-store";
-import { resolveCaptionVisionConfig } from "./image-router";
+import { configuredCaptionModel, resolveCaptionVisionConfig } from "./image-router";
 import { getTimeoutSettings } from "../timeout-manager";
 import { resolveModelSettingsProfile } from "../settings/model-settings";
 import { normalizeChatMessages } from "../chat-api-utils";
@@ -256,12 +256,15 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
     });
   }
 
-  function buildBuildOptionsDeps(sessionId?: string, scope?: string, toolIds?: readonly string[]): BuildOptionsDeps {
+  function buildBuildOptionsDeps(input: BuildOptionsInput, scope?: string, toolIds?: readonly string[]): BuildOptionsDeps {
+    const { sessionId } = input;
+    let settings = input.sessionModelSettings;
+    const loadRunSettings = () => settings ??= resolveModelSettingsProfile(rawDeps.loadModelSettings(), input.modelProfileId);
     const ownerContext = isOwnerMemoryScope(scope);
     return {
       waitForPromptSkills: rawDeps.waitForPromptSkills,
       waitForStartup: (mode, signal) => rawDeps.waitForStartup?.(mode, toolIds, signal),
-      loadModelSettings: (modelProfileId?: string) => resolveModelSettingsProfile(rawDeps.loadModelSettings(), modelProfileId),
+      loadModelSettings: loadRunSettings,
       loadGeneralSettings: () => rawDeps.loadGeneralSettings(),
       loadUserProfile: () => rawDeps.loadUserProfile(),
       buildEnvironmentContext,
@@ -384,9 +387,7 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
         normalizeChatMessages(raw as any)) as BuildOptionsDeps["normalizeChatMessages"],
       chatRequestTimeoutMs: getTimeoutSettings().chatRequestTimeout,
       captionImageForFallback: async (filePath: string) => {
-        // 走注入的设置加载（与 buildSchedulerOptions 同策略），保证可测且不绕过依赖装配
-        const settings = resolveModelSettingsProfile(rawDeps.loadModelSettings());
-        const vision = resolveCaptionVisionConfig(settings);
+        const vision = resolveCaptionVisionConfig(loadRunSettings());
         if (!vision.ok) return { ok: false, error: vision.error };
         return captionImageSafe(filePath, IMAGE_CAPTION_PROMPT, vision.config);
       },
@@ -456,7 +457,7 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
   return {
     buildOptions: async (input, toolIds) => {
       const scope = resolvePersonalMemoryScope(input);
-      const buildOptionsDeps = buildBuildOptionsDeps(input.sessionId, scope, toolIds);
+      const buildOptionsDeps = buildBuildOptionsDeps(input, scope, toolIds);
       const { options, latestUserText, companionReferences } = await buildAgentRunOptions(input, buildOptionsDeps);
       const xilianSelfieArtifact = isOwnerMemoryScope(scope) ? prepareXilianSelfieArtifact(latestUserText, options.settings) : undefined;
       return {
@@ -554,6 +555,8 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
           apiKey: settings.apiKey,
           // 协议与推理偏好需与聊天路径一致透传，否则定时任务会按默认协议发请求。
           explicitTransport: settings.explicitTransport,
+          multimodal: settings.multimodal,
+          vision: configuredCaptionModel(settings),
           responsesNative: settings.responsesNative,
           reasoning: settings.reasoning,
           manualReasoning: settings.manualReasoning,

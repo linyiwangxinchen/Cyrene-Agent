@@ -2,6 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { ModelRetryStatus } from "../../../shared/model-retry";
 import { isModelFailureInfo, type ModelFailureInfo } from "../../../shared/model-error";
 import { AgentRuntimeError } from "../agent-runtime-error";
+import { TranscriptCompactionRequiredError } from "../../../shared/transcript-compaction-error";
 import { nextModelRetryDelayMs, readRetryAfterMs } from "./model-retry-policy";
 
 export interface ModelRetryAttemptInput {
@@ -23,7 +24,7 @@ export interface ModelRetryRunnerOptions {
   onStatus?: (status: ModelRetryStatus) => void;
 }
 
-function findModelFailure(error: unknown): ModelFailureInfo | undefined {
+function findModelFailure(error: unknown): Pick<ModelFailureInfo, "category" | "status" | "retryable"> | undefined {
   let current = error;
   const visited = new Set<object>();
   for (let depth = 0; depth < 8 && typeof current === "object" && current !== null; depth += 1) {
@@ -31,6 +32,7 @@ function findModelFailure(error: unknown): ModelFailureInfo | undefined {
     visited.add(current);
     const record = current as Record<string, unknown>;
     if (isModelFailureInfo(record.modelFailure)) return record.modelFailure;
+    if (record.status === 413 || record.statusCode === 413) return { category: "PAYLOAD_TOO_LARGE", status: 413 };
     current = record.cause;
   }
   return undefined;
@@ -110,10 +112,15 @@ export async function runModelRequestWithRetry<T>(
         return await attempt({ signal: controller.signal, onStreamActivity, onVisibleDelta, retryNumber });
       } catch (originalError) {
         if (options.signal?.aborted) throw originalError;
+        if (originalError instanceof TranscriptCompactionRequiredError) throw originalError;
         const error = idleTimedOut
           ? makeIdleTimeoutError(options.provider, options.model, originalError)
           : originalError;
-        if (visibleOutput) throw error;
+        const failure = findModelFailure(error);
+        // 重发相同的输入无法解除上下文或请求体大小限制。
+        const acceptedProtocolFailure = failure?.retryable === false && failure.status !== undefined && failure.status >= 200 && failure.status < 300;
+        if (visibleOutput || acceptedProtocolFailure || failure?.category === "CONTEXT_LIMIT" || failure?.category === "PAYLOAD_TOO_LARGE"
+          || failure?.status === 413) throw error;
 
         if (retryNumber >= maxRetries) throw error;
 
@@ -125,7 +132,7 @@ export async function runModelRequestWithRetry<T>(
 
         emitStatus({
           phase: "waiting", retryNumber: retryNumber + 1, maxRetries, delayMs,
-          category: findModelFailure(error)?.category ?? "UNKNOWN",
+          category: failure?.category ?? "UNKNOWN",
         });
         try {
           await sleep(delayMs, undefined, { signal: options.signal });

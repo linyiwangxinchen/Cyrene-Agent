@@ -37,7 +37,7 @@ vi.mock("../../permission", async (importOriginal) => ({
 // 生活工具其余依赖：纯函数直接放行，翻译工具的 fetch 打桩
 vi.mock("./built-in-tools", () => ({ currentUserTimezone: () => "Asia/Shanghai" }));
 
-import { clearExchangeRateCache, registerLifeTools } from "./life-tools";
+import { clearExchangeRateCache, registerLifeTools, setTranslateConfig } from "./life-tools";
 
 registerLifeTools();
 
@@ -57,6 +57,16 @@ beforeEach(() => {
 afterEach(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
   vi.restoreAllMocks();
+});
+
+it("翻译使用自己的模型档案窗口，在本地拒绝装不下的文本", async () => {
+  const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected request"));
+  setTranslateConfig(() => ({ provider: "custom", model: "test", baseUrl: "https://example.test/v1", apiKey: "fixture", contextWindowTokens: 4096 }));
+  try {
+    const result = await getTool("translate").execute({ text: "🪐".repeat(1500), to: "中文" });
+    expect(result).toContain("[错误]");
+    expect(fetch).not.toHaveBeenCalled();
+  } finally { setTranslateConfig(() => null); }
 });
 
 describe("str_replace 接线：单发替换", () => {

@@ -205,7 +205,7 @@ describe("按需加载工具：harness 运行边界", () => {
   });
 
   it("压缩后已加载工具仍在请求中且可调用", async () => {
-    const execute = vi.fn(async () => "大".repeat(6000));
+    const execute = vi.fn(async () => "大".repeat(16_000));
     const { sink, results } = recordingSink();
     const compactTranscript = vi.fn(async ({ transientMessages }: { transientMessages: ChatMessage[] }) => [
       { role: "user" as const, content: "<cyrene_compaction_checkpoint>摘要</cyrene_compaction_checkpoint>" },

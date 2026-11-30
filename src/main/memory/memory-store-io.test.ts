@@ -1,4 +1,5 @@
 import * as fs from "fs"
+import * as nativeFs from "node:fs"
 import * as os from "os"
 import * as path from "path"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -13,6 +14,7 @@ import {
 const electronMock = vi.hoisted(() => ({
   userDataDir: "",
 }))
+vi.mock("node:fs", async original => ({ ...await original<typeof import("node:fs")>() }))
 
 vi.mock("electron", () => ({
   app: {
@@ -86,6 +88,22 @@ describe("memory-store-io", () => {
 
     expect(fs.existsSync(filePath)).toBe(true)
     expect(readMemoryFile(filePath).l1?.roundCount).toBe(7)
+  })
+
+  it("finishes saving extracted memories after a transient Windows file lock", () => {
+    const filePath = path.join(electronMock.userDataDir, "memory.json")
+    const previous = buildStore()
+    writeMemoryFile(filePath, previous)
+    const rename = vi.spyOn(nativeFs, "renameSync").mockImplementationOnce(() => {
+      expect(readMemoryFile(filePath)).toEqual(previous)
+      throw Object.assign(new Error("busy"), { code: "EPERM" })
+    })
+    try {
+      const updated = { ...previous, version: previous.version + 1 }
+      writeMemoryFile(filePath, updated)
+      expect(rename).toHaveBeenCalledTimes(2)
+      expect(readMemoryFile(filePath)).toEqual(updated)
+    } finally { rename.mockRestore() }
   })
 
   it("creates exactly one timestamped backup of an existing file", () => {

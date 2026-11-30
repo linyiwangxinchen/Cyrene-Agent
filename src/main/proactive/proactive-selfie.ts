@@ -3,6 +3,7 @@ import { validateCaptionImagePath } from "../chat/image-caption";
 import type { GeneratedImageStore } from "../chats/generated-image-store";
 import { generateChatWithAiSdk } from "../orchestrator/vendors/model-runtime";
 import { getAdapterForConfig } from "../orchestrator/vendors";
+import { fitModelRequestToWindow } from "../orchestrator/harness/request-budget";
 import type { ChatMessage, OpenAIContentBlock, VendorConfig } from "../orchestrator/vendors/types";
 import { XILIAN_IMAGE_GENERATION_PROMPT } from "../persona/xilian-image-prompt";
 import { XILIAN_REFERENCE_NOTE } from "../persona/xilian-reference-images";
@@ -85,11 +86,11 @@ export async function generateProactiveSelfie(input: GenerateProactiveSelfieInpu
   if (adapter.transport !== "responses") return undefined;
   const response = await (input.generate ?? generateChatWithAiSdk)({
     adapter, config: input.config, timeoutMs: input.timeoutMs ?? 180_000,
-    request: {
+    request: fitModelRequestToWindow(adapter, input.config, {
       model: input.config.model,
       messages: buildProactiveSelfieMessages(input.scene, input.referencePaths),
       imageGeneration: { enabled: true, model: input.imageModel, quality: "medium" },
-    },
+    }),
   });
   const image = response.generatedImages?.[0];
   if (!image) return undefined;

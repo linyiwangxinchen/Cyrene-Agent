@@ -17,7 +17,7 @@ const STYLE_SET = new Set<ManualReasoningStyle>([
 ]);
 const RESERVED_BODY_KEYS = new Set([
   "model", "messages", "input", "system", "tools", "tool_choice", "stream",
-  "max_tokens", "max_output_tokens", "temperature", "top_p", "response_format", "text",
+  "max_tokens", "max_completion_tokens", "max_output_tokens", "temperature", "top_p", "response_format", "text",
 ]);
 const UNSAFE_KEYS = new Set(["__proto__", "prototype", "constructor"]);
 

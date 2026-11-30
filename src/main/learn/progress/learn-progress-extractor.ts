@@ -9,6 +9,7 @@
 
 import type { ChatMessage, ChatVendorAdapter } from "../../orchestrator/vendors/types";
 import type { VendorConfig } from "../../orchestrator/vendors/types";
+import { fitModelRequestToWindow } from "../../orchestrator/harness/request-budget";
 import { extractJsonCandidates } from "../../orchestrator/structured-output/json-candidates";
 import type { QuizAnswerResult } from "../../../shared/pop-quiz";
 import type { LearnProgressUpdate } from "./learn-progress-types";
@@ -98,13 +99,13 @@ export async function extractProgress(
     ];
 
     const request = deps.adapter.buildRequest(
-      {
+      fitModelRequestToWindow(deps.adapter, deps.cfg, {
         model: deps.cfg.model,
         messages,
         maxTokens: 1024,
         temperature: 0.1,
         stream: false,
-      },
+      }),
       deps.cfg,
     );
 

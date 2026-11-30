@@ -7,11 +7,43 @@ import {
 
 // 不调用真实 API：以 SDK 请求使用的投影规则覆盖工具与私有重放边界。
 import type { ChatMessage, ModelMessageOrigin } from "./vendors/types";
-import { projectModelHistory } from "./vendors/model-history";
+import { projectModelHistory, recoverPortableMessage } from "./vendors/model-history";
 import { estimateSingleMessageTokens, estimateTokens } from "./context-manager";
 import { buildContextUsageSnapshot, buildCompactionContextUsageSnapshot } from "./context-usage";
 import { computeTokenBudget, findSafeCutPointForRetainedTokens } from "./harness/compaction";
 
+it("按编码成本预留复杂 Unicode 与密集标识符，保留普通中英文的计量", () => {
+  for (const text of ["🚀", "👨‍👩‍👧‍👦", "1️⃣", "𠮷", "㐀", "⚙️", "\u0301".repeat(60),
+    "！≈".repeat(32), "!?#$()/-".repeat(20), "ReadWorkspaceActionWithMetadata".repeat(4)]) {
+    expect(estimateTokens(text), text).toBe(Buffer.byteLength(text));
+  }
+  expect(estimateTokens("hello world")).toBe(3);
+  expect(estimateTokens("昔涟今天想聊些什么")).toBe(6);
+});
+
+it("旧工具轨迹中的重复正文在摘要、预算和供应商请求中只占一份，保留原记录及完整输出引用", () => {
+  const output = "结果行".repeat(1_500);
+  const fields = { outcome: "success", tool: "Read", truncated: true, fullOutputRef: "tool-result://v1/record" };
+  const result: ChatMessage = { role: "tool", name: "Read", toolCallId: "r", content: JSON.stringify({
+    ...fields, message: output, output, preview: output,
+  }) };
+  const compact = { ...result, content: JSON.stringify({ ...fields, output }) };
+  const legacyContent = result.content;
+  expect(recoverPortableMessage(result)).toEqual(compact);
+  expect(estimateMessageTokens([result])).toBe(estimateMessageTokens([compact]));
+  const call: ChatMessage = { role: "assistant", toolCalls: [{ id: "r", name: "Read", arguments: "{}" }] };
+  expect(projectModelHistory([call, result], undefined)).toEqual(projectModelHistory([call, compact], undefined));
+  expect(result.content).toBe(legacyContent);
+
+  const distinct = { ...result, content: JSON.stringify({ ...fields, message: "执行情况", preview: "简版", output }) };
+  expect(recoverPortableMessage(distinct)).toBe(distinct);
+  const plain = { ...result, content: JSON.stringify({ message: output, preview: output, output }) };
+  expect(recoverPortableMessage(plain)).toBe(plain);
+
+  const denied = { ...fields, outcome: "failure", category: "permission_denied", message: "权限被拒绝" };
+  const legacyDenied = { ...result, content: JSON.stringify({ ...denied, output: denied.message, preview: denied.message }) };
+  expect(JSON.parse(String(recoverPortableMessage(legacyDenied).content))).toEqual(denied);
+});
 
 describe("estimateMessageContentTokens — 图片块计量口径（known-issues 问题 2）", () => {
   it("字符串内容按文本估算", () => {

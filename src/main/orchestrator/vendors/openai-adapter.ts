@@ -8,9 +8,10 @@ import {
 import { authHeaderFor } from "./auth";
 import { applyManualReasoningBody, normalizeManualReasoningConfig, resolveConfiguredReasoningCapability } from "../../../shared/manual-reasoning";
 import { applyReasoningPreference } from "./reasoning";
+import { getVendorRuntimeSettings } from "./runtime-settings";
 import { DEFAULT_TIMEOUT_SETTINGS } from "../../../shared/timeout-types";
 import { resolveAutomaticToolChoicePolicy, resolveToolChoicePolicy } from "./tool-choice-policy";
-import { getVendorRuntimeSettings } from "./runtime-settings";
+import { applyOutputTokenLimit } from "./output-token-limit";
 import { resolveApiEndpoint } from "../../../shared/api-endpoint";
 import { buildStablePromptCacheKey } from "../prompt-layers";
 import { contentText, legacyDeepSeekReasoning, modelMessageOrigin, readAssistantReplay, recoverPortableMessage } from "./model-history";
@@ -72,6 +73,7 @@ export class OpenAICompatAdapter implements ChatVendorAdapter {
   constructor(public readonly id: string, public capability: ProviderCapability) {}
 
   buildRequest(req: ChatRequest, cfg: VendorConfig): HttpRequest {
+    const { thinkingOverride } = getVendorRuntimeSettings(cfg);
     const url = resolveApiEndpoint(cfg.baseUrl, "openai").url;
     const origin = modelMessageOrigin(this, { ...cfg, model: req.model });
     const body: Record<string, unknown> = {
@@ -90,14 +92,12 @@ export class OpenAICompatAdapter implements ChatVendorAdapter {
     if (req.topP !== undefined) body.top_p = req.topP;
     if (req.frequencyPenalty !== undefined) body.frequency_penalty = req.frequencyPenalty;
     if (req.repetitionPenalty !== undefined) body.repetition_penalty = req.repetitionPenalty;
-    // maxTokens：调用方显式传时才塞（流式场景下通常不传）
-    if (req.maxTokens !== undefined) body.max_tokens = req.maxTokens;
-    if (getVendorRuntimeSettings().disableMaxToken) body.max_tokens = undefined;
     const tools = toWireTools(req.tools);
     if (tools) {
       body.tools = tools;
       if (req.toolChoiceIntent) {
         const policy = resolveToolChoicePolicy({
+          thinkingOverride,
           providerId: this.capability.id,
           model: cfg.model,
           transport: this.transport,
@@ -110,6 +110,7 @@ export class OpenAICompatAdapter implements ChatVendorAdapter {
         else if (policy.kind === "required") body.tool_choice = "required";
         else if (policy.kind === "auto") body.tool_choice = "auto";
       } else if (resolveAutomaticToolChoicePolicy({
+        thinkingOverride,
         providerId: this.capability.id,
         model: cfg.model,
         transport: this.transport,
@@ -148,10 +149,11 @@ export class OpenAICompatAdapter implements ChatVendorAdapter {
         hasTools: Boolean(req.tools?.length),
         providerId: this.capability.id,
         model: cfg.model,
-        ignoreThinkingOverride: Boolean(manualReasoning),
+        thinkingOverride: manualReasoning ? 0 : thinkingOverride,
       },
     );
     const wireBody = applyManualReasoningBody(finalBody, manualReasoning, cfg.reasoning ?? { mode: "auto" });
+    applyOutputTokenLimit(wireBody, req, cfg, this.transport, url);
     return {
       url,
       method: "POST",

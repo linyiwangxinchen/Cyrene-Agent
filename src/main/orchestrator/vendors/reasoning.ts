@@ -23,14 +23,13 @@ import {
   type ReasoningCapability,
   type ReasoningPreference,
 } from "../../../shared/reasoning";
-import { getVendorRuntimeSettings } from "./runtime-settings";
 
 export interface ApplyReasoningContext {
   hasTools: boolean;
   providerId: string;
   model: string;
   /** 单模型手动规则优先于自定义端点的旧全局覆盖。 */
-  ignoreThinkingOverride?: boolean;
+  thinkingOverride?: -1 | 0 | 1;
 }
 
 export function applyReasoningPreference(
@@ -42,7 +41,7 @@ export function applyReasoningPreference(
   const effective = resolveEffectiveReasoning(
     preference,
     capability,
-    context.ignoreThinkingOverride ? 0 : getVendorRuntimeSettings().thinkingOverride,
+    context.thinkingOverride,
   );
   const result: Record<string, unknown> = { ...body };
 

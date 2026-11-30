@@ -26,6 +26,15 @@ const COMPLETE_VISION: LegacyVision = {
 };
 
 describe("normalizeModelSettings 旧配置一次性迁移（schemaVersion 1 → 5）", () => {
+  it("保存独立视觉模型的窗口，旧配置和无效值保持未指定", () => {
+    const saved = normalizeModelSettings({ ...MINIMAX_BASE, vision: { ...COMPLETE_VISION, contextWindowTokens: 8192 } });
+    expect(normalizeModelSettings(JSON.parse(JSON.stringify(saved))).vision?.contextWindowTokens).toBe(8192);
+    for (const window of [undefined, 0, 4095, 8192.5, Infinity]) {
+      const result = normalizeModelSettings({ ...MINIMAX_BASE, vision: { ...COMPLETE_VISION, contextWindowTokens: window } });
+      expect(result.vision).toEqual(COMPLETE_VISION);
+    }
+  });
+
   it("旧配置无 multimodal 字段 + 独立视觉模型齐全 → multimodal 落 false（不静默旁路），并升级 schema", () => {
     const s = normalizeModelSettings({ ...MINIMAX_BASE, vision: COMPLETE_VISION });
     expect(s.multimodal).toBe(false);

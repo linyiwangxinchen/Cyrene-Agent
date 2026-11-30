@@ -4,6 +4,7 @@ import type { ReviewSnapshot, ReviewRestoreOutcome } from "../shared/review-type
 import type { AppUpdateApi } from "../shared/app-update";
 import type { PluginManagementApi, PluginPanelApi } from "../shared/plugin-management";
 import type { MomentsApi } from "../shared/moments-types";
+import type { VisionModelConfig } from "../shared/vision-model";
 import type { WorkspaceListResult, WorkspaceReadResult } from "../shared/workspace-files-types";
 import type { OpenInAppListResult, OpenInAppOpenResult } from "../shared/open-in-app-types";
 import type { SkillSuggestionItem, SkillSuggestionMode } from "../shared/skill-suggestions";
@@ -127,7 +128,7 @@ interface SettingsWindowApi extends Pick<import("./settings/shared/types").Setti
   setDefaultModelProfile: (id: string) => Promise<unknown>;
   getConfig: () => Promise<{
     memoryMode?: "vector" | "summary" | "wiki" | "off";
-    vision?: { baseUrl: string; apiKey: string; model: string };
+    vision?: VisionModelConfig;
     thinkingOverride?: -1 | 0 | 1;
     disableMaxToken?: boolean;
     modelRequestMaxRetries?: number;
@@ -153,7 +154,7 @@ interface SettingsWindowApi extends Pick<import("./settings/shared/types").Setti
     reasoning?: import("../shared/reasoning").ReasoningPreference;
     manualReasoning?: import("../shared/manual-reasoning").ManualReasoningConfig;
   }) => Promise<Record<string, unknown>>;
-  testVision: (config: { baseUrl: string; apiKey: string; model: string }) => Promise<{ ok: boolean; latency?: number; sample?: string; error?: string }>;
+  testVision: (config: VisionModelConfig) => Promise<{ ok: boolean; latency?: number; sample?: string; error?: string }>;
   getTimeoutSettings: () => Promise<import("../shared/timeout-types").TimeoutSettings>;
   saveTimeoutSettings: (config: Partial<import("../shared/timeout-types").TimeoutSettings>) => Promise<import("../shared/timeout-types").TimeoutSettings>;
 }

@@ -23,6 +23,14 @@ describe("selfie opportunity", () => {
 });
 
 describe("generateProactiveSelfie", () => {
+  it("自拍场景超过配置窗口时不调用模型或保存图片", async () => {
+    const generate = vi.fn();
+    const save = vi.fn();
+    await expect(generateProactiveSelfie({ config: { ...config, contextWindowTokens: 4096 }, imageModel: "gpt-image-2", scene: "🪐".repeat(1500),
+      referencePaths: [], conversationId: "c", store: { save }, generate })).rejects.toMatchObject({ reason: "post_compaction_over_budget" });
+    expect(generate).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+  });
   it("asks for a medium quality image and saves the first result", async () => {
     const image = { id: "img", toolCallId: "img", base64: "AA==", mime: "image/png" as const };
     const generate = vi.fn(async () => ({ text: "", toolCalls: [], generatedImages: [image] }) as never);

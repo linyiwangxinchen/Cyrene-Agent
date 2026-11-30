@@ -51,7 +51,7 @@ import { isCompanionReferenceList, isHistorySourcePointer, MAX_HISTORY_SOURCE_PO
 import { isGroupBoundConversation } from "./channels/conversation-binding-store";
 import { normalizeBrowserElementSelection } from "../shared/browser-panel-types";
 import { isModelFailureInfo } from "../shared/model-error";
-import { getTranscriptCompactionDisplayMessage, TRANSCRIPT_COMPACTION_REQUIRED } from "../shared/transcript-compaction-error";
+import { formatTranscriptCompactionFailure, getTranscriptCompactionDisplayMessage, TRANSCRIPT_COMPACTION_REQUIRED } from "../shared/transcript-compaction-error";
 import { type TranscriptRewindRequest } from "./orchestrator/conversation-transcript-coordinator";
 import { getConversationTranscriptStore } from "./orchestrator/conversation-transcript-store";
 import { createConversationSessionMigration } from "./orchestrator/conversation-session-migration";
@@ -988,7 +988,11 @@ export function registerAgUiIpc(
       if (options.cleanMessages) options.cleanMessages = attachConversationReference(options.cleanMessages, reference.context);
       const captionFallback = options.imageCaptionFallback;
       if (captionFallback) {
-        options.imageCaptionFallback = async () => attachConversationReference(await captionFallback(), reference.context);
+        options.imageCaptionFallback = async rebuiltHistory => {
+          const captioned = await captionFallback(rebuiltHistory);
+          // 重建后的消息已由下方的压缩回调重新核验并附上当前可见的引用。
+          return rebuiltHistory ? captioned : attachConversationReference(captioned, reference.context);
+        };
       }
       const compactTranscript = options.compactTranscript;
       if (compactTranscript) options.compactTranscript = async request => {
@@ -1261,12 +1265,14 @@ export function registerAgUiIpc(
           // complete 回调据此跳过成功收尾副作用；渲染端只收到 RUN_ERROR 作为终态。
           if (terminal.status === "runtime_error") {
             const reason = terminal.reason ?? "E_RUN_FAILURE";
+            const compaction = (baseEvent as { result?: CyreneRunTerminalResult }).result?.compactionFailure;
+            const message = compaction ? formatTranscriptCompactionFailure(compaction) : reason;
             const eventMetadata = (baseEvent as { metadata?: unknown }).metadata;
             const modelFailure = eventMetadata && typeof eventMetadata === "object"
               ? (eventMetadata as { cyreneModelFailure?: unknown }).cyreneModelFailure
               : undefined;
             send({
-              type: "RUN_ERROR", message: reason, code: reason, threadId, runId,
+              type: "RUN_ERROR", message, code: reason, threadId, runId,
               ...(isModelFailureInfo(modelFailure) ? { metadata: { cyreneModelFailure: modelFailure } } : {}),
             });
             pendingRunFinishedEvent = null;
@@ -1518,23 +1524,13 @@ export function registerAgUiIpc(
 
             // Learn 模式：静默更新学习进度（异步，不阻塞，失败不影响主流程）
             if (mode === "learn" && obsidianWorkspace.isReady()) {
-              const adapter = getAdapterForConfig({
-                provider: options.settings.provider,
-                baseUrl: options.settings.baseUrl,
-                model: options.settings.model,
-                apiKey: options.settings.apiKey,
-              });
+              const adapter = getAdapterForConfig(options.settings);
               // 取走本轮抽查的实测作答（take 语义：取后即清，避免重复计入）
               const quizEvidence = takeQuizEvidenceForRun(runId);
               void runLearnPostTurnHook({
                 workspaceRoot: session.workspaceBinding!.workspaceRoot,
                 adapter,
-                cfg: {
-                  provider: options.settings.provider,
-                  baseUrl: options.settings.baseUrl,
-                  model: options.settings.model,
-                  apiKey: options.settings.apiKey,
-                },
+                cfg: options.settings,
                 systemPrompt: options.soulSystemBaseContent ?? "",
                 userMessage: latestUserText,
                 assistantMessage: lastResult.reply,

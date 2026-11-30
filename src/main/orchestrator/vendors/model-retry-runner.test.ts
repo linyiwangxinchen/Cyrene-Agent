@@ -40,6 +40,40 @@ describe("runModelRequestWithRetry", () => {
     }
   });
 
+  it.each([
+    { category: "CONTEXT_LIMIT", status: 400 }, { category: "PAYLOAD_TOO_LARGE", status: 400 },
+    { category: "UNKNOWN", status: 413 },
+  ] as const)("容量拒绝 $category / $status 时保留原错误且不重复同一请求", async ({ category, status }) => {
+    const { runModelRequestWithRetry } = await loadRunner();
+    const error = new AgentRuntimeError("E_MODEL_REQUEST_FAILED", "size", {
+      modelFailure: { provider: "test", model: "m", category, status }, retryAfterMs: 0,
+    });
+    let attempts = 0;
+    await expect(runModelRequestWithRetry(async () => { attempts++; throw error; },
+      { provider: "test", model: "m", maxRetries: 5, idleTimeoutMs: 1000 })).rejects.toBe(error);
+    expect(attempts).toBe(1);
+  });
+
+  it("未分类的 SDK HTTP 413 也不会重发", async () => {
+    const { runModelRequestWithRetry } = await loadRunner();
+    const error = new Error("request failed", { cause: { statusCode: 413 } });
+    let attempts = 0;
+    await expect(runModelRequestWithRetry(async () => { attempts++; throw error; },
+      { provider: "test", model: "m", maxRetries: 2, idleTimeoutMs: 1000 })).rejects.toBe(error);
+    expect(attempts).toBe(1);
+  });
+
+  it("上游已接受但正文协议损坏，无可见增量时也不重试", async () => {
+    const { runModelRequestWithRetry } = await loadRunner();
+    const error = new AgentRuntimeError("E_MODEL_RESPONSE_PARSE_FAILED", "无效的响应帧", {
+      modelFailure: { provider: "test", model: "m", category: "UNKNOWN", status: 200, retryable: false }, retryAfterMs: 0,
+    });
+    let attempts = 0;
+    await expect(runModelRequestWithRetry(async () => { attempts++; throw error; },
+      { provider: "test", model: "m", maxRetries: 2, idleTimeoutMs: 1000 })).rejects.toBe(error);
+    expect(attempts).toBe(1);
+  });
+
   it("最多执行首次请求加用户配置的额外次数", async () => {
     const { runModelRequestWithRetry } = await loadRunner();
     let calls = 0;

@@ -7,13 +7,14 @@
 // 用框架指令让视觉模型自己理解任务。
 
 import { resolveTimeoutPolicy } from "../runtime-policy";
+import { getAdapterForConfig } from "./vendors";
+import type { ChatMessage } from "./vendors/types";
+import { fitModelRequestToWindow } from "./harness/request-budget";
+import { applyOutputTokenLimit } from "./vendors/output-token-limit";
+import { TranscriptCompactionRequiredError } from "../../shared/transcript-compaction-error";
 
-/** 视觉模型配置（OpenAI 兼容）。 */
-export interface VisionConfig {
-  baseUrl: string;  // 如 https://api.openai.com/v1
-  apiKey: string;
-  model: string;    // 如 gpt-4o / glm-5v-turbo / qwen-vl-max
-}
+import type { VisionModelConfig as VisionConfig } from "../../shared/vision-model";
+export type { VisionModelConfig as VisionConfig } from "../../shared/vision-model";
 
 /** 图片来源二选一：本地数据（纯 base64）或公网 URL（厂商服务器自行拉取）。 */
 export type VisionImage =
@@ -68,14 +69,11 @@ export async function captionImage(
           { type: "image_url", image_url: { url: imageUrl } },
         ],
       },
-    ],
+    ] satisfies ChatMessage[],
     // 不传 temperature：不同模型约束不同（如 Kimi k2.6 只允许 1），
     // 传固定值会在某些模型上报错。让各家用自己的默认值，可用性优先于确定性。
     // 确定性由 buildInstruction 里的"简洁/直接"指令约束保证。
-    // 视觉描述用不到 4096 默认值，512 够用且防回灌撑爆主模型上下文。
-    // 只传 max_tokens（最通用）。不传 max_completion_tokens——火山不允许两者同时设，
-    // MiniMax 虽标 max_tokens 弃用但仍兼容（弃用≠删除）。
-    max_tokens: 512,
+    // 视觉描述最多申请 512 token。厂商的推理与正文额度在最终编码时统一处理。
     stream: false,
   };
 
@@ -88,6 +86,11 @@ export async function captionImage(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), VISION_TIMEOUT_MS);
   try {
+    const vendor = { ...config, provider: "custom", explicitTransport: "openai" as const };
+    const bounded = fitModelRequestToWindow(getAdapterForConfig(vendor), vendor, {
+      model: body.model, messages: body.messages, maxTokens: 512, stream: false,
+    });
+    applyOutputTokenLimit(body, bounded, vendor, "openai", url);
     const resp = await fetch(url, {
       method: "POST",
       signal: controller.signal,
@@ -116,6 +119,7 @@ export async function captionImage(
     console.log("[Vision] 完成，耗时=" + (Date.now() - startMs) + "ms，返回长度=" + text.length);
     return text;
   } catch (err) {
+    if (err instanceof TranscriptCompactionRequiredError) return `[错误·运行时] ${err.displayMessage}`;
     if (err instanceof Error && err.name === "AbortError") {
       console.error("[Vision] 请求超时");
       return "[错误·运行时] 视觉模型请求超时";

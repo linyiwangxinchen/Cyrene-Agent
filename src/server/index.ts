@@ -891,9 +891,14 @@ export function createWebServer(options: WebServerOptions = {}): WebServerHandle
       await store.load();
       await features.load();
 
-      if (method === "POST" && url.pathname === "/api/models/test") { const input = await readJson(request); const settings = await store.getSettings(); writeJson(response, 200, await testModel(input, Number(settings.timeout.testTimeout) || 30_000)); return; }
-      if (method === "POST" && url.pathname === "/api/models/test-vision") { const input = await readJson(request); const settings = await store.getSettings(); writeJson(response, 200, await testVisionModel(input, Number(settings.timeout.testTimeout) || 30_000)); return; }
-      if (method === "POST" && url.pathname === "/api/models/preview") { const config = modelConfig(await readJson(request)); const built = getAdapterForConfig(config).buildRequest({ model: config.model, messages: [{ role: "user", content: "Hello" }], stream: false }, config); writeJson(response, 200, JSON.parse(built.body)); return; }
+      if (method === "POST" && url.pathname === "/api/models/test") { const input = await readJson(request); const settings = await store.getSettings(); writeJson(response, 200, await testModel(input, Number(settings.timeout.testTimeout) || 30_000, settings.config)); return; }
+      if (method === "POST" && url.pathname === "/api/models/test-vision") {
+        const input = await readJson(request);
+        const settings = await store.getSettings();
+        writeJson(response, 200, await testVisionModel(input, Number(settings.timeout.testTimeout) || 30_000, settings.modelProfiles));
+        return;
+      }
+      if (method === "POST" && url.pathname === "/api/models/preview") { const settings = await store.getSettings(); const config = modelConfig(await readJson(request), settings.config); const built = getAdapterForConfig(config).buildRequest({ model: config.model, messages: [{ role: "user", content: "Hello" }], stream: false }, config); writeJson(response, 200, JSON.parse(built.body)); return; }
       if (method === "POST" && url.pathname === "/api/models/reasoning") {
         const input = await readJson(request); const { settings, profile, config } = await resolveWebModel(store, { sessionId: typeof input.sessionId === "string" ? input.sessionId : undefined, modelProfileId: typeof input.modelProfileId === "string" ? input.modelProfileId : undefined, model: typeof input.model === "string" ? input.model : undefined });
         const runtime = resolveVendorRuntimeSettings({ ...settings.config, provider: config.provider });

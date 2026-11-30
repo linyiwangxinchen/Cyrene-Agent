@@ -70,6 +70,14 @@ afterEach(() => {
 });
 
 describe("统一模型客户端的 SDK 集成", () => {
+  it.each(transports)("%s 的辅助调用在发送前计入结构化输出的 schema", async transport => {
+    const network = installFetch(() => jsonResponse(responseBody(transport)));
+    await expect(createLlmClient().chatNonStream(settings(transport, { contextWindowTokens: 4096 }), messages, undefined, 2000,
+      "schema", undefined, { structuredOutput: { mode: "json_schema", name: "report", strict: true,
+        schema: { type: "object", description: "🚀".repeat(2000) } }, maxTokens: 500 }))
+      .rejects.toMatchObject({ reason: "post_compaction_over_budget" });
+    expect(network).not.toHaveBeenCalled();
+  });
   it.each(transports)("%s 流式交付正文并只记录一次用量", async transport => {
     const network = installFetch(() => sseResponse(streamEvents(transport, { reasoning: true }), transport === "openai"));
     const onChunk = vi.fn();
@@ -170,7 +178,7 @@ describe("统一模型客户端的 SDK 集成", () => {
   it("Responses 拒答兼容仍交由 SDK 校验其余字段", async () => {
     installFetch(() => responsesSseBody({ ...responsesRefusalBody(), usage: { input_tokens: "非法用量", output_tokens: 2 } }));
     await expect(createLlmClient().chatNonStream(settings("responses"), messages, undefined, 2000, "无效拒答响应"))
-      .rejects.toMatchObject({ code: "E_MODEL_REQUEST_FAILED" });
+      .rejects.toMatchObject({ code: "E_MODEL_RESPONSE_PARSE_FAILED", modelFailure: { status: 200, retryable: false } });
     expect(recordRequest).not.toHaveBeenCalled();
     expect(recordUsage).not.toHaveBeenCalled();
   });

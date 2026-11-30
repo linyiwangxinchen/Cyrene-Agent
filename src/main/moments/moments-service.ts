@@ -766,6 +766,8 @@ function loadMomentsVendorConfig(): VendorConfig | null {
   const settings = resolveModelSettingsProfile(loadModelSettings());
   if (!settings.apiKey) return null;
   return {
+    contextWindowTokens: settings.contextWindowTokens,
+    responsesNative: settings.responsesNative,
     provider: settings.provider,
     baseUrl: settings.baseUrl,
     model: settings.model,

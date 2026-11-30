@@ -11,6 +11,8 @@
 // 由调用方决定重试、放弃或落库——决策与副作用分离后才能做崩溃续接。
 
 import { recordUsage, recordRequest } from "../token-usage-store";
+import { fitModelRequestToWindow } from "../orchestrator/harness/request-budget";
+import { TranscriptCompactionRequiredError } from "../../shared/transcript-compaction-error";
 import {
   getAdapterForConfig,
   type ChatMessage,
@@ -428,16 +430,13 @@ export async function runMomentsModel(input: RunMomentsModelInput): Promise<Mome
   }
 
   const adapter = getAdapterForConfig(input.settings);
-  const request = adapter.buildRequest({
-    model: input.settings.model,
-    messages: input.messages,
-    stream: false,
-    maxTokens: MOMENTS_MODEL_MAX_TOKENS,
-  }, input.settings);
-
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(1, input.timeoutMs));
   try {
+    const request = adapter.buildRequest(fitModelRequestToWindow(adapter, input.settings, {
+      model: input.settings.model, messages: input.messages, stream: false,
+      maxTokens: MOMENTS_MODEL_MAX_TOKENS,
+    }), input.settings);
     const response = await (input.fetchFn ?? fetch)(request.url, {
       method: "POST",
       headers: request.headers,
@@ -459,6 +458,7 @@ export async function runMomentsModel(input: RunMomentsModelInput): Promise<Mome
     }
     return { kind: "text", text: parsedResponse.text ?? "" };
   } catch (error) {
+    if (error instanceof TranscriptCompactionRequiredError) return { kind: "error", reason: error.reason };
     const name = error instanceof Error ? error.name : "";
     return { kind: "error", reason: name === "AbortError" ? "timeout" : "network_error" };
   } finally {

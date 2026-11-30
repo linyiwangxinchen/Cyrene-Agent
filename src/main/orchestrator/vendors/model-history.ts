@@ -4,6 +4,7 @@ import type { ChatMessage, ChatMessageContent, ChatVendorAdapter, ModelMessageOr
 import { AgentRuntimeError } from "../agent-runtime-error";
 import { resolveApiEndpoint } from "../../../shared/api-endpoint";
 import { MAX_LIVE_TOOL_IMAGES, type LoadedToolResultImage, type ToolResultImageResolver } from "../tool-result-images";
+import { recoverToolObservation } from "../harness/tool-output/model-observation";
 
 export { MAX_LIVE_TOOL_IMAGES } from "../tool-result-images";
 
@@ -53,6 +54,7 @@ export function legacyDeepSeekReasoning(message: ChatMessage, target: ModelMessa
 
 /** 旧消息只恢复已知的正文和工具语义；不猜测签名所属账号和模型。 */
 export function recoverPortableMessage(message: ChatMessage): ChatMessage {
+  if (message.role === "tool") return recoverToolObservation(message);
   if (message.role !== "assistant" || !Array.isArray(message.rawAssistant)) return message;
   let text = "";
   const calls: ToolCall[] = [];
@@ -123,7 +125,8 @@ export function projectModelHistory(
   const result: ModelMessage[] = [];
   const callNames = new Map<string, string>();
   const ids = new Map<string, string>();
-  const reserved = new Set(history.map(recoverPortableMessage).flatMap(message => (message.toolCalls ?? []).map(call => call.id)));
+  const reserved = new Set(history.flatMap(message => message.role === "assistant"
+    ? (recoverPortableMessage(message).toolCalls ?? []).map(call => call.id) : []));
   const wireId = (id: string): string => {
     if (/^[a-zA-Z0-9_-]{1,64}$/.test(id)) return id;
     const existing = ids.get(id);

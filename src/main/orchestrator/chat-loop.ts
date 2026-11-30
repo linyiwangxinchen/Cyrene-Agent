@@ -3,6 +3,12 @@ import { stripLeakedChatTimeContext } from "../chat-time-context";
 import { ChatTimeStreamPrefixFilter } from "../chat-time-stream-filter";
 import { recordUsage, recordRequest } from "../token-usage-store";
 import { AgentRuntimeError } from "./agent-runtime-error";
+import { TranscriptCompactionRequiredError } from "../../shared/transcript-compaction-error";
+import { estimateMessageTokens } from "./context-manager";
+import { fitRecipientHistory } from "./conversation-transcript-context";
+import { resolveCompactionRetainTokens, resolveReservedOutputTokens, isCompactionCheckpointMessage } from "./harness/compaction";
+import { DEFAULT_HARNESS_CONFIG } from "./harness/types";
+import { computeComposedRequestBudget, fitModelRequestToWindow } from "./harness/request-budget";
 import type {
   AgentLoopSettings,
   AgentLoopEvent,
@@ -27,6 +33,7 @@ import { getTimeoutSettings } from "../timeout-manager";
 import { resolveModelRequestTimeoutMs } from "./config/model-timeout";
 import { buildContextUsageSnapshot } from "./context-usage";
 import { isExplicitStreamUnsupported } from "./vendors/stream-support";
+import { resolveModelContextWindow } from "./vendors/model-output-bounds";
 import { composePromptLayers } from "./prompt-layers";
 import type { TranscriptSink } from "./transcript-sink";
 import { persistGeneratedImages, type GeneratedImageStore } from "../chats/generated-image-store";
@@ -40,7 +47,13 @@ export interface ChatLoopOptions {
   runtimeContext?: string;
   soulSampling?: ApprovedStyleSampling;
   timeoutMs: number;
-  imageCaptionFallback?: () => Promise<ChatMessage[]>;
+  imageCaptionFallback?: (rebuiltHistory?: ChatMessage[]) => Promise<ChatMessage[]>;
+  /** 图片转述会重新生成系统与陪伴提示，这部分为额外的 Hook / 本轮指引。 */
+  captionFallbackRuntimeContext?: string;
+  recipientIsolated?: boolean;
+  compactTranscript?: (input: {
+    retainTokens: number; transientMessages: ChatMessage[]; signal?: AbortSignal; chatImageMode?: "original" | "caption";
+  }) => Promise<ChatMessage[]>;
   onEvent?: (event: AgentLoopEvent) => void;
   recordUsage?: (input: number, output: number, calls: number, cachedInput?: number, cacheCreation?: number) => void;
   signal?: AbortSignal;
@@ -117,32 +130,30 @@ function stripToolProtocol(text: string): string {
 
 export async function runChatLoop(options: ChatLoopOptions): Promise<AgentLoopResult> {
   const startedAt = Date.now();
+  const contextWindowTokens = resolveModelContextWindow(options.settings, options.adapter.transport);
   const usageRecorder = options.recordUsage ?? ((input, output, calls, cachedInput, cacheCreation) => recordUsage(input, output, calls, cachedInput, options.settings.model, cacheCreation));
   let usedImageCaptionFallback = false;
 
-  const messages = options.messages;
+  let messages = options.messages;
+  let stablePrefix = options.soulSystemBaseContent;
+  let runtimeContext = options.runtimeContext;
 
-  // 上下文容量快照（preRequest）：请求前。
-  // 消息即实际请求所用的历史（超预算压缩已在 buildAgentRunOptions 阶段
-  // 由 transcript 压缩链路完成，产出直接进入 options.messages），
-  // 不含 composePromptLayers 追加的 runtime_context 尾部（不变量），
-  // runtimeContext 由独立参数计量，避免双重计数。
+  // 快照使用本次实际发送的历史，运行提示单独计量。
   const emitContextUsage = (phase: "preRequest" | "terminal", extraAssistantReply?: string): void => {
     options.onEvent?.({
       type: "context_usage",
       contextUsage: buildContextUsageSnapshot({
         phase,
         messageOrigin: modelMessageOrigin(options.adapter, options.settings),
-        contextWindowTokens: options.settings.contextWindowTokens,
-        personaContent: options.soulSystemBaseContent,
-        ...(options.runtimeContext ? { runtimeContext: options.runtimeContext } : {}),
+        contextWindowTokens,
+        personaContent: stablePrefix,
+        runtimeContext,
         ...(extraAssistantReply !== undefined
           ? { messages: [...messages, { role: "assistant" as const, content: extraAssistantReply }] }
           : { messages }),
       }),
     });
   };
-  emitContextUsage("preRequest");
 
   const timeout = getTimeoutSettings().chatRequestTimeout;
 
@@ -167,29 +178,25 @@ export async function runChatLoop(options: ChatLoopOptions): Promise<AgentLoopRe
     imageGeneration: options.settings.imageGeneration,
   };
 
-  const buildRequest = (reqMessages: ChatMessage[], stream: boolean): ChatRequest => {
+  const buildRequest = (): ChatRequest => {
     const composed = composePromptLayers({
-      stablePrefix: options.soulSystemBaseContent,
-      runtimeContext: options.runtimeContext,
+      stablePrefix, runtimeContext,
       mode: options.mode,
-    }, reqMessages);
-    return {
+    }, messages);
+    const request: ChatRequest = {
       model: options.settings.model,
       messages: composed.messages,
       promptLayers: composed.metadata,
-      stream,
+      stream: true,
       ...(options.settings.imageGeneration?.enabled ? { imageGeneration: options.settings.imageGeneration } : {}),
       ...(options.soulSampling ?? {}),
     };
+    return options.adapter.applyCacheHints?.(request, vendorConfig) ?? request;
   };
 
-  const invokeNonStreaming = async (messages: ChatMessage[], signal: AbortSignal): Promise<ChatResponse> => {
-    const request: ChatRequest = {
-      ...buildRequest(messages, false),
-    };
-    const effectiveRequest = options.adapter.applyCacheHints?.(request, vendorConfig) ?? request;
+  const invokeNonStreaming = async (request: ChatRequest, signal: AbortSignal): Promise<ChatResponse> => {
     return (options.generateChat ?? generateChatWithAiSdk)({
-      adapter: options.adapter, request: effectiveRequest, config: vendorConfig,
+      adapter: options.adapter, request: { ...request, stream: false }, config: vendorConfig,
       timeoutMs: remainingBudget(), signal,
     });
   };
@@ -224,12 +231,10 @@ export async function runChatLoop(options: ChatLoopOptions): Promise<AgentLoopRe
     options.onEvent?.({ type: "text_message_end", messageId });
   };
 
-  const invokeStreaming = async (messages: ChatMessage[], attempt: ModelRetryAttemptInput): Promise<{
+  const invokeStreaming = async (effectiveRequest: ChatRequest, attempt: ModelRetryAttemptInput): Promise<{
     response: ChatResponse;
     needsReveal: boolean;
   }> => {
-    const request = buildRequest(messages, true);
-    const effectiveRequest = options.adapter.applyCacheHints?.(request, vendorConfig) ?? request;
     const timePrefixFilter = new ChatTimeStreamPrefixFilter();
     let text = "";
     const emitTextDelta = (delta: string) => {
@@ -279,6 +284,7 @@ export async function runChatLoop(options: ChatLoopOptions): Promise<AgentLoopRe
         needsReveal: false,
       };
     } catch (error) {
+      if (error instanceof TranscriptCompactionRequiredError) throw error;
       if (!emittedStreamContent && isExplicitStreamUnsupported(error)) {
         throw new StreamUnavailableError("流式请求不受支持", { cause: error });
       }
@@ -300,45 +306,85 @@ export async function runChatLoop(options: ChatLoopOptions): Promise<AgentLoopRe
   };
 
   let forceNonStreaming = false;
-  const invokeWithStreamFallback = async (messages: ChatMessage[], attempt: ModelRetryAttemptInput) => {
+  const invokeWithStreamFallback = async (request: ChatRequest, attempt: ModelRetryAttemptInput) => {
     if (forceNonStreaming) {
-      return { response: await invokeNonStreaming(messages, attempt.signal), needsReveal: true };
+      return { response: await invokeNonStreaming(request, attempt.signal), needsReveal: true };
     }
     try {
-      return await invokeStreaming(messages, attempt);
+      return await invokeStreaming(request, attempt);
     } catch (error) {
       if (!(error instanceof StreamUnavailableError) || emittedStreamContent) throw error;
       forceNonStreaming = true;
-      return { response: await invokeNonStreaming(messages, attempt.signal), needsReveal: true };
+      return { response: await invokeNonStreaming(request, attempt.signal), needsReveal: true };
     }
   };
 
-  const invokeWithRetry = (messages: ChatMessage[]) => runModelRequestWithRetry(
-    (attempt) => invokeWithStreamFallback(messages, attempt),
-    {
-      provider: options.adapter.id,
-      model: options.settings.model,
-      maxRetries: options.settings.modelRequestMaxRetries ?? 5,
-      idleTimeoutMs: resolveModelRequestTimeoutMs(getTimeoutSettings()),
-      signal: options.signal,
-      getRemainingBudgetMs: remainingBudget,
-      onStatus: (status: ModelRetryStatus) => options.onEvent?.({ type: "model_retry", status }),
-    },
-  );
+  const invokeWithRetry = async () => {
+    let request = buildRequest();
+    try {
+      request = fitModelRequestToWindow(options.adapter, vendorConfig, request, contextWindowTokens);
+    } catch (error) {
+      if (!(error instanceof TranscriptCompactionRequiredError) || error.reason !== "post_compaction_over_budget"
+        || (!options.compactTranscript && !options.recipientIsolated)) throw error;
+      const budget = computeComposedRequestBudget(options.adapter, vendorConfig, request.messages, [], {
+        ...DEFAULT_HARNESS_CONFIG, contextWindowTokens, reservedOutputTokens: resolveReservedOutputTokens(contextWindowTokens),
+      });
+      const origin = modelMessageOrigin(options.adapter, vendorConfig);
+      const fixedInputTokens = budget.estimatedInput - estimateMessageTokens(messages, origin);
+      if (options.recipientIsolated) {
+        if (fixedInputTokens >= budget.usableInputBudget) throw new TranscriptCompactionRequiredError("fixed_input_over_budget");
+        messages = fitRecipientHistory(messages, budget.usableInputBudget - fixedInputTokens, origin);
+      } else if (options.compactTranscript) {
+        const retainTokens = resolveCompactionRetainTokens({
+          messages, messageOrigin: origin, defaultRetainTokens: Math.floor(contextWindowTokens * DEFAULT_HARNESS_CONFIG.compactionRetainRatio),
+          usableInputBudget: budget.usableInputBudget, fixedInputTokens, transientTokens: 0,
+        });
+        messages = await options.compactTranscript({ retainTokens, transientMessages: [], signal: options.signal,
+          chatImageMode: usedImageCaptionFallback ? "caption" : "original" });
+        options.signal?.throwIfAborted();
+      }
+      request = fitModelRequestToWindow(options.adapter, vendorConfig, buildRequest(), contextWindowTokens);
+    }
+    if (messages !== options.messages) emitContextUsage("preRequest");
+    return runModelRequestWithRetry(
+      (attempt) => invokeWithStreamFallback(request, attempt),
+      {
+        provider: options.adapter.id,
+        model: options.settings.model,
+        maxRetries: options.settings.modelRequestMaxRetries ?? 5,
+        idleTimeoutMs: resolveModelRequestTimeoutMs(getTimeoutSettings()),
+        signal: options.signal,
+        getRemainingBudgetMs: remainingBudget,
+        onStatus: (status: ModelRetryStatus) => options.onEvent?.({ type: "model_retry", status }),
+      },
+    );
+  };
 
+  emitContextUsage("preRequest");
   options.onEvent?.({ type: "step_started", stepName: "chat" });
   try {
     let result;
     try {
-      result = await invokeWithRetry(options.messages);
+      result = await invokeWithRetry();
     } catch (error) {
       const failure = error instanceof AgentRuntimeError ? error.modelFailure : undefined;
-      const canCaptionFallback = failure?.status === 400 && failure.category === "INVALID_REQUEST";
+      const imagePressure = error instanceof TranscriptCompactionRequiredError && [
+        "post_compaction_over_budget", "latest_group_over_budget", "indivisible_history",
+      ].includes(error.reason) && messages.some(m => Array.isArray(m.content) && m.content.some(b => b.type === "image_url"));
+      const canCaptionFallback = (failure?.status === 400 && failure.category === "INVALID_REQUEST") || imagePressure;
       if (emittedStreamContent || options.signal?.aborted || !canCaptionFallback || !options.imageCaptionFallback || usedImageCaptionFallback) {
         throw error;
       }
       usedImageCaptionFallback = true;
-      result = await invokeWithRetry(await options.imageCaptionFallback());
+      const fallback = await options.imageCaptionFallback(messages === options.messages ? undefined : messages);
+      options.signal?.throwIfAborted();
+      const first = fallback[0];
+      if (first?.role === "system" && typeof first.content === "string" && !isCompactionCheckpointMessage(first)) {
+        stablePrefix = first.content;
+        runtimeContext = options.captionFallbackRuntimeContext;
+        messages = fallback.slice(1);
+      } else messages = fallback;
+      result = await invokeWithRetry();
     }
 
     const response = result.response;

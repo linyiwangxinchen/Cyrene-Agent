@@ -1,6 +1,7 @@
 import { generateText, streamText, stepCountIs, NoSuchToolError, type AssistantContent, type LanguageModelUsage, type ModelMessage } from "ai";
 import { createThinkFilter } from "../../chat/think-filter";
 import { AgentRuntimeError } from "../agent-runtime-error";
+import { TranscriptCompactionRequiredError } from "../../../shared/transcript-compaction-error";
 import { prepareModelCall } from "./model-factory";
 import { recoverPortableMessage, type HistoryProjectionDiagnostic } from "./model-history";
 import { classifyModelFailure } from "./model-error-classifier";
@@ -49,9 +50,14 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
     controller.abort(new DOMException("模型响应超时", "TimeoutError"));
   }, input.timeoutMs) : undefined;
   let traceId = "";
+  let httpStatus = 0;
+  let receivedDelta = false;
   const accumulator = new CyreneStreamAccumulator();
   const filter = createThinkFilter("leading-only");
-  const commit = (delta: UnifiedStreamDelta) => { accumulator.apply(delta); if (streaming) input.onDelta?.(delta); };
+  const commit = (delta: UnifiedStreamDelta) => {
+    accumulator.apply(delta);
+    if (streaming) { receivedDelta = true; input.onDelta?.(delta); }
+  };
   const text = (value: string) => {
     const visible = filter.push(value);
     const thinking = filter.takeThinking();
@@ -71,6 +77,7 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
       ...(input.request.tools ? { tools: normalizeToolSpecsForCache(input.request.tools) } : {}) };
     const effectiveRequest = input.adapter.applyCacheHints?.(normalizedRequest, input.config) ?? normalizedRequest;
     const prepared = prepareModelCall({ ...input, request: effectiveRequest, stream: streaming, onRequest: id => { traceId = id; },
+      onResponseStatus: status => { httpStatus = status; },
       onRefusal: reason => commit({ type: "refusal", reason }),
       onHistoryDiagnostic: diagnostic => {
         input.onHistoryDiagnostic?.(diagnostic);
@@ -231,7 +238,17 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
     if (traceId) dumpResponse(traceId, { transport: input.adapter.transport, ok: false, raw: null,
       error: error instanceof Error ? error.name : "ModelError" });
     if (input.signal?.aborted) throw input.signal.reason instanceof Error ? input.signal.reason : new DOMException("模型请求已取消", "AbortError");
-    if (error instanceof AgentRuntimeError && !timedOut) throw error;
+    if (error instanceof TranscriptCompactionRequiredError) throw error;
+    // Responses SDK 会给 HTTP 200 中的无效输出、SSE 错误帧补一个 400 或 500。
+    // 这不是一次 HTTP 拒绝，切换流式或重试相同请求可能造成重复生成。
+    if (!timedOut && httpStatus >= 200 && httpStatus < 300 && (receivedDelta || isAcceptedProtocolFailure(error))) {
+      const failure = classifyModelFailure({ provider: input.adapter.id, model: input.request.model, status: httpStatus, error });
+      throw new AgentRuntimeError("E_MODEL_RESPONSE_PARSE_FAILED",
+        error instanceof AgentRuntimeError ? error.message : "模型服务已接收请求，但返回的内容未能正常完成。", {
+          modelFailure: { ...failure, retryable: false },
+        });
+    }
+    if (!timedOut && error instanceof AgentRuntimeError) throw error;
     const failure = classifyModelFailure({ provider: input.adapter.id, model: input.request.model, error });
     throw new AgentRuntimeError(timedOut ? "E_MODEL_REQUEST_TIMEOUT" : "E_MODEL_REQUEST_FAILED", timedOut ? "模型响应超时，请稍后重试。"
       : failure.status ? `模型请求失败：HTTP ${failure.status}` : "模型服务请求失败。", {
@@ -242,6 +259,20 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
     if (timer) clearTimeout(timer);
     input.signal?.removeEventListener("abort", callerAbort);
   }
+}
+
+function isAcceptedProtocolFailure(error: unknown): boolean {
+  if (error instanceof AgentRuntimeError) return error.code === "E_MODEL_RESPONSE_PARSE_FAILED";
+  const sdk = asRecord(error);
+  if (error instanceof SyntaxError || sdk?.name === "AI_JSONParseError" || sdk?.name === "AI_TypeValidationError"
+    || sdk?.name === "AI_InvalidResponseDataError") return true;
+  if (typeof sdk?.statusCode !== "number") return false;
+  if (sdk.statusCode < 500) return ![408, 409, 425, 429].includes(sdk.statusCode);
+  if (sdk.statusCode !== 500) return false;
+  // 未指定状态的 SSE 错误默认也是 500。保留流内明确的上游服务故障的重试语义。
+  const frame = asRecord(sdk.data);
+  const details = asRecord(asRecord(frame?.response)?.error) ?? asRecord(frame?.error) ?? frame;
+  return ![details?.code, details?.type].some(value => /^(?:500|server_error|internal_server_error|internal_error)$/.test(String(value)));
 }
 
 function reportWarnings(warnings: ReadonlyArray<{ type: string }> | undefined): void {

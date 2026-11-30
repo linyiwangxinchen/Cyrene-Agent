@@ -12,9 +12,10 @@ import {
 import { authHeaderFor } from "./auth";
 import { applyManualReasoningBody, normalizeManualReasoningConfig, resolveConfiguredReasoningCapability } from "../../../shared/manual-reasoning";
 import { applyReasoningPreference } from "./reasoning";
+import { getVendorRuntimeSettings } from "./runtime-settings";
 import { DEFAULT_TIMEOUT_SETTINGS } from "../../../shared/timeout-types";
 import { resolveAutomaticToolChoicePolicy, resolveToolChoicePolicy } from "./tool-choice-policy";
-import { getVendorRuntimeSettings } from "./runtime-settings";
+import { applyOutputTokenLimit } from "./output-token-limit";
 import { resolveApiEndpoint } from "../../../shared/api-endpoint";
 import { recoverPortableMessage } from "./model-history";
 
@@ -195,13 +196,13 @@ export class AnthropicAdapter implements ChatVendorAdapter {
   constructor(public readonly id: string, public capability: ProviderCapability) {}
 
   buildRequest(req: ChatRequest, cfg: VendorConfig): HttpRequest {
+    const { thinkingOverride } = getVendorRuntimeSettings(cfg);
     // system 断点覆盖"tools + system"前缀；消息级断点按模型门控（见 supportsMessageCacheBreakpoint）
     const useMessageBreakpoints = this.capability.cacheStrategy === "cache_control"
       && supportsMessageCacheBreakpoint(this.id, req.model);
     const { system, messages } = toWireMessages(req.messages, { cacheBreakpoints: useMessageBreakpoints });
     const body: Record<string, unknown> = {
       model: req.model,
-      max_tokens: getVendorRuntimeSettings().disableMaxToken ? undefined : req.maxTokens ?? DEFAULT_MAX_TOKENS,
       messages,
       stream: req.stream ?? false,
     };
@@ -236,6 +237,7 @@ export class AnthropicAdapter implements ChatVendorAdapter {
       body.tools = tools;
       if (req.toolChoiceIntent) {
         const policy = resolveToolChoicePolicy({
+          thinkingOverride,
           providerId: this.capability.id,
           model: cfg.model,
           transport: this.transport,
@@ -248,6 +250,7 @@ export class AnthropicAdapter implements ChatVendorAdapter {
         else if (policy.kind === "required") body.tool_choice = { type: "any" };
         else if (policy.kind === "auto") body.tool_choice = { type: "auto" };
       } else if (resolveAutomaticToolChoicePolicy({
+        thinkingOverride,
         providerId: this.capability.id,
         model: cfg.model,
         transport: this.transport,
@@ -285,13 +288,15 @@ export class AnthropicAdapter implements ChatVendorAdapter {
         hasTools: Boolean(req.tools?.length),
         providerId: this.capability.id,
         model: cfg.model,
-        ignoreThinkingOverride: Boolean(manualReasoning),
+        thinkingOverride: manualReasoning ? 0 : thinkingOverride,
       },
     );
     const wireBody = applyManualReasoningBody(finalBody, manualReasoning, cfg.reasoning ?? { mode: "auto" });
+    const url = resolveApiEndpoint(cfg.baseUrl, "anthropic").url;
+    applyOutputTokenLimit(wireBody, req, cfg, this.transport, url, DEFAULT_MAX_TOKENS);
     const dropsStaleThinking = withStaleThinkingDropped(req.model, wireBody);
     return {
-      url: resolveApiEndpoint(cfg.baseUrl, "anthropic").url,
+      url,
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -336,7 +341,7 @@ export class AnthropicAdapter implements ChatVendorAdapter {
     const finishReason =
       stopReason === "tool_use" ? "tool_calls"
       : stopReason === "end_turn" ? "stop"
-      : stopReason === "max_tokens" ? "length"
+      : stopReason === "max_tokens" || stopReason === "model_context_window_exceeded" ? "length"
       : stopReason;
 
     const assistantMessage: ChatMessage = {

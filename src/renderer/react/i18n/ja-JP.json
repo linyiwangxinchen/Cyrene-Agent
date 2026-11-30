@@ -1822,6 +1822,7 @@
       "visionDescription": "現在選択中のモデルで画像の直接送信を無効にしている場合のみ使用します。画像内容の認識と説明に使用されます。",
       "visionModel": "ビジョンモデル ID",
       "visionTestLabel": "接続チェック",
+      "visionContextWindow": "ビジョンモデルのコンテキスト長（トークン数、任意）",
       "testVision": "ビジョンモデルをテスト",
       "advancedOptions": "カスタムエンドポイントの詳細設定",
       "disableMaxToken": "max_token 制限を削除",

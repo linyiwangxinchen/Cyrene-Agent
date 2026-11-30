@@ -928,13 +928,19 @@ describe("agui-bridge sticker event ordering", () => {
 
   // ── harness 返回 terminateReason="error" → runtime_error → RUN_ERROR ──
 
-  it("routes harness runtime_error terminal to RUN_ERROR and skips success side effects", async () => {
+  it.each([
+    { compactionFailure: undefined, message: "E_HARNESS_FAILURE" },
+    { compactionFailure: { reason: "latest_group_over_budget" }, message: "最新一组消息或工具结果已占满" },
+    { compactionFailure: { reason: "provider_reasoning_limit" }, message: "请使用支持总输出上限的模型或接口" },
+    { compactionFailure: { reason: "model_request_failed", httpStatus: 429, category: "RATE_LIMIT",
+      runtimeCode: "sk-test-private", message: "sk-test-private" }, message: "HTTP 429" },
+  ])("routes harness runtime_error to RUN_ERROR with safe detail ($message)", async ({ compactionFailure, message }) => {
     vi.resetModules();
     mocks.handlers.clear();
     mocks.runCyreneAgent.mockClear();
     mocks.getSession.mockReturnValue({ id: "chat-runtime-error", mode: "chat" });
     // upstream 发 RUN_FINISHED 但 result.status = "runtime_error"
-    mocks.runFinishedResult = { status: "runtime_error", reason: "E_HARNESS_FAILURE", externalEffectsMayContinue: true };
+    mocks.runFinishedResult = { status: "runtime_error", reason: "E_HARNESS_FAILURE", externalEffectsMayContinue: true, compactionFailure };
     const { registerAgUiIpc } = await import("./agui-bridge");
     const sent: Array<{ type?: string; name?: string }> = [];
     const sender = {
@@ -968,7 +974,9 @@ describe("agui-bridge sticker event ordering", () => {
     await expect.poll(() => sent.some((event) => event.type === "RUN_ERROR")).toBe(true);
 
     // runtime_error 必须走 RUN_ERROR，绝不走 RUN_FINISHED
-    expect(sent.some((event) => event.type === "RUN_ERROR")).toBe(true);
+    const failure = sent.find((event) => event.type === "RUN_ERROR");
+    expect(failure).toMatchObject({ code: "E_HARNESS_FAILURE", message: expect.stringContaining(message) });
+    expect(JSON.stringify(failure)).not.toContain("sk-test-private");
     expect(sent.some((event) => event.type === "RUN_FINISHED")).toBe(false);
     // 不能触发成功收尾副作用
     expect(onFinished).not.toHaveBeenCalled();

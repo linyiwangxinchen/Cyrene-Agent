@@ -170,35 +170,30 @@ function buildCharacterTaskPrompt(companionId: string): string {
   return [taskSystem, character].filter(Boolean).join("\n\n");
 }
 
-function resolveTaskModel(parentVendorConfig: VendorConfig): {
-  vendorConfig: VendorConfig;
-  contextWindowTokens?: number;
-} {
+function resolveTaskModel(parentVendorConfig: VendorConfig): VendorConfig {
   const settings = loadGeneralSettings();
   const profileId = settings.taskModelProfileId;
   const model = settings.taskModel;
-  if (!profileId || !model) return { vendorConfig: parentVendorConfig };
+  if (!profileId || !model) return parentVendorConfig;
 
   const modelSettings = loadModelSettings();
   const profile = listSavedModelProfiles(modelSettings).find((candidate) => candidate.id === profileId);
-  if (!profile) return { vendorConfig: parentVendorConfig };
+  if (!profile) return parentVendorConfig;
   const availableModels = profile.models?.length ? profile.models : [profile.model];
-  if (!availableModels.includes(model)) return { vendorConfig: parentVendorConfig };
+  if (!availableModels.includes(model)) return parentVendorConfig;
 
   const expanded = resolveModelSettingsProfile(modelSettings, profileId);
   const modelOption = profile.modelOptions?.[model];
   return {
-    vendorConfig: {
-      ...parentVendorConfig,
-      provider: expanded.provider,
-      baseUrl: expanded.baseUrl,
-      model,
-      apiKey: expanded.apiKey,
-      explicitTransport: expanded.explicitTransport,
-      responsesNative: expanded.responsesNative,
-      reasoning: expanded.reasoning,
-      manualReasoning: modelOption?.manualReasoning,
-    },
+    ...parentVendorConfig,
+    provider: expanded.provider,
+    baseUrl: expanded.baseUrl,
+    model,
+    apiKey: expanded.apiKey,
+    explicitTransport: expanded.explicitTransport,
+    responsesNative: expanded.responsesNative,
+    reasoning: expanded.reasoning,
+    manualReasoning: modelOption?.manualReasoning,
     contextWindowTokens: modelOption?.contextWindowTokens
       ?? profile.contextWindowTokens
       ?? modelSettings.contextWindowTokens,
@@ -394,7 +389,7 @@ export function createTaskExecutor(input: {
         promptLayers,
         messages: (transcriptHistory ?? session.messages) as ChatMessage[],
         tools: taskTools,
-        vendorConfig: taskModel.vendorConfig,
+        vendorConfig: taskModel,
         config: {
           totalTimeoutMs: profile.timeoutMs,
           maxParallelToolCalls: request.maxParallelToolCalls ?? DEFAULT_TASK_MAX_PARALLEL_TOOL_CALLS,

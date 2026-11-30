@@ -72,7 +72,8 @@ describe("Memory Responses 的实际 SDK 兼容", () => {
     }));
     await expect(invokeMemoryStructuredOutput({ ...options, config: { ...config, model: "gpt-5-sol",
       baseUrl: "https://api.openai.com/v1", explicitTransport: "openai" } })).resolves.toEqual({ candidates: [] });
-    expect(sent).toMatchObject({ stream: false, max_tokens: 5000,
+    expect(sent).not.toHaveProperty("max_tokens");
+    expect(sent).toMatchObject({ stream: false, max_completion_tokens: 5000,
       response_format: { type: "json_schema", json_schema: { name: "memory_wiki", strict: true, schema: WIKI_MEMORY_JSON_SCHEMA } } });
   });
 

@@ -17,6 +17,7 @@ import { getAdapterForConfig } from "../orchestrator/vendors";
 import type { VendorConfig } from "../orchestrator/vendors";
 import { normalizeModelSettings, getPublicModelConfig, listSavedModelProfiles, saveModelProfile, setDefaultModelProfile, saveModelSettings } from "./model-settings";
 import type { ModelSettings } from "./model-settings";
+import { isValidContextWindowTokens, resolveVisionWindow, type VisionModelConfig } from "../../shared/vision-model";
 import { getTimeoutSettings, saveTimeoutSettings } from "../timeout-manager";
 import type { syncVolcanoSearchMcp } from "./general-settings-lifecycle";
 import type { syncPlaywrightMcp, syncFilesystemMcp } from "../sync-mcp-builtin";
@@ -198,6 +199,9 @@ export function registerSettingsIpc(deps: SettingsIpcDependencies): void {
   ipc.handle(IPC.RUNTIME_STATE_GET, () => runtimeStateService.getState());
 
   ipc.handle(IPC.SETTINGS_SAVE_CONFIG, async (_event, settings: Partial<ModelSettings>) => {
+    if (settings.vision?.contextWindowTokens !== undefined && !isValidContextWindowTokens(settings.vision.contextWindowTokens)) {
+      throw new Error("视觉模型上下文窗口须为至少 4096 的整数");
+    }
     const previousMode = normalizeMemoryMode(getModelSettings().memoryMode);
     const nextMode = normalizeMemoryMode(settings.memoryMode ?? previousMode);
     const modeChanged = nextMode !== previousMode;
@@ -239,15 +243,19 @@ export function registerSettingsIpc(deps: SettingsIpcDependencies): void {
    */
   ipc.handle(
     IPC.SETTINGS_TEST_VISION,
-    async (_event, cfg: { baseUrl: string; apiKey: string; model: string }) => {
+    async (_event, cfg: VisionModelConfig) => {
       const start = Date.now();
       console.log("[Cyrene] test vision: model=" + cfg.model + " url=" + cfg.baseUrl);
       try {
+        if (cfg.contextWindowTokens !== undefined && !isValidContextWindowTokens(cfg.contextWindowTokens)) {
+          throw new Error("视觉模型上下文窗口须为至少 4096 的整数");
+        }
+        const settings = getModelSettings();
         const { captionImage } = await import("../orchestrator/vision-captioner.js");
         const result = await captionImage(
           { base64: VISION_TEST_IMAGE_BASE64, mime: "image/png" },
           "这张图是什么颜色？用一个词回答。",
-          { baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model },
+          resolveVisionWindow(cfg, [settings, ...(settings.modelProfiles ?? [])]),
         );
         const latency = Date.now() - start;
         if (result.startsWith("[错误")) {

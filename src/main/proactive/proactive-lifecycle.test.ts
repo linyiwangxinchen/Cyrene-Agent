@@ -47,7 +47,7 @@ const defaultProfile = {
 const boundProfile = {
   id: "bound", provider: "custom", baseUrl: "https://bound.example.test/v1", model: "bound-default", apiKey: "bound-test-key",
   explicitTransport: "anthropic" as const, reasoning: { mode: "on" as const, effort: "high" as const }, models: ["bound-default", "bound-selected"],
-  modelOptions: { "bound-selected": { manualReasoning: { style: "anthropic-adaptive", supportedEfforts: ["high"], defaultEffort: "high", supportsDisable: true } } },
+  modelOptions: { "bound-selected": { contextWindowTokens: 8192, manualReasoning: { style: "anthropic-adaptive", supportedEfforts: ["high"], defaultEffort: "high", supportsDisable: true } } },
 };
 const messages = [{ role: "user" as const, content: "test" }];
 let general: GeneralSettings;
@@ -56,7 +56,7 @@ function run(target?: "local" | "wechat" | "feishu") { return mocks.deps!.runMod
 function expectResolved(session = {}) {
   const expected = resolveSessionModelSettings(mocks.settings, session);
   expect(mocks.runModel).toHaveBeenLastCalledWith({
-    settings: Object.fromEntries(["provider", "baseUrl", "model", "apiKey", "explicitTransport", "reasoning", "manualReasoning"].map((key) => [key, expected[key as keyof ModelSettings]])),
+    settings: Object.fromEntries(["provider", "baseUrl", "model", "apiKey", "explicitTransport", "responsesNative", "reasoning", "manualReasoning", "contextWindowTokens"].map((key) => [key, expected[key as keyof ModelSettings]])),
     messages, timeoutMs: 45_000,
   });
 }

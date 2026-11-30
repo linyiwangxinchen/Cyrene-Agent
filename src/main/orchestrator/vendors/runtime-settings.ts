@@ -4,7 +4,7 @@ import { getCustomEndpointMode } from "../../../shared/custom-endpoint-state";
  * Vendor adapter 在请求构建期能读取的"运行时"开关。
  *
  * 通过 setVendorRuntimeSettingsGetter 注入 getter（main/index.ts），
- * adapter 内调用 getVendorRuntimeSettings() 实时拿值，避免反向依赖主进程入口。
+ * adapter 以本次请求的厂商查询开关；共享核心使用注入的原始设置，独立 Web 使用请求内的快照。
  *
  * 注意：thinkingOverride / disableMaxToken **仅对自定义端点生效**，
  * preset 厂商由 capability 表（src/shared/reasoning.ts）+ chat 下拉控制：
@@ -23,16 +23,24 @@ export interface VendorRuntimeSettingsSource {
   disableMaxToken?: boolean;
 }
 
-let settingsGetter: (() => VendorRuntimeSettings) | null = null;
+type StoredSettings = VendorRuntimeSettings & { provider?: string };
+let settingsGetter: (() => StoredSettings) | null = null;
 
 export function setVendorRuntimeSettingsGetter(
-  getter: () => VendorRuntimeSettings,
+  getter: (() => StoredSettings) | null,
 ): void {
   settingsGetter = getter;
 }
 
-export function getVendorRuntimeSettings(): VendorRuntimeSettings {
-  return settingsGetter?.() ?? {};
+export function getVendorRuntimeSettings(config?: VendorRuntimeSettingsSource): VendorRuntimeSettings {
+  const saved = settingsGetter?.() ?? {};
+  const provider = config?.provider ?? saved.provider;
+  if (provider === undefined) return saved;
+  return resolveVendorRuntimeSettings({
+    provider,
+    thinkingOverride: config?.thinkingOverride ?? saved.thinkingOverride,
+    disableMaxToken: config?.disableMaxToken ?? saved.disableMaxToken,
+  });
 }
 
 /**

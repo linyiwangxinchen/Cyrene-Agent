@@ -298,7 +298,7 @@ describe("ConversationTranscriptCompactor", () => {
     const original = (await fixture.store.read("c1")).entries;
     const compactor = new ConversationTranscriptCompactor({ store: fixture.store, summarize: async () => summary });
     await expect(compactor.compact({ conversationId: "c1", trigger: "manual", retainTokens: 1 }))
-      .rejects.toMatchObject({ message: "TRANSCRIPT_COMPACTION_REQUIRED", reason: "invalid_summary" });
+      .rejects.toMatchObject({ message: "TRANSCRIPT_COMPACTION_REQUIRED", reason: summary ? "summary_not_smaller" : "invalid_summary" });
     expect((await fixture.store.read("c1")).entries).toEqual(original);
   });
 

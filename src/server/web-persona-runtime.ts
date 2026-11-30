@@ -221,7 +221,8 @@ export class WebPersonaRuntime {
     // Keep the shared layer composer, but place context immediately before the real current turn.
     const composed = composePromptLayers({ stablePrefix, runtimeContext, mode }, time.timestampedMessages.slice(0, -1));
     composed.messages.push(time.timestampedMessages.at(-1)!);
-    return { ...composed, sampling, styleId, mode, promptFiles: MODE_PROMPT_FILES[mode], worldSnapshot };
+    return { ...composed, historyCount: time.timestampedMessages.length - 1, sampling, styleId, mode,
+      promptFiles: MODE_PROMPT_FILES[mode], worldSnapshot };
   }
 
   async recordTurn(userText: string, assistantText: string, channel: RelationshipChannel = "web"): Promise<void> {

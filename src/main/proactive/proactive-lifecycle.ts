@@ -759,6 +759,8 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
         const settings = resolveSessionModelSettings(loadModelSettings(), session ?? {});
         if (!settings.apiKey) return { kind: "error", reason: "missing_api_key" };
         const vendorSettings = {
+          contextWindowTokens: settings.contextWindowTokens,
+          responsesNative: settings.responsesNative,
           provider: settings.provider,
           baseUrl: settings.baseUrl,
           model: settings.model,

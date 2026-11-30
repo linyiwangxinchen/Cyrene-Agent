@@ -99,7 +99,9 @@ const provider = createServer(async (request, response) => {
       assert.equal(body.model, automaticModel);
       assert.ok(text.includes('cyrene_compaction_checkpoint'), 'normal model request must use the automatic checkpoint');
       assert.ok(!text.includes('Earlier confirmed project information.'), 'compacted history must not be replayed in full');
-      assert.ok(item.tokens + item.toolTokens < requestContextWindow, 'normal model input including tool definitions must fit the window');
+      assert.ok(item.maxOutputTokens > 0, 'the final Work reply must declare a bounded output');
+      assert.ok(item.tokens + item.toolTokens + item.maxOutputTokens <= requestContextWindow,
+        'the final Work input, tool definitions and declared output must fit the window together');
       const content = '自动压缩后继续回复：已保留已有数据和用户约束。';
       response.writeHead(200, { 'Content-Type': 'text/event-stream' });
       const chunk = (delta, finishReason = null) => response.write(`data: ${JSON.stringify({ id: 'auto-reply', object: 'chat.completion.chunk', model: body.model,
@@ -248,6 +250,7 @@ try {
   } }));
   for (const id of ['long-success', 'auth-failure', 'empty-failure', 'transient-retry']) await seedSession(id, id === 'long-success');
   await seedSession('automatic-run', true, true);
+  await seedSession('switch-model', true, true);
   await seedSession('cancel-preflight', true);
   await seedSession('responses-success', true, false, true);
   await seedSession('responses-incomplete', false, false, true);
@@ -323,6 +326,29 @@ try {
     for (const original of before.messages) assert.ok(after.messages.some(message => message.id === original.id && message.content === original.content), `Responses compaction lost historical message ${original.id}`);
     assert.ok(after.currentContextUsage.totalTokens > 0);
     assert.equal(after.currentContextUsage.contextWindowTokens, contextWindow);
+  });
+
+  await check('Switching an existing Work session from 40K Chat Completions to 4K Responses uses the new model, window and history', async () => {
+    const id = 'switch-model';
+    const before = await invoke('chats:get', id);
+    assert.equal(before.model, automaticModel);
+    assert.equal(before.contextWindowTokens, automaticContextWindow);
+    const start = requests.length;
+    const profile = await invoke('chats:set-model-profile', { id, modelProfileId: 'responses-profile' });
+    assert.equal(profile.modelProfileId, 'responses-profile');
+    const selected = await invoke('chats:set-session-model', { id, model: responsesModel });
+    assert.equal(selected.ok, true);
+    assert.equal(selected.session.contextWindowTokens, contextWindow);
+    const result = await invoke('chats:compact', { sessionId: id, retainTokens: 1 });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    const sent = requests.slice(start);
+    assert.ok(sent.length > 1, 'old history must be split using the new smaller window');
+    assert.ok(sent.every(call => call.protocol === 'responses' && call.model === responsesModel
+      && call.maxOutputTokens > 0 && call.tokens + call.maxOutputTokens <= contextWindow));
+    assert.ok(result.compactedMessages[0].content.includes('FINAL_CONSTRAINT'));
+    const after = await invoke('chats:get', id);
+    for (const old of before.messages) assert.ok(after.messages.some(message => message.id === old.id && message.content === old.content));
+    assert.equal(databaseSnapshot(id).checkpoints.length, 1);
   });
 
   await check('Incomplete Responses summary never archives or overwrites original transcript', async () => {

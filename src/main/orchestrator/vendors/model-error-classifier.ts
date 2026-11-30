@@ -77,6 +77,13 @@ export function classifyModelFailure(input: {
   if (!entry && vendorCode && table?.structured_codes?.[vendorCode]) {
     entry = { category: table.structured_codes[vendorCode] };
   }
+  // 兼容协议的端点可能只传标准错误码，并未配置成原厂 provider。
+  if (!entry && [vendorCode, vendorType].some(code => code === "context_length_exceeded" || code === "model_context_window_exceeded")) {
+    entry = { category: "CONTEXT_LIMIT", retryable: false };
+  }
+  if (!entry && (status === 413 || [vendorCode, vendorType].includes("request_too_large"))) {
+    entry = { category: "PAYLOAD_TOO_LARGE", retryable: false };
+  }
   if (!entry && vendorType) entry = table?.types?.[vendorType];
   if (!entry && status) entry = table?.http?.[String(status)];
   if (!entry && status) {

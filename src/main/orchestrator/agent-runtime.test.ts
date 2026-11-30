@@ -368,6 +368,9 @@ describe("AgentRuntime buildSchedulerOptions", () => {
 
   it("默认按 work 模式装配：档案展开模型设置、skill 按模式过滤、提示词分层拼接", async () => {
     const deps = createFullDeps();
+    const originalSettings = deps.loadModelSettings();
+    const vision = { baseUrl: "https://vision.test/v1", model: "vlm", apiKey: "fixture", contextWindowTokens: 8192 };
+    deps.loadModelSettings = () => ({ ...originalSettings, vision });
     const runtime = createAgentRuntime(deps);
 
     const options = await runtime.buildSchedulerOptions(createScheduledTask({ prompt: "整理下载目录" }));
@@ -379,6 +382,8 @@ describe("AgentRuntime buildSchedulerOptions", () => {
       model: "profile-model",
       apiKey: "profile-key",
       explicitTransport: "anthropic",
+      multimodal: false,
+      vision,
     });
     // work 模式：skill 按模式 + 用户覆盖层过滤
     expect(deps.skillRegistry.getEnabledForMode).toHaveBeenCalledWith("work", { chat: ["skill-a"] });
@@ -475,6 +480,18 @@ describe("AgentRuntime buildOptions 依赖装配", () => {
       const caption = await captured!.captionImageForFallback("a.png");
       expect(caption).toMatchObject({ ok: false });
       expect((caption as { error: string }).error).toContain("未配置独立视觉模型");
+
+      const captioner = await import("../chat/image-caption");
+      const captionSafe = vi.spyOn(captioner, "captionImageSafe").mockResolvedValue({ ok: true, caption: "一盏灯" });
+      try {
+        const sessionModel = { provider: "test", baseUrl: "https://session.example.test/v1", model: "bound-vlm",
+          apiKey: "fixture", multimodal: true, explicitTransport: "openai" as const, contextWindowTokens: 8192 };
+        await runtime.buildOptions({ sessionModelSettings: sessionModel });
+        expect(await captured!.captionImageForFallback!("bound.png")).toMatchObject({ ok: true });
+        expect(captionSafe).toHaveBeenCalledWith("bound.png", expect.any(String), {
+          baseUrl: sessionModel.baseUrl, model: sessionModel.model, apiKey: sessionModel.apiKey, contextWindowTokens: 8192,
+        });
+      } finally { captionSafe.mockRestore(); }
     } finally {
       spy.mockRestore();
     }

@@ -31,7 +31,7 @@ const parent = {
   parentRunId: "parent-run-1",
   mode: "code" as const,
   systemPrompt: "parent persona must not be copied",
-  vendorConfig: { provider: "fake", model: "fake" } as never,
+  vendorConfig: { provider: "fake", model: "fake", contextWindowTokens: 4096 } as never,
   tools: [tool("Read"), tool("task"), tool("ask_user")],
   permissionMode: "normal" as const,
   resolvedWorkspaceRoot: "E:\\project",
@@ -85,6 +85,22 @@ describe("TaskRuntime", () => {
       }),
     }));
     expect(await store.get("task-1")).toMatchObject({ status: "completed", resultText: "检查完成。" });
+    expect(runHarness.mock.calls[0]![0].config.contextWindowTokens).toBe(4096);
+    expect(runHarness.mock.calls[0]![0].vendorConfig.contextWindowTokens).toBe(4096);
+  });
+
+  it("继承 4096 窗口的子任务在实际模型调用前拒绝超大指令", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected model request"));
+    const store = createStore();
+    const execute = createTaskExecutor({ parent: {
+      ...parent, vendorConfig: { model: "fixture", provider: "custom", baseUrl: "https://example.test/v1",
+        apiKey: "fixture", contextWindowTokens: 4096 },
+    }, store });
+    const result = await execute({ description: "验证窗口", prompt: "🔭".repeat(1600), subagentType: "general", companionId: "风堇" });
+    expect(result.status).toBe("failed");
+    expect(result.text).toContain("容量");
+    expect(fetch).not.toHaveBeenCalled();
+    expect((await store.get("task-1"))?.status).toBe("failed");
   });
 
   it("writes the task session incrementally to SQLite and drops the messages snapshot", async () => {

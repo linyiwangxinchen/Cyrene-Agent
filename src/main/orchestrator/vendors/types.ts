@@ -10,6 +10,7 @@ import type { AssistantContent } from "ai";
 import type { GeneratedImageOutput } from "../../../shared/generated-image";
 import type { GeneratedImageAttachment } from "../../../shared/generated-image";
 import type { PendingChatAttachment } from "../../../shared/chat-types";
+import type { VendorRuntimeSettings } from "./runtime-settings";
 
 // 厂商能力系类型已迁入 shared/vendor-registry/types（厂商注册表的类型事实源）；
 // 此处 re-export 保持既有 import 路径（./types）不变，调用方零改动。
@@ -23,7 +24,9 @@ export type {
 } from "../../../shared/vendor-registry/types";
 
 /** 调度层传入适配器的厂商运行时配置（结构兼容 main/index.ts 的 ModelSettings）。 */
-export interface VendorConfig {
+export interface VendorConfig extends VendorRuntimeSettings {
+  /** 当前请求所选模型的上下文窗口（包括输入与输出）。 */
+  contextWindowTokens?: number;
   /** Host-provided connection-test timeout; adapters also run in headless Node. */
   testTimeoutMs?: number;
   provider: string; // 厂商显示名，如 "MiniMax（稀宇科技）"，与 capability 表的 displayName 对齐
@@ -165,10 +168,11 @@ export interface ChatRequest {
   /** CITA only. Native FC keeps using real tools instead. */
   structuredOutput?: StructuredOutputRequest;
   /**
-   * 非流式调用时的 max_tokens 上限（OpenAI wire: `max_tokens`；Anthropic wire 覆盖默认 4096）。
-   * 流式时由 adapter 决定是否使用（通常不用--流式靠 finish_reason 判断）。
+   * 本次生成可用的输出 token 数，适配器映射到目标协议的上限字段。
    */
   maxTokens?: number;
+  /** 本轮必须限制思考和正文的总量；只在宿主校验时使用。 */
+  requireTotalOutputLimit?: boolean;
   /** 透传到请求体顶层的厂商扩展字段（如 Kimi 的 prompt_cache_key）。 */
   extraBody?: Record<string, unknown>;
   /** 仅供本地缓存键与诊断使用，Adapter 不得将该字段直接发给厂商。 */

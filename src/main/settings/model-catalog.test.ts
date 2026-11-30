@@ -200,6 +200,7 @@ describe("model catalog", () => {
         baseUrl: "https://open.bigmodel.cn/api/paas/v4",
         apiKey: "sk-glm",
         model: "glm-5.3-flash",
+        contextWindowTokens: shellSettings.contextWindowTokens,
       },
     });
 

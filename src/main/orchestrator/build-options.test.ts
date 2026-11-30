@@ -17,6 +17,7 @@ import { getAdapterForConfig, generateChatWithAiSdk, streamChatWithSdk } from ".
 import { jsonResponse, responseBody, sseResponse, streamEvents } from "./vendors/sdk-stream/model-fixtures"
 import type { ChatMessage } from "./vendors/types"
 import { ConversationTranscriptCompactor } from "./conversation-transcript-compactor"
+import { createTranscriptCompactionRequiredError } from "../../shared/transcript-compaction-error"
 import { ConversationTranscriptStore } from "./conversation-transcript-store"
 import { ConversationJournalService } from "./conversation-journal-service"
 import { closeConversationDatabases } from "../storage/conversation-database-client"
@@ -1235,6 +1236,7 @@ describe("build-options", () => {
     deps.loadModelSettings = () => ({
       provider: "test", baseUrl: "https://example.test", model: "text-only", apiKey: "k", multimodal: false,
       vision: { baseUrl: "https://vlm.test/v1", apiKey: "k", model: "vlm-model" },
+      modelProfiles: [{ baseUrl: "https://vlm.test/v1", model: "vlm-model", contextWindowTokens: 8192 }],
     })
     deps.captionImageForFallback = async () => ({ ok: true, caption: "截图显示一个红色错误提示" })
 
@@ -1248,6 +1250,7 @@ describe("build-options", () => {
       "这张图报什么错？\n\n【图片视觉信息】\n以下内容是视觉模型对这条用户消息所附图片的观察结果，请将其视为你已经看到的图片内容；如果某张图分析失败，请不要编造。\n- error.png：截图显示一个红色错误提示",
     )
     expect(result.options.imageCaptionFallback).toBeUndefined()
+    expect(result.options.settings.vision?.contextWindowTokens).toBe(8192)
   })
 
   it("纯文本主模型且未配视觉模型时注入人话拒绝提示（不再静默丢图）", async () => {
@@ -2133,13 +2136,32 @@ describe("权威轨迹上下文源（CTA Phase 1）", () => {
     } as never, deps)).rejects.toThrow("buildModelContext")
   })
 
-  it("完整活动视图超预算时先提交会话级 compaction，再重新物化上下文", async () => {
+  it("聊天最后一次容量检查触发重建时，拒绝把本轮附件换成另一条同文消息的附件", async () => {
+    const deps = createBuildDeps();
+    const user = { role: "user" as const, content: "看看这份材料", userAttachments: [
+      { kind: "document" as const, name: "A.txt", filePath: "C:/mock/A.txt" },
+    ] };
+    const view = { messages: [user], uncertainEffects: [], throughSeq: 3 };
+    deps.compactTranscript = vi.fn(async () => ({}));
+    deps.buildModelContext = async () => ({ ...view, messages: [{ ...user, userAttachments: [
+      { kind: "document", name: "B.txt", filePath: "C:/mock/B.txt" },
+    ] }] });
+    const built = await buildAgentRunOptions({ sessionId: "chat-rebuild", executionMode: "chat",
+      currentUser: { turnId: "t", text: user.content, visibleContent: user.content }, modelContext: view }, deps);
+    await expect(built.options.compactTranscript!({ retainTokens: 20, transientMessages: [], chatImageMode: "original" }))
+      .rejects.toMatchObject({ reason: "history_changed" });
+  });
+
+  it.each([
+    ["chat", "https://example.test", "m", 10_000, 10_000],
+    ["chat", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-max", 256_000, 32_768],
+    ["work", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-max", 256_000, 32_768],
+  ] as const)("%s 在 %s 采用有效模型窗口触发压缩并重新物化上下文", async (executionMode, baseUrl, model, contextWindowTokens, expected) => {
     const deps = createBuildDeps()
     deps.loadModelSettings = () => ({
-      provider: "test", baseUrl: "https://example.test", model: "m", apiKey: "k",
-      contextWindowTokens: 10_000,
+      provider: "test", baseUrl, model, apiKey: "k", contextWindowTokens,
     })
-    const full = [{ role: "user" as const, content: "历史".repeat(2_000) }]
+    const full = [{ role: "user" as const, content: "历史".repeat(expected) }]
     const compacted = [{ role: "system" as const, content: "<cyrene_compaction_checkpoint>\n摘要\n</cyrene_compaction_checkpoint>" }, { role: "user" as const, content: "继续" }]
     let reads = 0
     deps.buildModelContext = vi.fn(async () => ({
@@ -2149,12 +2171,13 @@ describe("权威轨迹上下文源（CTA Phase 1）", () => {
     deps.compactTranscript = vi.fn(async () => ({ checkpointEntryId: "cp-1" }))
 
     const built = await buildAgentRunOptions({
-      sessionId: "auto-compact", currentUser: { turnId: "turn-1", text: "继续", visibleContent: "继续" },
+      sessionId: "auto-compact", executionMode, currentUser: { turnId: "turn-1", text: "继续", visibleContent: "继续" },
     } as never, deps)
 
     expect(deps.compactTranscript).toHaveBeenCalledWith(expect.objectContaining({
-      conversationId: "auto-compact", trigger: "automatic", retainTokens: expect.any(Number),
+      conversationId: "auto-compact", trigger: "automatic", retainTokens: Math.floor(expected * 0.16),
     }))
+    expect(built.options.settings.contextWindowTokens).toBe(expected)
     expect(deps.buildModelContext).toHaveBeenCalledTimes(2)
     expect(built.options.cleanMessages).toContainEqual(expect.objectContaining({ content: expect.stringContaining("<cyrene_compaction_checkpoint>") }))
   })
@@ -2218,7 +2241,7 @@ describe("权威轨迹上下文源（CTA Phase 1）", () => {
       currentUser: { turnId: "turn-1", text: "继续", visibleContent: "继续" },
       // 模拟桌面/渠道入口预传入的超长上下文
       modelContext: {
-        messages: [{ role: "user" as const, content: "历史".repeat(2_000) }],
+        messages: [{ role: "user" as const, content: "历史".repeat(6_000) }],
         uncertainEffects: [], throughSeq: 8,
       },
     } as never, deps)
@@ -2243,7 +2266,7 @@ describe("权威轨迹上下文源（CTA Phase 1）", () => {
       throw new Error("cancelled")
     })
     const building = buildAgentRunOptions({ sessionId: "preflight", signal: controller.signal,
-      modelContext: { messages: [{ role: "user", content: "历史".repeat(2_000) }], uncertainEffects: [], throughSeq: 8 },
+      modelContext: { messages: [{ role: "user", content: "历史".repeat(6_000) }], uncertainEffects: [], throughSeq: 8 },
     } as never, deps)
     const rejected = expect(building).rejects.toThrow("TRANSCRIPT_COMPACTION_REQUIRED")
     try {
@@ -2252,6 +2275,80 @@ describe("权威轨迹上下文源（CTA Phase 1）", () => {
       controller.abort()
       expect(received?.aborted).toBe(true)
     } finally { release(); await rejected }
+  })
+
+  it("4096 窗口中的短对话有实际输入空间，无需先压缩", async () => {
+    const deps = createBuildDeps()
+    deps.loadModelSettings = () => ({ provider: "test", baseUrl: "https://example.test", model: "m", apiKey: "k", contextWindowTokens: 4096 })
+    deps.compactTranscript = vi.fn()
+    const built = await buildAgentRunOptions({ executionMode: "work", sessionId: "tiny", messages: [{ role: "user", content: "读取待办" }] }, deps)
+    expect(built.latestUserText).toBe("读取待办")
+    expect(deps.compactTranscript).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["work", false, "no_safe_boundary", true], ["work", false, "summary_not_smaller", true],
+    ["learn", false, "no_safe_boundary", true], ["code", false, "no_safe_boundary", true],
+    ["work", false, "checkpoint_write_failed", false], ["work", false, "model_request_failed", false],
+    ["chat", false, "no_safe_boundary", false], ["chat", true, "no_safe_boundary", true],
+  ] as const)("带引用的 %s，聊天工具=%s，遇到 %s，延后到最终检查=%s", async (mode, chatTools, reason, deferred) => {
+    const deps = createBuildDeps()
+    if (chatTools) {
+      const originalSettings = deps.loadGeneralSettings();
+      deps.loadGeneralSettings = () => ({ ...originalSettings, chatToolsEnabled: true, toolModeOverrides: { read_file: { chat: true } } });
+      deps.toolRegistry.getEnabled = () => [{ id: "read_file", enabled: true }];
+    }
+    deps.loadModelSettings = () => ({ provider: "test", baseUrl: "https://example.test", model: "m", apiKey: "k", contextWindowTokens: 4096 })
+    const messages: ChatMessage[] = [
+      { role: "user", content: "读取资料" },
+      { role: "assistant", toolCalls: [{ id: "r1", name: "read_file", arguments: "{}" }] },
+      { role: "tool", name: "read_file", toolCallId: "r1", content: JSON.stringify({ outcome: "success", tool: "read_file",
+        output: "完整结果".repeat(1800), truncated: false, fullOutputRef: "tool-result://v1/" + "a".repeat(64) }) },
+      { role: "user", content: "继续" },
+    ]
+    const context = { messages, throughSeq: 4, uncertainEffects: [] }
+    deps.buildModelContext = vi.fn(async () => context)
+    deps.compactTranscript = vi.fn(async () => { throw createTranscriptCompactionRequiredError(undefined, reason) })
+    const pending = buildAgentRunOptions({ sessionId: "large-tool", mode, executionMode: mode === "chat" ? "chat" : "work",
+      currentUser: { turnId: "next", visibleContent: "继续", text: "继续" }, modelContext: context }, deps)
+    if (deferred) {
+      const built = await pending
+      expect(deps.buildModelContext).toHaveBeenCalledOnce()
+      expect(built.options.messages).toContainEqual(expect.objectContaining({ role: "tool", content: messages[2]!.content }))
+    } else {
+      await expect(pending).rejects.toMatchObject({ reason })
+      expect(deps.buildModelContext).toHaveBeenCalledTimes(mode === "chat" ? 1 : 0)
+    }
+    expect(deps.compactTranscript).toHaveBeenCalledOnce()
+  })
+
+  it("无工具聊天触碰建议压缩线，但没有旧消息可压缩且仍在硬容量内时继续到最终复检", async () => {
+    const deps = createBuildDeps();
+    deps.loadModelSettings = () => ({ provider: "test", baseUrl: "https://example.test", model: "m", apiKey: "k", contextWindowTokens: 100_000 });
+    const messages: ChatMessage[] = [{ role: "user", content: "a".repeat(348_000) }];
+    const view = { messages, throughSeq: 1, uncertainEffects: [] };
+    deps.buildModelContext = vi.fn(async () => view);
+    deps.compactTranscript = vi.fn(async () => { throw createTranscriptCompactionRequiredError(undefined, "no_safe_boundary"); });
+    const { options } = await buildAgentRunOptions({ sessionId: "soft-chat", executionMode: "chat", mode: "chat", modelContext: view }, deps);
+    expect(options.tools).toHaveLength(0);
+    expect(options.messages.at(-1)?.content).toContain("a".repeat(348_000));
+    expect(deps.compactTranscript).toHaveBeenCalledOnce();
+  });
+
+  it("重建视图中最新用户原话仍超过硬输入预算时说明原因，保留原文", async () => {
+    const deps = createBuildDeps()
+    deps.loadModelSettings = () => ({ provider: "test", baseUrl: "https://example.test", model: "m", apiKey: "k", contextWindowTokens: 4096 })
+    const latest = "本次需求".repeat(2200)
+    const user = { role: "user" as const, content: latest }
+    const compacted = [{ role: "system" as const, content: "先前进度的摘要" }, user]
+    deps.buildModelContext = vi.fn(async () => ({ messages: compacted, throughSeq: 7, uncertainEffects: [] }))
+    deps.compactTranscript = vi.fn(async () => ({ checkpointEntryId: "saved" }))
+    await expect(buildAgentRunOptions({ executionMode: "work", sessionId: "oversize-user",
+      currentUser: { turnId: "new", text: latest, visibleContent: latest },
+      modelContext: { messages: [user], throughSeq: 6, uncertainEffects: [] } }, deps))
+      .rejects.toMatchObject({ reason: "latest_group_over_budget" })
+    expect(user.content).toBe(latest)
+    expect(deps.buildModelContext).toHaveBeenCalledOnce()
   })
 
   it("自动 compaction 摘要失败时对外只报告 TRANSCRIPT_COMPACTION_REQUIRED", async () => {

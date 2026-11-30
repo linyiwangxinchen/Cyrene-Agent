@@ -136,8 +136,8 @@ export interface HarnessConfig {
   /** 上下文窗口大小（token） */
   contextWindowTokens: number;
   /**
-   * 为 LLM 回复预留的 token 预算（仅参与压缩预算计算 computeTokenBudget，
-   * 不再作为请求 maxTokens 限流——见 harness-llm.ts 输出上限策略）。
+   * 压缩时为回复保留的 token 数。请求可在确认窗口仍有余量时申请更多输出。
+   * 未显式配置时按窗口的 20% 预留，最多 8192。
    */
   reservedOutputTokens: number;
   /** 固定安全余量（token） */
@@ -215,7 +215,7 @@ export interface HarnessToolFinishedEvent {
 
 /** 压缩事务边界；只有 committed 才表示 transcript 已被替换。 */
 export interface HarnessCompactionLifecycleEvent {
-  status: "started" | "committed";
+  status: "started" | "committed" | "deferred";
   messageCountBefore: number;
   messageCountAfter?: number;
   cache?: HarnessCacheState;
@@ -371,8 +371,7 @@ export interface HarnessResult {
    *  - status="cancelled"：reason="user_cancelled"。
    *  - status="error"：reason 来自 AgentRuntimeError.code 或工具 fatal。
    *
-   * 由 harness-adapter 根据 terminateReason 映射填充；
-   * cyrene-harness 内部仍只写 terminated / terminateReason。
+   * 自动压缩失败时由 Harness 附带具体诊断，其余路径由 harness-adapter 根据 terminateReason 补齐。
    */
   terminal?: CyreneRunTerminalResult;
   /** 总执行轮数 */

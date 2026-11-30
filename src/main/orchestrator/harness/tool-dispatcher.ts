@@ -1,4 +1,5 @@
 import { requiresUserInteraction } from "./interactive-tools";
+import { TOOL_RESULT_PRUNE_MARKER } from "./tool-output/model-observation";
 /**
  * 工具分发器：统一 dispatch Harness 内置工具和普通工具。
  *
@@ -118,7 +119,7 @@ export const DEFAULT_TRUNCATION: TruncationConfig = {
   tailChars: 8_000,
 };
 
-export const TOOL_RESULT_PRUNE_MARKER = "\n\n[... tool result middle pruned ...]\n\n";
+export { TOOL_RESULT_PRUNE_MARKER } from "./tool-output/model-observation";
 
 /**
  * 剪枝模型可见的工具输出。
@@ -146,6 +147,8 @@ export function truncateOutput(
 // ── 工具执行接口 ─────────────────────────────────────────
 
 export interface ToolDispatchContext {
+  /** 当前窗口中本次 read_tool_result 回读页的字节预算；执行时读取以覆盖并行工具。 */
+  getReadToolResultMaxBytes?: () => number;
   state: AgentState;
   tools: ToolDefinition[];
   onEvent?: (event: HarnessEvent) => void;
@@ -594,7 +597,7 @@ async function executeHarnessBuiltin(
     case CLOSE_TASK_TOOL_ID:
       return executeCloseTask(call, ctx.closeTaskExecutor);
     case READ_TOOL_RESULT_TOOL_ID:
-      return executeReadToolResult(call, ctx.toolOutputStore, ctx.toolContext);
+      return executeReadToolResult(call, ctx.toolOutputStore, ctx.toolContext, ctx.getReadToolResultMaxBytes?.());
     case TOOL_SEARCH_TOOL_ID:
       return executeToolSearch(call, ctx.deferredTools, ctx.tools);
 

@@ -1,4 +1,6 @@
 import { recordUsage, recordRequest } from "../token-usage-store";
+import { fitModelRequestToWindow } from "../orchestrator/harness/request-budget";
+import { TranscriptCompactionRequiredError } from "../../shared/transcript-compaction-error";
 import {
   getAdapterForConfig,
   type ChatMessage,
@@ -35,18 +37,14 @@ export async function runProactiveModel(input: RunProactiveModelInput): Promise<
 
   const adapter = getAdapterForConfig(input.settings);
   const reasoning = resolveConfiguredReasoningCapability(adapter.capability.id, input.settings.model, input.settings.manualReasoning);
-  const request = adapter.buildRequest({
-    model: input.settings.model,
-    messages: input.messages,
-    stream: false,
-    // Reasoning providers count hidden thinking toward the output limit. A
-    // 600-token total can terminate before the short decision JSON is emitted.
-    maxTokens: reasoning.control !== "none" && input.settings.reasoning?.mode !== "off" ? 4096 : 600,
-  }, input.settings);
-
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(1, input.timeoutMs));
   try {
+    const request = adapter.buildRequest(fitModelRequestToWindow(adapter, input.settings, {
+      model: input.settings.model, messages: input.messages, stream: false,
+      // 推理也消耗输出预算，小窗口按本轮真实剩余量缩小。
+      maxTokens: reasoning.control !== "none" && input.settings.reasoning?.mode !== "off" ? 4096 : 600,
+    }), input.settings);
     const response = await (input.fetchFn ?? fetch)(request.url, {
       method: "POST",
       headers: request.headers,
@@ -71,6 +69,7 @@ export async function runProactiveModel(input: RunProactiveModelInput): Promise<
       ? parseComposedMessage(parsedResponse.text ?? "")
       : parseProactiveDecision(parsedResponse.text ?? "");
   } catch (error) {
+    if (error instanceof TranscriptCompactionRequiredError) return { kind: "error", reason: error.reason };
     const name = error instanceof Error ? error.name : "";
     return { kind: "error", reason: name === "AbortError" ? "timeout" : "network_error" };
   } finally {

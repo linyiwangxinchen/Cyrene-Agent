@@ -81,6 +81,18 @@ beforeEach(() => {
 });
 
 describe("invokeMemoryStructuredOutput — repair context", () => {
+  it("checks the selected memory model window for both legacy and structured calls before network access", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const config = { ...mockConfig.value, source: "inherited-main" as const, contextWindowTokens: 4096 };
+    const userPrompt = "🚀".repeat(2000);
+    await expect(invokeMemoryLlm({ config, operation: "judge", messages: [{ role: "user", content: userPrompt }], maxOutputTokens: 800 }))
+      .rejects.toMatchObject({ reason: "post_compaction_over_budget" });
+    const failure = await invokeMemoryStructuredOutput({ config, operation: "judge", systemPrompt: "整理", userPrompt, maxOutputTokens: 800,
+      parseSchema: parseMemoryJudgeResult, validateBusiness: validateMemoryJudgeBusiness }).catch((error: unknown) => error);
+    expect(formatMemoryLlmError(failure)).toContain("后台记忆请求超过当前模型的输入容量");
+    expect(fetch).not.toHaveBeenCalled();
+  });
   it("adds validation feedback to a judge repair request", async () => {
     const responses = [
       { text: "not json", finishReason: "stop" },

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { isValidContextWindowTokens, type VisionModelConfig } from "../../../../shared/vision-model";
 import {
   Alert,
   AutoComplete,
@@ -88,12 +89,6 @@ interface RuntimeValues {
   userChoiceTimeoutSec: number | null;
   maxParallelToolCalls: number | null;
   testTimeout: number | null;
-}
-
-interface VisionValues {
-  baseUrl: string;
-  apiKey: string;
-  model: string;
 }
 
 const LOCAL_ENDPOINT_AUTH_FALLBACK = "__CYRENE_LOCAL_NO_AUTH__";
@@ -209,7 +204,7 @@ function parseContextWindow(value: string): number | undefined {
   const normalized = value.trim();
   if (!/^\d+$/.test(normalized)) return undefined;
   const tokens = Number(normalized);
-  return Number.isSafeInteger(tokens) && tokens >= 4096 ? tokens : undefined;
+  return isValidContextWindowTokens(tokens) ? tokens : undefined;
 }
 
 function defaultModelOption(): ModelOptionDraft {
@@ -264,7 +259,10 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
   const [responsesNative, setResponsesNative] = useState<boolean | undefined>();
   const [imageGenerationEnabled, setImageGenerationEnabled] = useState(false);
   const [imageGenerationModel, setImageGenerationModel] = useState("");
-  const [vision, setVision] = useState<VisionValues>({ baseUrl: "", apiKey: "", model: "" });
+  const [vision, setVision] = useState<VisionModelConfig>({ baseUrl: "", apiKey: "", model: "" });
+  const [visionContextWindow, setVisionContextWindow] = useState("");
+  const visionTokens = parseContextWindow(visionContextWindow);
+  const invalidVisionWindow = Boolean(visionContextWindow.trim()) && visionTokens === undefined;
   const [thinkingOverride, setThinkingOverride] = useState<-1 | 0 | 1>(0);
   const [disableMaxToken, setDisableMaxToken] = useState(false);
   const [runtime, setRuntime] = useState(runtimeDefaults);
@@ -321,6 +319,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
         setProfiles(loadedProfiles);
         setDefaultProfileId(catalog.defaultModelProfileId);
         setVision(config.vision ?? { baseUrl: "", apiKey: "", model: "" });
+        setVisionContextWindow(String(config.vision?.contextWindowTokens ?? ""));
         setThinkingOverride(config.thinkingOverride ?? 0);
         setDisableMaxToken(Boolean(config.disableMaxToken));
         const generalValues = general && typeof general === "object" ? general as Record<string, unknown> : {};
@@ -585,8 +584,13 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
     return customMode === "local" && !apiKey.trim() ? LOCAL_ENDPOINT_AUTH_FALLBACK : apiKey.trim();
   }
 
+  function visionConfig(): VisionModelConfig {
+    return { baseUrl: vision.baseUrl.trim(), apiKey: vision.apiKey.trim(), model: vision.model.trim(),
+      ...(visionTokens !== undefined ? { contextWindowTokens: visionTokens } : {}) };
+  }
+
   function validateProfile(): string | null {
-    if (models.some((item) => parseContextWindow(modelOptions[item]?.contextWindowTokens ?? "") === undefined)) {
+    if (invalidVisionWindow || models.some((item) => parseContextWindow(modelOptions[item]?.contextWindowTokens ?? "") === undefined)) {
       return t("settingsPage.modelSettings.validationContextWindow");
     }
     if (customMode) {
@@ -652,7 +656,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
         return;
       }
       await window.settings.saveConfig({
-        vision: { baseUrl: vision.baseUrl.trim(), apiKey: vision.apiKey.trim(), model: vision.model.trim() },
+        vision: visionConfig(),
         thinkingOverride,
         disableMaxToken,
       });
@@ -707,6 +711,10 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
   }
 
   async function testVision() {
+    if (invalidVisionWindow) {
+      setVisionStatus(t("settingsPage.modelSettings.validationContextWindow"));
+      return;
+    }
     if (!vision.baseUrl.trim() || !vision.model.trim()) {
       setVisionStatus(t("settingsPage.modelSettings.visionRequired"));
       return;
@@ -715,7 +723,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
     setTestingVision(true);
     setVisionStatus(t("settingsPage.modelSettings.testing"));
     try {
-      const result = await window.settings.testVision({ baseUrl: vision.baseUrl.trim(), apiKey: vision.apiKey.trim(), model: vision.model.trim() });
+      const result = await window.settings.testVision(visionConfig());
       setVisionStatus(result.ok
         ? t("settingsPage.modelSettings.testOk", { latency: result.latency ?? 0, sample: result.sample ?? "" })
         : t("settingsPage.modelSettings.testFailed", { error: result.error ?? t("settingsPage.modelSettings.unknownError") }));
@@ -1065,6 +1073,11 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
                 <label className="cy-model-field"><span>{t("settingsPage.modelSettings.baseUrl")}</span><SettingsInput value={vision.baseUrl} onChange={(event) => setVision((current) => ({ ...current, baseUrl: event.target.value }))} placeholder="https://api.openai.com/v1" /></label>
                 <label className="cy-model-field"><span>{t("settingsPage.modelSettings.apiKey")}</span><SettingsPasswordInput showLabel={t("settingsPage.asr.showSecret")} hideLabel={t("settingsPage.asr.hideSecret")} value={vision.apiKey} onChange={(event) => setVision((current) => ({ ...current, apiKey: event.target.value }))} autoComplete="new-password" /></label>
                 <label className="cy-model-field"><span data-settings-search-id="settingsPage.modelSettings.visionModel">{t("settingsPage.modelSettings.visionModel")}</span><SettingsInput value={vision.model} onChange={(event) => setVision((current) => ({ ...current, model: event.target.value }))} placeholder="gpt-4o / qwen-vl-max" /></label>
+                <label className="cy-model-field">
+                  <span data-settings-search-id="settingsPage.modelSettings.visionContextWindow">{t("settingsPage.modelSettings.visionContextWindow")}</span>
+                  <SettingsInput type="number" min={4096} step={1} value={visionContextWindow} aria-invalid={invalidVisionWindow}
+                    onChange={(event) => setVisionContextWindow(event.target.value)} />
+                </label>
                 <div className="cy-model-field cy-model-vision-action"><span data-settings-search-id="settingsPage.modelSettings.visionTestLabel">{t("settingsPage.modelSettings.visionTestLabel")}</span><Button loading={testingVision} onClick={() => void testVision()} icon={<Eye size={15} />}>{t("settingsPage.modelSettings.testVision")}</Button>{visionStatus && <small>{visionStatus}</small>}</div>
               </div>
               <Collapse className="cy-model-advanced" activeKey={expandedPanels.advanced} onChange={(keys) => setExpandedPanels((current) => ({ ...current, advanced: Array.isArray(keys) ? keys : [keys] }))} items={[{

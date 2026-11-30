@@ -25,6 +25,8 @@ import { applyReasoningPreference } from "./reasoning";
 import { DEFAULT_TIMEOUT_SETTINGS } from "../../../shared/timeout-types";
 import { resolveAutomaticToolChoicePolicy, resolveToolChoicePolicy } from "./tool-choice-policy";
 import { getVendorRuntimeSettings } from "./runtime-settings";
+import { applyOutputTokenLimit } from "./output-token-limit";
+import { isDashScopeEndpoint } from "./model-output-bounds";
 import { resolveApiEndpoint } from "../../../shared/api-endpoint";
 import { buildStablePromptCacheKey } from "../prompt-layers";
 import { usesNativeOpenAIResponses } from "../../../shared/openai-responses";
@@ -158,6 +160,8 @@ export class ResponsesAdapter implements ChatVendorAdapter {
   constructor(public readonly id: string, public capability: ProviderCapability) {}
 
   buildRequest(req: ChatRequest, cfg: VendorConfig): HttpRequest {
+    const { thinkingOverride } = getVendorRuntimeSettings(cfg);
+    const url = resolveApiEndpoint(cfg.baseUrl, "responses").url;
     const includeEncryptedReasoning = shouldIncludeEncryptedReasoning(cfg, this.capability);
     const { instructions, input } = toWireInput(req.messages);
 
@@ -172,8 +176,6 @@ export class ResponsesAdapter implements ChatVendorAdapter {
     if (req.temperature !== undefined) body.temperature = req.temperature;
     if (req.topP !== undefined) body.top_p = req.topP;
     // Responses 无 frequency_penalty / repetition_penalty 字段，忽略
-    if (req.maxTokens !== undefined) body.max_output_tokens = req.maxTokens;
-    if (getVendorRuntimeSettings().disableMaxToken) body.max_output_tokens = undefined;
     if (includeEncryptedReasoning) body.include = ["reasoning.encrypted_content"];
 
     const tools = toWireTools(req.tools);
@@ -181,6 +183,7 @@ export class ResponsesAdapter implements ChatVendorAdapter {
       body.tools = tools;
       if (req.toolChoiceIntent) {
         const policy = resolveToolChoicePolicy({
+          thinkingOverride,
           providerId: this.capability.id,
           model: cfg.model,
           transport: this.transport,
@@ -193,6 +196,7 @@ export class ResponsesAdapter implements ChatVendorAdapter {
         else if (policy.kind === "required") body.tool_choice = "required";
         else if (policy.kind === "auto") body.tool_choice = "auto";
       } else if (resolveAutomaticToolChoicePolicy({
+        thinkingOverride,
         providerId: this.capability.id,
         model: cfg.model,
         transport: this.transport,
@@ -217,7 +221,7 @@ export class ResponsesAdapter implements ChatVendorAdapter {
         hasTools: Boolean(req.tools?.length),
         providerId: this.capability.id,
         model: cfg.model,
-        ignoreThinkingOverride: Boolean(manualReasoning),
+        thinkingOverride: manualReasoning ? 0 : thinkingOverride,
       },
     );
     const effort = scratch.reasoning_effort;
@@ -229,14 +233,15 @@ export class ResponsesAdapter implements ChatVendorAdapter {
     const thinkingOff = scratchThinking?.type === "disabled";
     delete scratch.reasoning_effort;
     delete scratch.thinking;
-    delete scratch.enable_thinking;
+    // 百炼 Responses 支持 Qwen 的显式思考开关，其他端点沿用标准的 reasoning.effort。
+    if (!isDashScopeEndpoint(url)) delete scratch.enable_thinking;
     delete scratch.output_config;
     // pro 模式（gpt-5.6 系列）：reasoning.mode="pro"，与 effort 正交。
     // 仅 Responses 协议有此字段，openai transport 静默忽略 proMode。
     const proMode = resolveEffectiveReasoning(
       cfg.reasoning ?? { mode: "auto" },
       reasoningCap,
-      manualReasoning ? 0 : getVendorRuntimeSettings().thinkingOverride,
+      manualReasoning ? 0 : thinkingOverride,
     ).proMode === true;
     // thinking on 且无显式 effort（M3 无 effort 档）→ effort:"minimal" 开启推理；
     // thinking off 映射为 effort:"none"；不可调模型继续使用接口默认值。
@@ -274,9 +279,10 @@ export class ResponsesAdapter implements ChatVendorAdapter {
 
     if (req.extraBody) Object.assign(body, req.extraBody);
     const wireBody = applyManualReasoningBody(body, manualReasoning, cfg.reasoning ?? { mode: "auto" });
+    applyOutputTokenLimit(wireBody, req, cfg, this.transport, url);
 
     return {
-      url: resolveApiEndpoint(cfg.baseUrl, "responses").url,
+      url,
       method: "POST",
       headers: {
         "Content-Type": "application/json",

@@ -37,6 +37,7 @@ import { isToolBreakerTripped, nextToolFailureStreak, toolBreakerMessage } from 
 import { isCancellationError, raceWithSignal } from "../../abort-utils";
 import type { HarnessRun } from "./cyrene-harness";
 import { CHAT_HISTORY_TOOL_IDS } from "../../memory/memory-scope";
+import { removeDuplicateToolOutput } from "./tool-output/model-observation";
 
 /** 工具轮结果：completed = 结果已全部写回，继续下一轮；cancelled = 用户取消。 */
 export type ToolRoundOutcome = "completed" | "cancelled";
@@ -447,6 +448,7 @@ function toolResultMessage(
   if (modelObservation.truncated === true) {
     modelObservation.output = modelObservation.preview ?? modelObservation.message;
   }
+  removeDuplicateToolOutput(modelObservation);
   delete modelObservation.rawResult;
   delete modelObservation.toolOutputRef;
   // 图片引用走独立字段：留在正文 JSON 里只会被当成文字发送，模型看不到图。

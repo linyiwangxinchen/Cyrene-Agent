@@ -131,7 +131,7 @@ export async function runHarnessWithAdapter(
   const completionReason = mapTerminateReason(result.terminateReason);
   // 把 HarnessResult.terminateReason 映射为 canonical terminal，
   // 供 CyreneAgent.runWithEvents 写入 RUN_FINISHED.result。
-  // 优先使用 harness 自身填的 result.terminal（如果未来 harness 内部直接写）。
+  // 优先使用 Harness 带有具体压缩诊断的终态。
   // 修订：success 路径必须消费 Harness 的确定性状态——
   // 若 finalState.uncertainEffects 非空，externalEffectsMayContinue 必须为 true，
   // 即使 status=success 也不能谎报 false（unknown-side-effect 的诚实 final 是允许的）。

@@ -44,9 +44,14 @@ import { INITIAL_HARNESS_CACHE_STATE, DEFAULT_HARNESS_CONFIG } from "./types";
 import { getHarnessBuiltinToolSpecs } from "./builtin-tools";
 import { collectLoadedToolIdsFromHistory, DeferredToolState, TOOL_SEARCH_TOOL_ID, toolSearchToolSpec } from "./tool-search";
 import type { ToolDispatchContext } from "./tool-dispatcher";
-import { computeTokenBudget, compressForAgentLoop, resolveCompactionRetainTokens, type TokenBudget } from "./compaction";
+import { buildCompactionCheckpoint, compressForAgentLoop, findSafeCutPointForRetainedTokens, isCompactionCheckpointMessage, resolveCompactionRetainTokens, resolveReservedOutputTokens, type TokenBudget } from "./compaction";
+import { computeHarnessRequestBudget } from "./request-budget";
+import { resolveModelContextWindow } from "../vendors/model-output-bounds";
+import { fitToolResultPreviews, resolveReadableToolOutputRefs } from "./tool-output/fit-tool-result-previews";
+import { READ_TOOL_RESULT_TOOL_ID } from "./tool-output/read-tool-result";
 import { estimateMessageTokens } from "../context-manager";
-import { getTranscriptCompactionDisplayMessage } from "../../../shared/transcript-compaction-error";
+import { createTranscriptCompactionRequiredError, TranscriptCompactionRequiredError } from "../../../shared/transcript-compaction-error";
+import { mapTerminateReasonToTerminal } from "./adapter/terminal-mapper";
 import { emitContextUsage, emitCacheDiagnostic } from "./harness-observability";
 import { StreamController } from "./stream-controller";
 import { TimeoutClock } from "./timeout-clock";
@@ -87,6 +92,8 @@ export interface HarnessRun {
   /** 按需加载工具的已加载集合；挂在 run 上，压缩只替换 messages，不影响它。 */
   deferredTools: DeferredToolState;
   messages: ChatMessage[];
+  /** 运行中历史只追加；相同前缀未能缩短时，等有新的可压缩消息或达到硬限再重试。 */
+  lastUnreducedPrefixEnd?: ChatMessage;
   toolOutputs: ToolOutputRef[];
   cache: HarnessCacheState;
   /** 已完成的工具执行轮数（最终无工具的回复轮不计入；LLM 请求轮数 = rounds + 最终回复轮）。 */
@@ -164,8 +171,7 @@ export async function runCyreneHarness(input: HarnessInput): Promise<HarnessResu
         await compaction;
       } catch (error) {
         if (input.signal?.aborted) return cancelledResult(run);
-        return finishRun(run, getTranscriptCompactionDisplayMessage(error)
-          ?? `上下文压缩失败：${errorMessage(error)}`, true, "error");
+        return finishCompactionFailure(run, createTranscriptCompactionRequiredError(error));
       }
       // 会话摘要已提交检查点，运行历史与后续轮次从同一压缩视图继续。
     }
@@ -182,6 +188,7 @@ export async function runCyreneHarness(input: HarnessInput): Promise<HarnessResu
     } catch (err) {
       // signal abort 属于用户取消：按 cancelled 结算，不归类为 error。
       if (input.signal?.aborted) return cancelledResult(run);
+      if (err instanceof TranscriptCompactionRequiredError) return finishCompactionFailure(run, err);
       // 失败摘要：模型名 / 请求地址 / 错误码置顶，堆栈跟在后面，定位不用翻设置。
       const errorMsg = err instanceof Error ? err.message : String(err);
       const errCode = (err as { code?: string }).code ?? "无错误码";
@@ -329,6 +336,9 @@ function applyRunAdjustments(run: HarnessRun, adjustments: RunAdjustmentMessage[
 /** 初始化单次运行：合并配置、深拷贝状态、构建工具清单与 dispatch 上下文。 */
 function createRun(input: HarnessInput): HarnessRun {
   const config: HarnessConfig = { ...DEFAULT_HARNESS_CONFIG, ...input.config };
+  config.contextWindowTokens = resolveModelContextWindow(input.vendorConfig, getAdapterForConfig(input.vendorConfig).transport,
+    input.config?.contextWindowTokens ?? input.vendorConfig.contextWindowTokens);
+  config.reservedOutputTokens = resolveReservedOutputTokens(config.contextWindowTokens, input.config?.reservedOutputTokens);
   const state: AgentState = input.initialState
     ? deepClone(input.initialState)
     : { todoItems: [], uncertainEffects: [] };
@@ -403,6 +413,21 @@ function createRun(input: HarnessInput): HarnessRun {
     allowedBuiltinToolIds: input.allowedBuiltinToolIds,
     signal: input.signal,
     toolOutputStore: input.toolOutputStore,
+    getReadToolResultMaxBytes: () => {
+      const budget = computeHarnessRequestBudget(input.vendorConfig, buildRoundPromptLayers(run), run.messages, run.allToolSpecs, config);
+      let calls = 1;
+      for (let index = run.messages.length - 1; index >= 0; index--) {
+        const message = run.messages[index]!;
+        if (message.role === "assistant") {
+          calls = message.toolCalls?.length || 1;
+          break;
+        }
+      }
+      // 并行工具共享剩余空间。已接近上限时仍允许一小页，下一轮可先缩短旧预览。
+      const minimumPage = Math.min(1024, budget.usableInputBudget / 8);
+      const pool = Math.min(budget.usableInputBudget / 2, Math.max(minimumPage, budget.usableInputBudget - budget.estimatedInput));
+      return Math.max(0, Math.floor(pool / calls));
+    },
     toolContext: input.toolContext,
     onToolStarted: recordToolStarted,
     onEffectResolution: recordEffectResolution,
@@ -578,73 +603,117 @@ function buildRoundPromptLayers(run: HarnessRun): PromptLayers {
  * 保证主循环到首次 LLM fetch 之间保持同步直达。
  */
 function compactIfNeeded(run: HarnessRun, promptLayers: PromptLayers): Promise<void> | undefined {
-  const { config } = run;
-  const stableSystemPrompt = buildStableSystemPrefix(promptLayers);
-  const budgetPrompt = [stableSystemPrompt, promptLayers.runtimeContext].filter(Boolean).join("\n\n");
-  const budget = computeTokenBudget(
-    budgetPrompt,
-    run.allToolSpecs,
-    run.messages,
-    config.contextWindowTokens,
-    config.reservedOutputTokens,
-    config.safetyMarginTokens,
-    config.compactionThreshold,
-    modelMessageOrigin(getAdapterForConfig(run.input.vendorConfig), run.input.vendorConfig),
-  );
+  const budget = computeHarnessRequestBudget(run.input.vendorConfig, promptLayers, run.messages, run.allToolSpecs, run.config);
   if (!budget.needsCompaction) return undefined;
-  return runCompaction(run, stableSystemPrompt, budgetPrompt, budget);
+  return runCompaction(run, promptLayers, budget);
 }
 
-async function runCompaction(run: HarnessRun, stableSystemPrompt: string, budgetPrompt: string, budget: TokenBudget): Promise<void> {
+function finishCompactionFailure(run: HarnessRun, failure: TranscriptCompactionRequiredError): HarnessResult {
+  return {
+    ...finishRun(run, failure.displayMessage, true, "error"),
+    terminal: { ...mapTerminateReasonToTerminal("error"), compactionFailure: failure.failure },
+  };
+}
+
+/** 完整工具结果仍归原会话所有。只调整这一轮可读取原文的模型视图。 */
+async function fitStoredResults(run: HarnessRun, messages: ChatMessage[], budget: TokenBudget): Promise<ChatMessage[]> {
+  if (budget.estimatedInput <= budget.usableInputBudget || !run.input.toolOutputStore
+    || !run.allToolSpecs.some(tool => tool.name === READ_TOOL_RESULT_TOOL_ID)) return messages;
+  const origin = modelMessageOrigin(getAdapterForConfig(run.input.vendorConfig), run.input.vendorConfig);
+  const fixedTokens = budget.estimatedInput - estimateMessageTokens(messages, origin);
+  const maxMessageTokens = budget.usableInputBudget - fixedTokens;
+  if (maxMessageTokens <= 0) return messages;
+  const refs = await resolveReadableToolOutputRefs(messages, run.toolOutputs, run.input.toolOutputStore, run.input.toolContext, run.input.signal);
+  run.input.signal?.throwIfAborted();
+  return fitToolResultPreviews(messages, { maxMessageTokens, messageOrigin: origin, readableRefs: refs });
+}
+
+async function runCompaction(run: HarnessRun, promptLayers: PromptLayers, budget: TokenBudget): Promise<void> {
   const { input, config } = run;
   const messageOrigin = modelMessageOrigin(getAdapterForConfig(input.vendorConfig), input.vendorConfig);
-  console.log(`${LOG_PREFIX} mid-loop compaction triggered (estimated=${budget.estimatedInput} budget=${budget.usableInputBudget})`);
+  const measure = (messages: ChatMessage[]) => computeHarnessRequestBudget(input.vendorConfig, promptLayers, messages, run.allToolSpecs, config);
+  if (budget.estimatedInput > budget.usableInputBudget) {
+    const projected = await fitStoredResults(run, run.messages, budget);
+    if (projected !== run.messages) {
+      run.messages = projected;
+      run.cache = { cacheEpoch: run.cache.cacheEpoch + 1, epochReason: "compaction" };
+      budget = measure(projected);
+      if (budget.estimatedInput <= budget.usableInputBudget) return;
+    }
+  }
   const messageCountBefore = run.messages.length;
-  emitContextUsage(run, "preCompaction");
-  input.onCompactionLifecycle?.({ status: "started", messageCountBefore });
   let retainTokens = Math.floor(config.contextWindowTokens * config.compactionRetainRatio);
   // 运行时环境等内部事实不属于会话历史；压缩后继续供本轮使用。
   const transientMessages = run.messages.filter((message) => message.visibility === "internal"
     && message.role === "user"
     && message.internal?.runId === (input.runId ?? "harness-run"));
   const durableCompaction = Boolean(input.compactTranscript && input.transcriptSink);
-  if (durableCompaction) {
+  const canDefer = budget.estimatedInput <= budget.usableInputBudget;
+  let prefixEnd: ChatMessage | undefined;
+  if (durableCompaction || !canDefer) {
+    const history = durableCompaction ? run.messages.filter((message) => !transientMessages.includes(message)) : run.messages;
+    if (canDefer && findSafeCutPointForRetainedTokens(history, 1, messageOrigin) === 0) return;
     retainTokens = resolveCompactionRetainTokens({
-      messages: run.messages.filter((message) => !transientMessages.includes(message)),
+      messages: history,
       defaultRetainTokens: retainTokens,
       usableInputBudget: budget.usableInputBudget,
       fixedInputTokens: budget.estimatedInput - estimateMessageTokens(run.messages, messageOrigin),
-      transientTokens: estimateMessageTokens(transientMessages, messageOrigin),
+      transientTokens: durableCompaction ? estimateMessageTokens(transientMessages, messageOrigin) : 0,
       messageOrigin,
     });
+    if (canDefer) {
+      const cut = findSafeCutPointForRetainedTokens(history, retainTokens, messageOrigin);
+      prefixEnd = history[cut - 1];
+      // 短用户指令后接大工具批次时，唯一安全前缀可能比检查点标记本身还短。
+      if (!prefixEnd || prefixEnd === run.lastUnreducedPrefixEnd
+        || (cut === 1 && isCompactionCheckpointMessage(prefixEnd))
+        || estimateMessageTokens(history.slice(0, cut), messageOrigin) <= estimateMessageTokens([buildCompactionCheckpoint("x")], messageOrigin)) return;
+    }
   }
-  const compactedMessages = durableCompaction
-    ? [...await input.compactTranscript!({ retainTokens, transientMessages, signal: input.signal }), ...transientMessages]
-    : await compressForAgentLoop({
+  console.log(`${LOG_PREFIX} mid-loop compaction triggered (estimated=${budget.estimatedInput} budget=${budget.usableInputBudget})`);
+  emitContextUsage(run, "preCompaction");
+  input.onCompactionLifecycle?.({ status: "started", messageCountBefore });
+  let compactedMessages: ChatMessage[];
+  if (durableCompaction) {
+    try {
+      compactedMessages = [...await input.compactTranscript!({ retainTokens, transientMessages, signal: input.signal }), ...transientMessages];
+    } catch (error) {
+      if (!canDefer || !(error instanceof TranscriptCompactionRequiredError) || error.reason !== "summary_not_smaller") throw error;
+      run.lastUnreducedPrefixEnd = prefixEnd;
+      input.onCompactionLifecycle?.({ status: "deferred", messageCountBefore });
+      return;
+    }
+  } else {
+    compactedMessages = await compressForAgentLoop({
       messages: run.messages,
       messageOrigin,
       retainTokens,
       summarize: (history) => summarizeHistory(
         input.vendorConfig,
-        stableSystemPrompt,
+        buildStableSystemPrefix(promptLayers),
         history,
         run.allToolSpecs,
         input.signal,
         {
+          budgetConfig: config,
           maxRetries: config.modelRequestMaxRetries,
           idleTimeoutMs: config.modelRequestIdleTimeoutMs,
           onStatus: (status) => input.onEvent?.({ type: "model_retry", status }),
         },
       ),
     });
-  if (durableCompaction) {
-    const after = computeTokenBudget(budgetPrompt, run.allToolSpecs, compactedMessages,
-      config.contextWindowTokens, config.reservedOutputTokens, config.safetyMarginTokens, config.compactionThreshold, messageOrigin);
-    if (after.estimatedInput > after.usableInputBudget) {
-      throw new Error("摘要生成后，系统提示词、工具定义与最新消息仍超过模型输入容量。请减少启用的工具或缩短最新消息，或选择上下文更大的模型。原会话记录已保留。");
+  }
+  // 检查点重建会重新加载工具原文或附件。无持久化 sink 的调用同样遵守硬预算。
+  const after = measure(compactedMessages);
+  if (after.estimatedInput > after.usableInputBudget) {
+    const projected = await fitStoredResults(run, compactedMessages, after);
+    if (projected === compactedMessages || measure(projected).estimatedInput > after.usableInputBudget) {
+      throw createTranscriptCompactionRequiredError(undefined, "post_compaction_over_budget");
     }
+    compactedMessages = projected;
   }
   if (compactedMessages !== run.messages) {
+    run.lastUnreducedPrefixEnd = undefined;
     run.cache = { cacheEpoch: run.cache.cacheEpoch + 1, epochReason: "compaction" };
     run.messages = compactedMessages;
     input.onCompactionLifecycle?.({

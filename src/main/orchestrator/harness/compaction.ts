@@ -10,6 +10,7 @@
  */
 
 import type { ChatMessage, ModelMessageOrigin } from "../vendors/types";
+import { createTranscriptCompactionRequiredError } from "../../../shared/transcript-compaction-error";
 import { estimateTokens, estimateMessageTokens } from "../context-manager";
 import { DEFAULT_HARNESS_CONFIG } from "./types";
 
@@ -24,10 +25,15 @@ export interface TokenBudget {
   needsCompaction: boolean;
 }
 
+/** 与摘要输出使用同一小窗口占比，标准窗口仍预留 8192 个输出 token。 */
+export function resolveReservedOutputTokens(contextWindow: number, configured?: number): number {
+  return configured ?? Math.min(DEFAULT_HARNESS_CONFIG.reservedOutputTokens, Math.max(1, Math.floor(contextWindow * 0.2)));
+}
+
 /** 按总上下文容量触发压缩；小窗口仍优先满足输出预留与安全余量。 */
 export function resolveCompactionTriggerTokens(
   contextWindow: number,
-  reservedOutput = DEFAULT_HARNESS_CONFIG.reservedOutputTokens,
+  reservedOutput = resolveReservedOutputTokens(contextWindow),
   safetyMargin = DEFAULT_HARNESS_CONFIG.safetyMarginTokens,
   threshold = DEFAULT_HARNESS_CONFIG.compactionThreshold,
 ): number {
@@ -176,17 +182,17 @@ export function resolveCompactionRetainTokens(input: {
 }): number {
   const availableHistoryTokens = Math.floor(input.usableInputBudget - input.fixedInputTokens - input.transientTokens);
   if (availableHistoryTokens <= 0) {
-    throw new Error("系统提示词、工具定义和本轮运行环境已占满模型输入容量，请减少启用的工具或缩短运行环境，或选择上下文更大的模型。原会话历史已保留。");
+    throw createTranscriptCompactionRequiredError(undefined, "fixed_input_over_budget");
   }
 
   // 只保留最后一条消息时仍需把跨边界的工具调用及结果整组保留。
   const latestGroupCut = findSafeCutPointForRetainedTokens(input.messages, 1, input.messageOrigin);
   if (latestGroupCut <= 0) {
-    throw new Error("当前历史只有一组不可拆分的最新消息或工具调用，无法安全压缩。请缩短该消息或工具输出，或选择上下文更大的模型。原会话历史已保留。");
+    throw createTranscriptCompactionRequiredError(undefined, "indivisible_history");
   }
   const minimumTailTokens = estimateMessageTokens(input.messages.slice(latestGroupCut), input.messageOrigin);
   if (minimumTailTokens >= availableHistoryTokens) {
-    throw new Error("最新一组消息或工具结果已占满可用输入容量，压缩更早历史也无法继续。请缩短最新消息或工具输出，或选择上下文更大的模型。原会话历史已保留。");
+    throw createTranscriptCompactionRequiredError(undefined, "latest_group_over_budget");
   }
 
   const summaryReserve = Math.min(1_024, availableHistoryTokens - minimumTailTokens);
@@ -256,6 +262,7 @@ export interface CompactionOptions {
   retainTokens: number;
   /** 压缩回调：把待压缩的原始消息序列摘要成一段。 */
   summarize: (history: ChatMessage[]) => Promise<string>;
+  onSummaryNotSmaller?: () => void;
 }
 
 /**
@@ -282,6 +289,7 @@ export async function compressForAgentLoop(
     if (!summary.trim()) return messages;
     const summaryMessage = buildCompactionCheckpoint(summary);
     if (estimateMessageTokens([summaryMessage], options.messageOrigin) >= estimateMessageTokens(toCompress, options.messageOrigin)) {
+      options.onSummaryNotSmaller?.();
       return messages;
     }
     return [summaryMessage, ...toKeep];

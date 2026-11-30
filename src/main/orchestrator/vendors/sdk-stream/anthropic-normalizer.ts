@@ -167,7 +167,7 @@ function validateTerminalToolCalls(toolCalls: ToolCall[]): void {
 function normalizedFinishReason(reason: string | undefined): string | undefined {
   if (reason === "tool_use") return "tool_calls";
   if (reason === "end_turn") return "stop";
-  if (reason === "max_tokens") return "length";
+  if (reason === "max_tokens" || reason === "model_context_window_exceeded") return "length";
   return reason;
 }
 

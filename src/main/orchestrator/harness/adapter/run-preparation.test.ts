@@ -45,7 +45,7 @@ describe("harness run preparation", () => {
       runId: "run-preparation",
       conversationId: "thread-1",
       conversationMode: "work",
-      settings: { provider: "test", baseUrl: "", model: "model", apiKey: "" },
+      settings: { provider: "test", baseUrl: "", model: "model", apiKey: "", contextWindowTokens: 4096 },
       messages: [{ role: "user", content: "开始" }],
       toolSystemContent: "",
       soulSystemBaseContent: "persona",
@@ -54,6 +54,7 @@ describe("harness run preparation", () => {
     expect(trace).toEqual(["materialize", "create"]);
     expect(prepared.runId).toBe("run-preparation");
     expect(prepared.systemPrompt).toBe("stable");
+    expect(prepared.vendorConfig.contextWindowTokens).toBe(4096);
     expect(prepared.runMessages).toContainEqual({ role: "user", content: "materialized" });
     expect(runStore.create).toHaveBeenCalledWith({
       conversationId: "thread-1",

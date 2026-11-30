@@ -105,6 +105,7 @@ const sections: {
       "settingsPage.modelSettings.imageGenerationModel",
       "settingsPage.modelSettings.visionModel",
       "settingsPage.modelSettings.visionTestLabel",
+      "settingsPage.modelSettings.visionContextWindow",
       "settingsPage.modelSettings.thinkingOverride",
     ],
   },

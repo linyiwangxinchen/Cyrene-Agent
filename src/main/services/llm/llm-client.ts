@@ -7,6 +7,7 @@ import type {
 } from "../../orchestrator/vendors";
 import { AgentRuntimeError } from "../../orchestrator/agent-runtime-error";
 import { streamChatWithAiSdk } from "../../orchestrator/vendors/model-runtime";
+import { fitModelRequestToWindow } from "../../orchestrator/harness/request-budget";
 import {
   createVisibleStreamFilter,
   stripThinkBlocks,
@@ -60,7 +61,7 @@ export interface LlmClient {
 export type LlmRequestSettings = Pick<
   ModelSettings,
   "provider" | "baseUrl" | "model" | "apiKey" | "explicitTransport" | "reasoning" | "manualReasoning"
->;
+> & { contextWindowTokens?: number };
 
 function buildVendorConfig(settings: LlmRequestSettings): VendorConfig {
   return {
@@ -71,6 +72,7 @@ function buildVendorConfig(settings: LlmRequestSettings): VendorConfig {
     explicitTransport: settings.explicitTransport,
     reasoning: settings.reasoning,
     manualReasoning: settings.manualReasoning,
+    contextWindowTokens: settings.contextWindowTokens,
   };
 }
 
@@ -117,12 +119,12 @@ export function createLlmClient(): LlmClient {
       const response = await streamChatWithSdk({
         adapter,
         config: cfg,
-        request: {
+        request: fitModelRequestToWindow(adapter, cfg, {
           model: cfg.model,
           messages,
           ...(temperature !== undefined ? { temperature } : {}),
           stream: true,
-        },
+        }),
         timeoutMs,
         onDelta: (delta) => {
           if (delta.type !== "text_delta") return;
@@ -206,7 +208,7 @@ export function createLlmClient(): LlmClient {
       const parsed = await generate({
         adapter,
         config: cfg,
-        request: chatRequest,
+        request: fitModelRequestToWindow(adapter, cfg, chatRequest),
         timeoutMs,
         signal,
       });

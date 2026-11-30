@@ -4,6 +4,7 @@
 // 到 src/shared/ 需要 ../../../shared/，到 settings/ 下其他模块用 ../
 
 import type { ApiTransport } from "../../../shared/api-endpoint";
+import type { VisionModelConfig } from "../../../shared/vision-model";
 import type { ChannelRecoveryApi } from "../../../shared/channel-recovery";
 import type { LocalRerankerStatus } from "../../../shared/local-reranker-status";
 import type { ReasoningPreference } from "../../../shared/reasoning";
@@ -73,11 +74,7 @@ export interface ModelSettings {
   modelRequestMaxRetries: number;
   /** CITA 结构化输出重试总预算（秒）。4-30，默认 8。 */
   citaRepairBudgetSec: number;
-  vision?: {
-    baseUrl: string;
-    apiKey: string;
-    model: string;
-  };
+  vision?: VisionModelConfig;
   /** Embedding 维度（可选，仅 cloud 模式）。留空 = 自动探测。 */
   embeddingDimensions?: number;
   multimodal: boolean;
@@ -355,7 +352,7 @@ export interface SettingsApi {
   ) => (() => void) | void;
   testConnection?: (config: { provider: string; baseUrl: string; model: string; apiKey: string; explicitTransport?: ApiTransport; responsesNative?: boolean; reasoning?: ReasoningPreference; manualReasoning?: import("../../../shared/manual-reasoning").ManualReasoningConfig }) => Promise<{ ok: boolean; latency: number; sample?: string; error?: string }>;
   previewReasoning?: (config: { provider: string; baseUrl: string; model: string; apiKey: string; explicitTransport?: ApiTransport; responsesNative?: boolean; reasoning?: ReasoningPreference; manualReasoning?: import("../../../shared/manual-reasoning").ManualReasoningConfig }) => Promise<Record<string, unknown>>;
-  testVision?: (config: { baseUrl: string; apiKey: string; model: string }) => Promise<{ ok: boolean; latency: number; sample?: string; error?: string }>;
+  testVision?: (config: VisionModelConfig) => Promise<{ ok: boolean; latency: number; sample?: string; error?: string }>;
   // main → settings：要求切到指定标签（窗口已打开时由 main 发这个事件）
   onSwitchSection?: (callback: (section: string) => void) => (() => void) | void;
   channelsGetConfig: () => Promise<any>;

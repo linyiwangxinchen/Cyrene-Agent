@@ -1822,6 +1822,7 @@
       "visionDescription": "仅在当前所选模型关闭图片直传时使用；用于识别和转述图片内容。",
       "visionModel": "视觉模型 ID",
       "visionTestLabel": "连接检查",
+      "visionContextWindow": "视觉模型上下文窗口（Token，可选）",
       "testVision": "测试视觉模型",
       "advancedOptions": "自定义端点高级选项",
       "disableMaxToken": "移除 max_token 限制",

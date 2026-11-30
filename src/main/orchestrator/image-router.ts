@@ -8,6 +8,7 @@
 // - reject：当前配置看不了图，reason 是面向用户的人话提示
 
 import type { VisionConfig } from "./vision-captioner";
+import { resolveVisionWindow, type VisionWindowProfile } from "../../shared/vision-model";
 
 /** 图片入口来源，用于日志和针对性提示。 */
 export type ImageSource = "attachment" | "tool" | "channel" | "moments";
@@ -20,8 +21,10 @@ export interface ImageRouteSettings {
   baseUrl: string;
   apiKey: string;
   model: string;
+  contextWindowTokens?: number;
   /** 独立视觉模型配置（可选）。 */
-  vision?: { baseUrl: string; apiKey: string; model: string };
+  vision?: VisionConfig;
+  modelProfiles?: readonly VisionWindowProfile[];
 }
 
 /** 路由结果：三选一。 */
@@ -29,6 +32,11 @@ export type ImageRoute =
   | { mode: "direct" }
   | { mode: "caption"; config: VisionConfig }
   | { mode: "reject"; reason: string };
+
+/** Resolve the saved captioner while the full model catalog is still available. */
+export function configuredCaptionModel(settings: ImageRouteSettings): VisionConfig | undefined {
+  return settings.vision && resolveVisionWindow(settings.vision, [settings, ...(settings.modelProfiles ?? [])]);
+}
 
 /**
  * 统一路由判定。
@@ -45,9 +53,9 @@ export function resolveImageRoute(
   }
 
   // ── 分支二：纯文本主模型 + 已配独立视觉模型 → 转述 ──
-  const v = settings.vision;
+  const v = configuredCaptionModel(settings);
   if (v?.baseUrl && v.apiKey && v.model) {
-    return { mode: "caption", config: { baseUrl: v.baseUrl, apiKey: v.apiKey, model: v.model } };
+    return { mode: "caption", config: v };
   }
 
   // ── 分支三：拒绝，说人话 ──
@@ -85,13 +93,14 @@ export function resolveCaptionVisionConfig(settings: ImageRouteSettings): Captio
 
   // direct：多模态主模型。OpenAI 兼容时主模型兼职看图（现状保留）
   if (settings.explicitTransport !== "anthropic") {
-    return { ok: true, config: { baseUrl: settings.baseUrl, apiKey: settings.apiKey, model: settings.model } };
+    return { ok: true, config: { baseUrl: settings.baseUrl, apiKey: settings.apiKey, model: settings.model,
+      contextWindowTokens: settings.contextWindowTokens } };
   }
 
   // 多模态 + Anthropic：视觉链路只拼 OpenAI 兼容格式，优先独立 VLM，没配则显式拒绝
-  const v = settings.vision;
+  const v = configuredCaptionModel(settings);
   if (v?.baseUrl && v.apiKey && v.model) {
-    return { ok: true, config: { baseUrl: v.baseUrl, apiKey: v.apiKey, model: v.model } };
+    return { ok: true, config: v };
   }
   return {
     ok: false,

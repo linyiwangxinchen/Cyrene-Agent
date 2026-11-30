@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../orchestrator/vendors", () => ({
   getAdapterForConfig: () => ({
+    id: "openai", transport: "openai",
     buildRequest: mocks.buildRequest,
     parseResponse: mocks.parseResponse,
   }),
@@ -244,6 +245,14 @@ describe("runMomentsModel", () => {
       fetchFn,
     });
     expect(result).toEqual({ kind: "error", reason: "tool_content_forbidden" });
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("活动内容超过动态模型的窗口时不发送请求", async () => {
+    const fetchFn = vi.fn();
+    const result = await runMomentsModel({ settings: { ...SETTINGS, contextWindowTokens: 4096 },
+      messages: [{ role: "user", content: "🪐".repeat(1600) }], fetchFn, timeoutMs: 500 });
+    expect(result).toMatchObject({ kind: "error", reason: "post_compaction_over_budget" });
     expect(fetchFn).not.toHaveBeenCalled();
   });
 

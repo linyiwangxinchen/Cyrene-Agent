@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { alignPresetApiBase } from "../shared/api-endpoint";
+import { isValidContextWindowTokens } from "../shared/vision-model";
 import { applyPresentationCheckpointToMessage } from "../main/orchestrator/conversation-transcript-projection";
 import { assertValidPresentationPatch } from "../main/orchestrator/conversation-transcript-types";
 import type {
@@ -346,6 +347,9 @@ export class WebStore {
     const safePatch = structuredClone(patch);
     if (section === "config" && safePatch.vision && typeof safePatch.vision === "object" && !Array.isArray(safePatch.vision)) {
       const incoming = safePatch.vision as Record<string, unknown>;
+      if (incoming.contextWindowTokens !== undefined && !isValidContextWindowTokens(incoming.contextWindowTokens)) {
+        throw new Error("视觉模型上下文窗口须为至少 4096 的整数");
+      }
       const current = this.data.settings.config.vision;
       const currentVision = current && typeof current === "object" && !Array.isArray(current) ? current as Record<string, unknown> : {};
       if (incoming.clearApiKey !== true && incoming.apiKey === "" && typeof currentVision.apiKey === "string" && currentVision.apiKey) incoming.apiKey = currentVision.apiKey;

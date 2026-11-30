@@ -1,6 +1,7 @@
 import { buildChannelSystem, buildCompanionSpeakingContext, buildStylePromptBlock, PRIVATE_CHAT_EXPRESSION, SHARED_CHAT_EXPRESSION } from "./expression-context-core";
 import { XILIAN_REFERENCE_NOTE } from "../persona/xilian-reference-images";
 import { getAdapterForConfig } from "./vendors";
+import { resolveModelContextWindow } from "./vendors/model-output-bounds";
 import { modelMessageOrigin } from "./vendors/model-history";
 // buildAgentRunOptions —— 把 AG-UI 桥的 buildOptions 闭包抽成纯函数。
 //
@@ -27,6 +28,7 @@ import { modelMessageOrigin } from "./vendors/model-history";
 // buildBuildOptionsDeps()（agent-runtime.ts）注入同一份 deps，保证口径一致。
 import { existsSync } from "fs";
 import { basename, resolve } from "path";
+import { isDeepStrictEqual } from "node:util";
 import {
   resolveExecutionMode,
   type CyreneRunOptions,
@@ -42,7 +44,7 @@ import { classifyCompanionPragmatics } from "../relationship/companion-learning"
 import type { CompanionReference } from "../../shared/companion-references";
 import type { ChannelId } from "../channels/types";
 import { validateCaptionImagePath } from "../chat/image-caption";
-import { resolveImageRoute } from "./image-router";
+import { configuredCaptionModel, resolveImageRoute } from "./image-router";
 import {
   buildConversationTimeContext,
   resolveChatContextTimezone,
@@ -71,11 +73,12 @@ import { buildStickerMatchQuery } from "../sticker-query";
 import type { StickerTextEntry } from "../sticker-text-matcher";
 import { isPlanReadOnly, getPlanState } from "./plan-mode";
 import { policyFor, type ToolRiskLevel } from "../permission-policy";
-import { resolveTranscriptRetainTokens, type MaterializedTranscript } from "./conversation-transcript-context";
+import { fitRecipientHistory, resolveTranscriptRetainTokens, type MaterializedTranscript } from "./conversation-transcript-context";
 import type { TaskMethodRun } from "./task-method-learning";
 import type { UncertainEffect } from "./harness/types";
 import { DEFAULT_HARNESS_CONFIG } from "./harness/types";
-import { resolveCompactionTriggerTokens } from "./harness/compaction";
+import { resolveCompactionTriggerTokens, resolveReservedOutputTokens } from "./harness/compaction";
+import { hasToolOutputRef } from "./harness/tool-output/fit-tool-result-previews";
 import { estimateMessageTokens, estimateSingleMessageTokens } from "./context-manager";
 import {
   createTranscriptCompactionRequiredError,
@@ -315,7 +318,8 @@ export interface ModelSettingsLite {
   /** 默认为 true；用户显式关闭时，图片先交给独立视觉模型转成文字。 */
   multimodal?: boolean;
   /** 独立视觉模型配置（可选）。image-router 路由判定用。 */
-  vision?: { baseUrl: string; apiKey: string; model: string };
+  vision?: import("../../shared/vision-model").VisionModelConfig;
+  modelProfiles?: readonly import("../../shared/vision-model").VisionWindowProfile[];
   /** 上下文窗口大小（Token）。来自 ModelSettings.contextWindowTokens。 */
   contextWindowTokens?: number;
   /** 主模型请求的额外重试次数；旧设置回退到 5。 */
@@ -570,13 +574,16 @@ function buildImageCaptionFallbackMessages(
   messages: ChatMessage[],
   input: AguiRunInput,
   deps: BuildOptionsDeps,
-): (() => Promise<ChatMessage[]>) | undefined {
+): CyreneRunOptions["imageCaptionFallback"] {
   const hasHistoryImages = messages.some((message) => message.role === "user"
     && message.userAttachments?.some((attachment) => attachment.kind === "image" && attachment.filePath));
   if ((!input.imageAttachments?.length && !hasHistoryImages) || !deps.captionImageForFallback) return undefined;
-  return async () => {
+  return async rebuiltHistory => {
     // 使用原始文本上下文重新装配，不能把已直发的 base64 图片留在降级请求中。
-    const historical = await withHistoricalImageAttachments(messages, input, deps, { mode: "caption" });
+    const source = rebuiltHistory?.map(message => message.role === "user" && Array.isArray(message.content)
+      ? { ...message, content: contentToText(message.content.filter(b => b.type === "text" && b.text !== XILIAN_REFERENCE_NOTE)) }
+      : message) ?? messages;
+    const historical = await withHistoricalImageAttachments(source, input, deps, { mode: "caption" });
     const captioned = await withCaptionedImageAttachments(historical, input, deps);
     return [
       { role: "system", content: systemContent() },
@@ -706,33 +713,30 @@ export async function buildAgentRunOptions(
   }
   // 权威轨迹上下文：桌面 bridge 在 canonical append 后传入 modelContext；
   // 若由其它主进程入口调用，则从同一 journal reader 构建，不读取 renderer 历史。
-  const contextWindowTokens = settings.contextWindowTokens ?? 256_000;
+  const adapter = getAdapterForConfig(settings);
+  const contextWindowTokens = resolveModelContextWindow(settings, adapter.transport);
   const retainTokens = resolveTranscriptRetainTokens(contextWindowTokens);
+  let requiresToolDispatch: ReturnType<typeof createTranscriptCompactionRequiredError> | undefined;
   let transcriptContext = input.modelContext
     ?? (input.currentUser && input.sessionId
       ? await requireBuildModelContext(deps)(input.sessionId, retainTokens)
       : undefined);
   // 多联系人渠道回合只从隔离视图保留最近可容纳的完整轮次。无工具 Chat 也走这里。
   if (transcriptContext?.recipientIsolated && transcriptContext.messages.length > 0) {
-    const messages = transcriptContext.messages;
-    let start = messages.length - 1;
-    let tokensLeft = retainTokens;
-    for (let index = start; index >= 0; index--) {
-      tokensLeft -= estimateSingleMessageTokens(messages[index]);
-      if (tokensLeft <= 0) {
-        if (index === messages.length - 1) throw createTranscriptCompactionRequiredError();
-        break;
-      }
-      if (messages[index].role === "user") start = index;
-    }
-    if (start > 0) transcriptContext = { ...transcriptContext, messages: messages.slice(start) };
+    const hardLimit = contextWindowTokens - resolveReservedOutputTokens(contextWindowTokens) - DEFAULT_HARNESS_CONFIG.safetyMarginTokens;
+    transcriptContext = { ...transcriptContext, messages: fitRecipientHistory(transcriptContext.messages, hardLimit) };
   // 其余长会话先提交统一压缩检查点，再重读 canonical journal。
   } else if (input.sessionId && transcriptContext) {
     const compactionTriggerTokens = resolveCompactionTriggerTokens(contextWindowTokens);
-    const messageOrigin = modelMessageOrigin(getAdapterForConfig(settings), settings);
+    const hardLimit = contextWindowTokens - resolveReservedOutputTokens(contextWindowTokens) - DEFAULT_HARNESS_CONFIG.safetyMarginTokens;
+    const messageOrigin = modelMessageOrigin(adapter, settings);
     const estimatedMessages = estimateMessageTokens(transcriptContext.messages, messageOrigin);
     if (estimatedMessages >= compactionTriggerTokens) {
       if (!deps.compactTranscript) throw new Error("TRANSCRIPT_COMPACTION_REQUIRED");
+      // Learn、Code、Work 和启用工具的 Chat 在 Harness 发送前校验引用并缩短结果。
+      // Chat 的最终工具目录由本轮渠道和记忆权限决定，在组装完成后再确定能否延后。
+      const hasRecoverableResult = (view: MaterializedTranscript): boolean => !view.recipientIsolated && Boolean(deps.buildModelContext)
+        && view.messages.some(message => hasToolOutputRef(message) && (!input.channel || !isDesktopBrowserTool(message.name!)));
       try {
         await deps.compactTranscript({
           conversationId: input.sessionId,
@@ -743,12 +747,17 @@ export async function buildAgentRunOptions(
         });
       } catch (error) {
         const failure = createTranscriptCompactionRequiredError(error);
-        console.error("[BuildOptions] transcript compaction failed", {
-          reason: failure.reason,
-          detail: getTranscriptCompactionDisplayMessage(failure),
-          ...getTranscriptCompactionDiagnostics(failure),
-        });
-        throw failure;
+        const cannotShrinkHistory = failure.reason === "no_safe_boundary" || failure.reason === "summary_not_smaller";
+        const canRecheck = deps.buildModelContext && (estimatedMessages <= hardLimit || hasRecoverableResult(transcriptContext));
+        if (!cannotShrinkHistory || !canRecheck) {
+          console.error("[BuildOptions] transcript compaction failed", {
+            reason: failure.reason,
+            detail: getTranscriptCompactionDisplayMessage(failure),
+            ...getTranscriptCompactionDiagnostics(failure),
+          });
+          throw failure;
+        }
+        requiresToolDispatch = failure;
       }
       transcriptContext = await requireBuildModelContext(deps)(input.sessionId, retainTokens);
       // Another entrance (e.g. Web while WeChat is compacting) may append a new
@@ -760,9 +769,16 @@ export async function buildAgentRunOptions(
           throw createTranscriptCompactionRequiredError(undefined, "history_changed");
         }
       }
-      if (estimateMessageTokens(transcriptContext.messages, messageOrigin) >= compactionTriggerTokens) {
-        throw createTranscriptCompactionRequiredError();
-      }
+      const remaining = estimateMessageTokens(transcriptContext.messages, messageOrigin);
+      if (remaining > hardLimit) {
+        const latest = transcriptContext.messages.at(-1);
+        if (latest?.role === "user" && estimateSingleMessageTokens(latest, messageOrigin) > hardLimit) {
+          throw createTranscriptCompactionRequiredError(undefined, "latest_group_over_budget");
+        }
+        const failure = createTranscriptCompactionRequiredError(undefined, "post_compaction_over_budget");
+        if (!hasRecoverableResult(transcriptContext)) throw failure;
+        requiresToolDispatch ??= failure;
+      } else requiresToolDispatch = undefined;
     }
   }
   const transcriptMessages = (transcriptContext && input.channel
@@ -1367,6 +1383,7 @@ export async function buildAgentRunOptions(
   const memoryIsCurrent = memoryStillAvailable();
   const frozenPrompts = assemblePrompts(memoryIsCurrent);
   const { finalTools, finalCapabilities, finalDeferredToolIds, historyToolContext, toolSystemContent, soulSystemBaseContent, soulRuntimeContext } = frozenPrompts;
+  if (requiresToolDispatch && isChatMode && finalTools.length === 0) throw requiresToolDispatch;
   const imageCaptionFallback = directVisionOk
     ? buildImageCaptionFallbackMessages(
         () => {
@@ -1396,13 +1413,13 @@ export async function buildAgentRunOptions(
         explicitTransport: settings.explicitTransport,
         responsesNative: settings.responsesNative,
         multimodal: settings.multimodal,
-        vision: settings.vision,
+        vision: configuredCaptionModel(settings),
         imageGeneration: settings.imageGeneration && selfieTurn
           ? { ...settings.imageGeneration, quality: "medium" as const }
           : settings.imageGeneration,
         reasoning: settings.reasoning,
         manualReasoning: settings.manualReasoning,
-        contextWindowTokens: settings.contextWindowTokens ?? 256000,
+        contextWindowTokens,
         modelRequestMaxRetries: settings.modelRequestMaxRetries ?? 5,
       },
       maxParallelToolCalls: typeof generalSettings.maxParallelToolCalls === "number"
@@ -1410,10 +1427,11 @@ export async function buildAgentRunOptions(
         : 4,
       messages: fcMessages,
       cleanMessages: cleanFcMessages,
+      recipientIsolated: transcriptContext?.recipientIsolated,
       conversationId,
       assistantTurnId: input.assistantTurnId,
       ...(!transcriptContext?.recipientIsolated && input.sessionId && deps.compactTranscript && deps.buildModelContext ? {
-        compactTranscript: async ({ retainTokens: tailTokens, transientMessages, signal }) => {
+        compactTranscript: async ({ retainTokens: tailTokens, transientMessages, signal, chatImageMode }) => {
           await deps.compactTranscript!({
             conversationId: input.sessionId!,
             trigger: "automatic",
@@ -1423,6 +1441,12 @@ export async function buildAgentRunOptions(
             signal,
           });
           const compactedContext = await requireBuildModelContext(deps)(input.sessionId!, tailTokens);
+          if (chatImageMode && transcriptContext) {
+            const latestUser = (view: MaterializedTranscript) => view.messages.filter(m => m.role === "user" && m.visibility !== "internal").at(-1);
+            if (!isDeepStrictEqual(latestUser(transcriptContext), latestUser(compactedContext))) {
+              throw createTranscriptCompactionRequiredError(undefined, "history_changed");
+            }
+          }
           // journal 只保存附件引用。工具循环压缩后也要重新读图，不能把纯文本
           // 历史直接交回 Harness，更不能复用压缩前的 currentUser / 旧附件。
           const compactedInput: AguiRunInput = {
@@ -1433,12 +1457,17 @@ export async function buildAgentRunOptions(
           const compactedMessages = compactedHistory.map((message) => message.role === "user"
             ? withAttachmentPathReferences([message], message.userAttachments)[0]
             : message);
-          const historical = await withHistoricalImageAttachments(compactedMessages, compactedInput, deps, imageRoute);
-          return directVisionOk
-            ? withDirectImageAttachments(historical, compactedInput)
-            : imageRoute.mode === "caption"
+          const rebuilt = chatImageMode
+            ? buildConversationTimeContext(compactedMessages as unknown as ChatContextMessage[], resolveChatContextTimezone(profile.timezone))
+              .timestampedMessages as unknown as ChatMessage[]
+            : compactedMessages;
+          const route = chatImageMode === "caption" ? { mode: "caption" as const } : imageRoute;
+          const historical = await withHistoricalImageAttachments(rebuilt, compactedInput, deps, route);
+          return route.mode === "direct"
+            ? withCharacterReferenceImages(withDirectImageAttachments(historical, compactedInput), chatImageMode ? xilianReferences : [])
+            : route.mode === "caption"
               ? await withCaptionedImageAttachments(historical, compactedInput, deps)
-              : withImageRejectNotice(historical, compactedInput, imageRoute.reason);
+              : withImageRejectNotice(historical, compactedInput, route.reason);
         },
       } : {}),
       executionMode,

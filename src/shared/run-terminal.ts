@@ -25,6 +25,8 @@ export interface CyreneRunTerminalResult {
   status: CyreneTerminalStatus;
   /** 机器可读原因码（max_rounds / call_timeout / user_cancelled / run_timeout 等）。 */
   reason?: string;
+  /** 会话自动压缩失败时的安全诊断，保留原有 reason 供程序判断。 */
+  compactionFailure?: import("./transcript-compaction-error").TranscriptCompactionFailure;
   /**
    * 已冻结的 invariant：渲染端据此决定是否假定 run 已干净结束。
    * - 普通成功、无 unresolved uncertainty → false

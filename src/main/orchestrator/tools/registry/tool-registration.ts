@@ -40,7 +40,8 @@ export function registerAllTools(deps: { lspManager: LspManager; gmailService?: 
   setTranslateConfig(() => {
     const s = resolveModelSettingsProfile(loadModelSettings());
     return s.apiKey
-      ? { provider: s.provider, baseUrl: s.baseUrl, model: s.model, apiKey: s.apiKey, explicitTransport: s.explicitTransport }
+      ? { provider: s.provider, baseUrl: s.baseUrl, model: s.model, apiKey: s.apiKey, explicitTransport: s.explicitTransport,
+        contextWindowTokens: s.contextWindowTokens }
       : null;
   });
   registerLifeTools();

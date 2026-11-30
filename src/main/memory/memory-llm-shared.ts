@@ -27,6 +27,7 @@ export interface MemoryModelConfig {
   model: string;
   apiKey: string;
   explicitTransport?: "openai" | "anthropic" | "responses" | "auto";
+  contextWindowTokens?: number;
 }
 
 /** 旧 DeepSeek 默认值 — 仅用于兼容已迁移用户的配置文件。 */
@@ -52,6 +53,7 @@ interface RawSettings {
   memoryBaseUrl?: string;
   memoryModel?: string;
   memoryApiKey?: string;
+  memoryContextWindowTokens?: number;
 }
 
 function parseTransport(value: unknown): MemoryModelConfig["explicitTransport"] {
@@ -81,6 +83,8 @@ export function loadMemoryModelConfig(): MemoryModelConfig {
           model: raw.memoryModel ?? "",
           apiKey: raw.memoryApiKey,
           explicitTransport: parseTransport(raw.explicitTransport),
+          ...(typeof raw.memoryContextWindowTokens === "number" && Number.isFinite(raw.memoryContextWindowTokens)
+            && raw.memoryContextWindowTokens > 0 ? { contextWindowTokens: Math.floor(raw.memoryContextWindowTokens) } : {}),
         };
       }
     }
@@ -102,6 +106,7 @@ export function loadMemoryModelConfig(): MemoryModelConfig {
       model: settings.model.trim(),
       apiKey: mainApiKey,
       explicitTransport: parseTransport(settings.explicitTransport),
+      contextWindowTokens: settings.contextWindowTokens,
     };
   }
 

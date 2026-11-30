@@ -5,7 +5,9 @@ import {
   compressForAgentLoop,
   findSafeCutPointForRetainedTokens,
   isToolPairSafeBoundary,
+  resolveCompactionTriggerTokens,
   resolveCompactionRetainTokens,
+  resolveReservedOutputTokens,
 } from "./compaction";
 
 function message(role: ChatMessage["role"], content: string): ChatMessage {
@@ -50,9 +52,9 @@ describe("durable compaction tail budget", () => {
     const messages = [tokenMessage(2_000), tokenMessage(2_000)];
     const original = structuredClone(messages);
     expect(() => resolveCompactionRetainTokens({ ...base, messages, fixedInputTokens: 10_000 }))
-      .toThrow("系统提示词、工具定义和本轮运行环境已占满");
+      .toThrow(expect.objectContaining({ reason: "fixed_input_over_budget", displayMessage: expect.stringContaining("系统提示词、工具定义和本轮运行环境已占满") }));
     expect(() => resolveCompactionRetainTokens({ ...base, messages, fixedInputTokens: 8_500 }))
-      .toThrow("最新一组消息或工具结果已占满");
+      .toThrow(expect.objectContaining({ reason: "latest_group_over_budget", displayMessage: expect.stringContaining("最新一组消息或工具结果已占满") }));
     expect(messages).toEqual(original);
   });
 
@@ -60,11 +62,22 @@ describe("durable compaction tail budget", () => {
     const messages: ChatMessage[] = [
       { ...tokenMessage(100), role: "assistant", toolCalls: [{ id: "read", name: "read_file", arguments: "{}" }] },
       { ...tokenMessage(400), role: "tool", toolCallId: "read", name: "read_file" }];
-    expect(() => resolveCompactionRetainTokens({ ...base, messages })).toThrow("只有一组不可拆分");
+    expect(() => resolveCompactionRetainTokens({ ...base, messages }))
+      .toThrow(expect.objectContaining({ reason: "indivisible_history", displayMessage: expect.stringContaining("只有一组不可拆分") }));
   });
 });
 
 describe("compaction trigger budget", () => {
+  it.each([[4096, 819], [8192, 1638], [256_000, 8192]])("窗口 %i 的缺省输出预留为 %i", (window, reserved) => {
+    expect(resolveReservedOutputTokens(window)).toBe(reserved);
+    expect(resolveCompactionTriggerTokens(window)).toBe(Math.min(window * 0.85, window - reserved - 512));
+  });
+
+  it("保留调用方显式选择的预留，包括零和大于默认的值", () => {
+    expect(resolveReservedOutputTokens(4096, 0)).toBe(0);
+    expect(resolveReservedOutputTokens(8192, 4096)).toBe(4096);
+    expect(resolveCompactionTriggerTokens(8192, 4096)).toBe(3584);
+  });
   it.each([
     { tokens: 217_599, expected: false },
     { tokens: 217_600, expected: true },

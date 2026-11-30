@@ -71,6 +71,7 @@ export async function prepareHarnessRun(
   console.log(`${"[HarnessAdapter]"} starting harness run, mode=${options.conversationMode ?? "work"}${planState ? ` plan=${planState}` : ""}`);
 
   const vendorConfig: VendorConfig = {
+    contextWindowTokens: options.settings.contextWindowTokens,
     provider: options.settings.provider,
     baseUrl: options.settings.baseUrl,
     model: options.settings.model,

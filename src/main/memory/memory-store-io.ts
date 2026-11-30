@@ -2,6 +2,7 @@ import * as fs from "fs"
 import * as path from "path"
 import { app } from "electron"
 import { MemoryStore } from "./memory-types"
+import { renameWithRetrySync } from "../storage/rename-with-retry"
 
 export function resolveMemoryPath(): string | null {
   // Electron 主进程外（如单测环境）app 可能不存在，直接放弃持久化
@@ -35,5 +36,5 @@ export function writeMemoryFile(filePath: string, store: MemoryStore): void {
   const descriptor = fs.openSync(temporary, "w", 0o600)
   try { fs.writeFileSync(descriptor, JSON.stringify(store, null, 2), "utf8"); fs.fsyncSync(descriptor) }
   finally { fs.closeSync(descriptor) }
-  fs.renameSync(temporary, filePath)
+  renameWithRetrySync(temporary, filePath)
 }

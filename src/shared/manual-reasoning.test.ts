@@ -52,13 +52,13 @@ describe("单模型手动推理适配", () => {
     expect(base).toEqual({ model: "unknown-model", input: "hello" });
   });
 
-  it("拒绝覆盖请求核心字段的自定义片段", () => {
+  it.each(["model", "max_tokens", "max_completion_tokens", "max_output_tokens"])("拒绝覆盖 %s 的自定义推理片段", (field) => {
     expect(normalizeManualReasoningConfig({
       style: "custom",
       supportedEfforts: ["high"],
       defaultEffort: "high",
       supportsDisable: false,
-      customBodies: { high: { model: "other-model" } },
+      customBodies: { high: { [field]: field === "model" ? "other-model" : 128000 } },
     })).toBeUndefined();
   });
 });

@@ -1822,6 +1822,7 @@
       "visionDescription": "Used only when the selected model has direct image input disabled, to interpret and describe images.",
       "visionModel": "Vision model ID",
       "visionTestLabel": "Connection check",
+      "visionContextWindow": "Vision model context window (tokens, optional)",
       "testVision": "Test vision model",
       "advancedOptions": "Custom endpoint advanced options",
       "disableMaxToken": "Remove max_token limit",

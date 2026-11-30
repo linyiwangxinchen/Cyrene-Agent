@@ -13,6 +13,7 @@ import type { ChatMessage as CanonicalChatMessage } from "./vendors/types";
 import { callSummarizeModel, estimateMessageTokens } from "./context-manager";
 import { recoverLegacyCompactionState } from "./compaction-recovery";
 import { getAdapterForConfig } from "./vendors";
+import { resolveModelContextWindow } from "./vendors/model-output-bounds";
 import { buildCompactionContextUsageSnapshot } from "./context-usage";
 import type { ContextUsageSnapshot } from "../../shared/context-usage";
 import { createTranscriptCompactionRequiredError, getTranscriptCompactionDiagnostics } from "../../shared/transcript-compaction-error";
@@ -153,23 +154,24 @@ export class ConversationTranscriptCompactor {
     // previousReplacement 用于识别压缩器未产出新摘要的失败路径。
     const legacyRecovery = await recoverLegacyCompactionState(this.store, request.conversationId, before.entries, this.runReader);
     const full = buildCompactionSourceView(before.entries, this.runReader, legacyRecovery);
-    const messageOrigin = request.modelSettings
-      ? modelMessageOrigin(getAdapterForConfig(request.modelSettings), request.modelSettings)
-      : undefined;
+    const settings = request.modelSettings;
+    const adapter = settings ? getAdapterForConfig(settings) : undefined;
+    const messageOrigin = settings && adapter ? modelMessageOrigin(adapter, settings) : undefined;
+    const contextWindowTokens = settings && adapter ? resolveModelContextWindow(settings, adapter.transport) : undefined;
     let cutIndex = findSafeCutPointForRetainedTokens(full.messages, retainTokens, messageOrigin);
     if (cutIndex <= 0 && request.trigger === "automatic" && estimateMessageTokens(full.messages, messageOrigin) > retainTokens) {
       // A very large first turn plus a short recent suffix can make the requested
       // tail include the whole history. Retain the largest safe suffix instead.
       try {
         retainTokens = resolveCompactionRetainTokens({ messages: full.messages, defaultRetainTokens: retainTokens,
-          usableInputBudget: request.modelSettings?.contextWindowTokens ?? Number.MAX_SAFE_INTEGER,
+          usableInputBudget: contextWindowTokens ?? Number.MAX_SAFE_INTEGER,
           fixedInputTokens: 0, transientTokens: 0, messageOrigin });
         cutIndex = findSafeCutPointForRetainedTokens(full.messages, retainTokens, messageOrigin);
       } catch { /* Preserve the existing explicit no-safe-boundary failure below. */ }
     }
     console.info("[ConversationTranscriptCompactor] source", {
       conversation: request.conversationId.slice(0, 8), messages: full.messages.length,
-      retainTokens, cutIndex, contextWindowTokens: request.modelSettings?.contextWindowTokens,
+      retainTokens, cutIndex, contextWindowTokens,
     });
     if (cutIndex <= 0) throw createTranscriptCompactionRequiredError(undefined, "no_safe_boundary");
 
@@ -181,10 +183,10 @@ export class ConversationTranscriptCompactor {
       const usage = entry.kind === "presentation_patch" ? entry.payload.patch.contextUsage : undefined;
       return usage && (!latest || usage.updatedAt > latest.updatedAt) ? usage : latest;
     }, undefined);
-    const buildUsage = (messages: CanonicalChatMessage[], phase: ContextUsageSnapshot["phase"]) => request.modelSettings
+    const buildUsage = (messages: CanonicalChatMessage[], phase: ContextUsageSnapshot["phase"]) => contextWindowTokens !== undefined
       ? buildCompactionContextUsageSnapshot({
         phase,
-        contextWindowTokens: request.modelSettings.contextWindowTokens ?? 256_000,
+        contextWindowTokens,
         messages: [...messages, ...(request.transientMessages ?? [])],
         previous: previousUsage,
         messageOrigin,
@@ -192,6 +194,7 @@ export class ConversationTranscriptCompactor {
       : undefined;
     let phaseUsage = buildUsage(full.messages, "preCompaction");
     let summaryError: unknown;
+    let summaryNotSmaller = false;
     let compacted: CanonicalChatMessage[];
     // 呼吸提示覆盖整个压缩流程（含重试），只发一对 running/finished 避免闪烁。
     this.onPhase?.("running", request.conversationId, phaseUsage);
@@ -200,6 +203,7 @@ export class ConversationTranscriptCompactor {
         messages: full.messages,
         messageOrigin,
         retainTokens,
+        onSummaryNotSmaller: () => { summaryNotSmaller = true; },
         summarize: async (history) => {
           try {
             request.signal?.throwIfAborted();
@@ -221,6 +225,9 @@ export class ConversationTranscriptCompactor {
         throw failure;
       }
       const replacement = compacted[0];
+      if (summaryNotSmaller) {
+        throw createTranscriptCompactionRequiredError(undefined, "summary_not_smaller");
+      }
       if (!replacement || replacement.role !== "system" || !isCompactionReplacement(replacement)
         // 无法产出更小摘要时首条可能是旧摘要，不能提交新检查点吞掉后缀历史。
         || replacement === full.previousReplacement) {

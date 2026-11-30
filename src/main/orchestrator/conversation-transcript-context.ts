@@ -8,6 +8,9 @@
  */
 
 import { resolveCompactionTriggerTokens } from "./harness/compaction";
+import { estimateSingleMessageTokens } from "./context-manager";
+import type { ChatMessage, ModelMessageOrigin } from "./vendors/types";
+import { createTranscriptCompactionRequiredError } from "../../shared/transcript-compaction-error";
 import type { ConversationTranscriptStore } from "./conversation-transcript-store";
 import {
   buildFullModelContext,
@@ -61,4 +64,18 @@ export async function buildModelContext(input: {
 /** 轨迹尾窗预算：沿用 Harness 既有 token 预算体系，不另立标准。 */
 export function resolveTranscriptRetainTokens(contextWindowTokens: number): number {
   return Math.max(1, Math.floor(resolveCompactionTriggerTokens(contextWindowTokens)));
+}
+
+/** 多联系人渠道的投影只含此收件人可见的聊天消息。始终保留最后一个完整用户轮次。 */
+export function fitRecipientHistory(messages: ChatMessage[], available: number, origin?: ModelMessageOrigin): ChatMessage[] {
+  let start = messages.length;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    available -= estimateSingleMessageTokens(messages[i]!, origin);
+    if (available < 0) {
+      if (start === messages.length) throw createTranscriptCompactionRequiredError(undefined, "latest_group_over_budget");
+      return messages.slice(start);
+    }
+    if (messages[i]!.role === "user") start = i;
+  }
+  return messages;
 }

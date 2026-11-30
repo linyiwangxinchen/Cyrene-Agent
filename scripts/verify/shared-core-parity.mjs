@@ -42,8 +42,9 @@ function readToolResult(messages, toolName) {
   const call = messages.flatMap(message => message.tool_calls ?? []).find(call => call.function?.name === toolName);
   const message = messages.find(message => message.role === 'tool' && message.tool_call_id === call?.id);
   if (!message) return null;
-  let value = JSON.parse(message.content);
-  if (typeof value.message === 'string') { try { value = JSON.parse(value.message); } catch {} }
+  const value = JSON.parse(message.content);
+  const payload = value.output ?? value.message;
+  if (typeof payload === 'string') { try { return JSON.parse(payload); } catch { return payload; } }
   return value;
 }
 const fixtureModel = createServer(async (req, res) => {

@@ -59,7 +59,13 @@ export interface FindToolOutputResult {
 
 export interface ToolOutputStore {
   put(input: PutToolOutputInput): Promise<ToolOutputRef>;
+  /** 核验旧轨迹中的引用及完整正文，复用 read_tool_result 的会话和渠道权限。 */
+  resolveRef?(input: ResolveToolOutputRefInput): Promise<ToolOutputRef | null>;
   read(input: ReadToolOutputInput): Promise<ReadToolOutputResult | null>;
   find(input: FindToolOutputInput): Promise<FindToolOutputResult | null>;
   deleteConversation(conversationId: string): Promise<void>;
+}
+
+export interface ResolveToolOutputRefInput extends Pick<ReadToolOutputInput, "conversationId" | "resultRef" | "canReadTool"> {
+  matchesOutput?: (fullOutput: string) => boolean;
 }

@@ -9,7 +9,8 @@
  * - cyrene-harness.ts 的 runCompaction（mid-loop 压缩摘要）
  */
 
-import { getAdapterForConfig, streamChatWithSdk, generateChatWithAiSdk, resolveTransport } from "../vendors";
+import { getAdapterForConfig, streamChatWithSdk, generateChatWithAiSdk } from "../vendors";
+import { AgentRuntimeError } from "../agent-runtime-error";
 import { recordUsage, recordRequest } from "../../token-usage-store";
 import type {
   ChatMessage,
@@ -18,9 +19,12 @@ import type {
   ToolSpec,
   VendorConfig,
 } from "../vendors/types";
-import type { HarnessConfig } from "./types";
+import { DEFAULT_HARNESS_CONFIG, type HarnessConfig } from "./types";
+import { computeComposedRequestBudget, estimateComposedInputForOutput, resolveRequestOutputLimits, type HarnessBudgetConfig } from "./request-budget";
+import { callSummarizeModel } from "../context-manager";
 import { AGENT_COMPACTION_PROMPT } from "./compaction";
 import { isExplicitStreamUnsupported } from "../vendors/stream-support";
+import { completedSummary, createSummaryRequester } from "../vendors/summary-request";
 import { runModelRequestWithRetry } from "../vendors/model-retry-runner";
 import type { ModelRetryStatus } from "../../../shared/model-retry";
 import {
@@ -28,23 +32,6 @@ import {
   normalizeToolSpecsForCache,
   type PromptLayers,
 } from "../prompt-layers";
-
-/**
- * 输出上限策略（docs/design/2026-08-26-maxtoken-model-switch-glm53-known-issues.md 问题 1）：
- * - OpenAI / Responses 协议：max_tokens 可选，缺省即模型自身输出上限。
- *   不传，避免固定预算把长思维链拦腰截断。
- * - Anthropic 协议：max_tokens 必填（缺字段直接 400），传模型级安全大值。
- *   32k 对 Claude Sonnet 4.6+（64k）/ MiniMax M3 / GLM-5.x / DeepSeek V4 均在限内。
- *
- * config.reservedOutputTokens 仅参与压缩预算计算（computeTokenBudget），不再限流。
- */
-const ANTHROPIC_REQUIRED_MAX_TOKENS = 32_768;
-
-function resolveRequestMaxTokens(vendorConfig: VendorConfig): number | undefined {
-  return resolveTransport(vendorConfig) === "anthropic"
-    ? ANTHROPIC_REQUIRED_MAX_TOKENS
-    : undefined;
-}
 
 /**
  * 单次 LLM 调用（流式优先）。
@@ -65,14 +52,16 @@ export async function callLLM(
 ): Promise<ChatResponse> {
   const adapter = getAdapterForConfig(vendorConfig);
   const composed = composePromptLayers(promptLayers, messages);
-  const requestMaxTokens = resolveRequestMaxTokens(vendorConfig);
+  const budget = computeComposedRequestBudget(adapter, vendorConfig, composed.messages, tools, config);
+  const outputLimits = resolveRequestOutputLimits(vendorConfig, adapter.transport, config, budget,
+    () => estimateComposedInputForOutput(adapter, vendorConfig, composed.messages, tools));
   const baseRequest: ChatRequest = {
     model: vendorConfig.model,
     messages: composed.messages,
     tools: normalizeToolSpecsForCache(tools),
     ...(firstRoundToolId ? { toolChoiceIntent: { mode: "must_call", toolName: firstRoundToolId } as const } : {}),
     stream: true,
-    ...(requestMaxTokens !== undefined ? { maxTokens: requestMaxTokens } : {}),
+    ...outputLimits,
     promptLayers: composed.metadata,
     ...(vendorConfig.imageGeneration?.enabled ? { imageGeneration: vendorConfig.imageGeneration } : {}),
     ...(resolveToolImage ? { resolveToolImage } : {}),
@@ -148,6 +137,7 @@ export async function summarizeHistory(
   tools: ToolSpec[],
   signal?: AbortSignal,
   retryOptions: {
+    budgetConfig?: HarnessBudgetConfig;
     maxRetries?: number;
     idleTimeoutMs?: number;
     onStatus?: (status: ModelRetryStatus) => void;
@@ -155,25 +145,41 @@ export async function summarizeHistory(
 ): Promise<string> {
   const adapter = getAdapterForConfig(vendorConfig);
 
+  const budgetConfig = retryOptions.budgetConfig ?? DEFAULT_HARNESS_CONFIG;
+  const promptLayers = { stablePrefix: systemPrompt };
+  const messages: ChatMessage[] = [...history, { role: "user", content: AGENT_COMPACTION_PROMPT }];
+  const summaryMessages = composePromptLayers(promptLayers, messages).messages;
+  const budget = computeComposedRequestBudget(adapter, vendorConfig, summaryMessages, tools, budgetConfig);
+  const nativeTools = normalizeToolSpecsForCache(tools);
+  let summaryBytes: number;
+  try {
+    summaryBytes = estimateComposedInputForOutput(adapter, vendorConfig, summaryMessages, tools);
+  } catch (error) {
+    // 旧记录可能缺少配对的声明或工具参数损坏。只把可移植文本送入有界摘要。
+    if (!(error instanceof AgentRuntimeError) || error.code !== "E_MODEL_RESPONSE_PARSE_FAILED") throw error;
+    summaryBytes = Infinity;
+  }
+  const safeBudget = { ...budget, estimatedInput: Math.max(budget.estimatedInput, summaryBytes) };
+  if (safeBudget.estimatedInput > budget.usableInputBudget) {
+    // 无轨迹子任务的历史也可能超过窗口。复用分片、合并和输出有效性检查。
+    return callSummarizeModel(history, adapter, {
+      ...vendorConfig, contextWindowTokens: budgetConfig.contextWindowTokens,
+    }, signal, { additionalSafetyMarginTokens: budgetConfig.safetyMarginTokens });
+  }
+  const outputLimits = resolveRequestOutputLimits(vendorConfig, adapter.transport, budgetConfig, safeBudget, () => safeBudget.estimatedInput);
   const chatRequest: ChatRequest = {
     model: vendorConfig.model,
-    messages: [
-      { role: "system", content: systemPrompt },
-      ...history,
-      { role: "user", content: AGENT_COMPACTION_PROMPT },
-    ],
-    tools: normalizeToolSpecsForCache(tools),
+    messages: summaryMessages,
+    tools: nativeTools,
     stream: false,
-    // 摘要输出同样不受固定预算限制（见 resolveRequestMaxTokens 注释）。
-    ...(resolveRequestMaxTokens(vendorConfig) !== undefined
-      ? { maxTokens: resolveRequestMaxTokens(vendorConfig) }
-      : {}),
+    ...outputLimits,
   };
 
-  return runModelRequestWithRetry(async ({ signal: attemptSignal }) => {
-    const response = await generateChatWithAiSdk({ adapter, request: chatRequest, config: vendorConfig,
-      timeoutMs: 0, signal: attemptSignal });
-    return response.text;
+  const requestSummary = createSummaryRequester(adapter.transport, generateChatWithAiSdk, streamChatWithSdk);
+  return runModelRequestWithRetry(async ({ signal: attemptSignal, onStreamActivity, onVisibleDelta }) => {
+    const response = await requestSummary({ adapter, request: chatRequest, config: vendorConfig,
+      timeoutMs: 0, signal: attemptSignal, onStreamActivity, onDelta: onVisibleDelta });
+    return completedSummary(response);
   }, {
     provider: adapter.id,
     model: vendorConfig.model,

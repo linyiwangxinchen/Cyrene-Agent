@@ -1,4 +1,5 @@
 import { getModelRequestDiagnostics, type ModelRequestDiagnostics } from "../../shared/model-request-diagnostics";
+import { TranscriptCompactionRequiredError } from "../../shared/transcript-compaction-error";
 
 /**
  * Memory LLM 统一错误类型。
@@ -52,6 +53,10 @@ const FAILURE_CODES = new Set([
 
 /** 后台任务可直接记录此摘要；绝不拼接供应商响应体或任意异常消息。 */
 export function formatMemoryLlmError(error: unknown): string {
+  if (error instanceof TranscriptCompactionRequiredError) {
+    if (error.reason === "post_compaction_over_budget") return "后台记忆请求超过当前模型的输入容量。请检查记忆模型的上下文窗口设置。";
+    return error.displayMessage;
+  }
   if (error instanceof MemoryLlmConfigurationError) return "后台记忆模型配置不完整，请检查模型设置。";
   if (!(error instanceof MemoryLlmTimeoutError || error instanceof MemoryLlmHttpError || error instanceof MemoryLlmProtocolError)) {
     return "后台记忆任务失败（详见结构化请求诊断）";

@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../orchestrator/vendors", () => ({
   getAdapterForConfig: () => ({
+    id: "openai", transport: "openai",
     capability: { id: "openai" },
     buildRequest: mocks.buildRequest,
     parseResponse: mocks.parseResponse,
@@ -67,6 +68,16 @@ describe("runProactiveModel", () => {
       timeoutMs: 1_000,
       fetchFn,
     })).resolves.toEqual({ kind: "silent" });
+  });
+
+  it.each(["decision", "message"] as const)("%s refuses an oversized turn before HTTP", async parse => {
+    const fetchFn = vi.fn();
+    const result = await runProactiveModel({
+      settings: { provider: "test", baseUrl: "https://example.test", model: "m", apiKey: "k", contextWindowTokens: 4096 },
+      messages: [{ role: "user", content: "🪐".repeat(1500) }], parse, timeoutMs: 1000, fetchFn,
+    });
+    expect(result).toMatchObject({ kind: "error", reason: "post_compaction_over_budget" });
+    expect(fetchFn).not.toHaveBeenCalled();
   });
 
   it("classifies invalid output and HTTP failures for safe fallback", async () => {

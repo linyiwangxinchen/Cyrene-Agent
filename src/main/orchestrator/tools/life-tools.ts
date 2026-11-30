@@ -21,6 +21,8 @@ import { resolveTimeoutPolicy } from "../../runtime-policy";
 import { getDateLocale } from "../../locale-context";
 import { logger, LogTag } from "../../logger";
 import { getRunReviewTracker } from "../review/run-review-tracker";
+import type { VendorConfig } from "../vendors/types";
+import { TranscriptCompactionRequiredError } from "../../../shared/transcript-compaction-error";
 import { TtlResultCache } from "./builtin-tools/ttl-result-cache";
 
 const LOG_PREFIX = "[LifeTools]";
@@ -229,10 +231,10 @@ function registerExchangeRateTool(): void {
 // ══════════════════════════════════════════════════════════
 
 // 翻译需要调主模型，注入由 index.ts 完成
-let modelSettingsGetter: (() => { provider: string; baseUrl: string; model: string; apiKey: string; explicitTransport?: "openai" | "anthropic" | "responses" | "auto" } | null) | null = null;
+let modelSettingsGetter: (() => VendorConfig | null) | null = null;
 
 /** index.ts 启动时注入模型设置读取器。 */
-export function setTranslateConfig(getter: () => { provider: string; baseUrl: string; model: string; apiKey: string; explicitTransport?: "openai" | "anthropic" | "responses" | "auto" } | null): void {
+export function setTranslateConfig(getter: () => VendorConfig | null): void {
   modelSettingsGetter = getter;
 }
 
@@ -274,6 +276,7 @@ function registerTranslateTool(): void {
 
       // 动态 import 避免循环依赖；协议跟随档案配置（explicitTransport），与主链路同源
       const { getAdapterForConfig } = await import("../vendors/index.js");
+      const { fitModelRequestToWindow } = await import("../harness/request-budget.js");
       const fromHint = args.from ? `（源语言：${args.from}）` : "（自动检测源语言）";
       const sysPrompt = `你是翻译器${fromHint}。把以下文本翻译成${to}，只输出译文，不要任何解释或额外文字。`;
       const ctrl = new AbortController();
@@ -281,7 +284,7 @@ function registerTranslateTool(): void {
       try {
         const adapter = getAdapterForConfig(settings);
         const http = adapter.buildRequest(
-          {
+          fitModelRequestToWindow(adapter, settings, {
             model: settings.model,
             messages: [
               { role: "system", content: sysPrompt },
@@ -289,7 +292,7 @@ function registerTranslateTool(): void {
             ],
             maxTokens: 2000,
             stream: false,
-          },
+          }),
           settings,
         );
         const resp = await fetch(http.url, {
@@ -304,6 +307,7 @@ function registerTranslateTool(): void {
         if (!result) return "[错误] 翻译返回空";
         return `[translate] ${result}`;
       } catch (e) {
+        if (e instanceof TranscriptCompactionRequiredError) return `[错误] 翻译失败：${e.displayMessage}`;
         return "[错误] 翻译失败：" + (e instanceof Error ? e.message : String(e));
       } finally {
         clearTimeout(timer);

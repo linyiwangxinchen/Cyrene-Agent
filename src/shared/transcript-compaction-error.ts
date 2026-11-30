@@ -4,9 +4,17 @@ export const TRANSCRIPT_COMPACTION_REQUIRED = "TRANSCRIPT_COMPACTION_REQUIRED";
 
 export type TranscriptCompactionFailureReason =
   | "no_safe_boundary"
+  | "fixed_input_over_budget"
+  | "indivisible_history"
+  | "latest_group_over_budget"
+  | "post_compaction_over_budget"
+  | "output_limit_disabled"
+  | "provider_reasoning_limit"
+  | "thinking_output_too_small"
   | "model_unconfigured"
   | "model_request_failed"
   | "invalid_summary"
+  | "summary_not_smaller"
   | "history_changed"
   | "checkpoint_write_failed"
   | "timeout"
@@ -14,9 +22,17 @@ export type TranscriptCompactionFailureReason =
 
 const REASON_MESSAGES: Record<TranscriptCompactionFailureReason, string> = {
   no_safe_boundary: "没有可安全压缩的旧历史，近期消息或工具结果仍占用过多上下文。请缩短本次内容或新建会话。",
+  fixed_input_over_budget: "系统提示词、工具定义和本轮运行环境已占满模型输入容量。请减少启用的工具、缩短运行环境，或选择上下文更大的模型。",
+  indivisible_history: "当前历史只有一组不可拆分的最新消息或工具调用，无法安全压缩。请缩短该消息或工具输出，或选择上下文更大的模型。",
+  latest_group_over_budget: "最新一组消息或工具结果已占满可用输入容量，压缩更早历史也无法继续。请缩短最新消息或工具输出，或选择上下文更大的模型。",
+  output_limit_disabled: "剩余窗口需要限制本轮输出，但自定义端点已关闭输出上限。请启用输出上限或选择上下文更大的模型。",
+  provider_reasoning_limit: "当前接口无法限制思考与正文的总量。请使用支持总输出上限的模型或接口（例如百炼的 Chat Completions），或关闭模型的思考。使用官方服务时，请核对档案中的上下文窗口与该型号公布的总容量是否一致。",
+  thinking_output_too_small: "当前输出空间容纳不了手动思考预算和正文。请缩短输入、提高输出额度，或关闭手动思考。",
+  post_compaction_over_budget: "本轮的提示词、工具定义与最新消息仍超过模型输入容量。请减少启用的工具、缩短最新消息，或选择上下文更大的模型。",
   model_unconfigured: "当前会话的摘要模型未配置完整，请检查模型地址、名称和 API Key。",
   model_request_failed: "摘要模型请求失败，请检查模型服务后重试。",
   invalid_summary: "摘要模型没有返回有效且更短的摘要，请重试压缩或更换模型。",
+  summary_not_smaller: "模型返回了摘要，但保存检查点需要的空间没有小于原历史。",
   history_changed: "生成摘要期间会话历史发生了变化，请在会话空闲后重试。",
   checkpoint_write_failed: "摘要已生成，但未能保存压缩检查点，请检查服务器存储后重试。",
   timeout: "压缩已超过总等待时间，本次已停止。请检查摘要模型的响应速度后重试。",
@@ -87,8 +103,7 @@ export function getTranscriptCompactionDiagnostics(cause: unknown): TranscriptCo
 }
 
 /** 只映射已知类别，绝不把供应商正文、请求体或原始异常信息发送到界面。 */
-function modelFailureMessage(cause: unknown): string | undefined {
-  const diagnostics = getTranscriptCompactionDiagnostics(cause);
+function modelFailureMessage(diagnostics: TranscriptCompactionDiagnostics): string | undefined {
   let message: string | undefined;
   switch (diagnostics.category) {
     case "AUTH": case "PERMISSION": message = "摘要模型认证或权限校验失败，请检查当前会话的 API 配置。"; break;
@@ -107,22 +122,41 @@ function modelFailureMessage(cause: unknown): string | undefined {
     message = "摘要模型响应格式不完整或接口协议不兼容，请检查模型服务或更换接口。";
   }
   const details = [
-    ...(diagnostics.httpStatus === undefined ? [] : [`HTTP ${diagnostics.httpStatus}`]),
-    ...(diagnostics.runtimeCode ? [diagnostics.runtimeCode] : []),
+    ...(typeof diagnostics.httpStatus === "number" && Number.isInteger(diagnostics.httpStatus)
+      && diagnostics.httpStatus >= 100 && diagnostics.httpStatus <= 599 ? [`HTTP ${diagnostics.httpStatus}`] : []),
+    ...(diagnostics.runtimeCode && MODEL_RUNTIME_CODES.has(diagnostics.runtimeCode) ? [diagnostics.runtimeCode] : []),
   ];
   return message || details.length
     ? `${message ?? REASON_MESSAGES.model_request_failed}${details.length ? `（${details.join("；")}）` : ""}`
     : undefined;
 }
 
+/** 传到 AG-UI 的诊断只含固定分类与状态码，界面在接收端生成文案。 */
+export interface TranscriptCompactionFailure extends Pick<TranscriptCompactionDiagnostics, "category" | "httpStatus" | "runtimeCode"> {
+  reason: TranscriptCompactionFailureReason;
+}
+
+export function formatTranscriptCompactionFailure(failure: TranscriptCompactionFailure): string {
+  const detail = failure.reason === "model_request_failed" ? modelFailureMessage(failure) : undefined;
+  const reason = Object.prototype.hasOwnProperty.call(REASON_MESSAGES, failure.reason) ? failure.reason : "unknown";
+  if (reason === "output_limit_disabled" || reason === "provider_reasoning_limit" || reason === "thinking_output_too_small") {
+    return `模型请求已在发送前停止。${REASON_MESSAGES[reason]}`;
+  }
+  return `上下文压缩失败：${detail ?? REASON_MESSAGES[reason]} 原始会话记录已保留。`;
+}
+
 export class TranscriptCompactionRequiredError extends Error {
+  readonly failure: TranscriptCompactionFailure;
   readonly displayMessage: string;
 
   constructor(readonly reason: TranscriptCompactionFailureReason, cause?: unknown) {
     super(TRANSCRIPT_COMPACTION_REQUIRED, cause === undefined ? undefined : { cause });
     this.name = "TranscriptCompactionRequiredError";
-    const detail = reason === "model_request_failed" ? modelFailureMessage(cause) : undefined;
-    this.displayMessage = `上下文压缩失败：${detail ?? REASON_MESSAGES[reason]} 原始会话记录已保留。`;
+    if (reason === "model_request_failed") {
+      const { category, httpStatus, runtimeCode } = getTranscriptCompactionDiagnostics(cause);
+      this.failure = { reason, category, httpStatus, runtimeCode };
+    } else this.failure = { reason };
+    this.displayMessage = formatTranscriptCompactionFailure(this.failure);
   }
 }
 

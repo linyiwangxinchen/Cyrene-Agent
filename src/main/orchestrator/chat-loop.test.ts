@@ -17,7 +17,8 @@ vi.mock("./vendors", async (importOriginal) => {
 import { runChatLoop as runChatLoopProduction, type ChatLoopOptions } from "./chat-loop";
 import * as timeoutManager from "../timeout-manager";
 import { DEFAULT_TIMEOUT_SETTINGS } from "../../shared/timeout-types";
-import { createSseReader } from "./vendors";
+import { createSseReader, getAdapterForConfig } from "./vendors";
+import { sseResponse, streamEvents } from "./vendors/sdk-stream/model-fixtures";
 import { ConversationTranscriptStore } from "./conversation-transcript-store";
 import { materializeTranscript } from "./conversation-transcript-context";
 import { createTranscriptSink, type TranscriptSink } from "./transcript-sink";
@@ -202,6 +203,87 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("runChatLoop", () => {
+  const smallChat = {
+    settings: { provider: "custom", baseUrl: "https://fixture.invalid/v1", model: "test", apiKey: "test",
+      contextWindowTokens: 4096, modelRequestMaxRetries: 0 },
+    soulSystemBaseContent: "陪伴提示", timeoutMs: 0, fallbackRevealIntervalMs: 0,
+  };
+
+  it.each(["anthropic", "openai", "responses"] as const)("%s 实际发送的日常请求在 4K 窗口限制输出，并拒绝超大运行提示", async transport => {
+    const settings = { ...smallChat.settings, explicitTransport: transport };
+    const adapter = getAdapterForConfig(settings);
+    const sent: Record<string, unknown>[] = [];
+    globalThis.fetch = vi.fn(async (url, init) => {
+      sent.push(JSON.parse(await new Request(url, init).text()));
+      return sseResponse(streamEvents(transport));
+    });
+    const input = { ...smallChat, settings, adapter, messages: [{ role: "user" as const, content: "你好" }] };
+    expect((await runChatLoopProduction({ ...input, runtimeContext: "陪伴场景。".repeat(400) })).reply).toBe("answer");
+    expect(sent).toHaveLength(1);
+    const maximum = sent[0][transport === "responses" ? "max_output_tokens" : "max_tokens"] as number;
+    expect(maximum).toBeGreaterThan(0);
+    expect(maximum).toBeLessThan(1500);
+    await expect(runChatLoopProduction({ ...input, runtimeContext: "🚀".repeat(2000) }))
+      .rejects.toMatchObject({ reason: "post_compaction_over_budget" });
+    expect(sent).toHaveLength(1);
+  });
+
+  it.each([true, false])("历史在装入人设与环境后超额时先压缩，重建后检查能够发送=%s", async fits => {
+    const adapter = new FakeAdapter();
+    const latest: ChatMessage = { role: "user", content: "当前问题" };
+    const messages: ChatMessage[] = [{ role: "user", content: "旧资料".repeat(420) }, latest];
+    const compactTranscript = vi.fn(async () => [{ role: "system" as const, content: fits ? "摘要" : "🚀".repeat(2000) }, latest]);
+    const request = runChatLoop({ ...smallChat, adapter, messages, runtimeContext: "🚀".repeat(600), compactTranscript });
+    if (fits) {
+      expect((await request).reply).toBe("只是陪你聊聊。");
+      expect(adapter.requests[0].messages).toContainEqual(latest);
+      expect(JSON.stringify(adapter.requests[0].messages)).not.toContain("旧资料");
+    } else await expect(request).rejects.toMatchObject({ reason: "post_compaction_over_budget" });
+    expect(compactTranscript).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ chatImageMode: "original" }));
+    expect(globalThis.fetch).toHaveBeenCalledTimes(fits ? 1 : 0);
+    expect(messages[0].content).toContain("旧资料");
+  });
+
+  it("图片放不下时在本地改用转述，转述提示只发送一次并保留本轮 Hook", async () => {
+    const adapter = new FakeAdapter();
+    const caption = vi.fn(async () => [{ role: "system" as const, content: "当前重建的人设" }, { role: "user" as const, content: "图片转述" }]);
+    const result = await runChatLoop({
+      ...smallChat, adapter, runtimeContext: "过期的记忆提示", captionFallbackRuntimeContext: "保留的Hook",
+      messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,YQ==" } }] }],
+      imageCaptionFallback: caption,
+    });
+    expect(result.reply).toBe("只是陪你聊聊。");
+    expect(caption).toHaveBeenCalledOnce();
+    expect(adapter.requests).toHaveLength(1);
+    expect(adapter.requests[0].messages.map(m => m.content)).toEqual(["当前重建的人设", "图片转述", "<runtime_context>\n保留的Hook\n</runtime_context>"]);
+  });
+
+  it("超大图片转述本身也不能穿过容量门控", async () => {
+    const adapter = new FakeAdapter();
+    const caption = vi.fn(async () => [{ role: "system" as const, content: "当前提示" },
+      { role: "user" as const, content: "转述" + "🚀".repeat(1500) }]);
+    await expect(runChatLoop({ ...smallChat, adapter,
+      messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,YQ==" } }] }],
+      imageCaptionFallback: caption,
+    })).rejects.toMatchObject({ reason: "post_compaction_over_budget" });
+    expect(caption).toHaveBeenCalledOnce();
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  it("隔离渠道在加入本轮提示后只用当前收件人的最近完整消息，绝不调用共享压缩", async () => {
+    const adapter = new FakeAdapter();
+    const sharedCompaction = vi.fn(async () => [{ role: "user" as const, content: "共享历史不能重读" }]);
+    const history: ChatMessage[] = [{ role: "user", content: "旧资料".repeat(420) }, { role: "assistant", content: "刚才的回应" },
+      { role: "user", content: "这轮问题" }];
+    await runChatLoop({ ...smallChat, adapter, messages: history, runtimeContext: "🚀".repeat(600),
+      compactTranscript: sharedCompaction, recipientIsolated: true });
+    expect(sharedCompaction).not.toHaveBeenCalled();
+    const wire = JSON.stringify(adapter.requests[0].messages);
+    expect(wire).toContain("这轮问题");
+    expect(wire).not.toMatch(/旧资料|刚才的回应|共享历史/);
+    expect(history).toHaveLength(3);
+  });
+
   it("接收数据活动能让普通聊天请求跨过默认空闲期限", async () => {
     vi.useFakeTimers();
     try {

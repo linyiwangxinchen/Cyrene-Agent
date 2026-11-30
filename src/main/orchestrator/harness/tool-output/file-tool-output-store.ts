@@ -8,6 +8,7 @@ import type {
   PutToolOutputInput,
   ReadToolOutputInput,
   ReadToolOutputResult,
+  ResolveToolOutputRefInput,
   ToolOutputRef,
   ToolOutputStore,
 } from "./types";
@@ -165,6 +166,13 @@ export class FileToolOutputStore implements ToolOutputStore {
       if (error instanceof ToolOutputCorruptError) throw error;
       throw new ToolOutputPersistenceError("工具结果保存失败", error);
     }
+  }
+
+  async resolveRef(input: ResolveToolOutputRefInput): Promise<ToolOutputRef | null> {
+    const recordId = parseResultRef(input.resultRef);
+    const record = await this.readAndValidate(this.recordDir(input.conversationId, recordId), input.conversationId, recordId, input.canReadTool);
+    if (!record || (input.matchesOutput && !input.matchesOutput(record.output))) return null;
+    return toRef(record.meta);
   }
 
   async read(input: ReadToolOutputInput): Promise<ReadToolOutputResult | null> {

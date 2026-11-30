@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { DEFAULT_CONTEXT_WINDOW_TOKENS } from "../orchestrator/model-config";
+import { isValidContextWindowTokens, type VisionModelConfig } from "../../shared/vision-model";
+export type { VisionModelConfig } from "../../shared/vision-model";
 import { foldReasoning, normalizeReasoningPreference, type ReasoningPreference } from "../../shared/reasoning";
 import { normalizeManualReasoningConfig, type ManualReasoningConfig } from "../../shared/manual-reasoning";
 import type { StickerSize } from "../../shared/sticker-types";
@@ -184,13 +186,6 @@ export interface ModelSettings {
   contextWindowTokens: number;
 }
 
-/** 视觉模型配置（独立视觉模型，非多模态直发场景）。全空 = 未启用。 */
-export interface VisionModelConfig {
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-}
-
 /** 当前配置文件 schema：2 = multimodal 迁移，3 = MiniMax Responses 端点迁移，4 = 兼容旧 MiniMax 厂商名，5 = 记忆模式设置。 */
 const MODEL_SETTINGS_SCHEMA_VERSION = 5;
 
@@ -333,7 +328,7 @@ function normalizeVisionConfig(input: Partial<VisionModelConfig> | undefined): V
   const model = typeof input.model === "string" ? input.model.trim() : "";
   // 三项全空 = 未启用
   if (!baseUrl && !apiKey && !model) return undefined;
-  return { baseUrl, apiKey, model };
+  return { baseUrl, apiKey, model, ...(isValidContextWindowTokens(input.contextWindowTokens) ? { contextWindowTokens: input.contextWindowTokens } : {}) };
 }
 
 export function normalizeModelSettings(input: Partial<ModelSettings> | null | undefined): ModelSettings {

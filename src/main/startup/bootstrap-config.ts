@@ -11,7 +11,7 @@ import {
 import { setEmailConfig } from "../orchestrator/tools/email-tools";
 import { setTravelConfig } from "../orchestrator/tools/travel-tools";
 import { toolRegistry } from "../orchestrator/tools/registry/tool-registry";
-import { resolveVendorRuntimeSettings, setVendorRuntimeSettingsGetter } from "../orchestrator/vendors/runtime-settings";
+import { setVendorRuntimeSettingsGetter } from "../orchestrator/vendors/runtime-settings";
 import { setChoiceCardSender, setChoiceDismissSender } from "../user-choice";
 import { setAsrConfig } from "../asr/asr-config";
 import { setCallSettings } from "../call/call-manager";
@@ -38,7 +38,10 @@ export function bootstrapConfigGetters(ctx: BootstrapConfigContext): void {
   // 厂商适配层保持独立可测试；通过 getter 实时读取全局模型开关，避免反向依赖主进程入口。
   // thinkingOverride / disableMaxToken 仅对自定义端点生效（preset 厂商由 capability 表 + chat 下拉控制），
   // 详见 resolveVendorRuntimeSettings 的实现与单元测试。
-  setVendorRuntimeSettingsGetter(() => resolveVendorRuntimeSettings(loadModelSettings()));
+  setVendorRuntimeSettingsGetter(() => {
+    const { provider, thinkingOverride, disableMaxToken } = loadModelSettings();
+    return { provider, thinkingOverride, disableMaxToken };
+  });
 
   // 注入天气工具配置获取器：每次工具执行时实时读 key/默认城市
   // （用户改了设置不用重启就能生效）
@@ -125,7 +128,8 @@ export function bootstrapConfigGetters(ctx: BootstrapConfigContext): void {
   setCallSettings(
     () => {
       const s = resolveModelSettingsProfile(loadModelSettings());
-      return { provider: s.provider, baseUrl: s.baseUrl, model: s.model, apiKey: s.apiKey, explicitTransport: s.explicitTransport };
+      return { provider: s.provider, baseUrl: s.baseUrl, model: s.model, apiKey: s.apiKey, explicitTransport: s.explicitTransport,
+        contextWindowTokens: s.contextWindowTokens };
     },
     () => {
       const s = loadGeneralSettings();

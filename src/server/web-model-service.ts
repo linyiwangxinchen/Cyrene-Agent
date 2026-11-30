@@ -1,8 +1,16 @@
 import { getAdapterForConfig } from "../main/orchestrator/vendors";
+import { fitModelRequestToWindow } from "../main/orchestrator/harness/request-budget";
+import { buildCompactionCheckpoint } from "../main/orchestrator/harness/compaction";
+import { callSummarizeModel } from "../main/orchestrator/context-manager";
+import { resolveModelContextWindow } from "../main/orchestrator/vendors/model-output-bounds";
+import { getTranscriptCompactionDisplayMessage, TranscriptCompactionRequiredError } from "../shared/transcript-compaction-error";
 import { generateChatWithAiSdk, streamChatWithAiSdk } from "../main/orchestrator/vendors/model-runtime";
+import { isExplicitStreamRequired, isExplicitStreamUnsupported } from "../main/orchestrator/vendors/stream-support";
 import type { ChatResponse, VendorConfig } from "../main/orchestrator/vendors/types";
 import type { UnifiedStreamDelta } from "../main/orchestrator/vendors/sdk-stream/types";
 import { alignPresetApiBase } from "../shared/api-endpoint";
+import { CUSTOM_ENDPOINT_PROVIDERS } from "../shared/custom-endpoint-state";
+import { isValidContextWindowTokens, resolveVisionWindow, type VisionWindowProfile } from "../shared/vision-model";
 import { normalizeReasoningPreference } from "../shared/reasoning";
 import { normalizeManualReasoningConfig } from "../shared/manual-reasoning";
 import { getCapabilityOrOpenAI } from "../main/orchestrator/vendors/capabilities";
@@ -24,8 +32,8 @@ function personaForStore(store: WebStore): WebPersonaRuntime {
   return persona;
 }
 
-export function modelConfig(input: Record<string, unknown>): VendorConfig {
-  const provider = typeof input.provider === "string" ? input.provider : "自定义端点";
+export function modelConfig(input: Record<string, unknown>, runtime: Record<string, unknown> = {}): VendorConfig {
+  const provider = typeof input.provider === "string" && input.provider !== "自定义端点" ? input.provider : CUSTOM_ENDPOINT_PROVIDERS.cloud;
   const explicitTransport = input.explicitTransport === "anthropic" || input.explicitTransport === "responses" || input.explicitTransport === "openai"
     ? input.explicitTransport : getCapabilityOrOpenAI(provider).transport;
   const baseUrl = alignPresetApiBase(String(input.baseUrl ?? "").trim(), explicitTransport);
@@ -41,37 +49,47 @@ export function modelConfig(input: Record<string, unknown>): VendorConfig {
     ? { enabled: imageGeneration.enabled, model: normalizeImageGenerationModel(imageGeneration.model) }
     : undefined;
   return { provider, baseUrl, model, apiKey: String(input.apiKey ?? ""), explicitTransport,
+    ...(typeof runtime.disableMaxToken === "boolean" ? { disableMaxToken: runtime.disableMaxToken } : {}),
+    ...(runtime.thinkingOverride === -1 || runtime.thinkingOverride === 0 || runtime.thinkingOverride === 1 ? { thinkingOverride: runtime.thinkingOverride } : {}),
+    ...(typeof input.contextWindowTokens === "number" && Number.isFinite(input.contextWindowTokens) && input.contextWindowTokens > 0
+      ? { contextWindowTokens: Math.floor(input.contextWindowTokens) } : {}),
     ...(normalizedImageGeneration ? { imageGeneration: normalizedImageGeneration } : {}),
     ...(typeof input.responsesNative === "boolean" ? { responsesNative: input.responsesNative } : {}),
     reasoning: normalizeReasoningPreference(input.reasoning), manualReasoning: normalizeManualReasoningConfig(input.manualReasoning) };
 }
 
 export function modelError(error: unknown, apiKey = ""): string {
-  let message = error instanceof Error ? error.message : String(error);
+  let message = getTranscriptCompactionDisplayMessage(error) ?? (error instanceof Error ? error.message : String(error));
   if (apiKey) message = message.split(apiKey).join("[已隐藏密钥]");
   if (/abort|timeout|超时/i.test(message)) return "模型请求已取消或超时，请检查服务地址、网络和超时设置";
   return message.slice(0, 1000);
 }
 
-export async function testModel(input: Record<string, unknown>, timeoutMs: number) {
+export async function testModel(input: Record<string, unknown>, timeoutMs: number, runtime?: Record<string, unknown>) {
   const started = Date.now();
   try {
-    const config = { ...modelConfig(input), testTimeoutMs: timeoutMs };
+    const config = { ...modelConfig(input, runtime), testTimeoutMs: timeoutMs };
     const result = await getAdapterForConfig(config).testConnection(config);
     return { ...result, ...(result.error ? { error: modelError(result.error, config.apiKey) } : {}) };
   } catch (error) { return { ok: false, latency: Date.now() - started, error: modelError(error, String(input.apiKey ?? "")) }; }
 }
 
-export async function testVisionModel(input: Record<string, unknown>, timeoutMs: number) {
+export async function testVisionModel(input: Record<string, unknown>, timeoutMs: number, profiles: readonly VisionWindowProfile[] = []) {
   const started = Date.now();
   try {
-    const config = modelConfig({ ...input, provider: "自定义端点", explicitTransport: "openai" });
-    const result = await generateChatWithAiSdk({ adapter: getAdapterForConfig(config), config, timeoutMs, request: {
+    if (input.contextWindowTokens !== undefined && !isValidContextWindowTokens(input.contextWindowTokens)) {
+      throw new Error("视觉模型上下文窗口须为至少 4096 的整数");
+    }
+    const parsed = modelConfig({ ...input, provider: "独立视觉模型", explicitTransport: "openai" });
+    const config = { ...parsed, ...resolveVisionWindow(parsed, profiles) };
+    const adapter = getAdapterForConfig(config);
+    const request = fitModelRequestToWindow(adapter, config, {
       model: config.model, messages: [{ role: "user", content: [
         { type: "text", text: "这张图片是什么颜色？请只用一个词回答。" },
         { type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAJ0lEQVR42u3NsQkAAAjAsP7/tF7hIASyp6lTCQQCgUAgEAgEgi/BAjLD/C5w/SM9AAAAAElFTkSuQmCC" } },
-      ] }], stream: false,
-    } });
+      ] }], maxTokens: 512, stream: false,
+    });
+    const result = await generateChatWithAiSdk({ adapter, config, timeoutMs, request });
     if (!result.text.trim()) throw new Error("视觉模型返回空回复");
     return { ok: true, latency: Date.now() - started, sample: result.text.slice(0, 80) };
   } catch (error) { return { ok: false, latency: Date.now() - started, error: modelError(error, String(input.apiKey ?? "")) }; }
@@ -86,7 +104,10 @@ export async function resolveWebModel(store: WebStore, input: { sessionId?: stri
   const requestedModel = session ? session.model : input.model;
   const selected = typeof requestedModel === "string" && (!Array.isArray(profile.models) || profile.models.includes(requestedModel)) ? requestedModel : profile.model;
   const modelOptions = profile.modelOptions && typeof profile.modelOptions === "object" ? profile.modelOptions as Record<string, Record<string, unknown>> : {};
-  const config = modelConfig({ ...profile, model: selected, manualReasoning: modelOptions[String(selected)]?.manualReasoning ?? profile.manualReasoning });
+  const option = modelOptions[String(selected)];
+  const configured = modelConfig({ ...profile, model: selected, manualReasoning: option?.manualReasoning ?? profile.manualReasoning,
+    contextWindowTokens: option?.contextWindowTokens ?? profile.contextWindowTokens ?? settings.config.contextWindowTokens }, settings.config);
+  const config = { ...configured, contextWindowTokens: resolveModelContextWindow(configured, getAdapterForConfig(configured).transport) };
   return { settings, session, profile, config };
 }
 
@@ -109,9 +130,55 @@ export async function requestSessionModel(store: WebStore, sessionId: string, pr
   const request = { model: config.model, messages, promptLayers: built.metadata, ...built.sampling, stream: Boolean(options.onDelta),
     ...(config.imageGeneration?.enabled ? { imageGeneration: config.imageGeneration } : {}) };
   try {
-    const result = await (options.onDelta ? streamChatWithAiSdk : generateChatWithAiSdk)({
-      adapter: getAdapterForConfig(config), config, request, timeoutMs, signal: options.signal, onDelta: options.onDelta,
-    });
+    const adapter = getAdapterForConfig(config);
+    let outgoing;
+    try {
+      outgoing = fitModelRequestToWindow(adapter, config, request);
+    } catch (error) {
+      if (!(error instanceof TranscriptCompactionRequiredError) || error.reason !== "post_compaction_over_budget" || !built.historyCount) throw error;
+      const start = messages[0]?.role === "system" ? 1 : 0;
+      const end = start + built.historyCount;
+      const prefix = messages.slice(0, start);
+      const current = messages.slice(end);
+      // 先确认固定提示、运行环境、附件与当前指令能放入窗口，再对独立 Web 会话生成临时摘要。
+      fitModelRequestToWindow(adapter, config, { ...request, messages: [...prefix, ...current] });
+      const history = messages.slice(start, end);
+      const summary = await callSummarizeModel(history, adapter, config, options.signal, { timeoutMs });
+      const checkpoint = buildCompactionCheckpoint(summary);
+      outgoing = fitModelRequestToWindow(adapter, config, { ...request, messages: [...prefix, checkpoint, ...current] });
+      const recent = history.map(message => message.role).lastIndexOf("user");
+      if (recent > 0) {
+        try {
+          outgoing = fitModelRequestToWindow(adapter, config, { ...request,
+            messages: [...prefix, checkpoint, ...history.slice(recent), ...current] });
+        } catch (error) {
+          // 这段对话已包含在摘要中，只有空间允许时才同时保留最近一轮原话。
+          if (!(error instanceof TranscriptCompactionRequiredError) ||
+            (error.reason !== "post_compaction_over_budget" && error.reason !== "output_limit_disabled")) throw error;
+        }
+      }
+    }
+    const modelInput = { adapter, config, request: outgoing, timeoutMs, signal: options.signal };
+    let result: ChatResponse;
+    let receivedDelta = false;
+    try {
+      result = options.onDelta ? await streamChatWithAiSdk({ ...modelInput, onDelta(delta) {
+        receivedDelta = true;
+        options.onDelta?.(delta);
+      } }) : await generateChatWithAiSdk(modelInput);
+    } catch (error) {
+      if (receivedDelta || options.signal?.aborted) throw error;
+      if (options.onDelta) {
+        if (!isExplicitStreamUnsupported(error, { requireHttpStatus: true })) throw error;
+        result = await generateChatWithAiSdk({ ...modelInput, request: { ...outgoing, stream: false } });
+        // 浏览器实时展示只接收增量事件，完整回复还会由调用方单独持久化。
+        if (result.thinking) options.onDelta({ type: "reasoning_delta", delta: result.thinking });
+        if (result.text) options.onDelta({ type: "text_delta", delta: result.text });
+      } else {
+        if (!isExplicitStreamRequired(error)) throw error;
+        result = await streamChatWithAiSdk({ ...modelInput, request: { ...outgoing, stream: true } });
+      }
+    }
     if (!result.text.trim() && !result.generatedImages?.length) throw new Error("模型返回了空回复，请检查推理模式与输出 Token 限制");
     const generatedAttachments: GeneratedImageAttachment[] = [];
     for (const image of result.generatedImages ?? []) {

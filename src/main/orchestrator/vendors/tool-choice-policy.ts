@@ -1,6 +1,5 @@
 import { resolveEffectiveReasoning, type ReasoningPreference } from "../../../shared/reasoning";
 import { resolveConfiguredReasoningCapability, type ManualReasoningConfig } from "../../../shared/manual-reasoning";
-import { getVendorRuntimeSettings } from "./runtime-settings";
 import { VENDOR_REGISTRY } from "../../../shared/vendor-registry";
 import type { ToolChoiceQuirk, VendorRegistryEntry } from "../../../shared/vendor-registry/types";
 import type { Transport } from "./types";
@@ -13,6 +12,7 @@ export type ToolChoicePolicy =
 
 export interface ToolChoicePolicyInput {
   providerId: string;
+  thinkingOverride?: -1 | 0 | 1;
   model: string;
   transport: Transport;
   reasoning: ReasoningPreference;
@@ -40,7 +40,7 @@ function isThinkingEnabled(input: AutomaticToolChoicePolicyInput): boolean {
   const resolved = resolveEffectiveReasoning(
     input.reasoning,
     resolveConfiguredReasoningCapability(input.providerId, input.model, input.manualReasoning),
-    input.manualReasoning ? 0 : getVendorRuntimeSettings().thinkingOverride,
+    input.manualReasoning ? 0 : input.thinkingOverride,
   );
   return resolved.mode === "on" || resolved.mode === "auto";
 }

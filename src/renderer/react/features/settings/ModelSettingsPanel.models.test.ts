@@ -144,6 +144,32 @@ afterEach(async () => {
 });
 
 describe("模型设置搜索定位", () => {
+  it("加载、检查和保存独立视觉窗口，清空时移除覆盖值", async () => {
+    const settings = installSettings([LEGACY_PROFILE], LEGACY_PROFILE.id);
+    const vision = { baseUrl: "https://vision.example.test/v1", model: "vision", apiKey: "fixture-only" };
+    settings.getConfig.mockResolvedValue({ vision: { ...vision, contextWindowTokens: 8192 } });
+    const host = await renderPanel();
+    const input = host.querySelector<HTMLInputElement>('[data-settings-search-id="settingsPage.modelSettings.visionContextWindow"] + input')!;
+    const testButton = host.querySelector<HTMLButtonElement>(".cy-model-vision-action button")!;
+    expect(input.value).toBe("8192");
+    const editWindow = async (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await editWindow("2048");
+    await act(async () => { testButton.click(); });
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(settings.testVision).not.toHaveBeenCalled();
+    await editWindow("12288");
+    await act(async () => { testButton.click(); });
+    expect(settings.testVision).toHaveBeenCalledWith({ ...vision, contextWindowTokens: 12288 });
+    await saveAndGetPayload(settings);
+    expect(settings.saveConfig).toHaveBeenLastCalledWith(expect.objectContaining({ vision: { ...vision, contextWindowTokens: 12288 } }));
+    await editWindow("");
+    await saveAndGetPayload(settings);
+    expect(settings.saveConfig).toHaveBeenLastCalledWith(expect.objectContaining({ vision }));
+  });
+
   it("首次跳转时等待配置加载，再展开并定位运行参数", async () => {
     const settings = installSettings([], undefined);
     let finishLoading!: (catalog: { profiles: never[] }) => void;

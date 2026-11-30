@@ -2,30 +2,52 @@ import { createServer, type Server } from "node:http";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebStore } from "./web-store";
-import { modelConfig, requestSessionModel, testModel } from "./web-model-service";
+import { modelConfig, requestSessionModel, resolveWebModel, testModel, testVisionModel } from "./web-model-service";
 import { responseBody, streamEvents } from "../main/orchestrator/vendors/sdk-stream/model-fixtures";
+import type { UnifiedStreamDelta } from "../main/orchestrator/vendors/sdk-stream/types";
 import { WebFeatureStore } from "./web-feature-store";
 import { WebMediaStore } from "./web-media-store";
+import { CUSTOM_ENDPOINT_PROVIDERS } from "../shared/custom-endpoint-state";
 
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
-async function fixture(transport: "openai" | "anthropic" | "responses", options: { delay?: number; status?: number; generatedImage?: boolean } = {}) {
+async function fixture(transport: "openai" | "anthropic" | "responses", options: {
+  delay?: number; status?: number; statusMessage?: string; generatedImage?: boolean; streamRequired?: boolean;
+  jsonRequired?: boolean; unexpectedSse?: boolean; streamFailure?: "before-text" | "after-text"; reasoning?: boolean;
+  streamFailureCode?: string; overloadFirstRequest?: boolean;
+} = {}) {
   const requests: Array<{ url?: string; body: any }> = [];
   const server: Server = createServer(async (req, res) => {
+    req.setEncoding("utf8");
     let text = ""; for await (const chunk of req) text += chunk;
     const body = JSON.parse(text); requests.push({ url: req.url, body });
     if (options.delay) await new Promise(resolve => setTimeout(resolve, options.delay));
     if (res.destroyed) return;
-    if (options.status) { res.writeHead(options.status); res.end(JSON.stringify({ error: { message: "upstream rejected", type: "invalid_request_error" } })); return; }
-    if (body.stream) {
-      res.writeHead(200, { "content-type": "text/event-stream" });
-      for (const event of streamEvents(transport, { text: "真实的模型回复" })) res.write(`event: ${event.type ?? "data"}\ndata: ${JSON.stringify(event)}\n\n`);
+    if (options.status) { res.writeHead(options.status, { "content-type": "application/json" }); res.end(JSON.stringify({ error: { message: options.statusMessage ?? "upstream rejected", type: "invalid_request_error" } })); return; }
+    if (!body.stream && options.streamRequired) {
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { type: "invalid_request_error", message: "Stream must be set to true" } })); return;
+    }
+    if (body.stream && options.jsonRequired) {
+      res.writeHead(422, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { type: "invalid_request_error", message: "Stream must be set to false" } })); return;
+    }
+    if (body.stream || options.unexpectedSse) {
+      res.writeHead(200, { "content-type": "text/event-stream", "retry-after": "0" });
+      const events = streamEvents(transport, { text: "真实的模型回复" });
+      const overloaded = options.overloadFirstRequest && requests.length === 1;
+      const failure = overloaded ? "before-text" : options.streamFailure;
+      if (failure === "before-text") events.length = 0;
+      if (failure === "after-text") events.splice(events.findIndex(event => event.type === "response.output_text.delta") + 1);
+      if (failure) events.push({ type: "error", code: overloaded ? "overloaded" : options.streamFailureCode ?? "bad_stream",
+        message: overloaded ? "upstream overloaded" : "streaming is not supported", param: null, sequence_number: 5 });
+      for (const event of events) res.write(`event: ${event.type ?? "data"}\ndata: ${JSON.stringify(event)}\n\n`);
       if (transport === "openai") res.write("data: [DONE]\n\n"); res.end();
     } else {
-      let payload: any = responseBody(transport, { text: options.generatedImage ? "" : "真实的模型回复" });
+      let payload: any = responseBody(transport, { text: options.generatedImage ? "" : "真实的模型回复", reasoning: options.reasoning });
       if (options.generatedImage && transport === "responses") payload = { ...payload, output: [{ id: "image-call", type: "image_generation_call", result: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" }] };
       res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(payload));
     }
@@ -44,7 +66,162 @@ async function fixture(transport: "openai" | "anthropic" | "responses", options:
   return { store, session, profile, requests, data };
 }
 
+async function addOversizedHistory(f: Awaited<ReturnType<typeof fixture>>) {
+  await f.store.setModelProfiles([{ ...f.profile, contextWindowTokens: 32_000 }], "chosen");
+  await f.store.patchMessage(f.session.id, "old-question", { role: "user", content: "🚀".repeat(9000) });
+  await f.store.patchMessage(f.session.id, "new-user", { role: "user", content: "继续说" });
+}
+
+function expectSameBoundedTurn(initial: any, retried: any) {
+  expect(retried.input ?? retried.messages).toEqual(initial.input ?? initial.messages);
+  expect(retried.system).toEqual(initial.system);
+  expect(JSON.stringify(retried)).toContain("cyrene_compaction_checkpoint");
+  const cap = (body: any) => body.max_output_tokens ?? body.max_completion_tokens ?? body.max_tokens;
+  expect(cap(initial)).toBeGreaterThan(0);
+  expect(cap(retried)).toBe(cap(initial));
+}
+
 describe("headless model service", () => {
+  it("同一大窗口档案在官方 qwen-max 上按 32K 分片并重建，在自定义同名中转上使用档案", async () => {
+    const f = await fixture("openai");
+    await addOversizedHistory(f);
+    const model = "qwen-max";
+    const selected = { ...f.profile, model, models: [model], contextWindowTokens: 256_000 };
+    const official = "https://dashscope.aliyuncs.com/compatible-mode/v1";
+    await f.store.setModelProfiles([{ ...selected, baseUrl: official }], "chosen");
+    await f.store.updateSession(f.session.id, { model });
+    const fetchLocal = globalThis.fetch;
+    const redirect = vi.spyOn(globalThis, "fetch").mockImplementation((url, init) => {
+      const service = new URL(String(url)).origin;
+      if (service !== new URL(official).origin && service !== new URL(f.profile.baseUrl).origin) throw new Error("unexpected test endpoint");
+      return fetchLocal(f.profile.baseUrl + "/chat/completions", init);
+    });
+    try {
+      expect((await resolveWebModel(f.store, { sessionId: f.session.id })).config.contextWindowTokens).toBe(32_768);
+      await requestSessionModel(f.store, f.session.id, "继续说");
+      const bodies = f.requests.map(entry => entry.body);
+      expect(bodies.length).toBeGreaterThan(2);
+      for (const segment of bodies.slice(0, -1)) {
+        const bytes = segment.messages.reduce((size: number, message: { content: string }) => size + Buffer.byteLength(message.content), 0);
+        expect(bytes + segment.max_tokens + 1024 + 16).toBeLessThanOrEqual(32_768);
+      }
+      expect(JSON.stringify(bodies.at(-1).messages)).toContain("cyrene_compaction_checkpoint");
+      await f.store.setModelProfiles([selected], "chosen");
+      expect((await resolveWebModel(f.store, { sessionId: f.session.id })).config.contextWindowTokens).toBe(256_000);
+      await requestSessionModel(f.store, f.session.id, "继续说");
+      expect(f.requests).toHaveLength(bodies.length + 1);
+      expect(JSON.stringify(f.requests.at(-1)!.body.messages)).not.toContain("cyrene_compaction_checkpoint");
+    } finally { redirect.mockRestore(); }
+  });
+
+  it("独立 Web 按请求的档案应用开关，两个并发服务互不覆盖", async () => {
+    const [custom, preset] = await Promise.all([fixture("openai"), fixture("anthropic")]);
+    await Promise.all([custom.store.patchSettings("config", { disableMaxToken: true }), preset.store.patchSettings("config", { disableMaxToken: true })]);
+    await custom.store.setModelProfiles([{ ...custom.profile, provider: CUSTOM_ENDPOINT_PROVIDERS.local }], "chosen");
+    await preset.store.setModelProfiles([{ ...preset.profile, provider: "Claude（Anthropic）" }], "chosen");
+    await Promise.all([requestSessionModel(custom.store, custom.session.id, "你好"), requestSessionModel(preset.store, preset.session.id, "你好")]);
+    expect(custom.requests[0].body).not.toHaveProperty("max_tokens");
+    expect(preset.requests[0].body.max_tokens).toBeGreaterThan(0);
+    await custom.store.patchSettings("config", { disableMaxToken: false });
+    await requestSessionModel(custom.store, custom.session.id, "再来一轮");
+    expect(custom.requests.at(-1)!.body.max_tokens).toBeGreaterThan(0);
+  });
+
+  it("Web 视觉设置往返保留窗口，连接检查遵守已保存档案并发送实际图片和限额", async () => {
+    const f = await fixture("openai");
+    const vision = { baseUrl: f.profile.baseUrl, model: "vlm-test", apiKey: "fixture-only", contextWindowTokens: 8192 };
+    await f.store.patchSettings("config", { vision });
+    const reopened = new WebStore(f.data);
+    expect((await reopened.getPublicSettings()).config.vision).toMatchObject({ apiKey: "", hasApiKey: true, contextWindowTokens: 8192 });
+    await expect(reopened.patchSettings("config", { vision: { ...vision, contextWindowTokens: 1024 } })).rejects.toThrow("4096");
+    const saved = (await reopened.getSettings()).config.vision as Record<string, unknown>;
+    const profiles = [{ ...f.profile, models: [vision.model], modelOptions: { [vision.model]: { contextWindowTokens: 4096 } } }];
+    expect(await testVisionModel(saved, 4000, profiles)).toMatchObject({ ok: false, error: expect.stringContaining("容量") });
+    expect(f.requests).toHaveLength(0);
+    expect(await testVisionModel(saved, 4000)).toMatchObject({ ok: true, sample: "真实的模型回复" });
+    expect(f.requests).toHaveLength(1);
+    expect(f.requests[0].body).toMatchObject({ model: vision.model, max_tokens: 512 });
+    expect(f.requests[0].body.messages[0].content).toContainEqual(expect.objectContaining({ type: "image_url" }));
+  });
+
+  it.each(["openai", "anthropic", "responses"] as const)("%s 渠道压缩后遇到明确拒绝非流式的 400，只以同一额度改用 SSE 一次", async transport => {
+    const f = await fixture(transport, { streamRequired: true });
+    await addOversizedHistory(f);
+    const result = await requestSessionModel(f.store, f.session.id, "继续说", { channel: "wechat" });
+    expect(result.text).toBe("真实的模型回复");
+    const bodies = f.requests.map(entry => entry.body);
+    expect(bodies.length).toBeGreaterThan(3);
+    expect(bodies.slice(0, -2).filter(body => !body.stream)).toHaveLength(transport === "responses" ? 0 : 1);
+    const [initial, retried] = bodies.slice(-2);
+    expect(initial.stream).not.toBe(true);
+    expect(retried.stream).toBe(true);
+    expectSameBoundedTurn(initial, retried);
+  });
+
+  it.each(["openai", "anthropic", "responses"] as const)("%s 浏览器压缩后遇到明确拒绝流式的 422，只以同一额度改用 JSON 并各显示一次推理和正文", async transport => {
+    const f = await fixture(transport, { jsonRequired: true, reasoning: true });
+    await addOversizedHistory(f);
+    const deltas: UnifiedStreamDelta[] = [];
+    const result = await requestSessionModel(f.store, f.session.id, "继续说", { onDelta: delta => deltas.push(delta) });
+    expect(result).toMatchObject({ text: "真实的模型回复", thinking: "reason" });
+    expect(deltas).toEqual([{ type: "reasoning_delta", delta: "reason" }, { type: "text_delta", delta: result.text }]);
+    const bodies = f.requests.map(entry => entry.body);
+    expect(bodies.length).toBeGreaterThan(3);
+    expect(bodies.slice(0, -2).filter(body => body.stream)).toHaveLength(transport === "responses" ? 1 : 0);
+    const [initial, retried] = bodies.slice(-2);
+    expect(initial.stream).toBe(true);
+    expect(retried.stream).not.toBe(true);
+    expectSameBoundedTurn(initial, retried);
+  });
+
+  it("Responses 已返回 200 后，即使网关给错响应格式也不会再次生成", async () => {
+    const f = await fixture("responses", { unexpectedSse: true });
+    await expect(requestSessionModel(f.store, f.session.id, "你好")).rejects.toThrow();
+    expect(f.requests).toHaveLength(1);
+  });
+
+  it.each(["before-text", "after-text"] as const)("HTTP 200 中的错误事件即使写着不支持流式，也不会重发：%s", async streamFailure => {
+    const f = await fixture("responses", { streamFailure, streamFailureCode: "invalid_request" });
+    const text: string[] = [];
+    await expect(requestSessionModel(f.store, f.session.id, "你好", {
+      onDelta(delta) { if (delta.type === "text_delta") text.push(delta.delta); },
+    })).rejects.toThrow();
+    expect(f.requests).toHaveLength(1);
+    expect(text.join("")).toBe(streamFailure === "before-text" ? "" : "真实的模型回复");
+  });
+
+  it("浏览器收到增量后取消，后续流错误不会触发 JSON 重发", async () => {
+    const f = await fixture("responses", { streamFailure: "after-text" });
+    const controller = new AbortController();
+    await expect(requestSessionModel(f.store, f.session.id, "你好", { signal: controller.signal,
+      onDelta(delta) { if (delta.type === "text_delta") controller.abort(); },
+    })).rejects.toThrow(/取消|超时/);
+    expect(f.requests).toHaveLength(1);
+  });
+
+  it("Responses 摘要遇到 HTTP 200 内的流错误也不会重发", async () => {
+    const f = await fixture("responses", { streamFailure: "before-text" });
+    await addOversizedHistory(f);
+    const failure = await requestSessionModel(f.store, f.session.id, "继续说").catch(error => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect(f.requests.map(entry => entry.body.stream), String(failure)).toEqual([true]);
+  });
+
+  it("摘要流在任何输出前明确报告过载时保留既有重试", async () => {
+    const f = await fixture("responses", { overloadFirstRequest: true });
+    await addOversizedHistory(f);
+    await expect(requestSessionModel(f.store, f.session.id, "继续说")).resolves.toMatchObject({ text: "真实的模型回复" });
+    const [first, second] = f.requests;
+    expect(first.body.stream).toBe(true);
+    expect(second.body).toEqual(first.body);
+  });
+
+  it("普通模型错误中的 upstream 不会触发 Web 流式重发", async () => {
+    const f = await fixture("openai", { status: 400, statusMessage: "upstream model not supported" });
+    await expect(requestSessionModel(f.store, f.session.id, "你好", { onDelta() {} })).rejects.toThrow();
+    expect(f.requests).toHaveLength(1);
+  });
+
   it("sends the saved thinking effort through the real SDK wire request", async () => {
     const f = await fixture("responses");
     await f.store.setModelProfiles([{ ...f.profile, provider: "ChatGPT（OpenAI）", model: "gpt-6.1-sol", models: ["gpt-6.1-sol"], reasoning: { mode: "on", effort: "high" } }], "chosen");
@@ -102,6 +279,30 @@ describe("headless model service", () => {
     expect(f.requests[0].body.messages.at(-1).content).toEqual(expect.arrayContaining([
       expect.objectContaining({ type: "image_url" }),
     ]));
+  });
+
+  it("uses the session model's smaller window and stops an oversized current turn before HTTP", async () => {
+    const f = await fixture("openai");
+    await f.store.setModelProfiles([{ ...f.profile, contextWindowTokens: 64_000,
+      modelOptions: { "session-model": { contextWindowTokens: 4096 } } }], "chosen");
+    await expect(requestSessionModel(f.store, f.session.id, "🚀".repeat(2200))).rejects.toThrow("模型输入容量");
+    expect(f.requests).toHaveLength(0);
+  });
+
+  it("summarizes oversized Web history on the chosen model and retains the original conversation", async () => {
+    const f = await fixture("openai");
+    await f.store.setModelProfiles([{ ...f.profile, contextWindowTokens: 32_768 }], "chosen");
+    const log = "74ab1df3c09be62a".repeat(3000);
+    await f.store.patchMessage(f.session.id, "old-log", { role: "model", content: log, at: 10 });
+    const before = await f.store.get(f.session.id);
+    await requestSessionModel(f.store, f.session.id, "继续上一个任务");
+    expect(f.requests.length).toBeGreaterThan(2);
+    expect(f.requests.every(r => r.body.model === "session-model")).toBe(true);
+    const last = f.requests.at(-1)!.body;
+    expect(JSON.stringify(last.messages)).toContain("cyrene_compaction_checkpoint");
+    expect(JSON.stringify(last.messages)).not.toContain(log);
+    expect(last.messages.at(-1).content).toContain("继续上一个任务");
+    expect((await f.store.get(f.session.id))?.messages).toEqual(before?.messages);
   });
   it.each(["openai", "anthropic", "responses"] as const)("uses the %s protocol, selected profile/model, and one copy of the user turn", async transport => {
     const f = await fixture(transport);

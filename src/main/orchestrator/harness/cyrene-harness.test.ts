@@ -85,6 +85,7 @@ import { parseToolCallArgs, toolCallFingerprint } from "./types";
 import { ConversationTranscriptStore } from "../conversation-transcript-store";
 import { ConversationJournalService } from "../conversation-journal-service";
 import { ConversationTranscriptCompactor } from "../conversation-transcript-compactor";
+import { createTranscriptCompactionRequiredError } from "../../../shared/transcript-compaction-error";
 import { closeConversationDatabases } from "../../storage/conversation-database-client";
 
 const mockedDispatch = vi.mocked(dispatchToolCall);
@@ -262,14 +263,14 @@ describe("CyreneHarness completion", () => {
     }));
   });
 
-  it("OpenAI 协议请求不再携带固定 maxTokens（避免思维链被 8192 预算截断）", async () => {
+  it("官方 OpenAI 模型的最大输出可容纳时沿用服务默认值", async () => {
     fakeStreamChatWithSdk.mockResolvedValueOnce(assistantResponse({ text: "完成。" }));
 
     await runCyreneHarness({
       systemPrompt: "you are a test agent",
       messages: [{ role: "user", content: "完成任务" }],
       tools: [],
-      vendorConfig,
+      vendorConfig: { ...vendorConfig, baseUrl: "https://api.openai.com/v1", model: "gpt-4o" },
     });
 
     const request = fakeStreamChatWithSdk.mock.calls[0][0].request as Record<string, unknown>;
@@ -714,11 +715,11 @@ describe("CyreneHarness completion", () => {
       tools: [],
       vendorConfig,
       config: {
-        contextWindowTokens: 200,
-        reservedOutputTokens: 20,
-        safetyMarginTokens: 0,
-        compactionThreshold: 0.3,
-        compactionRetainRatio: 0.16,
+        contextWindowTokens: 32_000,
+        reservedOutputTokens: 500,
+        safetyMarginTokens: 64,
+        compactionThreshold: 0.1,
+        compactionRetainRatio: 0.01,
       },
       onCompactionLifecycle: (event) => compactions.push(event),
     });
@@ -753,7 +754,8 @@ describe("CyreneHarness completion", () => {
       }
       await journal.appendUser("c1", { id: "latest", turnId: "latest", text: "继续读取文件" });
       const call = { id: "read-big", name: "read_file", arguments: "{}" };
-      const output = "FILE_OBSERVATION_".repeat(800);
+      // 一份结果可与摘要一起装入窗口；旧实现将三个相同字段都发给模型，连最新工具组也装不下。
+      const output = "文件观察记录".repeat(2_400);
       const dispatch = successDispatchResult(call.id);
       mockStartedDispatch({ ...dispatch, tool: "read_file", message: output, output, preview: output,
         rawResult: { ...dispatch.rawResult!, toolId: "read_file", output } });
@@ -787,6 +789,9 @@ describe("CyreneHarness completion", () => {
       expect(after.messages.some((message) => message.content === oldContent)).toBe(false);
       expect(after.messages.some((message) => message.visibility === "internal")).toBe(false);
       const secondRequest = JSON.parse((fetchMock.mock.calls[1]![1] as RequestInit).body as string);
+      const retainedTool = secondRequest.messages.find((message: ChatMessage) => message.role === "tool");
+      expect(JSON.parse(retainedTool.content).output).toBe(output);
+      expect(retainedTool.content.split(output)).toHaveLength(2);
       expect(secondRequest.messages.some((message: ChatMessage) => String(message.content).includes("当前运行环境仅供本轮使用"))).toBe(true);
       expect(JSON.stringify(secondRequest)).toContain("本轮修正仅影响本次回复");
       expect(JSON.stringify(summarize.mock.calls)).not.toContain("本轮修正仅影响本次回复");
@@ -845,6 +850,7 @@ describe("CyreneHarness completion", () => {
       config: { contextWindowTokens: 20_000, reservedOutputTokens: 500, safetyMarginTokens: 0 },
     });
     expect(result.finalAnswer).toContain("最新一组消息或工具结果已占满");
+    expect(result.terminal).toMatchObject({ reason: "E_HARNESS_FAILURE", compactionFailure: { reason: "latest_group_over_budget" } });
     expect(result.finalAnswer).not.toContain("TRANSCRIPT_COMPACTION_REQUIRED");
     expect(compactTranscript).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
@@ -871,20 +877,83 @@ describe("CyreneHarness completion", () => {
     },
   );
 
-  it("旧压缩错误码也转换为安全说明，不向用户暴露内部 sentinel", async () => {
+  it.each(["TRANSCRIPT_COMPACTION_REQUIRED", "private relay error"])("未知压缩错误保留安全说明：%s", async rawError => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     const result = await runCyreneHarness({
       systemPrompt: "s".repeat(64_000),
       messages: [{ role: "user", content: "a".repeat(19_984) }, { role: "user", content: "继续" }],
       tools: [], vendorConfig, allowedBuiltinToolIds: new Set(), transcriptSink: fakeSink(),
-      compactTranscript: async () => { throw new Error("TRANSCRIPT_COMPACTION_REQUIRED"); },
+      compactTranscript: async () => { throw new Error(rawError); },
       config: { contextWindowTokens: 20_000, reservedOutputTokens: 500, safetyMarginTokens: 0 },
     });
     expect(result.finalAnswer).toContain("上下文压缩失败：未能完成会话摘要");
-    expect(result.finalAnswer).not.toContain("TRANSCRIPT_COMPACTION_REQUIRED");
+    expect(result.finalAnswer).not.toContain(rawError);
+    expect(result.terminal?.compactionFailure).toEqual({ reason: "unknown" });
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it.each([
+    { instruction: "继续查。", attempts: 0 },
+    { instruction: "请读取文件并核对测试结果。".repeat(12), attempts: 1 },
+  ])("软阈值内继续工具循环，同一前缀最多摘要 $attempts 次", async ({ instruction, attempts }) => {
+    const calls = ["read-first", "read-second"].map(id => ({ id, name: "read_file", arguments: "{}" }));
+    mockStartedDispatch({ ...successDispatchResult(calls[0]!.id), tool: "read_file", message: "读取完成" });
+    const { fn: fetchMock } = fakeFetchSequencer([
+      ...calls.map(call => assistantResponse({ toolCalls: [call] })),
+      assistantResponse({ text: "两次读取均已完成" }),
+    ]);
+    vi.stubGlobal("fetch", fetchMock);
+    const sink = fakeSink();
+    const compactTranscript = vi.fn(async () => {
+      throw createTranscriptCompactionRequiredError(undefined, "summary_not_smaller");
+    });
+    const result = await runCyreneHarness({
+      systemPrompt: "s".repeat(68_000), vendorConfig, tools: [safeReadTool("read_file")],
+      allowedBuiltinToolIds: new Set(), messages: [{ role: "user", content: instruction }],
+      transcriptSink: sink, compactTranscript,
+      config: { contextWindowTokens: 20_000, reservedOutputTokens: 500, safetyMarginTokens: 0, compactionRetainRatio: 1 },
+    });
+    expect(result.finalAnswer).toBe("两次读取均已完成");
+    expect(sink.appendToolResult).toHaveBeenCalledTimes(2);
+    expect(compactTranscript).toHaveBeenCalledTimes(attempts);
+    const lastRequest = JSON.parse((fetchMock.mock.calls[2]![1] as RequestInit).body as string) as { messages: ChatMessage[] };
+    expect(lastRequest.messages.filter(message => message.role === "tool").map(message => message.toolCallId))
+      .toEqual(calls.map(call => call.id));
+  });
+
+  it("达到硬限后不会使用未缩短的上下文继续执行", async () => {
+    const failure = createTranscriptCompactionRequiredError(undefined, "summary_not_smaller");
+    const compactTranscript = vi.fn(async () => { throw failure; });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await runCyreneHarness({
+      systemPrompt: "s".repeat(68_000), vendorConfig, tools: [], allowedBuiltinToolIds: new Set(),
+      messages: [{ role: "user", content: "a".repeat(12_000) }, { role: "user", content: "继续" }],
+      transcriptSink: fakeSink(), compactTranscript,
+      config: { contextWindowTokens: 20_000, reservedOutputTokens: 500, safetyMarginTokens: 0 },
+    });
+    expect(compactTranscript).toHaveBeenCalledOnce();
+    expect(result.finalAnswer).toBe(failure.displayMessage);
+    expect(result.terminateReason).toBe("error");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each(["invalid_summary", "model_request_failed", "checkpoint_write_failed", "history_changed"] as const)(
+    "软阈值仍上报真正的压缩失败：%s", async reason => {
+      const failure = createTranscriptCompactionRequiredError(undefined, reason);
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+      const result = await runCyreneHarness({
+        systemPrompt: "s".repeat(68_000), vendorConfig, tools: [], allowedBuiltinToolIds: new Set(),
+        messages: [{ role: "user", content: "前文".repeat(120) }, { role: "user", content: "继续" }],
+        transcriptSink: fakeSink(), compactTranscript: async () => { throw failure; },
+        config: { contextWindowTokens: 20_000, reservedOutputTokens: 500, safetyMarginTokens: 0 },
+      });
+      expect(result.terminateReason).toBe("error");
+      expect(result.finalAnswer).toBe(failure.displayMessage);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
 
   it("routes a tool round failure to a unified error terminal settlement", async () => {
     const { fn: fetchMock } = fakeFetchSequencer([
@@ -964,11 +1033,11 @@ describe("CyreneHarness completion", () => {
       tools: [],
       vendorConfig,
       config: {
-        contextWindowTokens: 200,
-        reservedOutputTokens: 20,
-        safetyMarginTokens: 0,
-        compactionThreshold: 0.3,
-        compactionRetainRatio: 0.16,
+        contextWindowTokens: 32_000,
+        reservedOutputTokens: 500,
+        safetyMarginTokens: 64,
+        compactionThreshold: 0.1,
+        compactionRetainRatio: 0.01,
         modelRequestMaxRetries: 0,
       },
     });

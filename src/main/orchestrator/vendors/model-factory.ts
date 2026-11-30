@@ -3,6 +3,7 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { jsonSchema, tool, type ModelMessage, type ToolSet } from "ai";
 import { AgentRuntimeError } from "../agent-runtime-error";
+import { checkResponsesTotalOutputLimit, fitAnthropicThinking } from "./output-token-limit";
 import { modelMessageOrigin, projectModelHistory, type HistoryProjectionDiagnostic } from "./model-history";
 import { dumpRequest } from "./prompt-dump";
 import { createStreamActivityFetch } from "./sdk-stream/stream-activity-fetch";
@@ -30,6 +31,7 @@ export function prepareModelCall(input: {
   onStreamActivity?: () => void;
   onHistoryDiagnostic?: (diagnostic: HistoryProjectionDiagnostic) => void;
   onRequest?: (traceId: string) => void;
+  onResponseStatus?: (status: number) => void;
   onRefusal?: (reason: string) => void;
 }) {
   const { adapter, config, request } = input;
@@ -56,6 +58,7 @@ export function prepareModelCall(input: {
     // such as `medium`; image generation has its own quality control, so do
     // not inherit the conversation reasoning knob into this tool call.
     for (const key of ["reasoning", "reasoning_effort", "thinking", "enable_thinking"]) delete controls[key];
+    checkResponsesTotalOutputLimit(controls, request, policyHttp.url);
   }
   const delegate = input.onStreamActivity ? createStreamActivityFetch(input.onStreamActivity, fetch) : fetch;
   const toolImageData = new Set<string>();
@@ -63,8 +66,23 @@ export function prepareModelCall(input: {
     const original = new Request(url, init);
     const body = JSON.parse(await original.text()) as Record<string, unknown>;
     // SDK 可能补默认值；输出预算、采样和工具策略以项目现有规则为准。
+    // OpenAI SDK 按模型选用 max_completion_tokens；保留已选定的协议字段。
+    const completionLimit = body.max_completion_tokens !== undefined && controls.max_completion_tokens === undefined
+      ? controls.max_tokens : undefined;
+    const sdkAnthropicLimit = adapter.transport === "anthropic" && typeof body.max_tokens === "number"
+      && typeof controls.max_tokens === "number" ? Math.min(body.max_tokens, controls.max_tokens) : undefined;
     for (const key of POLICY_FIELDS) if (!(key in controls)) delete body[key];
     Object.assign(body, controls);
+    if (typeof controls.max_completion_tokens === "number") delete body.max_tokens;
+    if (typeof completionLimit === "number") {
+      delete body.max_tokens;
+      body.max_completion_tokens = completionLimit;
+    }
+    if (sdkAnthropicLimit !== undefined) {
+      // Anthropic SDK 已按已知型号下调时，用户额度和 SDK 上限同时生效。
+      body.max_tokens = sdkAnthropicLimit;
+      fitAnthropicThinking(body, sdkAnthropicLimit, config);
+    }
     if (adapter.transport === "responses") body.store = false;
     // SDK 按通用 OpenAI 格式输出 content:null；DeepSeek 的纯工具回复要求空字符串。
     if (adapter.transport === "openai" && adapter.id === "deepseek" && Array.isArray(body.messages)) {
@@ -85,6 +103,7 @@ export function prepareModelCall(input: {
     const headers = new Headers(original.headers);
     for (const [name, value] of Object.entries(policyHttp.headers)) headers.set(name, value);
     const response = await delegate(policyHttp.url, { method: "POST", headers, body: JSON.stringify(body), signal: original.signal });
+    input.onResponseStatus?.(response.status);
     return adapter.transport === "responses" && !input.stream
       ? preserveResponsesRefusal(response, input.onRefusal) : response;
   };
@@ -126,7 +145,7 @@ export function prepareModelCall(input: {
     : undefined;
   const toolChoice = named ? { type: "tool" as const, toolName: named }
     : choice === "required" || (choice as { type?: string } | undefined)?.type === "any" ? "required" as const : "auto" as const;
-  const maxTokens = policy.max_tokens ?? policy.max_output_tokens;
+  const maxTokens = policy.max_tokens ?? policy.max_output_tokens ?? policy.max_completion_tokens;
   return { origin, model, messages, tools, toolChoice,
     ...(typeof maxTokens === "number" ? { maxOutputTokens: maxTokens } : {}),
     providerOptions: adapter.transport === "responses" ? { openai: {

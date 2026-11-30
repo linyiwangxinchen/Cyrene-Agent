@@ -21,7 +21,8 @@ import type { ToolCallResult, ToolExecutionOutcome } from "./types";
 import { checkPermission, type ToolRiskLevel } from "../permission";
 import { getAdapterForConfig, type ChatMessage } from "./vendors";
 import { contextRefRegistry, extractLastUserQuery, type ToolContext } from "./tools/registry/tool-context";
-import { runChatLoop } from "./chat-loop";
+import { runChatLoop, type ChatLoopOptions } from "./chat-loop";
+import { getTranscriptCompactionDisplayMessage } from "../../shared/transcript-compaction-error";
 import type { RunCapabilities } from "./run-capabilities";
 import { runHarnessWithAdapter } from "./harness-adapter";
 import type { CacheDiagnostic } from "../../shared/cache-diagnostic";
@@ -176,7 +177,8 @@ export interface CyreneRunOptions {
   /** Harness 每轮请求前发出的非敏感缓存结构诊断。 */
   onCacheDiagnostic?: (diagnostic: CacheDiagnostic) => void;
   /** 直发图片被主模型接口拒绝时，懒加载 caption fallback 消息并重试。 */
-  imageCaptionFallback?: () => Promise<ChatMessage[]>;
+  imageCaptionFallback?: ChatLoopOptions["imageCaptionFallback"];
+  recipientIsolated?: boolean;
   /** 工具规则与目录 system prompt（进入 harness stablePrefix）。 */
   toolSystemContent: string;
   /** toolSystemContent 中 Skill 目录段（skillCatalog + 自动注入 skill 上下文）的独立副本，
@@ -268,7 +270,7 @@ export interface CyreneRunOptions {
    */
   transcriptSink?: import("./transcript-sink").TranscriptSink;
   /** 绑定当前会话和模型的持久化压缩入口。 */
-  compactTranscript?: import("./harness/types").HarnessInput["compactTranscript"];
+  compactTranscript?: ChatLoopOptions["compactTranscript"];
 }
 
 /** Agent run 最终结果（供桥层做副作用用）。 */
@@ -599,13 +601,17 @@ export class CyreneAgent extends AbstractAgent {
           let result: AgentLoopResult;
           if (executionMode === "chat" && !chatWithTools) {
             flowLog("3. Chat 模式：生成回复");
+            const turnContext = [options.citaContextBlock, options.responseContext, options.companionReplyContext,
+              loopOptions.hookContext ? `[HOOK_CONTEXT]\n${loopOptions.hookContext}` : undefined].filter(Boolean).join("\n\n---\n\n");
             result = await perf.track("chat_loop", () => runChatLoop({
               settings: options.settings,
               adapter,
               messages: options.messages,
               soulSystemBaseContent: options.soulSystemBaseContent,
-              runtimeContext: [options.soulRuntimeContext, options.citaContextBlock, options.responseContext, options.companionReplyContext,
-                loopOptions.hookContext ? `[HOOK_CONTEXT]\n${loopOptions.hookContext}` : undefined].filter(Boolean).join("\n\n---\n\n"),
+              runtimeContext: [options.soulRuntimeContext, turnContext].filter(Boolean).join("\n\n---\n\n"),
+              captionFallbackRuntimeContext: turnContext,
+              compactTranscript: options.compactTranscript,
+              recipientIsolated: options.recipientIsolated,
               soulSampling: options.soulSampling,
               timeoutMs: options.timeoutMs,
               imageCaptionFallback: options.imageCaptionFallback,
@@ -815,6 +821,11 @@ export function classifyRunError(
     errorName: err instanceof Error ? err.name : undefined,
     errorMessage: err instanceof Error ? err.message : String(err),
   };
+
+  const compactionMessage = getTranscriptCompactionDisplayMessage(err);
+  if (compactionMessage) {
+    return { source: abortSource ?? "upstream_cleanup", phase, userMessage: compactionMessage, diagnostics };
+  }
 
   // 图级超时（ensureBudget 抛 E_AGENT_GRAPH_TIMEOUT，不是 AbortError）
   if (err instanceof Error && err.message === "E_AGENT_GRAPH_TIMEOUT") {
