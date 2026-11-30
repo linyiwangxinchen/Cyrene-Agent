@@ -18,6 +18,7 @@ import { isCompanionReferenceList } from "../../../../../../shared/companion-ref
 import type { TodoItem } from "../../../../../../shared/todo-types";
 import { normalizeMailDraftCardData, type MailDraftCardData } from "../../../../../../shared/mail-draft-card";
 import { isModelFailureInfo, type ModelFailureInfo } from "../../../../../../shared/model-error";
+import { modelFailureCategoryKey, modelFailureRuntimeCode } from "../../model-failure-presentation";
 import type { ModelRetryStatus } from "../../../../../../shared/model-retry";
 import type { ChatMessageItem } from "../../components/ChatMessageList";
 import { formatBrowserElementSelection } from "../../../../../../shared/browser-panel-types";
@@ -1492,7 +1493,11 @@ export class AgentRunController {
       if (shouldClearComposerInteractionForTerminal(activeRunId, event.runId)) {
         this.deps.host.clearInteraction(this.input.sessionId);
       }
-      this.resolveTerminal(new Error(event.message ?? event.error ?? event.content ?? t("chatPage.errorModelRequestFailed")));
+      if (isModelFailureInfo(modelFailure) && modelFailureCategoryKey(modelFailure) !== "unknown") {
+        const code = modelFailureRuntimeCode(modelFailure);
+        this.resolveTerminal(new Error(t(`composer.modelError.categories.${modelFailureCategoryKey(modelFailure)}`)
+          + (code ? ` (${code})` : "")));
+      } else this.resolveTerminal(new Error(event.message ?? event.error ?? event.content ?? t("chatPage.errorModelRequestFailed")));
     }
   }
 }

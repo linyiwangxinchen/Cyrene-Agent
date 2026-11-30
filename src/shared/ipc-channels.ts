@@ -442,6 +442,8 @@ export const IPC = {
   // agent permission level (file/shell access)
   PERMISSION_GET_LEVEL: "permission:get-level",
   PERMISSION_SET_LEVEL: "permission:set-level",
+  SANDBOX_GET_STATUS: "sandbox:get-status",
+  SANDBOX_REPAIR: "sandbox:repair",
   // main → renderer：要求审批
   PERMISSION_APPROVAL_REQUEST: "permission:approval-request",
   // renderer → main：审批结果回传

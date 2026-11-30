@@ -61,6 +61,9 @@ interface ShellJob extends ShellJobRecord {
   logClosed?: Promise<void>;
   persisted?: Promise<void>;
   onComplete?: (snapshot: ShellJobSnapshot) => void;
+  onProcessExit?: () => void;
+  termination?: Promise<void>;
+  processExitNotified?: boolean;
 }
 
 export interface ShellJobSnapshot {
@@ -125,6 +128,18 @@ export function killTree(child: ChildProcess | undefined | null): Promise<void> 
     }
     return Promise.resolve();
   }
+}
+
+/** 生命周期清理与完成通知分开：停止、退出也须释放租约，终态落盘不代表进程已退出。 */
+function notifyProcessExit(job: ShellJob): void {
+  if (job.processExitNotified) return;
+  job.processExitNotified = true;
+  void (job.termination ?? Promise.resolve()).then(() => job.onProcessExit?.())
+    .catch(error => logger.warn(LogTag.BuiltinTools, `[shell_job] 进程清理回调失败 ${job.jobId}: ${String(error)}`));
+}
+
+function terminateJobTree(job: ShellJob): Promise<void> {
+  return job.termination ??= killTree(job.child);
 }
 
 function defaultJobsDir(): string {
@@ -215,7 +230,7 @@ function appendJobOutput(job: ShellJob, chunk: Buffer): void {
   job.logStream.write(chunk);
   if (job.totalBytes >= job.logMaxBytes) {
     settleJob(job, "failed", { reason: "output_limit_exceeded" });
-    void killTree(job.child);
+    void terminateJobTree(job);
   }
 }
 
@@ -281,6 +296,8 @@ function snapshotJob(job: ShellJobRecord, pid: number | null = null): ShellJobSn
  */
 interface StartShellJobOptions {
   onComplete?: (snapshot: ShellJobSnapshot) => void;
+  /** 仅在真实进程关闭或确定未启动时调用；不受完成通知是否投递影响。 */
+  onProcessExit?: () => void;
   spec: ShellSpawnSpec;
   /** 原始命令行（快照展示用） */
   command: string;
@@ -334,7 +351,7 @@ async function startJob(opts: StartShellJobOptions): Promise<{ jobId: string; lo
   logStream.on("error", err => {
     logger.warn(LogTag.BuiltinTools, `[shell_job] 日志写入失败 ${jobId}: ${err.message}`);
   });
-  const job: ShellJob = { ...record, logMaxBytes, logStream, terminalWaiters: new Set(), onComplete: opts.onComplete };
+  const job: ShellJob = { ...record, logMaxBytes, logStream, terminalWaiters: new Set(), onComplete: opts.onComplete, onProcessExit: opts.onProcessExit };
   jobs.set(jobId, job);
 
   let child: ChildProcess;
@@ -352,6 +369,7 @@ async function startJob(opts: StartShellJobOptions): Promise<{ jobId: string; lo
       stdio: ["ignore", "pipe", "pipe"],
     });
   } catch (error) {
+    notifyProcessExit(job);
     settleJob(job, "failed", { reason: `spawn_error: ${String(error)}` });
     await job.persisted;
     throw error;
@@ -361,15 +379,17 @@ async function startJob(opts: StartShellJobOptions): Promise<{ jobId: string; lo
   const totalMs = Math.min(Math.max(opts.totalMs ?? SHELL_JOB_TOTAL_TIMEOUT_MS, 1_000), SHELL_JOB_TOTAL_TIMEOUT_MS);
   job.totalTimer = setTimeout(() => {
     settleJob(job, "timed_out", { reason: "total_timeout_exceeded" });
-    killTree(child);
+    void terminateJobTree(job);
   }, totalMs);
 
   child.stdout?.on("data", (chunk: Buffer) => appendJobOutput(job, chunk));
   child.stderr?.on("data", (chunk: Buffer) => appendJobOutput(job, chunk));
   child.on("error", (err) => {
+    if (child.pid == null) notifyProcessExit(job);
     settleJob(job, "failed", { reason: `spawn_error: ${err.message}` });
   });
   child.on("close", (code) => {
+    notifyProcessExit(job);
     // 被 stop/超时/超限终止的进程 close 会迟到：settleJob 内部守卫保证终态不被覆盖
     settleJob(job, "exited", { exitCode: code });
   });
@@ -440,7 +460,7 @@ export async function stopShellJob(jobId: string): Promise<ShellJobSnapshot | nu
   if (!job) return savedSnapshot(jobId);
   if (job.status === "running") {
     settleJob(job, "stopped");
-    await killTree(job.child);
+    await terminateJobTree(job);
   }
   await persistTerminal(job);
   return snapshotJob(job, job.child?.pid ?? null);
@@ -453,7 +473,7 @@ export async function disposeAllShellJobs(): Promise<void> {
   for (const job of jobs.values()) {
     if (job.status === "running") {
       settleJob(job, "stopped", { reason: "app_exiting" });
-      killTree(job.child);
+      void terminateJobTree(job);
     }
   }
   const writes = [...jobs.values()].map(persistTerminal);

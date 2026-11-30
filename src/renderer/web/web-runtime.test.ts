@@ -28,6 +28,14 @@ it("loads the shared preload bridge on HTTP origins without native randomUUID", 
   expect(api.chatStore).toBeDefined();
   expect(globalThis.crypto.randomUUID()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 });
+it("does not expose desktop sandbox installation through the Web bridge", async () => {
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  const api = await runtime();
+  expect(api.settings.getSandboxStatus).toBeUndefined();
+  expect(api.settings.repairSandbox).toBeUndefined();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
 it("routes channel recovery actions through the authenticated shared Web IPC bridge", async () => {
   const calls: Array<{ channel: string; args: unknown[] }> = [];
   vi.stubGlobal("fetch", vi.fn(async (_url: string, request: RequestInit) => {

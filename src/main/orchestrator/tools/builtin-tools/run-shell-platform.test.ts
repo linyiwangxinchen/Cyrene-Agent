@@ -52,4 +52,30 @@ describe("Linux run_shell 执行与权限边界", () => {
     expect(result.stderr).toContain("沙箱");
     expect(spawn).not.toHaveBeenCalled();
   });
+
+  it.each([false, true])("Linux 受限只读命令提示能力未接入而不是 Windows 初始化故障（后台=%s）", async background => {
+    for (const reason of ["disabled", "not_ready", "wrap_failed"] as const) {
+      vi.mocked(wrapWithSandbox).mockResolvedValue({ ok: false, reason,
+        diagnostic: { state: "failed", code: "initialization_failed" } });
+      const result = JSON.parse(await runShellTool.execute({ command: "ls", run_in_background: background }));
+      expect(result).toMatchObject({ exitCode: -1, sandboxed: false,
+        sandboxDiagnostic: { state: "unsupported", code: "unsupported_platform" } });
+      expect(result.stderr).toContain("尚未接入 Linux 受限 Shell 沙箱");
+      expect(result.stderr).toContain("包括只读命令");
+      expect(result.stderr).toContain("单次批准也不能绕过");
+      expect(result.stderr).toContain("须由用户自行决定");
+      expect(result.stderr).not.toMatch(/设置 → 工具 → Windows|初始化失败|请修复沙箱/);
+      expect(result.jobId).toBeUndefined();
+      expect(spawn).not.toHaveBeenCalled();
+    }
+  });
+
+  it("Linux 包装异常也不会引导安装 Windows 组件或自动扩大权限", async () => {
+    vi.mocked(wrapWithSandbox).mockRejectedValue(new Error("private error text"));
+    const result = JSON.parse(await runShellTool.execute({ command: "ls" }));
+    expect(result.stderr).toContain("尚未接入 Linux 受限 Shell 沙箱");
+    expect(result.stderr).toContain("不能自动切换");
+    expect(result.stderr).not.toMatch(/private error text|请修复沙箱/);
+    expect(spawn).not.toHaveBeenCalled();
+  });
 });

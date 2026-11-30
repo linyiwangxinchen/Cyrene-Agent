@@ -203,6 +203,16 @@ export function registerPermissionIpc(ipcOption?: IpcScope): void {
     return { ok: true, level: currentLevel };
   });
 
+  // 仅桌面设置显式调用；状态查询不触发安装，修复不修改用户权限档位。
+  ipc.handle(IPC.SANDBOX_GET_STATUS, async () => {
+    const { getSandboxStatus } = await import("./orchestrator/sandbox/sandbox-exec.js");
+    return getSandboxStatus();
+  });
+  ipc.handle(IPC.SANDBOX_REPAIR, async () => {
+    const { repairSandbox } = await import("./orchestrator/sandbox/sandbox-exec.js");
+    return repairSandbox();
+  });
+
   // 渲染端审批 UI 回传结果
   ipc.handle(IPC.PERMISSION_APPROVAL_RESOLVE, (_event, payload: { id: string; allowed: boolean }) => {
     const pending = pendingApprovals.get(payload?.id);

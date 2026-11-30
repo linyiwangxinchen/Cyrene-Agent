@@ -125,7 +125,20 @@
         "serverError": "厂商服务器发生错误",
         "unavailable": "厂商模型服务暂时不可用",
         "cancelled": "模型请求已取消",
-        "unknown": "未知错误，请检查错误码并查询厂商文档"
+        "unknown": "未知错误，请检查错误码并查询厂商文档",
+        "responseFormat": "模型响应不完整或格式无法解析",
+        "outputLimit": "模型输出达到上限，尚未生成正文或工具调用"
+      },
+      "runtimeCode": "本地诊断码",
+      "customProvider": "自定义接口（未识别厂商）",
+      "responseFormatHint": "接口已响应，但内容不完整或格式不兼容。请检查接口协议和中转服务；本轮未被当作成功回复。",
+      "outputLimitHint": "本轮输出额度已耗尽，尚未生成正文或工具调用；思考也会消耗这一额度。请在剩余上下文容量允许时提高输出额度，或降低、关闭思考后重试。",
+      "responseIssue": "响应诊断",
+      "responseIssues": {
+        "missing_terminal": "响应流未正常结束",
+        "reasoning_only": "只返回了思考内容，缺少正文或工具调用",
+        "invalid_tool_input": "工具参数不是有效的 JSON 对象",
+        "invalid_response_schema": "响应字段不符合所选接口协议"
       }
     }
   },
@@ -2089,6 +2102,45 @@
         "scoped": "仅能访问已授权目录；此旧档位暂显示为只读。",
         "per-action": "每次涉及文件或安装的操作都需在聊天里确认。",
         "full": "可执行本地命令，存在不可恢复的数据损失风险。请先备份重要文件，并优先使用较低权限。"
+      },
+      "sandbox": {
+        "title": "Windows Shell 沙箱",
+        "description": "受限权限下，Shell 需要沙箱保护。首次安装或修复可能弹出 Windows 管理员确认（UAC）；文件访问权限保持当前设置。",
+        "check": "重新检测",
+        "repair": "安装 / 修复",
+        "checking": "正在检测沙箱状态…",
+        "repairing": "正在安装或修复沙箱，请处理 Windows 管理员确认…",
+        "checkFailed": "沙箱状态读取失败，请重新检测。",
+        "repairFailed": "沙箱修复请求失败，请重新检测后重试。",
+        "states": {
+          "unsupported": "当前平台不支持此沙箱",
+          "disabled": "沙箱已由环境配置停用",
+          "not_installed": "尚未安装 Windows Shell 沙箱",
+          "repair_required": "沙箱组件需要修复",
+          "available": "依赖检查通过；下次执行 Shell 时验证工作目录权限",
+          "ready": "当前工作目录的沙箱会话已就绪",
+          "failed": "沙箱检查或初始化失败",
+          "cancelled": "已取消沙箱安装或修复"
+        },
+        "diagnostics": {
+          "module_unavailable": "无法加载沙箱组件，请修复或重新安装昔涟。",
+          "binary_missing": "缺少沙箱可执行文件，请检查安全软件的隔离记录，并修复或重新安装昔涟。",
+          "not_provisioned": "尚未创建沙箱专用账户，请点击「安装 / 修复」。",
+          "credentials_missing": "沙箱账户凭据缺失或不可读取，请点击「安装 / 修复」。",
+          "wfp_missing": "Windows 网络隔离组件尚未完整安装，请点击「安装 / 修复」。",
+          "wfp_fence_inactive": "Windows 网络隔离验证未通过，请修复沙箱后重试。",
+          "wfp_verify_inconclusive": "未能确认 Windows 网络隔离状态，请重新检测；持续失败时修复沙箱。",
+          "port_unavailable": "沙箱代理端口不可用，请检查端口占用或系统网络限制后重新检测。",
+          "acl_failed": "无法设置沙箱程序或工作目录的访问权限，请检查安装位置与目录权限后重试。",
+          "workspace_unavailable": "当前工作目录不存在或无法访问，请重新选择有效目录后重试。",
+          "install_failed": "沙箱安装或修复失败，请确认 Windows 管理员授权可用后重试。",
+          "initialization_failed": "沙箱初始化未完成，请重新检测并尝试修复。",
+          "wrap_failed": "沙箱未能准备本次命令，请重新检测后重试。",
+          "cancelled": "Windows 管理员确认已取消，沙箱未完成安装；需要时可再次点击「安装 / 修复」。",
+          "busy": "仍有 Shell 命令在运行，请等待其结束或停止任务后再修复。",
+          "environment_disabled": "环境变量 CYRENE_SRT 显式停用了沙箱。请修改启动环境并重启昔涟后重新检测；此按钮不会覆盖环境设置。",
+          "unsupported_platform": "此沙箱仅支持 Windows。"
+        }
       },
       "fullAccessTitle": "启用完全访问？",
       "fullAccessWarning": "完全访问会减少部分操作前的审批限制，允许 Agent 在相应权限范围内执行命令、修改或删除文件。模型可能判断错误，操作可能造成不可恢复的数据损失。",

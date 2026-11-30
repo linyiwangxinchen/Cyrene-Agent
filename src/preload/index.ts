@@ -475,6 +475,8 @@ const settingsApi = {
   // 权限档位
   getPermissionLevel: () => ipcRenderer.invoke(IPC.PERMISSION_GET_LEVEL),
   setPermissionLevel: (level: string) => ipcRenderer.invoke(IPC.PERMISSION_SET_LEVEL, level),
+  getSandboxStatus: () => ipcRenderer.invoke(IPC.SANDBOX_GET_STATUS),
+  repairSandbox: () => ipcRenderer.invoke(IPC.SANDBOX_REPAIR),
   // 计划模式开关（renderer → main）：显式设置 on/off
   setPlanMode: (payload: { conversationId: string; target: "on" | "off"; workspaceRoot?: string }) =>
     ipcRenderer.invoke(IPC.PLAN_SET_MODE, payload),

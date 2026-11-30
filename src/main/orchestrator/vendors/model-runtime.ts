@@ -14,6 +14,13 @@ import type { StreamDiagnostic, UnifiedStreamDelta } from "./sdk-stream/types";
 import { collectGeneratedImages, sanitizeGeneratedImageRaw, stripGeneratedImageReplay } from "./generated-image-output";
 import type { GeneratedImageOutput } from "../../../shared/generated-image";
 import { normalizeToolSpecsForCache } from "../prompt-layers";
+import type { ModelResponseIssue } from "../../../shared/model-error";
+
+class ModelResponseParseError extends AgentRuntimeError {
+  constructor(message: string, readonly responseIssue: ModelResponseIssue) {
+    super("E_MODEL_RESPONSE_PARSE_FAILED", message);
+  }
+}
 
 export interface ModelRunInput {
   adapter: ChatVendorAdapter;
@@ -151,17 +158,17 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
           case "abort": throw controller.signal.reason ?? new DOMException("模型请求已取消", "AbortError");
           case "finish":
             flush();
-            if (part.finishReason === "error" || part.finishReason === "other") throw new AgentRuntimeError("E_MODEL_RESPONSE_PARSE_FAILED", "模型流缺少有效终态");
+            if (part.finishReason === "error" || part.finishReason === "other") throw new ModelResponseParseError("模型流缺少有效终态", "missing_terminal");
             commit(usageDelta(part.totalUsage));
             finish = finishDelta(part.finishReason);
             break;
         }
       }
-      if (!finish) throw new AgentRuntimeError("E_MODEL_RESPONSE_PARSE_FAILED", "模型流没有完成");
+      if (!finish) throw new ModelResponseParseError("模型流没有完成", "missing_terminal");
       generatedImages = collectGeneratedImages(await result.staticToolResults, generatedImages);
       if (input.adapter.transport === "responses") {
         if (!responsesTerminal || !Array.isArray(responsesTerminal.output)) {
-          throw new AgentRuntimeError("E_MODEL_RESPONSE_PARSE_FAILED", "Responses 终态缺少完整输出");
+          throw new ModelResponseParseError("Responses 终态缺少完整输出", "missing_terminal");
         }
         responsesTerminal = outputTracker.reconcile(responsesTerminal, accumulator.snapshot(), responsesTerminal.status === "completed");
         const refusal = providerRefusal(responsesTerminal);
@@ -170,7 +177,7 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
           const item = asRecord(value);
           if (item?.type !== "function_call") continue;
           if (!item.call_id || !item.name || item.status === "incomplete" || item.status === "in_progress") {
-            throw new AgentRuntimeError("E_MODEL_RESPONSE_PARSE_FAILED", "Responses 工具调用尚未完成");
+            throw new ModelResponseParseError("Responses 工具调用尚未完成", "invalid_tool_input");
           }
         }
         const terminalMessage = recoverPortableMessage({ role: "assistant", rawAssistant: responsesTerminal.output });
@@ -188,7 +195,7 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
     } else {
       const result = await generateText({ ...common, include: { responseBody: true } });
       if (result.finishReason === "error" || result.finishReason === "other") {
-        throw new AgentRuntimeError("E_MODEL_RESPONSE_PARSE_FAILED", "模型响应缺少有效终态");
+        throw new ModelResponseParseError("模型响应缺少有效终态", "missing_terminal");
       }
       const refusal = providerRefusal(asRecord(result.response.body));
       if (refusal) commit({ type: "refusal", reason: refusal });
@@ -217,8 +224,16 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
     }
     if (controller.signal.aborted) throw controller.signal.reason;
     const finalized = accumulator.finalize(raw);
+    // max_tokens / length 是有效终态。推理耗尽输出预算时不能误报解析失败，
+    // 也不能把没有正文或工具调用的结果当作成功历史保存。
+    if (finalized.finishReason === "length" && !finalized.text && !finalized.toolCalls.length && !generatedImages.length && !finalized.refusal) {
+      throw new AgentRuntimeError("E_MODEL_REQUEST_FAILED", "模型已达到本次输出上限，尚未生成正文或工具调用。", {
+        modelFailure: { provider: input.adapter.id, model: input.request.model, category: "OUTPUT_LIMIT",
+          status: httpStatus, runtimeCode: "E_MODEL_REQUEST_FAILED", retryable: false },
+      });
+    }
     if (finalized.thinking && !finalized.text && !finalized.toolCalls.length && !generatedImages.length && !finalized.refusal) {
-      throw new AgentRuntimeError("E_MODEL_RESPONSE_PARSE_FAILED", "模型只返回思考内容，没有正常回复或工具调用");
+      throw new ModelResponseParseError("模型只返回思考内容，没有正常回复或工具调用", "reasoning_only");
     }
     let content: Exclude<AssistantContent, string> = responseMessages.flatMap(message => message.role === "assistant"
       ? typeof message.content === "string" ? [{ type: "text" as const, text: message.content }] : message.content : []);
@@ -236,16 +251,24 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
     return response;
   } catch (error) {
     if (traceId) dumpResponse(traceId, { transport: input.adapter.transport, ok: false, raw: null,
-      error: error instanceof Error ? error.name : "ModelError" });
+      error: error instanceof AgentRuntimeError && error.modelFailure?.category === "OUTPUT_LIMIT" ? "OUTPUT_LIMIT"
+        : responseIssue(error) ?? (error instanceof Error ? error.name : "ModelError") });
     if (input.signal?.aborted) throw input.signal.reason instanceof Error ? input.signal.reason : new DOMException("模型请求已取消", "AbortError");
     if (error instanceof TranscriptCompactionRequiredError) throw error;
+    if (!timedOut && error instanceof AgentRuntimeError && error.modelFailure?.category === "OUTPUT_LIMIT") throw error;
     // Responses SDK 会给 HTTP 200 中的无效输出、SSE 错误帧补一个 400 或 500。
     // 这不是一次 HTTP 拒绝，切换流式或重试相同请求可能造成重复生成。
     if (!timedOut && httpStatus >= 200 && httpStatus < 300 && (receivedDelta || isAcceptedProtocolFailure(error))) {
-      const failure = classifyModelFailure({ provider: input.adapter.id, model: input.request.model, status: httpStatus, error });
-      throw new AgentRuntimeError("E_MODEL_RESPONSE_PARSE_FAILED",
+      // 先按厂商错误帧分类，再保留真实 HTTP 状态；HTTP 200 中途的过载/网络错误不是 JSON 错误。
+      const failure = classifyModelFailure({ provider: input.adapter.id, model: input.request.model, error });
+      const issue = input.adapter.transport === "responses" && !streaming && isMissingResponsesOutput(error)
+        ? "invalid_response_schema" : responseIssue(error);
+      const category = issue || failure.category === "UNKNOWN" ? "RESPONSE_FORMAT" : failure.category;
+      const code = category === "RESPONSE_FORMAT" ? "E_MODEL_RESPONSE_PARSE_FAILED" : "E_MODEL_REQUEST_FAILED";
+      throw new AgentRuntimeError(code,
         error instanceof AgentRuntimeError ? error.message : "模型服务已接收请求，但返回的内容未能正常完成。", {
-          modelFailure: { ...failure, retryable: false },
+          modelFailure: { ...failure, category, status: httpStatus, runtimeCode: code, retryable: false,
+            ...(category === "RESPONSE_FORMAT" ? { responseIssue: issue ?? "invalid_response_schema" } : {}) },
         });
     }
     if (!timedOut && error instanceof AgentRuntimeError) throw error;
@@ -259,6 +282,25 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
     if (timer) clearTimeout(timer);
     input.signal?.removeEventListener("abort", callerAbort);
   }
+}
+
+/** Responses SDK 对无 error 且缺 output 的 HTTP 200 自行补 500；该数字不是上游状态。 */
+function isMissingResponsesOutput(error: unknown): boolean {
+  const sdk = asRecord(error);
+  if (sdk?.name !== "AI_APICallError" || sdk.statusCode !== 500) return false;
+  try {
+    const body = typeof sdk.responseBody === "string" ? asRecord(JSON.parse(sdk.responseBody)) : asRecord(sdk.responseBody);
+    return !!body && body.error == null && body.output == null;
+  } catch { return false; }
+}
+
+function responseIssue(error: unknown): ModelResponseIssue | undefined {
+  if (error instanceof ModelResponseParseError) return error.responseIssue;
+  const name = asRecord(error)?.name;
+  if (name === "AI_InvalidToolInputError" || name === "AI_ToolCallRepairError") return "invalid_tool_input";
+  if (error instanceof SyntaxError || name === "AI_JSONParseError" || name === "AI_TypeValidationError"
+    || name === "AI_InvalidResponseDataError") return "invalid_response_schema";
+  return undefined;
 }
 
 function isAcceptedProtocolFailure(error: unknown): boolean {
@@ -303,7 +345,7 @@ function providerRefusal(body: Record<string, unknown> | undefined): string | un
     for (const value of item.content) {
       const part = asRecord(value);
       if (part?.type === "refusal" && typeof part.refusal !== "string") {
-        throw new AgentRuntimeError("E_MODEL_RESPONSE_PARSE_FAILED", "模型拒答标记格式无效");
+        throw new ModelResponseParseError("模型拒答标记格式无效", "invalid_response_schema");
       }
       if (part?.type === "refusal" && typeof part.refusal === "string") parts.push(part.refusal);
     }
@@ -313,8 +355,8 @@ function providerRefusal(body: Record<string, unknown> | undefined): string | un
 
 /** 工具是否开放由调度层反馈；生成与重放接受同样的参数对象范围。 */
 function toolArguments(call: { input: unknown; invalid?: boolean; error?: unknown }): string {
-  if (call.invalid && !NoSuchToolError.isInstance(call.error)) throw call.error;
-  if (!asRecord(call.input)) throw new AgentRuntimeError("E_MODEL_RESPONSE_PARSE_FAILED", "工具参数必须是 JSON 对象");
+  if (call.invalid && !NoSuchToolError.isInstance(call.error)) throw new ModelResponseParseError("模型返回了无效的工具参数", "invalid_tool_input");
+  if (!asRecord(call.input)) throw new ModelResponseParseError("工具参数必须是 JSON 对象", "invalid_tool_input");
   return JSON.stringify(call.input);
 }
 

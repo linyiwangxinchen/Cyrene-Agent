@@ -56,6 +56,49 @@ afterEach(async () => {
 });
 
 describe("shell job SQLite lifecycle (isolated data, mocked processes)", () => {
+  it.each(["stop", "timeout", "shutdown", "output-limit"])("%s 终态不提前释放资源，真实 close 后才清理一次", async terminal => {
+    const onProcessExit = vi.fn();
+    const { jobId } = await manager.startShellJob({ ...options(), onProcessExit,
+      totalMs: terminal === "timeout" ? 1000 : undefined, logMaxBytes: terminal === "output-limit" ? 4 : undefined });
+    if (terminal === "stop") await manager.stopShellJob(jobId);
+    if (terminal === "shutdown") await manager.disposeAllShellJobs();
+    if (terminal === "output-limit") child.stdout.emit("data", Buffer.from("done"));
+    if (terminal === "timeout") await expect.poll(async () => (await manager.waitForShellJob(jobId, 0))?.status, { timeout: 3000 }).toBe("timed_out");
+    expect(onProcessExit).not.toHaveBeenCalled();
+    child.emit("close", 0);
+    await expect.poll(() => onProcessExit.mock.calls.length).toBe(1);
+    child.emit("close", 0);
+    expect(onProcessExit).toHaveBeenCalledTimes(1);
+  });
+
+  it("进程无法创建时仍释放资源，不依赖稍后 close", async () => {
+    const onProcessExit = vi.fn();
+    mocks.spawn.mockImplementationOnce(() => {
+      queueMicrotask(() => child.emit("error", new Error("fixture unavailable")));
+      return child;
+    });
+    await expect(manager.startShellJob({ ...options(), onProcessExit })).rejects.toThrow("fixture unavailable");
+    expect(onProcessExit).toHaveBeenCalledTimes(1);
+    child.emit("close", -1);
+    expect(onProcessExit).toHaveBeenCalledTimes(1);
+  });
+
+  it.runIf(process.platform === "win32")("父进程 close 后仍等待 taskkill 清理树，随后释放一次", async () => {
+    Object.assign(child, { pid: 12345 });
+    const onProcessExit = vi.fn();
+    const { jobId } = await manager.startShellJob({ ...options(), onProcessExit });
+    const terminator = new EventEmitter();
+    mocks.spawn.mockReturnValueOnce(terminator);
+    const stopping = manager.stopShellJob(jobId);
+    await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledWith("taskkill", ["/pid", "12345", "/T", "/F"], expect.any(Object)));
+    child.emit("close", 1);
+    await Promise.resolve();
+    expect(onProcessExit).not.toHaveBeenCalled();
+    terminator.emit("close", 0);
+    await stopping;
+    expect(onProcessExit).toHaveBeenCalledTimes(1);
+  });
+
   it("waits for the child spawn event before confirming startup", async () => {
     mocks.spawn.mockImplementationOnce(() => child);
     let resolved = false;

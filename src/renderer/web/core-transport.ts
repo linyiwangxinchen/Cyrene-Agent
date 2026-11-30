@@ -127,6 +127,11 @@ export async function uploadFile(file: File): Promise<string> {
 export async function installSharedBridge(): Promise<void> {
   installRandomUuidFallback();
   await import("../../preload/index");
+  // Windows 的本机安装会弹 UAC，只由桌面设置入口提供。
+  if (window.settings) {
+    delete window.settings.getSandboxStatus;
+    delete window.settings.repairSandbox;
+  }
   const moments = (window as any).moments;
   const createPost = moments.createPost;
   moments.createPost = (input: import("../../shared/moments-types").MomentCreatePostInput) => publishWebMoment(input, createPost);

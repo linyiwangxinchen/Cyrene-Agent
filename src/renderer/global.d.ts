@@ -83,6 +83,8 @@ interface SettingsWindowApi extends Pick<import("./settings/shared/types").Setti
   saveGeneral: (payload: Record<string, unknown>) => Promise<unknown>;
   getPermissionLevel: () => Promise<{ level: string }>;
   setPermissionLevel: (level: string) => Promise<{ ok: boolean; level?: string; error?: string }>;
+  getSandboxStatus?: () => Promise<import("../shared/sandbox-status").SandboxStatus>;
+  repairSandbox?: () => Promise<import("../shared/sandbox-status").SandboxStatus>;
   openChromeGpu: () => void;
   openCustomStylePrompt: () => Promise<unknown>;
   getDataDir?: () => Promise<string>;

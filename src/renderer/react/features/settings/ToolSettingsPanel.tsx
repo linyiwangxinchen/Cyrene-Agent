@@ -8,6 +8,7 @@ import { useTranslation } from "../../i18n";
 import { MusicSettingsModal } from "./MusicSettingsModal";
 import { Card } from "../../components/ui/Card";
 import { FullAccessConfirmation } from "../../components/ui/FullAccessConfirmation";
+import { SandboxSettingsCard } from "./SandboxSettingsCard";
 
 type SearchEngine = "off" | "bocha" | "tavily" | "minimax" | "anySearch";
 type PermissionLevel = "project-read-only" | "read-only" | "scoped" | "per-action" | "full";
@@ -236,6 +237,7 @@ export function ToolSettingsPanel({ musicSettingsNavigation = 0 }: { musicSettin
       <section className="cy-settings-section">
         <div className="cy-settings-section__heading"><h2 data-settings-search-id="settingsPage.tools.files"><Files size={18} />{t("settingsPage.tools.files")}</h2><p>{t("settingsPage.tools.filesDescription")}</p></div>
         <Card><div className="cy-settings-row cy-settings-tools__permission"><div className="cy-settings-row__copy"><strong data-settings-search-id="settingsPage.tools.permission">{t("settingsPage.tools.permission")}</strong><span>{t(`settingsPage.tools.permissionDescription.${permission}`)}</span></div><div className="cy-settings-tools__levels" role="group" aria-label={t("settingsPage.tools.permission")}>{(["project-read-only", "read-only", "per-action", "full"] as const).map((level) => <Button key={level} className={permissionDisplay === level ? "is-active" : ""} aria-pressed={permissionDisplay === level} disabled={saving} onClick={() => void setPermissionLevel(level)}>{t(`settingsPage.tools.permissionLevel.${level}`)}</Button>)}</div></div></Card>
+        <SandboxSettingsCard />
       </section>
 
       <section className="cy-settings-section">

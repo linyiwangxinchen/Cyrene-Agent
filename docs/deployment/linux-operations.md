@@ -92,9 +92,11 @@ HTTP 检查必须使用 `CYRENE_SECURE_COOKIES=0`；HTTPS 部署改为 `1`，见
 [Permission] 未找到持久化档位文件，使用默认 read-only
 ```
 
-这是尚未保存 Agent 权限档位的正常提示，不是启动失败，也不是 Linux 文件系统权限报错。默认只读会限制 Agent 修改文件等操作，不影响服务自身保存账号和会话。Shell 是否可执行还取决于档位对应的沙箱边界，不能将 `read-only` 简单理解为禁用所有命令。
+这是尚未保存 Agent 权限档位的正常提示，不是启动失败，也不是 Linux 文件系统权限报错。默认只读会限制 Agent 修改文件等操作，不影响服务自身保存账号和会话。
 
-需要修改文件时，在 **设置 → 工具配置 → 本地文件 → 文件与命令权限** 选择“审批”，在聊天中逐次确认操作；“完全”允许直接操作。Work/Code 输入框下方也可切换权限。设置立即生效并保存到 `$CYRENE_DATA_DIR/agent-permission.json`，无需重启或编译。Agent 档位不能绕过 Linux 服务账号的文件权限。重启后若配置、账号或权限消失，检查前台与 systemd 是否使用同一数据目录和账号，以及该账号能否写入数据目录。
+**当前 Linux 版本尚未接入受限 Shell 沙箱。** 项目只读、只读、指定目录、每次审批这四个受限档位下，前台和后台 Shell 均不可用，包括 `ls`、`git status` 等只读命令；单次审批也不会解除这个限制。读取、搜索和文件修改应使用各自的专用工具，并遵循其权限与工作区约束。安装 `bubblewrap`、`socat` 或 Windows 沙箱组件不能单独开启当前未接入的 Linux 功能；Web 设置不会提供 Windows 的安装／修复按钮。
+
+需要通过专用文件工具修改文件时，可在 **设置 → 工具配置 → 本地文件 → 文件与命令权限** 选择“审批”，在聊天中逐次确认操作。`full`（完全访问）允许 Shell 直接以 Linux 服务账号执行，属于扩大权限边界的明确选择，须由用户自行决定，不会因沙箱不可用自动启用。Work/Code 输入框下方也可切换权限。设置立即生效并保存到 `$CYRENE_DATA_DIR/agent-permission.json`，无需重启或编译。Agent 档位不能绕过 Linux 服务账号的文件权限。重启后若配置、账号或权限消失，检查前台与 systemd 是否使用同一数据目录和账号，以及该账号能否写入数据目录。
 
 ### 3.3 停止前台实例
 
@@ -451,6 +453,7 @@ node scripts/verify/shared-core-feature-report.mjs
 | systemd 报 bad-setting / WorkingDirectory 非绝对路径 | 第 5.2 节；不要给 WorkingDirectory 添加外围引号 |
 | EADDRINUSE / systemd 反复重启 | 第 5.1 节；检查 4317 占用 PID，确认旧实例后终止，不要同时前台和 systemd 启动 |
 | 未找到权限档位文件，默认 read-only | 第 3.2 节；首次启动正常提示，在 Web 设置权限并检查数据目录持久化 |
+| Shell 返回 SANDBOX_UNAVAILABLE，连只读命令也被拒绝 | 第 3.2 节；当前 Linux 尚未接入受限 Shell 沙箱，单次审批或安装 Windows 组件不能恢复此功能；使用专用工具 |
 | 微信慢或收不到消息 | iLink 网络、日志、实际启用状态，避免同账号多个轮询客户端 |
 | 服务消失 | journal、服务状态及 OOM 日志；小内存机器避免并行重型编译 |
 

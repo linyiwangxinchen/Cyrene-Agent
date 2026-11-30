@@ -125,7 +125,20 @@
         "serverError": "The provider server returned an error.",
         "unavailable": "The provider model service is temporarily unavailable.",
         "cancelled": "The model request was cancelled.",
-        "unknown": "Unknown error. Check the error code and consult the provider documentation."
+        "unknown": "Unknown error. Check the error code and consult the provider documentation.",
+        "responseFormat": "The model response is incomplete or cannot be parsed",
+        "outputLimit": "The model reached its output limit without producing text or a tool call"
+      },
+      "runtimeCode": "Local diagnostic code",
+      "customProvider": "Custom endpoint (provider unidentified)",
+      "responseFormatHint": "The endpoint responded, but its content was incomplete or incompatible. Check the API protocol and relay service; this turn was not accepted as a successful reply.",
+      "outputLimitHint": "This turn’s output allowance was exhausted without producing text or a tool call; reasoning also consumes this allowance. Increase it only if the remaining context capacity permits, or reduce or disable reasoning before retrying.",
+      "responseIssue": "Response diagnostic",
+      "responseIssues": {
+        "missing_terminal": "The response stream did not complete normally",
+        "reasoning_only": "Only reasoning was returned, without text or a tool call",
+        "invalid_tool_input": "Tool arguments are not a valid JSON object",
+        "invalid_response_schema": "Response fields do not match the selected API protocol"
       }
     }
   },
@@ -2089,6 +2102,45 @@
         "scoped": "Access is limited to approved directories; this legacy level is shown as read-only.",
         "per-action": "Each file or installation action needs confirmation in chat.",
         "full": "Can run local commands, with a risk of irreversible data loss. Back up important files first and prefer lower permissions."
+      },
+      "sandbox": {
+        "title": "Windows Shell sandbox",
+        "description": "Shell commands require a sandbox under restricted permissions. Installation or repair may show a Windows administrator prompt (UAC). Your file access permissions stay as configured.",
+        "check": "Check again",
+        "repair": "Install / repair",
+        "checking": "Checking sandbox status…",
+        "repairing": "Installing or repairing the sandbox. Respond to the Windows administrator prompt…",
+        "checkFailed": "Could not read sandbox status. Check again.",
+        "repairFailed": "The sandbox repair request failed. Check its status and try again.",
+        "states": {
+          "unsupported": "This sandbox is not supported on this platform",
+          "disabled": "The sandbox is disabled by the environment",
+          "not_installed": "The Windows Shell sandbox is not installed",
+          "repair_required": "Sandbox components need repair",
+          "available": "Dependency checks passed; workspace permissions will be verified on the next Shell command",
+          "ready": "The sandbox session for the current workspace is ready",
+          "failed": "Sandbox checks or initialization failed",
+          "cancelled": "Sandbox installation or repair was cancelled"
+        },
+        "diagnostics": {
+          "module_unavailable": "The sandbox component could not be loaded. Repair or reinstall Cyrene.",
+          "binary_missing": "The sandbox executable is missing. Check your security software's quarantine, then repair or reinstall Cyrene.",
+          "not_provisioned": "The sandbox account has not been created. Select Install / repair.",
+          "credentials_missing": "The sandbox account credentials are missing or unreadable. Select Install / repair.",
+          "wfp_missing": "Windows network isolation components are not fully installed. Select Install / repair.",
+          "wfp_fence_inactive": "Windows network isolation verification failed. Repair the sandbox and try again.",
+          "wfp_verify_inconclusive": "Windows network isolation could not be verified. Check again; repair the sandbox if the issue persists.",
+          "port_unavailable": "Sandbox proxy ports are unavailable. Check port usage or system network restrictions, then check again.",
+          "acl_failed": "Access permissions could not be set for the sandbox executable or workspace. Check the installation location and directory permissions, then try again.",
+          "workspace_unavailable": "The current workspace is missing or inaccessible. Select an accessible directory and try again.",
+          "install_failed": "Sandbox installation or repair failed. Make sure Windows administrator approval is available, then try again.",
+          "initialization_failed": "Sandbox initialization did not complete. Check again and try repairing it.",
+          "wrap_failed": "The sandbox could not prepare this command. Check its status and try again.",
+          "cancelled": "The Windows administrator prompt was cancelled. Installation did not complete; select Install / repair when needed.",
+          "busy": "Shell commands are still running. Wait for them to finish or stop them before repairing.",
+          "environment_disabled": "CYRENE_SRT explicitly disables the sandbox. Update the launch environment and restart Cyrene before checking again; this button does not override that setting.",
+          "unsupported_platform": "This sandbox supports Windows only."
+        }
       },
       "fullAccessTitle": "Enable full access?",
       "fullAccessWarning": "Full access reduces some per-operation approval checks and allows the Agent to run commands and modify or delete files within its permissions. The model may make mistakes, and operations may cause irreversible data loss.",

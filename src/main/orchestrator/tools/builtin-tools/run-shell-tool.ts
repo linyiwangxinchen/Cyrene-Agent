@@ -14,6 +14,7 @@ import * as fs from "node:fs";
 import type { ToolDefinition } from "../registry/tool-registry";
 import type { ShellOutputUpdate } from "../registry/tool-context";
 import { SHELL_VISIBLE_OUTPUT_LIMIT } from "../../../../shared/shell-output";
+import type { SandboxDiagnosticCode, SandboxStatus } from "../../../../shared/sandbox-status";
 import { wrapWithSandbox, type SandboxWrapOutcome } from "../../sandbox/sandbox-exec";
 import { getFileAccessLevel, resolveFileAccessPath } from "../file-access";
 import { classifyShellEffect, isCatastrophicCommand, type ShellEffect } from "../../shell-execution-policy";
@@ -185,12 +186,19 @@ interface ShellResult {
 // （旧实现曾在 wrap 抛错时静默直跑、执行完毕后才贴拒绝标签，构成 fail-open 漏洞）。
 // rejected 计划在类型层面就进不了 executePlan（见 ExecutablePlan）。
 type ExecutionPlan =
-  | { kind: "sandboxed"; command: string; cwd?: string; requestedShell: ShellKind; argv: string[]; env: NodeJS.ProcessEnv }
+  | { kind: "sandboxed"; command: string; cwd?: string; requestedShell: ShellKind; argv: string[]; env: NodeJS.ProcessEnv; release?: () => void }
   | { kind: "direct"; command: string; cwd?: string; requestedShell: ShellKind }
-  | { kind: "rejected"; command: string; cwd?: string; requestedShell: ShellKind; reason: string };
+  | { kind: "rejected"; command: string; cwd?: string; requestedShell: ShellKind; reason: string; diagnostic?: SandboxStatus };
 
 /** 可执行计划：spawn 只接受这两种，rejected 在类型层面被挡在 executor 之外。 */
 type ExecutablePlan = Exclude<ExecutionPlan, { kind: "rejected" }>;
+
+function unsupportedSandboxReason(): string {
+  const platform = process.platform === "linux" ? "Linux" : process.platform === "darwin" ? "macOS" : "当前平台";
+  return `当前版本尚未接入 ${platform} 受限 Shell 沙箱，前后台所有命令（包括只读命令）均未执行。`
+    + "请使用专用读取、搜索或文件工具；单次批准也不能绕过不可用的沙箱，安装 Windows 沙箱组件不能启用此功能。"
+    + "完全访问属于扩大权限边界的选择，须由用户自行决定，不能自动切换。";
+}
 
 /**
  * spawn 前完成全部安全决策（唯一调用沙箱 wrap 的地方）。
@@ -212,28 +220,68 @@ async function resolveExecutionPlan(
       cwd,
       requestedShell === "bash" ? resolvedShell.executable : undefined,
       trustedWorkspaceRoot,
+      { holdSession: true },
     );
-  } catch (err) {
+  } catch {
     // 契约上 wrapWithSandbox 永不抛错；此处兜底防止 API 破约重新打开 fail-open 缺口
-    const detail = err instanceof Error ? err.message : String(err);
-    logger.warn(LogTag.BuiltinTools, `[run_shell] wrapWithSandbox threw unexpectedly, fail-closed: ${detail}`);
-    return { ...base, kind: "rejected", reason: "沙箱包装异常，该命令已终止（未执行）。请修复沙箱后重试；单次批准不能绕过沙箱。" };
+    logger.warn(LogTag.BuiltinTools, "[run_shell] wrapWithSandbox threw unexpectedly, fail-closed");
+    return { ...base, kind: "rejected", reason: process.platform === "win32"
+      ? "沙箱包装异常，该命令已终止（未执行）。请修复沙箱后重试；单次批准不能绕过沙箱。"
+      : unsupportedSandboxReason() };
   }
 
   if (outcome.ok) {
-    return { ...base, kind: "sandboxed", argv: outcome.argv, env: outcome.env };
+    let released = false;
+    return { ...base, kind: "sandboxed", argv: outcome.argv, env: outcome.env, release: () => {
+      if (released) return;
+      released = true;
+      outcome.release?.();
+    } };
+  }
+
+  // 非 Windows 当前未接入受限执行；即使收到旧版或异常诊断，也不能引导安装 Windows 组件。
+  if (process.platform !== "win32") {
+    return { ...base, kind: "rejected", reason: unsupportedSandboxReason(),
+      diagnostic: { state: "unsupported", code: "unsupported_platform" } };
   }
 
   const REJECT_REASON: Record<"disabled" | "not_ready" | "wrap_failed", string> = {
-    disabled: process.platform === "win32"
-      ? "沙箱未启用，受限权限下所有 Shell 命令（包括只读命令）都要求沙箱可用，本次未执行。请恢复沙箱；「每次审批」的单次批准也不能绕过已禁用的沙箱。"
-      : "沙箱未启用：当前平台尚不支持受限 Shell 沙箱，所有命令（包括只读命令）都要求沙箱可用，本次未执行。请改用专用读取/搜索工具；「每次审批」的单次批准也不能绕过不可用的沙箱。",
+    disabled: "沙箱未启用，受限权限下所有 Shell 命令（包括只读命令）都要求沙箱可用，本次未执行。请恢复沙箱；「每次审批」的单次批准也不能绕过已禁用的沙箱。",
     not_ready: "沙箱不可用（初始化失败），本次未执行。受限权限下包括只读命令在内的所有 Shell 命令都要求沙箱可用，请在设置中安装或修复沙箱后重试；单次批准不能绕过沙箱。",
     wrap_failed: "沙箱包装失败，该命令已终止（未执行）。受限权限下所有 Shell 命令都必须成功包装，请修复沙箱后重试；单次批准不能绕过沙箱。",
   };
-  logger.warn(LogTag.BuiltinTools, `[run_shell] fail-closed before spawn: reason=${outcome.reason} detail=${outcome.detail ?? "(none)"}`);
-  return { ...base, kind: "rejected", reason: REJECT_REASON[outcome.reason] };
+  logger.warn(LogTag.BuiltinTools, `[run_shell] fail-closed before spawn: reason=${outcome.reason} code=${outcome.diagnostic?.code ?? "(none)"}`);
+  const diagnostic = outcome.diagnostic;
+  const specific = diagnostic?.code && SANDBOX_DIAGNOSTIC_MESSAGES[diagnostic.code];
+  // 具体诊断补充故障原因，不能覆盖“单次批准仍不能绕过沙箱”的权限边界说明。
+  if (outcome.reason === "disabled") {
+    return { ...base, kind: "rejected", diagnostic,
+      reason: REJECT_REASON.disabled + (specific ? ` ${specific}` : "") };
+  }
+  return { ...base, kind: "rejected", diagnostic,
+    reason: specific ? `${specific} 本次未执行。${diagnostic?.code === "unsupported_platform" || diagnostic?.code === "busy" ? "" : "请打开「设置 → 工具 → Windows Shell 沙箱」检查或修复后重试。"}`
+      : REJECT_REASON[outcome.reason] };
 }
+
+const SANDBOX_DIAGNOSTIC_MESSAGES: Record<SandboxDiagnosticCode, string> = {
+  module_unavailable: "沙箱运行库未能加载。",
+  binary_missing: "沙箱可执行文件缺失或无法访问。",
+  not_provisioned: "尚未安装 Windows Shell 沙箱。",
+  credentials_missing: "沙箱账户凭据缺失，需要修复安装。",
+  wfp_missing: "沙箱网络过滤组件尚未安装。",
+  wfp_fence_inactive: "沙箱网络隔离规则未生效。",
+  wfp_verify_inconclusive: "无法确认沙箱网络隔离规则是否有效。",
+  port_unavailable: "沙箱代理端口不可用或已被占用。",
+  acl_failed: "沙箱无法建立沙箱程序或工作目录所需的文件访问权限。",
+  workspace_unavailable: "沙箱工作区不存在或无法访问。",
+  install_failed: "Windows Shell 沙箱安装未完成。",
+  initialization_failed: "沙箱初始化失败。",
+  wrap_failed: "沙箱命令包装失败。",
+  cancelled: "沙箱安装或修复已取消。",
+  busy: "其他沙箱命令仍在运行，暂时无法切换工作区、权限或修复；请等待完成或停止后台 Shell 任务。",
+  environment_disabled: "CYRENE_SRT 环境开关已禁用沙箱，请恢复该开关并重启应用。",
+  unsupported_platform: "当前平台无法运行 Windows 沙箱组件。",
+};
 
 function describeSandboxRejection(plan: Extract<ExecutionPlan, { kind: "rejected" }>, effect: ShellEffect): string {
   const error = `[拒绝] ${plan.reason}`;
@@ -241,6 +289,11 @@ function describeSandboxRejection(plan: Extract<ExecutionPlan, { kind: "rejected
     success: false, errorCode: "SANDBOX_UNAVAILABLE", category: "permission_denied", error,
     command: plan.command, cwd: plan.cwd, shell: plan.requestedShell,
     exitCode: -1, timedOut: false, captureTruncated: false, effect, sandboxed: false,
+    ...(plan.diagnostic ? { sandboxDiagnostic: {
+      state: plan.diagnostic.state, code: plan.diagnostic.code, stage: plan.diagnostic.stage,
+      userProvisioned: plan.diagnostic.userProvisioned, credentialsPresent: plan.diagnostic.credentialsPresent,
+      networkFilter: plan.diagnostic.networkFilter,
+    } } : {}),
     stderr: error, stdout: "",
   });
 }
@@ -287,6 +340,19 @@ function executePlan(
   onOutput?: (update: ShellOutputUpdate) => void,
 ): Promise<ShellResult> {
   return new Promise((resolve) => {
+    let spawnedChild: ReturnType<typeof spawn> | undefined;
+    let termination: Promise<void> | undefined;
+    let released = false;
+    const releaseSession = () => {
+      if (released) return;
+      released = true;
+      if (plan.kind === "sandboxed") plan.release?.();
+    };
+    const processClosed = () => {
+      // 取消时父进程可能先退出；等待 taskkill 完成进程树清理才允许撤销 ACL。
+      if (termination) void termination.then(releaseSession, () => {});
+      else releaseSession();
+    };
     (async () => {
       const requestedShell = plan.requestedShell;
       const command = plan.command;
@@ -309,6 +375,9 @@ function executePlan(
         // 不再卡在"等 stdin 输入"上耗满超时。stdout/stderr 仍 pipe 来收集输出。
         stdio: ["ignore", "pipe", "pipe"],
       });
+      spawnedChild = child;
+      child.once("close", processClosed);
+      child.on("error", () => { if (child.pid == null) processClosed(); });
       // Buffer 原样累积（每流 2MB 上限），进程结束时按 UTF-8→GBK 顺序解码（见 decodeShellOutput）
       const stdoutChunks: Buffer[] = [];
       const stderrChunks: Buffer[] = [];
@@ -413,7 +482,7 @@ function executePlan(
         if (stuckReason !== null) return; // 已在终止流程中，忽略后续触发（idle 与 abort 竞态）
         stuckReason = reason;
         console.warn(LOG_PREFIX, `run_shell 终止(${reason})，kill 进程树:`, command);
-        killTree(child);
+        termination = killTree(child);
         // 宽限期后强制收尸：close 事件要求 stdio 管道全关，taskkill 漏杀孙进程时
         // 管道保持打开、close 永不触发。宽限期内 close 正常到达则由 close 路径带终止原因结算。
         killGraceTimer = setTimeout(() => {
@@ -476,6 +545,8 @@ function executePlan(
       // async wrapper 异常兜底（理论上不会走到，wrapWithSandbox 内部已 try/catch，
       // 且安全决策在 resolveExecutionPlan 已完成，此处只影响单次执行的错误上报）
       const msg = err instanceof Error ? err.message : String(err);
+      if (!spawnedChild || spawnedChild.pid == null) releaseSession();
+      else termination = killTree(spawnedChild);
       resolve({
         shell: plan.requestedShell,
         exitCode: -1,
@@ -574,11 +645,21 @@ async function executeRunShell(args: Record<string, unknown>, context?: import("
       ? { kind: "direct", command, cwd, requestedShell }
       : await resolveExecutionPlan(command, cwd, requestedShell, resolvedShell, context?.resolvedWorkspaceRoot);
     if (plan.kind === "rejected") return describeSandboxRejection(plan, effect);
-    const spec = buildSpawnSpec(plan, resolvedShell);
-    const { jobId, logFile } = await startShellJob({
-      spec, command, shell: requestedShell, totalMs: timeoutPolicy.totalMs, signal: context?.signal,
-      onComplete: context?.onShellJobComplete,
-    });
+    let spec: ShellSpawnSpec;
+    let started: { jobId: string; logFile: string };
+    try {
+      spec = buildSpawnSpec(plan, resolvedShell);
+      started = await startShellJob({
+        spec, command, shell: requestedShell, totalMs: timeoutPolicy.totalMs, signal: context?.signal,
+        onComplete: context?.onShellJobComplete,
+        onProcessExit: plan.kind === "sandboxed" ? plan.release : undefined,
+      });
+    } catch (error) {
+      // startShellJob 拒绝只发生于未启动的路径；成功交接后的租约由真实进程结束回调释放。
+      if (plan.kind === "sandboxed") plan.release?.();
+      throw error;
+    }
+    const { jobId, logFile } = started;
     logger.info(LogTag.BuiltinTools, `[run_shell] background ${jobId} started: command="${command}" totalMs=${timeoutPolicy.totalMs}`);
     return JSON.stringify({
       command, cwd, shell: requestedShell,
@@ -668,7 +749,7 @@ export const runShellTool: ToolDefinition = {
     "stdout+stderr 合计上限 64MB，超限自动终止），不阻塞本轮对话。执行上限沿用 timeout_ms（未传则 30 分钟）。" +
     "之后用 shell_job 工具查询状态（可带 wait_ms 阻塞等待）或终止任务。\n\n" +
     "安全说明：受限权限（完全只读、只读、指定目录、每次审批）下，前后台所有命令（包括只读命令）都必须在沙箱可用且包装成功后执行。" +
-    "沙箱被关闭或不可用时会拒绝执行；逐次批准不等于绕过已禁用的沙箱。当前受限沙箱仅支持 Windows，非 Windows 平台不可用；请优先使用专用读取/搜索工具，或由用户修复、恢复沙箱。" +
+    "沙箱被关闭或不可用时会拒绝执行；逐次批准不等于绕过已禁用的沙箱。Windows 可通过设置中的 Windows Shell 沙箱入口检查或修复。Linux/macOS 当前尚未接入受限 Shell 沙箱，安装依赖或单次审批不能启用；请使用专用读取、搜索或文件工具。完全访问属于扩大权限边界的选择，须由用户自行决定，不能自动切换。" +
     "灾难命令（format/shutdown/dd 等）一律拒绝。\n" +
     "参数：command (完整命令行字符串，如 \"git status\")，cwd (可选工作目录)，shell (Windows 默认 cmd，可选 bash；Linux/macOS 默认且仅支持 bash)，" +
     "timeout_ms (可选执行上限毫秒数，1000–1800000，设置后禁用无输出检测)，" +

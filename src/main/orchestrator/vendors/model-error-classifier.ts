@@ -1,5 +1,5 @@
 import map from "./model-error-map.json";
-import type { ModelErrorCategory, ModelFailureInfo } from "../../../shared/model-error";
+import type { ModelErrorCategory, ModelFailureInfo, ModelRuntimeCode } from "../../../shared/model-error";
 
 type Entry = { category: ModelErrorCategory; retryable?: boolean | "conditional" };
 type ProviderMap = {
@@ -15,6 +15,12 @@ type ProviderMap = {
 
 const providers = (map as { providers: Record<string, ProviderMap> }).providers;
 const providerAliases: Record<string, string> = { openai: "chatgpt", anthropic: "claude", doubao_seed: "doubao", xai_grok: "grok" };
+const RUNTIME_CODES = new Set(["E_MODEL_REQUEST_FAILED", "E_MODEL_REQUEST_TIMEOUT", "E_MODEL_HTTP_ERROR", "E_MODEL_RESPONSE_PARSE_FAILED"]);
+const HTTP_CATEGORIES: Record<number, ModelErrorCategory> = {
+  400: "INVALID_REQUEST", 401: "AUTH", 402: "BILLING", 403: "PERMISSION", 404: "NOT_FOUND",
+  408: "TIMEOUT", 409: "CONFLICT", 413: "PAYLOAD_TOO_LARGE", 422: "INVALID_REQUEST", 429: "RATE_LIMIT",
+  502: "UNAVAILABLE", 503: "UNAVAILABLE", 504: "TIMEOUT", 529: "OVERLOADED",
+};
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -60,7 +66,9 @@ export function classifyModelFailure(input: {
   const status = input.status ?? (typeof root?.status === "number" ? root.status : undefined)
     ?? (typeof protocolDetails?.status === "number" ? protocolDetails.status : undefined)
     ?? (typeof root?.statusCode === "number" ? root.statusCode : undefined);
-  const vendorCode = safeString(bodyError?.code ?? protocolDetails?.vendorCode ?? root?.vendorCode ?? root?.code ?? root?.error_code ?? root?.errorCode) ?? network?.code;
+  const runtimeCode = typeof root?.code === "string" && RUNTIME_CODES.has(root.code) ? root.code as ModelRuntimeCode : undefined;
+  const vendorCode = safeString(bodyError?.code ?? protocolDetails?.vendorCode ?? root?.vendorCode
+    ?? (runtimeCode ? undefined : root?.code) ?? root?.error_code ?? root?.errorCode) ?? network?.code;
   const vendorType = safeString(bodyError?.type ?? bodyError?.status ?? protocolDetails?.vendorType ?? root?.vendorType ?? root?.type ?? root?.error_type);
   const sdkHeaders = record(root?.responseHeaders);
   const requestId = safeString(root?.request_id ?? root?.requestId ?? root?.["x-request-id"] ?? protocolDetails?.requestId ?? root?.id
@@ -92,11 +100,14 @@ export function classifyModelFailure(input: {
   }
   // Message heuristics are intentionally disabled: provider text is not a stable code surface.
   const category = entry?.category
-    ?? (status === 408 || status === 504 ? "TIMEOUT" : network?.category ?? networkFailure({ code: vendorCode })?.category ?? "UNKNOWN");
+    ?? (status !== undefined ? HTTP_CATEGORIES[status] ?? (status >= 500 ? "SERVER_ERROR" : undefined) : undefined)
+    ?? network?.category ?? networkFailure({ code: vendorCode })?.category
+    ?? (runtimeCode === "E_MODEL_RESPONSE_PARSE_FAILED" ? "RESPONSE_FORMAT" : "UNKNOWN");
   return {
     provider, model: input.model, category,
     ...(Number.isInteger(status) ? { status } : {}),
     ...(vendorCode ? { vendorCode } : {}), ...(vendorType ? { vendorType } : {}),
+    ...(runtimeCode ? { runtimeCode } : {}),
     ...(requestId ? { requestId } : {}), ...(table?.docsUrl ? { docsUrl: table.docsUrl } : {}),
     ...(entry?.retryable !== undefined ? { retryable: entry.retryable } : {}),
   };

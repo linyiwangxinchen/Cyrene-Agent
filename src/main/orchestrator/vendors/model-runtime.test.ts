@@ -6,10 +6,11 @@ import path from "node:path";
 import { ConversationTranscriptStore } from "../conversation-transcript-store";
 import { getAdapterForConfig, PROVIDER_CAPABILITIES } from "./index";
 import { streamChatWithSdk } from "./sdk-stream/runtime";
-import type { ChatMessage, VendorConfig } from "./types";
+import type { ChatMessage, Transport, VendorConfig } from "./types";
 import { generateChatWithAiSdk, streamChatWithAiSdk } from "./model-runtime";
 import { modelMessageOrigin } from "./model-factory";
 import { projectModelHistory } from "./model-history";
+import { runModelRequestWithRetry } from "./model-retry-runner";
 import { jsonResponse, responseBody, sseResponse, streamEvents, weatherTool } from "./sdk-stream/model-fixtures";
 
 const config: VendorConfig = {
@@ -36,6 +37,142 @@ afterEach(async () => {
   await closeConversationDatabases();
   vi.unstubAllGlobals();
   roots.splice(0).forEach(root => fs.rmSync(root, { recursive: true, force: true }));
+});
+
+describe("模型接受请求后的输出诊断", () => {
+  const cases = (["anthropic", "openai", "responses"] as const).flatMap(transport =>
+    [false, true].map(streaming => ({ transport, streaming })));
+
+  function setup(transport: Transport) {
+    const source: VendorConfig = { ...config, provider: "自定义端点", model: "deepseek-v4.1-flash", explicitTransport: transport };
+    return { config: source, adapter: getAdapterForConfig(source), timeoutMs: 2000,
+      request: { model: source.model, maxTokens: 2048, messages: [{ role: "user" as const, content: "合成测试" }], tools: [weatherTool] } };
+  }
+
+  function limitedResponse(transport: Transport, streaming: boolean, text = ""): Response {
+    const body: any = responseBody(transport, { reasoning: true, text });
+    const events: any[] = streamEvents(transport, { reasoning: true, text });
+    if (transport === "anthropic") {
+      body.stop_reason = "max_tokens";
+      body.usage.output_tokens = 2048;
+      if (!text) body.content = body.content.filter((block: any) => block.type !== "text");
+      const terminal = events.find(event => event.type === "message_delta");
+      terminal.delta.stop_reason = "max_tokens";
+      terminal.usage.output_tokens = 2048;
+    } else if (transport === "openai") {
+      body.choices[0].finish_reason = "length";
+      body.usage.completion_tokens = 2048;
+      events.at(-1).choices[0].finish_reason = "length";
+      events.at(-1).usage.completion_tokens = 2048;
+    } else {
+      body.status = "incomplete";
+      body.incomplete_details = { reason: "max_output_tokens" };
+      body.usage.output_tokens = 2048;
+      if (!text) body.output = body.output.filter((item: any) => item.type !== "message");
+      events[events.length - 1] = { type: "response.incomplete", response: body };
+    }
+    // 与复现的中转响应一致：只有 thinking 块，没有空 text 块，也有合法结束事件。
+    const filtered = text ? events : events.filter(event => transport === "anthropic" ? event.index !== 1
+      : transport === "responses" ? event.item?.type !== "message" && event.item_id !== "msg_test" : true);
+    return streaming ? sseResponse(filtered, transport === "openai") : jsonResponse(body);
+  }
+
+  it.each(cases)("$transport streaming=$streaming 推理用尽预算明确失败且不重发", async ({ transport, streaming }) => {
+    const network = vi.fn(async () => limitedResponse(transport, streaming));
+    vi.stubGlobal("fetch", network);
+    const run = streaming ? streamChatWithAiSdk : generateChatWithAiSdk;
+    const input = setup(transport);
+    const pending = runModelRequestWithRetry(attempt => run({ ...input, signal: attempt.signal }), {
+      provider: input.config.provider, model: input.config.model, maxRetries: 2, idleTimeoutMs: 0,
+    });
+    await expect(pending).rejects.toMatchObject({ code: "E_MODEL_REQUEST_FAILED", modelFailure: {
+      provider: "unknown", category: "OUTPUT_LIMIT", status: 200, retryable: false, runtimeCode: "E_MODEL_REQUEST_FAILED",
+    } });
+    const failure = await pending.catch(error => error.modelFailure);
+    expect(failure.vendorCode).toBeUndefined();
+    expect(JSON.stringify(failure)).not.toContain("sig_private");
+    expect(network).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(cases)("$transport streaming=$streaming 有正文的预算截断仍交付已有回复", async ({ transport, streaming }) => {
+    vi.stubGlobal("fetch", vi.fn(async () => limitedResponse(transport, streaming, "已经生成的正文")));
+    const run = streaming ? streamChatWithAiSdk : generateChatWithAiSdk;
+    await expect(run(setup(transport))).resolves.toMatchObject({ text: "已经生成的正文", finishReason: "length" });
+  });
+
+  it.each([false, true])("正常结束却只返回思考仍拒绝为空回复（streaming=%s）", async streaming => {
+    vi.stubGlobal("fetch", vi.fn(async () => streaming ? sseResponse(streamEvents("anthropic", { reasoning: true, text: "" }))
+      : jsonResponse(responseBody("anthropic", { reasoning: true, text: "" }))));
+    const run = streaming ? streamChatWithAiSdk : generateChatWithAiSdk;
+    await expect(run(setup("anthropic"))).rejects.toMatchObject({ code: "E_MODEL_RESPONSE_PARSE_FAILED", modelFailure: {
+      category: "RESPONSE_FORMAT", responseIssue: "reasoning_only", status: 200, retryable: false,
+    } });
+  });
+
+  it("思考后连接结束但缺失终态仍明确报格式错误", async () => {
+    const events = streamEvents("anthropic", { reasoning: true, text: "" });
+    vi.stubGlobal("fetch", vi.fn(async () => sseResponse(events.filter(event => event.type !== "message_delta" && event.type !== "message_stop"))));
+    await expect(streamChatWithAiSdk(setup("anthropic"))).rejects.toMatchObject({ code: "E_MODEL_RESPONSE_PARSE_FAILED", modelFailure: {
+      category: "RESPONSE_FORMAT", responseIssue: "missing_terminal", status: 200, retryable: false,
+    } });
+  });
+
+  it("无效工具参数保留固定诊断并拒绝执行", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => sseResponse(streamEvents("anthropic", { tool: true, toolInput: [] }))));
+    await expect(streamChatWithAiSdk(setup("anthropic"))).rejects.toMatchObject({ code: "E_MODEL_RESPONSE_PARSE_FAILED", modelFailure: {
+      category: "RESPONSE_FORMAT", responseIssue: "invalid_tool_input", status: 200, retryable: false,
+    } });
+  });
+
+  it("HTTP 200 的无效事件结构保留固定诊断", async () => {
+    const events: any[] = streamEvents("anthropic");
+    events.find(event => event.type === "message_delta").usage.output_tokens = "invalid";
+    vi.stubGlobal("fetch", vi.fn(async () => sseResponse(events)));
+    await expect(streamChatWithAiSdk(setup("anthropic"))).rejects.toMatchObject({ code: "E_MODEL_RESPONSE_PARSE_FAILED", modelFailure: {
+      category: "RESPONSE_FORMAT", responseIssue: "invalid_response_schema", status: 200, retryable: false,
+    } });
+  });
+
+  it.each(["missing", "null"])("Responses HTTP 200 缺少输出（%s）不误认 SDK 补出的 500", async kind => {
+    const body = responseBody("responses");
+    if (kind === "missing") delete body.output;
+    else body.output = null;
+    const network = vi.fn(async () => jsonResponse(body));
+    vi.stubGlobal("fetch", network);
+    const input = setup("responses");
+    const pending = runModelRequestWithRetry(attempt => generateChatWithAiSdk({ ...input, signal: attempt.signal }), {
+      provider: input.config.provider, model: input.config.model, maxRetries: 2, idleTimeoutMs: 0,
+    });
+    await expect(pending).rejects.toMatchObject({ code: "E_MODEL_RESPONSE_PARSE_FAILED", modelFailure: {
+      category: "RESPONSE_FORMAT", responseIssue: "invalid_response_schema", status: 200, retryable: false,
+    } });
+    expect(network).toHaveBeenCalledTimes(1);
+  });
+
+  it("Responses 缺少输出但含明确厂商错误时保留厂商分类", async () => {
+    const body = { ...responseBody("responses"), output: null,
+      error: { code: "context_length_exceeded", message: "synthetic private context detail" } };
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(body)));
+    await expect(generateChatWithAiSdk(setup("responses"))).rejects.toMatchObject({ code: "E_MODEL_REQUEST_FAILED", modelFailure: {
+      category: "CONTEXT_LIMIT", vendorCode: "context_length_exceeded", status: 200, retryable: false,
+    } });
+  });
+
+  it("输出途中厂商过载保留错误类型与实际 HTTP 状态且不重发", async () => {
+    const events = [...streamEvents("anthropic").slice(0, 3),
+      { type: "error", error: { type: "overloaded_error", message: "synthetic-private-upstream-detail" } }];
+    const network = vi.fn(async () => sseResponse(events));
+    vi.stubGlobal("fetch", network);
+    const input = setup("anthropic");
+    const pending = runModelRequestWithRetry(attempt => streamChatWithAiSdk({ ...input, signal: attempt.signal }), {
+      provider: input.config.provider, model: input.config.model, maxRetries: 2, idleTimeoutMs: 0,
+    });
+    await expect(pending).rejects.toMatchObject({ code: "E_MODEL_REQUEST_FAILED", modelFailure: {
+      category: "OVERLOADED", vendorType: "overloaded_error", status: 200, retryable: false, runtimeCode: "E_MODEL_REQUEST_FAILED",
+    } });
+    expect(network).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(await pending.catch(error => error))).not.toContain("synthetic-private-upstream-detail");
+  });
 });
 
 describe("模型运行入口缓存提示", () => {

@@ -1320,6 +1320,28 @@ describe("AgentRunController", () => {
     expect(host.onRunFinished).toHaveBeenCalled();
   });
 
+  it.each([
+    ["RESPONSE_FORMAT", "E_MODEL_RESPONSE_PARSE_FAILED", "模型响应不完整或格式无法解析"],
+    ["OUTPUT_LIMIT", "E_MODEL_REQUEST_FAILED", "模型输出达到上限，尚未生成正文或工具调用"],
+  ] as const)("uses structured %s diagnostics instead of a generic harness failure", async (category, runtimeCode, explanation) => {
+    const api = createFakeApi({ success: true, runId: "run-1" });
+    const store = createFakeStore();
+    const { host } = createRecordingHost();
+    host.setMainModelFailure = vi.fn();
+    const failure = { provider: "unknown", model: "deepseek-v4.1-flash", status: 200, category, runtimeCode };
+    const { promise } = launch(createInput(), { api, store, host, registries: createRegistries() });
+    await flush();
+    api.emit(RUN_STARTED_EVENT);
+    api.emit({ type: "RUN_ERROR", runId: "run-1", message: "E_HARNESS_FAILURE", metadata: { cyreneModelFailure: failure } });
+    await promise;
+    expect(host.setMainModelFailure).toHaveBeenCalledWith("session-1", failure);
+    const persisted = JSON.stringify(store.upsert.mock.calls.at(-1)?.[1]);
+    expect(persisted).toContain(explanation);
+    expect(persisted).toContain(runtimeCode);
+    expect(persisted).not.toContain("E_HARNESS_FAILURE");
+    expect(store.upsert.mock.calls.at(-1)?.[1].runSnapshot).toMatchObject({ terminalStatus: "runtime_error" });
+  });
+
   it.each([false, true])("Learn 跨会话冲突显示等待提示且不提供同会话接管（invoke=%s）", async rejected => {
     const message = "LEARN_RUN_ACTIVE:run-other";
     const api = createFakeApi({ success: false, runId: "", error: message });

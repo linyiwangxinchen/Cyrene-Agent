@@ -9,6 +9,7 @@ import { resolveAsset } from "../../../../../shared/renderer-base";
 import type { BrowserElementSelection } from "../../../../../shared/browser-panel-types";
 import type { ContextUsageSnapshot } from "../../../../../shared/context-usage";
 import type { ModelFailureInfo } from "../../../../../shared/model-error";
+import { modelFailureCategoryKey, modelFailureRuntimeCode } from "../model-failure-presentation";
 import type { SkillSuggestionItem, SkillSuggestionMode } from "../../../../../shared/skill-suggestions";
 import {
   filterSlashSkillSuggestions,
@@ -888,17 +889,12 @@ export function ChatComposer({
   );
 }
 
-const MODEL_ERROR_CATEGORY_KEYS: Record<ModelFailureInfo["category"], string> = {
-  AUTH: "auth", PERMISSION: "permission", BILLING: "billing", QUOTA: "quota",
-  RATE_LIMIT: "rateLimit", INVALID_REQUEST: "invalidRequest", NOT_FOUND: "notFound",
-  CONTEXT_LIMIT: "contextLimit", PAYLOAD_TOO_LARGE: "payloadTooLarge", CONTENT_POLICY: "contentPolicy",
-  CONFLICT: "conflict", TIMEOUT: "timeout", NETWORK: "network", OVERLOADED: "overloaded",
-  SERVER_ERROR: "serverError", UNAVAILABLE: "unavailable", CANCELLED: "cancelled", UNKNOWN: "unknown",
-};
-
 function ModelFailureNotice({ failure }: { failure: ModelFailureInfo }) {
   const { t } = useTranslation();
-  const categoryKey = MODEL_ERROR_CATEGORY_KEYS[failure.category] ?? "unknown";
+  const categoryKey = modelFailureCategoryKey(failure);
+  const runtimeCode = modelFailureRuntimeCode(failure);
+  const hintKey = categoryKey === "responseFormat" ? "responseFormatHint"
+    : categoryKey === "outputLimit" ? "outputLimitHint" : categoryKey === "unknown" ? "unknownHint" : "hint";
   return (
     <Dialog.Root>
       <div className="cy-model-error-item" data-slot="item" role="status">
@@ -919,16 +915,16 @@ function ModelFailureNotice({ failure }: { failure: ModelFailureInfo }) {
             {t(`composer.modelError.categories.${categoryKey}`)}
           </Dialog.Description>
           <dl className="cy-model-error-dialog__details">
-            <dt>{t("composer.modelError.provider")}</dt><dd>{failure.provider}</dd>
+            <dt>{t("composer.modelError.provider")}</dt><dd>{failure.provider === "unknown" ? t("composer.modelError.customProvider") : failure.provider}</dd>
             <dt>{t("composer.modelError.model")}</dt><dd>{failure.model}</dd>
             {failure.status && <><dt>{t("composer.modelError.status")}</dt><dd>{failure.status}</dd></>}
-            {failure.vendorCode && <><dt>{t("composer.modelError.code")}</dt><dd>{failure.vendorCode}</dd></>}
+            {failure.vendorCode && failure.vendorCode !== runtimeCode && <><dt>{t("composer.modelError.code")}</dt><dd>{failure.vendorCode}</dd></>}
+            {runtimeCode && <><dt>{t("composer.modelError.runtimeCode")}</dt><dd>{runtimeCode}</dd></>}
+            {failure.responseIssue && <><dt>{t("composer.modelError.responseIssue")}</dt><dd>{t(`composer.modelError.responseIssues.${failure.responseIssue}`)}</dd></>}
             {failure.vendorType && <><dt>{t("composer.modelError.type")}</dt><dd>{failure.vendorType}</dd></>}
             {failure.requestId && <><dt>{t("composer.modelError.requestId")}</dt><dd>{failure.requestId}</dd></>}
           </dl>
-          <p className="cy-model-error-dialog__hint">{failure.category === "UNKNOWN"
-            ? t("composer.modelError.unknownHint")
-            : t("composer.modelError.hint")}</p>
+          <p className="cy-model-error-dialog__hint">{t(`composer.modelError.${hintKey}`)}</p>
           <div className="cy-model-error-dialog__footer">
             {failure.docsUrl && <a href={failure.docsUrl} target="_blank" rel="noreferrer">{t("composer.modelError.vendorDocs")} <ExternalLink size={14} /></a>}
             <Dialog.Close className="cy-model-error-dialog__close">{t("common.close")}</Dialog.Close>

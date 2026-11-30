@@ -117,6 +117,8 @@ function modelFailureMessage(diagnostics: TranscriptCompactionDiagnostics): stri
     case "NOT_FOUND": message = "摘要模型或接口地址不存在，请检查当前会话的模型名称和接口地址。"; break;
     case "CONTENT_POLICY": message = "摘要请求被模型服务的内容策略拦截，请检查服务限制或更换模型。"; break;
     case "CONFLICT": message = "摘要模型服务报告请求冲突，请稍后重试。"; break;
+    case "RESPONSE_FORMAT": message = "摘要模型响应格式不完整或接口协议不兼容，请检查模型服务或更换接口。"; break;
+    case "OUTPUT_LIMIT": message = "摘要模型已耗尽本次输出额度，尚未生成有效摘要；思考也会消耗这一额度。请降低、关闭思考，或在剩余上下文容量允许时提高输出额度后重试。"; break;
   }
   if (!message && diagnostics.runtimeCode === "E_MODEL_RESPONSE_PARSE_FAILED") {
     message = "摘要模型响应格式不完整或接口协议不兼容，请检查模型服务或更换接口。";

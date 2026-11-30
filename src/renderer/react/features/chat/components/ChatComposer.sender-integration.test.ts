@@ -13,6 +13,7 @@ import React, { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { ComposerAttachment } from "./ChatComposer";
 import type { ConversationReferenceChoice } from "./ConversationReferencePicker";
+import type { ModelFailureInfo } from "../../../../../shared/model-error";
 
 // 只 mock 与 IPC/资产耦合的子控件，保留 Sender / antd 真实渲染与键盘逻辑
 vi.mock("./ReasoningControl", () => ({ ReasoningControl: () => null }));
@@ -39,6 +40,7 @@ const handlers = {
 };
 
 interface MountOptions {
+  mainModelFailure?: ModelFailureInfo;
   mode?: string;
   conversationId?: string;
   allowConversationReference?: boolean;
@@ -62,6 +64,7 @@ async function mountComposer(options: MountOptions = {}) {
     const [conversationReference, setConversationReference] = useState<ConversationReferenceChoice>();
     return createElement(ChatComposer, {
       value,
+      mainModelFailure: options.mainModelFailure,
       mode: options.mode ?? "chat",
       conversationId: options.conversationId,
       conversationReference,
@@ -95,6 +98,33 @@ async function mountComposer(options: MountOptions = {}) {
   // flush 表情列表异步加载的 state 更新，避免 act 警告
   await act(async () => {});
 }
+
+it.each(["current", "legacy"])("explains an HTTP 200 parse failure with separate local diagnostics (%s)", async version => {
+  await mountComposer({ mainModelFailure: { provider: "unknown", model: "deepseek-v4.1-flash", status: 200,
+    ...(version === "current" ? { category: "RESPONSE_FORMAT", runtimeCode: "E_MODEL_RESPONSE_PARSE_FAILED", responseIssue: "missing_terminal" }
+      : { category: "UNKNOWN", vendorCode: "E_MODEL_RESPONSE_PARSE_FAILED" }),
+  } });
+  expect(host!.textContent).toContain("模型响应不完整或格式无法解析");
+  const trigger = host!.querySelector<HTMLButtonElement>(".cy-model-error-item__action")!;
+  await act(async () => trigger.click());
+  const dialog = document.body.querySelector('[role="dialog"]')!;
+  expect(dialog.textContent).toContain("自定义接口（未识别厂商）");
+  expect(dialog.textContent).toContain("本地诊断码");
+  expect(dialog.textContent).toContain("E_MODEL_RESPONSE_PARSE_FAILED");
+  expect(dialog.textContent).not.toContain("厂商错误码");
+  expect(dialog.textContent).not.toContain("未知错误");
+  if (version === "current") expect(dialog.textContent).toContain("响应流未正常结束");
+});
+
+it("explains output exhaustion without advising an unbounded output increase", async () => {
+  await mountComposer({ mainModelFailure: { provider: "unknown", model: "deepseek-v4.1-flash", status: 200,
+    category: "OUTPUT_LIMIT", runtimeCode: "E_MODEL_REQUEST_FAILED" } });
+  await act(async () => host!.querySelector<HTMLButtonElement>(".cy-model-error-item__action")!.click());
+  const dialog = document.body.querySelector('[role="dialog"]')!;
+  expect(dialog.textContent).toContain("模型输出达到上限");
+  expect(dialog.textContent).toContain("剩余上下文容量允许时");
+  expect(dialog.textContent).toContain("降低、关闭思考");
+});
 
 function textarea(): HTMLTextAreaElement {
   const node = host!.querySelector("textarea");

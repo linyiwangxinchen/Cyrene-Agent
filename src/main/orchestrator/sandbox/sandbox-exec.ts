@@ -1,7 +1,7 @@
 // Sandbox Runtime (SRT) 接入层 — Windows 命令执行沙箱
 //
 // 设计：
-// - 启动时 initSandbox() 检测 SRT 安装状态；装了就启用 SandboxManager。
+// - 启动只读检测安装状态；实际工作区授权延迟到第一次 Shell，设置页可显式修复。
 // - wrapWithSandbox(command, cwd) 把命令字符串包成 SandboxWrapOutcome 返回：
 //   { ok: true, argv, env } 或 { ok: false, reason }（disabled / not_ready / wrap_failed）。
 //   本层只归一化结果、不做 fallback 决策；拒绝还是降级由 run_shell 的 ExecutionPlan 路由
@@ -11,8 +11,8 @@
 // SRT API 要点（已 PoC 验证）：
 // - namespace import（无 default export）：`await import('@anthropic-ai/sandbox-runtime')`
 // - resolveSrtWin({ path: VENDORED_SRT_WIN_EXE }) → { exe, prependArgs: ['--srt-win'] }
-// - checkWindowsSandboxStatusAsync({ srtWin }) → { user: { provisioned, sid }, wfp: { state } }
-//   wfp.state='cannot-read' 是非管理员正常降级，沙箱仍可用
+// - checkWindowsSandboxStatusAsync({ srtWin }) → { user: { provisioned, credPresent, sid }, wfp: { state } }
+//   cannot-read 不表示 WFP 缺失；实际 initialize 还要验证 WFP 隔离生效
 // - installWindowsSandboxAsync({ srtWin }) → { user, wfp, cancelled? }
 //   cancelled:true 表示用户没点 UAC（不报错）
 // - SandboxManager.initialize(config) 一次性初始化
@@ -26,6 +26,7 @@ import * as path from "path";
 import { logger, LogTag } from "../../logger";
 import { getCurrentLevel } from "../../permission";
 import type { AgentFileAccessLevel } from "../../permission-policy";
+import type { SandboxDiagnosticCode, SandboxStatus } from "../../../shared/sandbox-status";
 
 // ── 模块级单例 ──────────────────────────────────────────
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -41,10 +42,23 @@ let sandboxDisabled = false;
 let initAttempted = false;
 let sandboxSessionKey: string | null = null;
 
-/** ensure 连续失败上限：达到后本进程内不再重试，持续返回 not_ready（fail-closed） */
+/** 连续失败后停止重复尝试；更换工作区/档位或显式修复可恢复。 */
 const ENSURE_MAX_FAILURES = 3;
 let ensureFailCount = 0;
 let lastFailedSessionKey: string | null = null;
+let lastStatus: SandboxStatus = { state: "failed", code: "module_unavailable", stage: "load" };
+let managerTouched = false;
+/** 启动 helper 的读取执行授权；与整个 SDK 会话共用 holder，不能单独提前撤销。 */
+let bootstrapGrant: { sandboxUserSid: string; holderPid: number; srtWin: SrtModule } | null = null;
+let activeLeases = 0;
+let operationTail: Promise<unknown> = Promise.resolve();
+
+/** SRT 是全局单例：整个 ensure + wrap、状态探测及修复必须排队。 */
+function serialized<T>(operation: () => Promise<T>): Promise<T> {
+  const result = operationTail.then(operation, operation);
+  operationTail = result.catch(() => {});
+  return result;
+}
 
 // ── 环境开关 ────────────────────────────────────────────
 
@@ -105,9 +119,9 @@ function detectProjectRoot(cwd: string): string {
  */
 function buildFilesystemConfigForLevel(
   cwd: string,
+  level: AgentFileAccessLevel,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): { filesystem: any } | null {
-  const level = getCurrentLevel();
   logger.info(LogTag.Runtime, `[Sandbox] buildFilesystemConfigForLevel: level=${level} cwd=${cwd}`);
 
   switch (level) {
@@ -159,6 +173,9 @@ export function resolveSandboxSessionFilesystem(level: AgentFileAccessLevel, wor
 function buildSandboxConfig(level: AgentFileAccessLevel, workspaceRoot: string): SrtModule["SandboxRuntimeConfig"] {
   // 确保 allowWrite 目录存在（ACL grant 依赖）
   const filesystem = resolveSandboxSessionFilesystem(level, workspaceRoot);
+  // initialize 的 WFP 验证早于 SDK 自己的文件授权，因此先 bootstrap，成功后
+  // 再让 SDK 同 PID 幂等持有该单文件授权，纳入其正常 reset/进程退出清理。
+  filesystem.allowRead = [...(filesystem.allowRead ?? []), srtWinExePath!];
   for (const writableRoot of filesystem.allowWrite) {
     try {
       fs.mkdirSync(writableRoot, { recursive: true });
@@ -193,238 +210,306 @@ async function initSandboxManager(level: AgentFileAccessLevel, cwd: string): Pro
   logger.info(LogTag.Runtime, "[Sandbox] SandboxManager.initialize completed");
 }
 
-// ── 公开 API ───────────────────────────────────────────
+// ── 状态与诊断 ───────────────────────────────────────────
 
-/**
- * 启动时检测 SRT 安装状态。
- * - 装了 → 仅检查可用性；首次需要执行时才对实际工作区初始化 ACL
- * - 没装 → 留 not-ready（不主动安装，避免启动时弹 UAC）
- * - 出错 → 只记录日志，保持 not-ready（fail-closed，不伪装成用户显式禁用）
- *
- * 幂等：重复调用安全（initAttempted 守卫）。
- * 在 main/index.ts registerAllTools 前调用。
- */
-export async function initSandbox(): Promise<void> {
-  if (initAttempted) return;
+function environmentStatus(): SandboxStatus | undefined {
+  if (!isWindows()) return { state: "unsupported", code: "unsupported_platform" };
+  sandboxDisabled = isSrtDisabledByEnv();
+  if (sandboxDisabled) return { state: "disabled", code: "environment_disabled" };
+  return undefined;
+}
+
+function failed(error: unknown, stage: NonNullable<SandboxStatus["stage"]>): SandboxStatus {
+  const raw = error && typeof error === "object" ? error as { code?: unknown; syscall?: unknown } : undefined;
+  const code = typeof raw?.code === "string" ? raw.code : "";
+  let diagnostic: SandboxDiagnosticCode = stage === "load" ? "module_unavailable"
+    : stage === "install" ? "install_failed" : stage === "wrap" ? "wrap_failed" : "initialization_failed";
+  if (code === "srt_win_not_found" || (stage === "load" && code === "ENOENT")) diagnostic = "binary_missing";
+  else if (code === "not_provisioned") diagnostic = "not_provisioned";
+  else if (code === "wfp_fence_inactive") diagnostic = "wfp_fence_inactive";
+  else if (code === "wfp_verify_inconclusive" || code === "wfp_verify_unparseable") diagnostic = "wfp_verify_inconclusive";
+  else if (code === "EADDRINUSE" || (code === "EACCES" && raw?.syscall === "listen") || code === "wfp_verify_bind_failed") diagnostic = "port_unavailable";
+  else if (code === "acl_grant_failed" || code === "acl_stamp_failed" || code === "acl_revoke_failed") diagnostic = "acl_failed";
+  else if (code.startsWith("install_")) diagnostic = "install_failed";
+  // 固定诊断不带 SDK message、命令、路径、环境变量或凭据。
+  return { state: "failed", code: diagnostic, stage };
+}
+
+function remember(status: SandboxStatus): SandboxStatus {
+  lastStatus = status;
+  logger.info(LogTag.Runtime, `[Sandbox] ${JSON.stringify(status)}`);
+  return { ...status };
+}
+
+function installationStatus(raw: any): SandboxStatus {
+  const userProvisioned = raw?.user?.provisioned === true;
+  const credentialsPresent = raw?.user?.credPresent === true;
+  const networkFilter = ["installed", "absent", "cannot-read"].includes(raw?.wfp?.state)
+    ? raw.wfp.state as SandboxStatus["networkFilter"] : undefined;
+  const fields = { userProvisioned, credentialsPresent, ...(networkFilter ? { networkFilter } : {}), stage: "status" as const };
+  if (!userProvisioned) return { ...fields, state: "not_installed", code: "not_provisioned" };
+  if (!credentialsPresent) return { ...fields, state: "repair_required", code: "credentials_missing" };
+  if (networkFilter === "absent") return { ...fields, state: "repair_required", code: "wfp_missing" };
+  if (!networkFilter) return { ...fields, state: "failed", code: "initialization_failed" };
+  // cannot-read 是非管理员无法枚举 WFP；真正就绪由 initialize 的行为验证决定。
+  return { ...fields, state: "available" };
+}
+
+interface InstallationProbe {
+  status: SandboxStatus;
+  sandboxUserSid?: string;
+}
+
+function installationProbe(raw: any): InstallationProbe {
+  const sid = raw?.user?.sid;
+  return {
+    status: installationStatus(raw),
+    ...(typeof sid === "string" && /^S-1-\d+(?:-\d+)+$/.test(sid) ? { sandboxUserSid: sid } : {}),
+  };
+}
+
+async function loadRuntime(): Promise<boolean> {
+  if (srtModule && srtWin) return true;
   initAttempted = true;
-
-  if (!isWindows()) {
-    logger.info(LogTag.Runtime, "[Sandbox] non-Windows platform, skipping");
-    return;
-  }
-  if (isSrtDisabledByEnv()) {
-    logger.info(LogTag.Runtime, "[Sandbox] disabled by CYRENE_SRT env");
-    sandboxDisabled = true;
-    return;
-  }
-
   try {
-    // 无 default export，必须 namespace import
-    srtModule = await import("@anthropic-ai/sandbox-runtime");
+    srtModule ??= await import("@anthropic-ai/sandbox-runtime");
     srtWinExePath = toUnpackedSrtWinPath(srtModule.VENDORED_SRT_WIN_EXE as string);
     srtWin = srtModule.resolveSrtWin({ path: srtWinExePath });
-
-    const status = await srtModule.checkWindowsSandboxStatusAsync({ srtWin });
-    logger.info(LogTag.Runtime, `[Sandbox] status: user.provisioned=${status.user.provisioned} wfp.state=${status.wfp.state}`);
-
-    if (!status.user.provisioned) {
-      // 未安装：不主动装，留待首次 workspace_mutation 命令时 lazy install
-      logger.info(LogTag.Runtime, "[Sandbox] not provisioned, will lazy-install on first workspace_mutation command");
-      return;
-    }
-    // wfp.state='cannot-read' 是非管理员正常降级，沙箱仍可用
-    // wfp.state='absent' 表示 WFP 没装；provisioned 但 absent 时也能跑（fs 沙箱生效，network 放行）
-    // 这里只在 user 已 provisioned 时即认为可用
-
-    logger.info(LogTag.Runtime, "[Sandbox] provisioned; will initialize ACL for the active workspace on first sandboxed command");
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    // 故障不伪装成"用户显式禁用"：保持 not_ready 语义（fail-closed），
-    // 否则 run_shell 会把初始化失败当成 disabled 而 read 类命令降级直跑
-    logger.error(LogTag.Runtime, `[Sandbox] init failed, staying not-ready: ${msg}`);
-  }
-}
-
-/**
- * 沙箱是否可尝试执行（不触发 lazy install）。
- * 只要 SRT 已加载且未被禁用，就允许 run_shell 进入 wrapWithSandbox，
- * 由后者为实际工作区建立会话授权；初始化失败仍会被严格拒绝。
- */
-export function isSandboxReady(): boolean {
-  return !!srtModule && !sandboxDisabled;
-}
-
-/**
- * 确保沙箱就绪：未就绪时尝试 lazy install（可能弹 UAC）。
- * - 已就绪 → true
- * - 未安装 → installWindowsSandboxAsync（UAC），用户取消则返回 false（不计失败，下次还会再试）
- * - 其他错误 → 返回 false 且保持 not_ready 语义（fail-closed）；
- *   连续失败达到 ENSURE_MAX_FAILURES 次后本进程内不再重试，
- *   更换工作区或档位（会话 key 变化）会重置计数重新尝试
- *
- * UAC 取消不算错误（用户可能只是这次不想装），下次还会再试。
- */
-export async function ensureSandboxReady(cwd: string = process.cwd(), trustedWorkspaceRoot?: string): Promise<boolean> {
-  if (sandboxDisabled || !isWindows()) {
-    logger.info(LogTag.Runtime, `[Sandbox] ensureSandboxReady: skip (sandboxDisabled=${sandboxDisabled} isWindows=${isWindows()})`);
-    return false;
-  }
-  const level = getCurrentLevel();
-  const workspaceRoot = trustedWorkspaceRoot
-    ? fs.realpathSync.native(trustedWorkspaceRoot)
-    : level === "project-read-only" ? detectProjectRoot(cwd) : path.resolve(cwd);
-  const desiredSessionKey = JSON.stringify({ level, workspaceRoot });
-  if (sandboxReady && sandboxSessionKey === desiredSessionKey) {
-    logger.info(LogTag.Runtime, "[Sandbox] ensureSandboxReady: already ready");
     return true;
-  }
-  if (!srtModule || !srtWin) {
-    logger.info(LogTag.Runtime, `[Sandbox] ensureSandboxReady: srtModule=${!!srtModule} srtWin=${!!srtWin}, cannot proceed`);
+  } catch (error) {
+    srtWin = null;
+    remember(failed(error, "load"));
     return false;
   }
+}
 
-  // 会话 key 变化（换工作区/档位）→ 恢复重试预算，重新给初始化机会
-  if (lastFailedSessionKey !== null && lastFailedSessionKey !== desiredSessionKey) {
-    ensureFailCount = 0;
-    lastFailedSessionKey = null;
-    logger.info(LogTag.Runtime, "[Sandbox] ensureSandboxReady: session key changed, retry budget restored");
-  }
-  // 连续失败达到上限：不再重试，保持 not_ready（fail-closed），避免每条命令都撞墙
-  if (ensureFailCount >= ENSURE_MAX_FAILURES) {
-    logger.warn(LogTag.Runtime, `[Sandbox] ensureSandboxReady: ${ensureFailCount} consecutive failures, stop retrying in this process (fail-closed)`);
-    return false;
-  }
-
+async function probeInstallation(): Promise<InstallationProbe> {
   try {
-    logger.info(LogTag.Runtime, "[Sandbox] ensureSandboxReady: checking status...");
-    const status = await srtModule.checkWindowsSandboxStatusAsync({ srtWin });
-    logger.info(LogTag.Runtime, `[Sandbox] ensureSandboxReady: status user.provisioned=${status.user.provisioned} wfp.state=${status.wfp.state}`);
-    if (!status.user.provisioned) {
-      logger.info(LogTag.Runtime, "[Sandbox] not provisioned, attempting install (UAC may prompt)");
-      const installResult = await srtModule.installWindowsSandboxAsync({ srtWin });
-      if (installResult.cancelled) {
-        logger.warn(LogTag.Runtime, "[Sandbox] install cancelled (UAC dismissed)");
-        return false; // 不 disable，下次再试
+    return installationProbe(await srtModule.checkWindowsSandboxStatusAsync({ srtWin }));
+  } catch (error) { return { status: failed(error, "status") }; }
+}
+
+/** 启动只读探测，不安装、不授权工作区；失败后可显式重新检测或修复。 */
+export function initSandbox(): Promise<void> {
+  return serialized(async () => {
+    const environment = environmentStatus();
+    if (environment) { remember(environment); return; }
+    if (initAttempted && srtModule && srtWin) return;
+    if (await loadRuntime()) remember((await probeInstallation()).status);
+  });
+}
+
+/** 仅表示已加载，可尝试 wrap；不代表工作区初始化完成。 */
+export function isSandboxReady(): boolean {
+  return !!srtModule && !sandboxDisabled && !isSrtDisabledByEnv() && isWindows();
+}
+
+/** 设置页只读检测：绝不触发 UAC、初始化或 ACL 修改。 */
+export function getSandboxStatus(): Promise<SandboxStatus> {
+  return serialized(async () => {
+    const environment = environmentStatus();
+    if (environment) return remember(environment);
+    if (!await loadRuntime()) return { ...lastStatus };
+    const { status } = await probeInstallation();
+    if (status.state !== "available") sandboxReady = false;
+    if (status.state === "available") {
+      // 状态探测已实际恢复，解除旧 status 故障的重试锁；不修改 ACL 或启动命令。
+      if (lastStatus.stage === "status") restoreRetryBudget();
+      if (sandboxReady) return remember({ ...status, state: "ready" });
+      // 已安装并不能否定实际工作区发生过的初始化错误。
+      if (lastStatus.state === "failed" && ["initialize", "wrap"].includes(lastStatus.stage ?? "") && lastStatus.code !== "busy") {
+        return remember({ ...status, state: "failed", code: lastStatus.code, stage: lastStatus.stage });
       }
-      logger.info(LogTag.Runtime, `[Sandbox] install completed: user.provisioned=${installResult.user?.provisioned} wfp.state=${installResult.wfp?.state}`);
     }
-    if (sandboxReady) {
-      await srtModule.SandboxManager.reset();
-      sandboxReady = false;
-      sandboxSessionKey = null;
-    }
-    await initSandboxManager(level, workspaceRoot);
-    sandboxReady = true;
-    ensureFailCount = 0;
-    lastFailedSessionKey = null;
-    logger.info(LogTag.Runtime, "[Sandbox] ready (lazy init)");
-    return true;
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    // 初始化故障保持 not_ready 语义（fail-closed），不伪装成"用户显式禁用"，
-    // 否则 run_shell 会让 read 类命令绕过沙箱降级直跑
-    ensureFailCount += 1;
-    lastFailedSessionKey = desiredSessionKey;
-    logger.error(LogTag.Runtime, `[Sandbox] lazy init failed (${ensureFailCount}/${ENSURE_MAX_FAILURES}), staying not-ready: ${msg}`);
-    return false;
+    return remember(status);
+  });
+}
+
+function busyStatus(): SandboxStatus { return { state: "failed", code: "busy", stage: "initialize" }; }
+
+async function grantBootstrapRuntime(sandboxUserSid: string | undefined): Promise<void> {
+  if (!sandboxUserSid || !srtWinExePath || !srtWin) throw new Error("Sandbox runtime identity unavailable");
+  // SDK 的 ACL 命令由当前用户执行，可在另一账户尚无法启动 helper 时授予它 RX。
+  // 先记录：SDK 抛错也可能已写入部分 ACL，必须进入同一清理路径。
+  bootstrapGrant = { sandboxUserSid, holderPid: process.pid, srtWin };
+  try {
+    await srtModule.grantWindowsAcl({ ...bootstrapGrant, read: [srtWinExePath], write: [] });
+  } catch {
+    throw Object.assign(new Error("Sandbox runtime access grant failed"), { code: "acl_grant_failed" });
   }
 }
 
-/**
- * wrapWithSandbox 的归一化结果。
- *
- * 本函数只回答"能不能把这个命令安全包装起来"，不做任何 fallback 策略决策：
- * 包装失败后是拒绝还是降级直跑，由调用方（run_shell 的 ExecutionPlan 路由）判定。
- *
- * - ok:false + reason:"disabled"    → 环境层面显式无沙箱（CYRENE_SRT=0 / 非 Windows / full 档），
- *                                     属于用户主动选择，调用方可按 effect 分流
- * - ok:false + reason:"not_ready"   → 沙箱本应可用但初始化失败（ensure 失败 / SRT 模块缺失）
- * - ok:false + reason:"wrap_failed" → wrap 阶段抛错或返回非法 argv
- */
-export type SandboxWrapOutcome =
-  | { ok: true; argv: string[]; env: NodeJS.ProcessEnv }
-  | { ok: false; reason: "disabled" | "not_ready" | "wrap_failed"; detail?: string };
+async function revokeBootstrapRuntime(): Promise<void> {
+  if (!bootstrapGrant) return;
+  try {
+    // revoke 按 holder 撤销全部 grants，无单路径选项；只在无活动租约、整个
+    // SDK 会话停止后调用。使用授权时捕获的身份，不受后续状态探测/重装影响。
+    const outcomes = await srtModule.revokeWindowsAcl(bootstrapGrant);
+    const success = new Set(["revoked", "stillHeld", "restored", "alreadyOriginal"]);
+    if (!Array.isArray(outcomes) || outcomes.some(entry => !success.has(entry?.status))) {
+      throw new Error("Sandbox runtime access cleanup incomplete");
+    }
+    bootstrapGrant = null;
+  } catch {
+    // 保留记录，下次 reset/repair 必须重试清理，不能带着未知权限状态继续执行。
+    throw Object.assign(new Error("Sandbox runtime access cleanup failed"), { code: "acl_revoke_failed" });
+  }
+}
 
-/**
- * 把命令字符串包成沙箱 argv + env。
- *
- * @param command 完整命令行字符串（如 "git status | findstr TODO"）
- * @param binShell 可选命令解释器；缺省时 SRT 在 Windows 使用 cmd.exe
- * @returns SandboxWrapOutcome；ok:false 时 reason 区分"显式禁用"与"故障失败"，
- *          调用方据此决定 fail-closed 还是降级（见 run-shell-tool.ts 的 ExecutionPlan）
- *
- * 流程：
- * 1. 沙箱未就绪 → 用可信工作区初始化权限，cwd 只决定命令执行位置（失败返回 not_ready）
- * 2. 调 wrapWithSandboxArgv(command, binShell, customConfig, undefined, cwd)
- *    工作区读写权限已在初始化阶段授予；customConfig 仅承载本次命令的 deny 规则
- */
-export async function wrapWithSandbox(
+async function resetManager(): Promise<boolean> {
+  try {
+    if (srtModule && managerTouched) await srtModule.SandboxManager.reset();
+    managerTouched = false;
+    await revokeBootstrapRuntime();
+    return true;
+  } catch (error) {
+    remember(failed(error, "initialize"));
+    return false;
+  } finally {
+    sandboxReady = false;
+    sandboxSessionKey = null;
+  }
+}
+
+function restoreRetryBudget(): void { ensureFailCount = 0; lastFailedSessionKey = null; }
+
+async function installSandbox(): Promise<InstallationProbe> {
+  try {
+    const result = await srtModule.installWindowsSandboxAsync({ srtWin });
+    if (result?.cancelled) return { status: { state: "cancelled", code: "cancelled", stage: "install" } };
+    // 安装 API 自身返回安装后的真实 status。半安装仍不可宣告可用。
+    return installationProbe(result);
+  } catch (error) { return { status: failed(error, "install") }; }
+}
+
+/** 仅由用户点击安装/修复触发；安装后显示 available，工作区仍需实际初始化。 */
+export function repairSandbox(): Promise<SandboxStatus> {
+  return serialized(async () => {
+    const environment = environmentStatus();
+    if (environment) return remember(environment);
+    if (activeLeases > 0) return busyStatus();
+    const previousCode = lastStatus.code;
+    restoreRetryBudget();
+    if (!await loadRuntime()) return { ...lastStatus };
+    if (!await resetManager()) return { ...lastStatus };
+    const { status: installation } = await probeInstallation();
+    if (installation.state === "available" && ["port_unavailable", "workspace_unavailable", "acl_failed"].includes(previousCode ?? "")) {
+      // 安装完整，工作区/端口故障只重置会话与重试预算，避免无益地轮换账户密码。
+      return remember(installation);
+    }
+    return remember((await installSandbox()).status);
+  });
+}
+
+async function ensureReady(cwd: string, trustedWorkspaceRoot: string | undefined, level: AgentFileAccessLevel): Promise<boolean> {
+  const environment = environmentStatus();
+  if (environment) { remember(environment); return false; }
+  if (level === "full") return false;
+  let workspaceRoot: string;
+  try {
+    workspaceRoot = trustedWorkspaceRoot ? fs.realpathSync.native(trustedWorkspaceRoot)
+      : level === "project-read-only" ? detectProjectRoot(cwd) : path.resolve(cwd);
+  } catch {
+    remember({ state: "failed", code: "workspace_unavailable", stage: "initialize" });
+    return false;
+  }
+  const desiredSessionKey = JSON.stringify({ level, workspaceRoot });
+  if (sandboxReady && sandboxSessionKey === desiredSessionKey) return true;
+  if (activeLeases > 0) { remember(busyStatus()); return false; }
+  if (lastFailedSessionKey !== null && lastFailedSessionKey !== desiredSessionKey) restoreRetryBudget();
+  if (ensureFailCount >= ENSURE_MAX_FAILURES) return false;
+  // 没有启动过时保持旧入口契约；启动加载失败则允许恢复。
+  if (!initAttempted && !srtModule) return false;
+  if (!await loadRuntime()) return false;
+  const rejectAttempt = (status: SandboxStatus): false => {
+    remember(status);
+    if (status.state !== "cancelled") { ensureFailCount++; lastFailedSessionKey = desiredSessionKey; }
+    return false;
+  };
+  let installation = await probeInstallation();
+  // 撤销旧会话及启动授权在任何重装之前完成，避免账户/SID 变更后遗失清理身份。
+  if (!await resetManager()) return rejectAttempt(lastStatus);
+  if (installation.status.state === "not_installed" || installation.status.state === "repair_required") {
+    installation = await installSandbox();
+  }
+  const { status } = installation;
+  if (status.state !== "available") return rejectAttempt(status);
+  try {
+    await grantBootstrapRuntime(installation.sandboxUserSid);
+    managerTouched = true;
+    await initSandboxManager(level, workspaceRoot);
+    if (getCurrentLevel() !== level) {
+      if (!await resetManager()) return rejectAttempt(lastStatus);
+      return rejectAttempt(busyStatus());
+    }
+    sandboxReady = true;
+    restoreRetryBudget();
+    remember({ ...status, state: "ready", stage: "initialize" });
+    return true;
+  } catch (error) {
+    const diagnostic = failed(error, "initialize");
+    return rejectAttempt(await resetManager() ? diagnostic : lastStatus);
+  }
+}
+
+export function ensureSandboxReady(cwd: string = process.cwd(), trustedWorkspaceRoot?: string): Promise<boolean> {
+  const level = getCurrentLevel();
+  return serialized(() => ensureReady(cwd, trustedWorkspaceRoot, level));
+}
+
+export type SandboxWrapOutcome =
+  | { ok: true; argv: string[]; env: NodeJS.ProcessEnv; release?: () => void }
+  | { ok: false; reason: "disabled" | "not_ready" | "wrap_failed"; detail?: string; diagnostic?: SandboxStatus };
+
+/** 租约保留到子进程真正结束，防止运行中的会话被 repair/reset 或另一工作区撤销。 */
+export function wrapWithSandbox(
   command: string,
   cwd?: string,
   binShell?: string,
   trustedWorkspaceRoot?: string,
+  options?: { holdSession?: boolean },
 ): Promise<SandboxWrapOutcome> {
   const level = getCurrentLevel();
-  logger.info(LogTag.Runtime, `[Sandbox] wrapWithSandbox: command="${command}" cwd=${cwd || "(undefined)"} level=${level}`);
-
-  if (sandboxDisabled || !isWindows()) {
-    logger.info(LogTag.Runtime, `[Sandbox] wrapWithSandbox: skip (sandboxDisabled=${sandboxDisabled} isWindows=${isWindows()})`);
-    return { ok: false, reason: "disabled", detail: `sandboxDisabled=${sandboxDisabled} isWindows=${isWindows()}` };
-  }
-
-  // full 档位不走沙箱（正常情况下调用方已提前分流，这里是防御性兜底）
-  if (level === "full") {
-    logger.info(LogTag.Runtime, "[Sandbox] wrapWithSandbox: full level, skipping sandbox (direct spawn)");
-    return { ok: false, reason: "disabled", detail: "full level" };
-  }
-
-  const resolvedCwd = cwd || process.cwd();
-  const ready = await ensureSandboxReady(resolvedCwd, trustedWorkspaceRoot);
-  if (!ready || !srtModule) {
-    logger.info(LogTag.Runtime, `[Sandbox] wrapWithSandbox: sandbox not ready (ready=${ready} srtModule=${!!srtModule}), returning not_ready`);
-    return { ok: false, reason: "not_ready", detail: `ready=${ready} srtModule=${!!srtModule}` };
-  }
-
-  try {
-    logger.info(LogTag.Runtime, `[Sandbox] wrapWithSandbox: command="${command}" resolvedCwd=${resolvedCwd}`);
-
-    // per-call customConfig：按当前权限档位选 fs 配置
-    const customConfig = buildFilesystemConfigForLevel(resolvedCwd);
-    if (!customConfig) {
-      logger.info(LogTag.Runtime, "[Sandbox] wrapWithSandbox: customConfig is null (full level fallback), returning not_ready");
-      return { ok: false, reason: "not_ready", detail: "customConfig is null" };
+  return serialized(async () => {
+    if (getCurrentLevel() !== level) return { ok: false, reason: "not_ready", diagnostic: busyStatus() };
+    const environment = environmentStatus();
+    if (environment) return { ok: false, reason: "disabled", diagnostic: remember(environment) };
+    if (level === "full") return { ok: false, reason: "disabled", detail: "full level" };
+    const resolvedCwd = cwd || process.cwd();
+    if (!await ensureReady(resolvedCwd, trustedWorkspaceRoot, level)) {
+      return { ok: false, reason: "not_ready", diagnostic: { ...lastStatus } };
     }
-
-    logger.info(LogTag.Runtime, `[Sandbox] wrapWithSandbox: calling wrapWithSandboxArgv...`);
-    const wrapped = await srtModule.SandboxManager.wrapWithSandboxArgv(
-      command,       // 完整命令字符串，SRT 内部 cmd.exe /c 执行
-      binShell,      // undefined=Windows 默认 cmd.exe；Bash 模式传入已探测的 bash.exe
-      customConfig,
-      undefined,     // abortSignal
-      resolvedCwd,
-      undefined,     // options
-    );
-    if (!wrapped || !Array.isArray(wrapped.argv) || wrapped.argv.length === 0) {
-      logger.warn(LogTag.Runtime, `[Sandbox] wrapWithSandbox: wrap returned empty argv for: ${command} (wrapped=${JSON.stringify(wrapped)})`);
-      return { ok: false, reason: "wrap_failed", detail: "empty argv" };
+    if (getCurrentLevel() !== level) return { ok: false, reason: "not_ready", diagnostic: busyStatus() };
+    try {
+      const customConfig = buildFilesystemConfigForLevel(resolvedCwd, level);
+      if (!customConfig) return { ok: false, reason: "not_ready", diagnostic: busyStatus() };
+      const wrapped = await srtModule.SandboxManager.wrapWithSandboxArgv(command, binShell, customConfig, undefined, resolvedCwd, undefined);
+      if (!wrapped || !Array.isArray(wrapped.argv) || wrapped.argv.length === 0 || !wrapped.argv.every((arg: unknown) => typeof arg === "string")) {
+        return { ok: false, reason: "wrap_failed", diagnostic: remember({ state: "failed", code: "wrap_failed", stage: "wrap" }) };
+      }
+      if (getCurrentLevel() !== level) return { ok: false, reason: "not_ready", diagnostic: busyStatus() };
+      let release: (() => void) | undefined;
+      if (options?.holdSession) {
+        activeLeases++;
+        let released = false;
+        release = () => { if (!released) { released = true; activeLeases--; } };
+      }
+      return { ok: true, argv: wrapped.argv, env: wrapped.env, ...(release ? { release } : {}) };
+    } catch (error) {
+      return { ok: false, reason: "wrap_failed", diagnostic: remember(failed(error, "wrap")) };
     }
-    logger.info(LogTag.Runtime, `[Sandbox] wrapWithSandbox: success, argv.length=${wrapped.argv.length} argv[0]=${wrapped.argv[0]}`);
-    return { ok: true, argv: wrapped.argv, env: wrapped.env };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    logger.error(LogTag.Runtime, `[Sandbox] wrapWithSandbox: wrap failed: ${msg}`);
-    return { ok: false, reason: "wrap_failed", detail: msg };
-  }
+  });
 }
 
-/**
- * 释放沙箱资源（进程退出前 SRT 自己会处理，这里仅兜底）。
- */
-export async function resetSandbox(): Promise<void> {
-  if (!srtModule || !sandboxReady) return;
-  try {
-    await srtModule.SandboxManager.reset();
-  } catch {
-    // 退出时忽略
-  }
+export function resetSandbox(): Promise<SandboxStatus> {
+  return serialized(async () => {
+    if (activeLeases > 0) return busyStatus();
+    restoreRetryBudget();
+    if (!await resetManager()) return { ...lastStatus };
+    initAttempted = false;
+    const environment = environmentStatus();
+    if (environment) return remember(environment);
+    return remember(srtModule && srtWin ? (await probeInstallation()).status
+      : { state: "failed", code: "module_unavailable", stage: "load" });
+  });
 }

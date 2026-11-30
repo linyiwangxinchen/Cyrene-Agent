@@ -105,7 +105,7 @@ describe.each(["0", "false"])("真实 CYRENE_SRT=%s", disabled => {
       expect(state.spawns).toBe(0);
       expect(startJob).not.toHaveBeenCalled();
       expect(result).toMatchObject({ exitCode: -1, effect: "read", sandboxed: false });
-      expect(result.stderr).toContain("沙箱未启用");
+      expect(result.stderr).toContain(process.platform === "win32" ? "沙箱未启用" : "尚未接入");
       expect(result.jobId).toBeUndefined();
     }
   });

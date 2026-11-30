@@ -68,11 +68,13 @@ jobs:
           src/main/memory/sticker-delete-ipc.test.ts
           src/renderer/react/features/settings/StickerManagerModal.test.tsx
           src/renderer/web/WebConsentGate.test.tsx
+          src/renderer/web/web-runtime.test.ts
           src/renderer/settings/plugin-panels.test.ts
           src/main/settings/disclaimer-consent.test.ts
           src/renderer/react/components/ui/FullAccessConfirmation.test.tsx
           src/renderer/react/features/onboarding/StandaloneOnboarding.test.tsx
           src/renderer/react/features/settings/ToolSettingsPanel.permission.test.tsx
+          src/renderer/react/features/settings/SandboxSettingsCard.test.tsx
           src/renderer/react/features/settings/CompanionSettingsPanel.followups.test.tsx
           src/renderer/react/features/settings/ChannelRecoveryPanel.test.tsx
           src/main/orchestrator/structured-output/runner.test.ts
@@ -102,8 +104,10 @@ jobs:
           src/main/orchestrator/harness/cyrene-harness.test.ts
           src/main/orchestrator/vendors/model-factory.test.ts
           src/main/orchestrator/vendors/model-runtime.test.ts
+          src/main/orchestrator/vendors/model-error-classifier.test.ts
           src/main/orchestrator/shell-runtime.test.ts
           src/main/orchestrator/tools/builtin-tools/run-shell-platform.test.ts
+          src/main/orchestrator/tools/builtin-tools/run-shell-disabled.test.ts
           src/main/orchestrator/shell-completion-dispatcher.test.ts
           src/main/orchestrator/tools/builtin-tools/shell-job-persistence.test.ts
           src/main/learn/progress/learn-post-turn.test.ts
