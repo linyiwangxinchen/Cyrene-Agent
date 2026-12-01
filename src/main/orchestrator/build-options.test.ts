@@ -23,6 +23,8 @@ import { ConversationJournalService } from "./conversation-journal-service"
 import { closeConversationDatabases } from "../storage/conversation-database-client"
 import { includesExternalConversation } from "../chats/conversation-reference"
 import { getMemoryModeVersion, setMemoryMode } from "../memory/memory-mode"
+import { TASK_EXPRESSION } from "./expression-context-core"
+import { buildHarnessPromptLayers } from "./harness/adapter/prompt-builder"
 
 vi.mock("../chats/conversation-reference", () => ({ includesExternalConversation: vi.fn(() => false) }))
 
@@ -89,6 +91,58 @@ async function buildAgentRunOptions(
 }
 
 describe("build-options", () => {
+  it.each(["work", "code"] as const)("%s 在工具循环和最终回复共用的稳定前缀加入昔涟表达，不改任务数据或采样", async mode => {
+    const deps = createBuildDeps();
+    deps.buildModePrompt = vi.fn(() => "MODE_PERSONA");
+    deps.resolveSoulSampling = vi.fn(() => ({ temperature: 0.95 }));
+    deps.buildRelationshipContext = vi.fn(async () => "RELATIONSHIP");
+    const messages: ChatMessage[] = [
+      { role: "user", content: '只输出 JSON，路径是 C:\\project\\a.ts，字段为 {"ok":false}。' },
+    ];
+    const before = JSON.stringify(messages);
+    for (const styleId of ["native", "sweet"] as const) {
+      const { options } = await buildAgentRunOptions({ mode, executionMode: "work", styleId, messages }, deps);
+      // 生产 bridge 在提交 Harness 时附上会话模式。
+      const layers = buildHarnessPromptLayers({ ...options, conversationMode: mode });
+      expect(layers.stablePrefix.split(TASK_EXPRESSION)).toHaveLength(2);
+      expect(layers.usageParts?.personaContent).toContain(TASK_EXPRESSION);
+      expect(layers.usageParts?.toolLayerContent).not.toContain(TASK_EXPRESSION);
+      expect(options.soulRuntimeContext).not.toContain(TASK_EXPRESSION);
+      expect(options.soulRuntimeContext).not.toContain("【说话前的准备】");
+      expect(options.soulRuntimeContext).not.toContain("STYLE_PROMPT:");
+      expect(options.soulSampling).toBeUndefined();
+      expect(options.settings).toMatchObject({ provider: "test", model: "m", apiKey: "k" });
+      expect(options.cleanMessages).toEqual(messages);
+      expect(options.messages.at(-1)?.content).toContain(messages[0].content);
+      expect(options.toolSystemContent).toBe("TOOL_SYSTEM");
+      expect(options.executionMode).toBe("work");
+      expect(layers.mode).toBe(mode);
+      // 同一层进入最终模型请求；工具循环/恢复不另造会丢失身份的回复入口。
+      const request = composePromptLayers(layers, options.messages);
+      expect(request.messages[0]).toMatchObject({ role: "system" });
+      expect(request.messages[0].content).toContain(TASK_EXPRESSION);
+    }
+    expect(JSON.stringify(messages)).toBe(before);
+    expect(deps.resolveSoulSampling).not.toHaveBeenCalled();
+    expect(deps.buildModePrompt).toHaveBeenCalledWith(mode);
+  });
+
+  it.each(["chat", "learn"] as const)("%s 保留原有表达链路，不叠加任务表达层", async mode => {
+    const { options } = await buildAgentRunOptions({ mode, messages: [{ role: "user", content: "你好" }] }, createBuildDeps());
+    expect(options.soulSystemBaseContent).not.toContain(TASK_EXPRESSION);
+  });
+
+  it.each(["wechat", "qq"] as const)("%s 私聊借用 Work 工具执行时保留聊天表达", async channel => {
+    const currentUser = { turnId: "task-voice", text: "查一下天气" };
+    const { options } = await buildAgentRunOptions({
+      mode: "work", executionMode: "work", channel, memoryScope: `peer:${channel}-12345678`,
+      sessionId: "channel-task-voice", privateRelationshipContext: true, currentUser,
+      modelContext: { messages: [{ role: "user", content: currentUser.text }], uncertainEffects: [], throughSeq: 1 },
+    }, createBuildDeps());
+    expect(options.soulSystemBaseContent).toContain("【私聊怎么说】");
+    expect(options.soulSystemBaseContent).not.toContain(TASK_EXPRESSION);
+  });
+
   it("cancels only the waiting chat while its plugin context is starting", async () => {
     const deps = createBuildDeps()
     let release!: (context: string) => void
@@ -1080,7 +1134,7 @@ describe("build-options", () => {
       executionMode: "work",
     }, deps)
 
-    // chat 保留 style prompt 与采样；work/code 完全不受 style 影响，走厂商默认
+    // chat 保留 style prompt 与采样；work/code 的昔涟任务表达独立注入，采样走厂商默认
     expect(chat.options.soulRuntimeContext).toContain("STYLE_PROMPT:sweet")
     expect(chat.options.soulSampling).toEqual({ temperature: 0.82, frequencyPenalty: 0.2 })
     expect(work.options.soulRuntimeContext).not.toContain("STYLE_PROMPT:sweet")

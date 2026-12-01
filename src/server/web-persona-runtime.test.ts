@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ConversationMode } from "../shared/chat-types";
 import { STYLE_IDS } from "../shared/style-sampling";
 import { MODE_PROMPT_FILES } from "../main/orchestrator/mode-prompt-profile-core";
+import { TASK_EXPRESSION } from "../main/orchestrator/expression-context-core";
 import { formatToneRules } from "../main/orchestrator/tone-rules-core";
 import { resolveSummaryMemoryPaths } from "../main/memory/summary-memory-paths";
 import { WebStore } from "./web-store";
@@ -40,6 +41,7 @@ describe("Web persona parity and continuity", () => {
     expect(built.metadata.stablePrefix).toContain("关系亲密度不能自动扩大工具");
     expect(built.metadata.stablePrefix).not.toContain("可委托的黄金裔");
     expect(built.metadata.stablePrefix).toContain("不得声称已操作文件");
+    expect(built.metadata.stablePrefix.includes(TASK_EXPRESSION)).toBe(mode === "work" || mode === "code");
   });
 
   it("给普通私聊加入口语回复约束，用户这句话仍是最后一条消息", async () => {
@@ -99,6 +101,25 @@ describe("Web persona parity and continuity", () => {
     const built = await f.build({ styleId: "sweet" });
     expect(String(built.messages.at(-2)?.content)).not.toContain("[表达风格]");
     expect(built.sampling).toEqual({});
+  });
+
+  it.each(["work", "code"] as const)("keeps %s task voice stable without rewriting code, history or execution boundaries", async mode => {
+    const f = await fixture(mode);
+    const before = await f.store.get(f.session.id);
+    const prompt = '检查这个 JSON，原样返回修正后的内容：\n```json\n{"message":"今天太累了", "path":"C:\\\\work"}\n```';
+    const native = await f.build({ prompt, styleId: "native", currentUserText: prompt });
+    const sweet = await f.build({ prompt, styleId: "sweet", currentUserText: prompt });
+    const prefix = native.metadata.stablePrefix;
+    expect(prefix.split(TASK_EXPRESSION)).toHaveLength(2);
+    expect(sweet.metadata.stablePrefix).toBe(prefix);
+    expect(prefix).toContain("本轮没有提供工具调用接口；不得声称已操作文件、执行命令或模拟工具结果");
+    expect(prefix).not.toContain("【私聊怎么说】");
+    expect(native.sampling).toEqual({});
+    expect(sweet.sampling).toEqual({});
+    expect(native.messages.at(-1)).toMatchObject({ role: "user", content: expect.stringContaining(prompt) });
+    expect(String(native.messages.at(-2)?.content)).not.toContain(TASK_EXPRESSION);
+    expect(JSON.stringify(native.messages)).not.toContain("【本轮语气参考】");
+    expect(await f.store.get(f.session.id)).toEqual(before);
   });
 
   it("keeps saved style precedence and gates unsupported model sampling", async () => {
