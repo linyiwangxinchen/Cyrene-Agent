@@ -229,7 +229,7 @@ export function createTaskExecutor(input: {
     // 隔离前置校验在建 session 之前：非 git 工作区直接报错，不留下空任务记录。
     if (request.isolation === "worktree") await worktrees.resolveRepository(input.parent.resolvedWorkspaceRoot);
     const lease = characterPool.acquire(input.parent.parentConversationId, request.companionId);
-    let session: TaskSession;
+    let session: TaskSession | undefined;
     try {
       const previous = request.taskId
         ? null
@@ -274,7 +274,35 @@ export function createTaskExecutor(input: {
         transcriptContinuity = projectTaskContinuity(snapshot.entries);
       }
     } catch (error) {
-      lease.release();
+      // create/resume 已提交 running，但首条 prompt 或恢复读取仍可能失败。
+      // session 只在本次成功取得所有权后赋值，不能结束 resume 守卫拒绝的其他活动任务。
+      try {
+        if (session) {
+          const cancelled = input.parent.signal?.aborted;
+          try {
+            await transcript?.runs.markTerminal(session.childRunId, cancelled ? "cancelled" : "failed");
+          } catch (terminalError) {
+            // runs.create 自身失败时可能尚无 run 行；其余落库错误保留诊断。
+            if (!(terminalError instanceof Error && terminalError.message === "HARNESS_RUN_NOT_FOUND")) {
+              console.error("[TaskRuntime] preparation run terminal 记录失败:", terminalError);
+            }
+          }
+          try {
+            await input.store.checkpoint(session.id, {
+              status: cancelled ? "cancelled" : "failed",
+              error: {
+                code: cancelled ? "TASK_CANCELLED" : "TASK_RUNTIME_ERROR",
+                message: error instanceof Error ? error.message : String(error),
+              },
+              completedAt: Date.now(),
+            });
+          } catch (checkpointError) {
+            console.error("[TaskRuntime] preparation checkpoint 失败:", checkpointError);
+          }
+        }
+      } finally {
+        lease.release();
+      }
       throw error;
     }
 

@@ -127,6 +127,42 @@ describe("legacy web data migration regression", () => {
       expect(events.filter(event => event.type === "SIDEBAR_CHANGED")).toHaveLength(0);
     } finally { socket?.terminate(); await closeFixture(fixture.handle); }
   });
+  it("keeps legacy Web reasoning state and preview aligned with official Gemini forwarding", async () => {
+    const fixture = await startFixture();
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 11, 1));
+    try {
+      const credentials = JSON.stringify({ username: "admin", password: "123456" });
+      await fetch(`${fixture.base}/api/auth/bootstrap`, { method: "POST", headers: { "Content-Type": "application/json", "X-Cyrene-Setup-Token": "fixture-setup-token" }, body: credentials });
+      const login = await fetch(`${fixture.base}/api/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: credentials });
+      const headers = { "Content-Type": "application/json", cookie: login.headers.get("set-cookie")!.split(";", 1)[0] };
+      const request = async (route: string, method: string, body: unknown) => {
+        const response = await fetch(`${fixture.base}${route}`, { method, headers, body: JSON.stringify(body) });
+        expect(response.status).toBeLessThan(300);
+        return response.json();
+      };
+      const profile = {
+        id: "gemini", provider: "Gemini（Google）", model: "gemini-2.5-flash",
+        models: ["gemini-2.5-flash"], explicitTransport: "openai",
+        baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", reasoning: { mode: "off" },
+      };
+      await request("/api/model-profiles", "PUT", { profiles: [profile], defaultModelProfileId: profile.id });
+      expect(await request("/api/models/reasoning", "POST", { modelProfileId: profile.id })).toMatchObject({
+        model: profile.model, reasoningModel: "gemini-3.5-flash-lite", preference: { mode: "off" },
+      });
+      expect(await request("/api/models/preview", "POST", profile)).toMatchObject({ model: profile.model, reasoning_effort: "minimal" });
+
+      const relay = { ...profile, baseUrl: "https://relay.example/v1" };
+      await request("/api/model-profiles", "PUT", { profiles: [relay], defaultModelProfileId: profile.id });
+      const state = await request("/api/models/reasoning", "POST", { modelProfileId: profile.id });
+      expect(state).not.toHaveProperty("reasoningModel");
+      expect(state).toMatchObject({ model: profile.model, preference: { mode: "off" } });
+      expect(await request("/api/models/preview", "POST", relay)).toMatchObject({ model: profile.model, reasoning_effort: "none" });
+    } finally {
+      now.mockRestore();
+      await closeFixture(fixture.handle);
+    }
+  });
+
   it("protects bootstrap with the setup token and authenticates with a cookie", async () => {
     const fixture = await startFixture();
     try {

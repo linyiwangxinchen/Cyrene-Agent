@@ -13,6 +13,7 @@ import { DEFAULT_TIMEOUT_SETTINGS } from "../../../shared/timeout-types";
 import { resolveAutomaticToolChoicePolicy, resolveToolChoicePolicy } from "./tool-choice-policy";
 import { applyOutputTokenLimit } from "./output-token-limit";
 import { resolveApiEndpoint } from "../../../shared/api-endpoint";
+import { resolveReasoningModel } from "../../../shared/reasoning";
 import { buildStablePromptCacheKey } from "../prompt-layers";
 import { contentText, legacyDeepSeekReasoning, modelMessageOrigin, readAssistantReplay, recoverPortableMessage } from "./model-history";
 
@@ -75,6 +76,8 @@ export class OpenAICompatAdapter implements ChatVendorAdapter {
   buildRequest(req: ChatRequest, cfg: VendorConfig): HttpRequest {
     const { thinkingOverride } = getVendorRuntimeSettings(cfg);
     const url = resolveApiEndpoint(cfg.baseUrl, "openai").url;
+    const routedModel = resolveReasoningModel(req.model, cfg.baseUrl, this.transport);
+    const reasoningModel = routedModel !== req.model ? routedModel : cfg.model;
     const origin = modelMessageOrigin(this, { ...cfg, model: req.model });
     const body: Record<string, unknown> = {
       model: req.model,
@@ -99,7 +102,7 @@ export class OpenAICompatAdapter implements ChatVendorAdapter {
         const policy = resolveToolChoicePolicy({
           thinkingOverride,
           providerId: this.capability.id,
-          model: cfg.model,
+          model: reasoningModel,
           transport: this.transport,
           reasoning: cfg.reasoning ?? { mode: "auto" },
           manualReasoning: cfg.manualReasoning,
@@ -112,7 +115,7 @@ export class OpenAICompatAdapter implements ChatVendorAdapter {
       } else if (resolveAutomaticToolChoicePolicy({
         thinkingOverride,
         providerId: this.capability.id,
-        model: cfg.model,
+        model: reasoningModel,
         transport: this.transport,
         reasoning: cfg.reasoning ?? { mode: "auto" },
         manualReasoning: cfg.manualReasoning,
@@ -140,7 +143,7 @@ export class OpenAICompatAdapter implements ChatVendorAdapter {
     // 推理控制：按 (providerId, model) 解析 capability，调用 applyReasoningPreference 转换 body。
     // cfg.reasoning 缺省视为旧 auto，由能力表解析为可调模型的默认档位。
     const manualReasoning = normalizeManualReasoningConfig(cfg.manualReasoning);
-    const reasoningCap = resolveConfiguredReasoningCapability(this.capability.id, cfg.model, manualReasoning);
+    const reasoningCap = resolveConfiguredReasoningCapability(this.capability.id, reasoningModel, manualReasoning);
     const finalBody = applyReasoningPreference(
       body,
       cfg.reasoning ?? { mode: "auto" },

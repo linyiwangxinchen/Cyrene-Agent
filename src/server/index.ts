@@ -20,7 +20,7 @@ import type { OutgoingMessage } from "../main/channels/types";
 import { WebMediaStore } from "./web-media-store";
 import { modelConfig, modelError, requestSessionModel, resolveWebModel, testModel, testVisionModel } from "./web-model-service";
 import { getAdapterForConfig } from "../main/orchestrator/vendors";
-import { normalizeReasoningPreference } from "../shared/reasoning";
+import { normalizeReasoningPreference, resolveReasoningModel } from "../shared/reasoning";
 import { resolveVendorRuntimeSettings } from "../main/orchestrator/vendors/runtime-settings";
 import { WebPersonaRuntime } from "./web-persona-runtime";
 import { SharedCoreClient } from "./shared-core-client";
@@ -902,7 +902,9 @@ export function createWebServer(options: WebServerOptions = {}): WebServerHandle
       if (method === "POST" && url.pathname === "/api/models/reasoning") {
         const input = await readJson(request); const { settings, profile, config } = await resolveWebModel(store, { sessionId: typeof input.sessionId === "string" ? input.sessionId : undefined, modelProfileId: typeof input.modelProfileId === "string" ? input.modelProfileId : undefined, model: typeof input.model === "string" ? input.model : undefined });
         const runtime = resolveVendorRuntimeSettings({ ...settings.config, provider: config.provider });
-        writeJson(response, 200, { providerKey: config.provider, providerId: getAdapterForConfig(config).id, model: config.model, preference: config.reasoning, manualReasoning: config.manualReasoning, transport: config.explicitTransport, modelProfileId: profile.id, thinkingOverride: runtime.thinkingOverride }); return;
+        const adapter = getAdapterForConfig(config);
+        const reasoningModel = resolveReasoningModel(config.model, config.baseUrl, adapter.transport);
+        writeJson(response, 200, { providerKey: config.provider, providerId: adapter.id, model: config.model, ...(reasoningModel !== config.model ? { reasoningModel } : {}), preference: config.reasoning, manualReasoning: config.manualReasoning, transport: config.explicitTransport, modelProfileId: profile.id, thinkingOverride: runtime.thinkingOverride }); return;
       }
       if (method === "PATCH" && url.pathname === "/api/models/reasoning") {
         const input = await readJson(request); const { settings, profile, config } = await resolveWebModel(store, { sessionId: typeof input.sessionId === "string" ? input.sessionId : undefined, modelProfileId: typeof input.modelProfileId === "string" ? input.modelProfileId : undefined });
