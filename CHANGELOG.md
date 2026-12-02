@@ -5,6 +5,16 @@ Cyrene-Agent 的版本变更记录。格式参考 [Keep a Changelog](https://kee
 
 > 本文件由 `pnpm run release` 生成，请勿手工编辑；需要调整措辞请改写对应的提交信息。
 
+## [1.3.7-9](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7-8...v1.3.7-9) (2026-12-02)
+
+### 新增
+
+* **角色交互:** 完善昔涟的判断接话与经验学习 ([db9ccca](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/db9cccadfea73e9e98c2e33c7b9e46355034559e))
+
+### 修复
+
+* **工作区权限:** 恢复受限程序执行档位 ([b13fd20](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/b13fd2055fd0ccf2a4ca37b6197e8e07ba3784cb))
+
 ## [1.3.5-3](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.5-2...v1.3.5-3) (2026-11-13)
 
 ### 修复
