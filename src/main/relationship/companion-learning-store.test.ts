@@ -54,6 +54,31 @@ describe("learning how to reply in a private chat", () => {
     expect((await store.snapshot()).learnedPreferences).toEqual([]);
   });
 
+  it("learns ordinary conversational corrections without turning one reaction into a permanent style", async () => {
+    await turn("别加音符了", "first");
+    expect((await store.snapshot()).learnedPreferences).toEqual([]);
+    await turn("这次别加音符", "temporary");
+    await turn("她说，别加音符了", "reported");
+    await turn("请润色这段文案：别加音符了", "editing");
+    expect((await store.snapshot()).learnedPreferences).toEqual([]);
+    await turn("少加音符", "second");
+    expect((await store.snapshot()).learnedPreferences).toMatchObject([{ topic: "flourishes" }]);
+
+    store.recordAcceptedCompanionFeedback({ conversationId: "private-one", userTurnId: "questions", userEntryId: "questions:r1",
+      userRevision: 1, speechScope: "owner", channel: "desktop", text: "以后别每句话都反问我" });
+    store = new RelationshipLogStore(file);
+    expect((await store.snapshot()).learnedPreferences.map(item => item.topic).sort()).toEqual(["flourishes", "questions"]);
+    store.retainCompanionFeedbackTurns("private-one", new Set(["first", "second"]));
+    expect((await store.snapshot()).learnedPreferences.map(item => item.topic)).toEqual(["flourishes"]);
+  });
+
+  it("does not learn reduced character expression from a general request to avoid customer-service tone", async () => {
+    await turn("别像客服一样说话", "first");
+    await turn("以后别用机器人的语气回复", "second");
+    expect((await store.snapshot()).learnedPreferences).toEqual([]);
+    expect(await style()).not.toContain("少用固定开头、抒情收尾和语气装饰");
+  });
+
   it("stops learning while disabled, rejects stale completions and supports scoped deletion", async () => {
     await turn("以后少问一点", "first");
     await turn("以后回复短一点", "second", { conversationId: "private-two" });

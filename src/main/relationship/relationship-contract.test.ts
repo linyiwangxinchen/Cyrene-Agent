@@ -26,9 +26,12 @@ describe("relationship contract and event bridge", () => {
     const partnerContext = await store.buildContext();
     expect(partnerContext).toContain("按对方选的伴侣式相处");
     expect(partnerContext).toContain("话题和语气合适时，可以自然表达亲近");
+    expect(partnerContext).toContain("暧昧调情");
+    expect(partnerContext).toContain("切换 Work 不会把这段关系退回普通助手");
     expect(partnerContext).not.toMatch(/关系阶段|亲密度|羁绊进度|partner/);
     await store.updatePreferences({ affection: false });
     expect(await store.buildContext()).toContain("省去恋爱称呼和撒娇");
+    expect(await store.buildContext()).not.toContain("暧昧调情");
     await store.updatePreferences({ paused: true, affection: true });
     const pausedContext = await store.buildContext();
     expect(pausedContext).toContain("亲昵互动等对方恢复后再聊");

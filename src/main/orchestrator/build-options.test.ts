@@ -366,6 +366,41 @@ describe("build-options", () => {
     expect(result.latestUserText).toBe(currentUser.text);
   });
 
+  it.each([
+    { selected: "help", text: "今天先听我说。", expected: "省去建议、分析和追问", replaced: "帮对方处理眼前实际需要的事" },
+    { selected: "listen", text: "现在直接给我一个建议。", expected: "帮对方处理眼前实际需要的事", replaced: "先听对方说。" },
+    { selected: "reflect", text: "现在聊点轻松的。", expected: "让交流轻松些", replaced: "陪对方一起想清楚" },
+  ])("本轮原话改变需求时覆盖已选方式 $selected，下一轮不沿用", async ({ selected, text, expected, replaced }) => {
+    const deps = createBuildDeps();
+    const history: ChatMessage[] = [
+      { role: "user", content: "刚才想聊聊今天的事" },
+      { role: "assistant", content: "嗯，人家听着呢♪" },
+    ];
+    const input = {
+      sessionId: "private", mode: "chat", executionMode: "chat",
+      currentUser: { turnId: "turn-now", text, visibleContent: text },
+      modelContext: { messages: [...history, { role: "user", content: text }], uncertainEffects: [], throughSeq: 3 },
+    };
+    const { options } = await buildAgentRunOptions({ ...input, companionReply: { mode: selected } }, deps);
+    expect(options.companionReplyContext).toContain(expected);
+    expect(options.companionReplyContext).not.toContain(replaced);
+    expect(options.companionReplyContext).toContain("恋人间的亲昵、撒娇、调情和俏皮仍可自然出现");
+    expect(options.soulRuntimeContext).toContain("以当前原话为准");
+    expect(options.messages.at(-1)?.content).toContain(text);
+
+    const nextText = "你是不是偷偷想我啦？";
+    const next = await buildAgentRunOptions({
+      ...input,
+      currentUser: { turnId: "turn-next", text: nextText, visibleContent: nextText },
+      modelContext: { messages: [...input.modelContext.messages,
+        { role: "assistant", content: "好呀，听你的。" },
+        { role: "user", content: nextText }], uncertainEffects: [], throughSeq: 5 },
+    }, deps);
+    expect(next.options.companionReplyContext).toBeUndefined();
+    expect(next.options.soulRuntimeContext).not.toContain("先答对方在问的事");
+    expect(next.options.messages.at(-1)?.content).toContain(nextText);
+  });
+
   it("普通私聊从可见的最近轮次准备本轮动作，不重复注入对话正文", async () => {
     const deps = createBuildDeps();
     const text = "论文又被退了，今天先别分析原因。";

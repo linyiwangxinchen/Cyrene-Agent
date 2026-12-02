@@ -25,7 +25,7 @@ describe("harness prompt builder", () => {
     expect(layers.runtimeContext).toContain("响应引用");
   });
 
-  it("does not inject tool usage policy into chat mode", () => {
+  it("keeps chat tool capabilities and always injects the working notebook", () => {
     const prompt = buildHarnessSystemPrompt({
       soulSystemBaseContent: "persona",
       toolSystemContent: "tools",
@@ -33,6 +33,9 @@ describe("harness prompt builder", () => {
     } as never);
 
     expect(prompt).not.toContain("工具使用");
+    expect(prompt).toContain("TODO_WORKING_NOTEBOOK_POLICY");
+    expect(prompt).toContain("persona");
+    expect(prompt).toContain("tools");
   });
 
   it("materializes runtime context as one internal transcript message", () => {

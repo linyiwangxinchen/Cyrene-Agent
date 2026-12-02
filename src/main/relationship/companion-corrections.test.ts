@@ -43,13 +43,55 @@ describe("corrections and promises from a private chat", () => {
     store = new RelationshipLogStore(file);
     const context = await store.buildContext("private-one", true, "戳～", true);
     expect(context).toContain("【对方纠正过的地方】");
-    expect(context.split(correction).length - 1).toBe(1);
-    expect(await store.buildContext("private-two", true, "戳～", true)).not.toContain(correction);
+    expect(context.normalize("NFKC").split(correction.normalize("NFKC")).length - 1).toBe(1);
+    expect((await store.buildContext("private-two", true, "戳～", true)).normalize("NFKC")).not.toContain(correction.normalize("NFKC"));
   });
 
   it("does not learn corrections from shared chats", async () => {
     await turn("纠正：别再说这种话", "好。", { privateContext: false });
     expect(await store.buildContext("private-one", true, "戳～", true)).not.toContain("【对方纠正过的地方】");
+  });
+
+  it("withdraws a standing correction when the source turn or relationship record is removed", async () => {
+    const correction = "纠正：不要把普通聊天叫成表达协议";
+    await turn(correction);
+    store = new RelationshipLogStore(file);
+    store.retainCompanionFeedbackTurns("private-one", new Set());
+    expect((await store.snapshot()).repairCases).toEqual([]);
+    expect(await store.buildContext("private-one", true, "聊聊", true)).not.toContain(correction);
+
+    const entry = await turn(correction);
+    const { revision } = await store.snapshot();
+    await store.command({ type: "delete_record", id: entry!.id, expectedRevision: revision });
+    expect((await new RelationshipLogStore(file).snapshot()).repairCases).toEqual([]);
+  });
+
+  it("does not store temporary, reported or ambiguous reactions as standing corrections", async () => {
+    await turn("这次别再说这种话");
+    await turn("纠正：今天先别再提这个说法");
+    await turn("她说，纠正：别再用这个词");
+    await turn("昔涟宝宝说的话怎么没头没脑的呀");
+    expect((await store.snapshot()).repairCases).toEqual([]);
+  });
+
+  it("shows an owner correction once and deletes its evidence through the displayed record", async () => {
+    const text = "纠正：不要把普通聊天叫成表达协议";
+    const entry = await store.recordTurn({
+      userText: text, assistantText: "嗯，就正常说。", cyreneFeeling: "平静", channel: "desktop",
+      conversationId: "private-one", speechScope: "owner", companionTurnId: "owner-correction",
+      companionFeedback: { text, userTurnId: "owner-correction", revision: store.getControls().learningRevision },
+    });
+    const snapshot = await new RelationshipLogStore(file).snapshot();
+    expect(new Set(snapshot.records.map(record => record.id)).size).toBe(snapshot.records.length);
+    const record = snapshot.records.find(item => item.id === entry!.id)!;
+    expect(record.kind).toBe("repair");
+    expect(snapshot.repairCases).toHaveLength(1);
+    await store.command({ type: "delete_record", id: record.id, expectedRevision: snapshot.revision });
+    const restarted = new RelationshipLogStore(file);
+    const deleted = await restarted.snapshot();
+    expect(deleted.records.some(item => item.id === record.id)).toBe(false);
+    expect(deleted.repairCases).toEqual([]);
+    expect((await restarted.exportData())).not.toContain("owner-correction");
   });
 
   it("records task promises but not story lines or vows about talking", async () => {

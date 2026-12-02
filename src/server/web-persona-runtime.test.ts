@@ -144,8 +144,14 @@ describe("Web persona parity and continuity", () => {
     const built = await f.build({ styleId: "custom" });
     expect(built.metadata.stablePrefix).toContain("角色身份覆盖：昔涟");
     expect(String(built.messages.at(-2)?.content)).toContain("自定义：爱用短句。");
-    expect(String(built.messages.at(-2)?.content)).toContain("## 语气规则\n\n保持清楚、活泼。");
-    expect(formatToneRules("---\r\nversion: 1\r\n---\r\n规则")).toBe("## 语气规则\n\n规则");
+    const runtime = String(built.messages.at(-2)?.content);
+    expect(runtime).toContain("## 语气规则");
+    expect(runtime).toContain("必要解释、真实事实、输出协议和权限规则始终优先");
+    expect(runtime).toContain("保持清楚、活泼。");
+    const customTone = formatToneRules("---\r\nversion: 1\r\n---\r\n规则");
+    expect(customTone).toContain("## 语气规则");
+    expect(customTone).not.toContain("version: 1");
+    expect(customTone.endsWith("\n\n规则")).toBe(true);
     await writeFile(path.join(f.dataDir, "prompts", "chat_identity.md"), "");
     await expect(f.build()).rejects.toThrow(/chat_identity.md/);
     const empty = new WebPersonaRuntime(f.dataDir, { promptRoot: path.join(f.dataDir, "empty") });

@@ -1008,15 +1008,16 @@ export class RelationshipLogStore {
       }, observations);
       if (changed) data.revision++;
     }
+    const repairNote = companionFeedback && !companionFeedback.source ? explicitRepairNote(companionFeedback.text) : undefined;
     if (input.conversationId && companionFeedback?.userTurnId && data.relationshipState.learnConversationStyle !== false
-      && companionFeedback.revision === data.learningRevision && !companionFeedback.source && isCompanionCorrection(companionFeedback.text)) {
-      const note = compact(companionFeedback.text, 200);
+      && companionFeedback.revision === data.learningRevision && repairNote) {
+      const note = repairNote;
       if (!data.repairCases.some(item => item.conversationId === input.conversationId && item.speechScope === entry.speechScope && item.note === note)) {
         data.repairCases = [...data.repairCases, {
-          id: randomUUID(), note, status: "acknowledged", createdAt: now, updatedAt: now, conversationId: input.conversationId,
-          speechScope: entry.speechScope,
+          id: entry.id, note, status: "acknowledged", createdAt: now, updatedAt: now, conversationId: input.conversationId,
+          speechScope: entry.speechScope, userTurnId: companionFeedback.userTurnId,
         } satisfies SourcedRepairCase].slice(-100);
-        data.records.push({ id: randomUUID(), kind: "repair", at: now, conversationId: input.conversationId, text: `对方纠正：${note}` });
+        data.records.push({ id: entry.id, kind: "repair", at: now, conversationId: input.conversationId, runId: input.runId, sourceEventId: input.sourceEventId, text: `对方纠正：${note}` });
         data.revision++;
       }
     }
@@ -1027,7 +1028,11 @@ export class RelationshipLogStore {
     data.relationshipState = advanceRelationshipState(data.relationshipState, userMood, now)
     data.affectState = advanceAffectState(data.affectState, userMood, now)
     data.affectState.lastEventIds = [entry.sourceEventId ?? entry.id]
-    data.records.push({ id: entry.id, kind: "turn", at: now, text: `${userMood}（自动线索）：${cue.relationshipSignal}`, conversationId: input.conversationId, runId: input.runId, sourceEventId: input.sourceEventId })
+    // A correction is the presentation record for this turn; keep its source id
+    // for deletion without adding a second UI record under the same key.
+    if (!data.records.some(record => record.id === entry.id)) {
+      data.records.push({ id: entry.id, kind: "turn", at: now, text: `${userMood}（自动线索）：${cue.relationshipSignal}`, conversationId: input.conversationId, runId: input.runId, sourceEventId: input.sourceEventId })
+    }
     data.records = data.records.slice(-500)
 
     // Explicitly named goals and milestones become shared events only when
@@ -1119,7 +1124,7 @@ export class RelationshipLogStore {
       lines.push(rel.affection
         ? "话题和语气合适时，可以自然表达亲近。对方忙着、想安静或改了话题，就尊重这个选择。"
         : "对方喜欢体贴、平实的语气。用日常的关心，省去恋爱称呼和撒娇。");
-      if (relationshipMode === "partner" && rel.affection) lines.push("对方接得住时可以说亲近的话，也可以逗逗对方。昵称和撒娇由当时的话题决定，不需要用来证明亲近。");
+      if (relationshipMode === "partner" && rel.affection) lines.push("你们已选择恋人／伴侣关系，可以主动表达想念、撒娇、用亲昵称呼、暧昧调情和俏皮地逗回去。认真做事或切换 Work 不会把这段关系退回普通助手，内部亲近度也不是允许亲密表达的门槛。沿用对方喜欢的称呼和当下心意，对方说停时就停。");
       lines.push(`内部亲近度 ${Math.round(rel.closeness * 100)}/100，仅参考熟悉程度。以对方选的相处方式、边界和当下的话为准。日常聊天省去报分。`);
       if (rel.stage === "new") lines.push("习惯和共同经历慢慢了解，先听对方怎么说。");
       if (rel.stage === "close" || rel.stage === "long_term") lines.push("可以接着聊彼此熟悉的话题，提到共同经历时以对话里确定的细节为准。");

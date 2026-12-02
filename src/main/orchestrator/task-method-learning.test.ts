@@ -98,4 +98,80 @@ describe("工作区做事经验", () => {
     expect(direct.observations()).toEqual([]);
     expect(classifyTaskMethodRequest("读取 minutes.md 并改写内容")).toBeUndefined();
   });
+
+  it("用户指定目录时只从实际读对的文档学习，兼容相对与绝对路径", () => {
+    const nested = path.join(workspace, "docs", "minutes.md");
+    fs.mkdirSync(path.dirname(nested));
+    fs.writeFileSync(nested, "另一份会议纪要");
+    for (const reference of ["docs/minutes.md", "./docs/minutes.md", nested]) {
+      const run = createTaskMethodRun("read-document", `帮我读一下 ${reference}`, workspace, tools, () => [])!;
+      run.observe(read(file), 1);
+      expect(run.observations()).toEqual([]);
+      run.observe(read("docs/minutes.md"), 2);
+      expect(run.observations()).toEqual([{ method: "read-direct", outcome: "worked" }]);
+    }
+    const spaced = path.join(workspace, "docs", "meeting notes.md");
+    fs.writeFileSync(spaced, "带空格的文档");
+    const quoted = createTaskMethodRun("read-document", '读一下 "docs/meeting notes.md"', workspace, tools, () => [])!;
+    quoted.observe(read(spaced), 1);
+    expect(quoted.observations()).toEqual([{ method: "read-direct", outcome: "worked" }]);
+  });
+
+  it("中文读取动词不吞进路径，未加引号的完整路径保留空格目录", () => {
+    const docs = path.join(workspace, "docs");
+    const spacedDocs = path.join(workspace, "my docs");
+    fs.mkdirSync(docs);
+    fs.mkdirSync(spacedDocs);
+    const nested = path.join(docs, "minutes.md");
+    const spaced = path.join(spacedDocs, "minutes.md");
+    fs.writeFileSync(nested, "普通目录");
+    fs.writeFileSync(spaced, "含空格目录");
+    for (const [request, target] of [
+      ["读一下docs/minutes.md", nested],
+      ["读取docs/minutes.md", nested],
+      [`读取 ${spaced}`, spaced],
+      [`读一下${spaced}`, spaced],
+      ["读取 my docs/minutes.md", spaced],
+    ]) {
+      const run = createTaskMethodRun("read-document", request!, workspace, tools, () => [])!;
+      run.observe(read(file), 1);
+      run.observe(read(target === nested ? spaced : nested), 2);
+      expect(run.observations()).toEqual([]);
+      run.observe(read(target!), 3);
+      expect(run.observations()).toEqual([{ method: "read-direct", outcome: "worked" }]);
+    }
+  });
+
+  it("多份目标或不明位置不会退回仅按同名文件学习", () => {
+    for (const request of ["读取 docs/minutes.md 和 minutes.md", "读一下某个目录里的minutes.md"]) {
+      const run = createTaskMethodRun("read-document", request, workspace, tools, () => [])!;
+      run.observe(read(file), 1);
+      expect(run.observations()).toEqual([]);
+    }
+  });
+
+  it("不把截断或拒绝的检索清单作为已验证的查找经验，空拒绝列表仍可学习", () => {
+    for (const flags of [{ truncated: true }, { rejectedPaths: ["private"] }, { success: false }]) {
+      const run = createTaskMethodRun("find-content", "查找哪份文档提到会期", workspace, tools, () => [])!;
+      run.observe({ ...grep(["minutes.md"]), output: JSON.stringify({ numMatches: 1, filenames: ["minutes.md"], ...flags }) }, 1);
+      run.observe(read(file), 2);
+      expect(run.observations()).toEqual([]);
+    }
+    const complete = createTaskMethodRun("find-content", "查找哪份文档提到会期", workspace, tools, () => [])!;
+    complete.observe({ ...grep(["minutes.md"]), output: JSON.stringify({ numMatches: 1, filenames: ["minutes.md"], rejectedPaths: [] }) }, 1);
+    complete.observe(read(file), 2);
+    expect(complete.observations()).toEqual([{ method: "search-then-read", outcome: "worked" }]);
+  });
+
+  it("后续检索失败时不沿用旧命中，目录截断也不算完成盘点", () => {
+    const run = createTaskMethodRun("find-content", "查找哪份文档提到会期", workspace, tools, () => [])!;
+    run.observe(grep(["minutes.md"]), 1);
+    run.observe({ ...grep([]), status: "failed", output: "搜索失败" }, 2);
+    run.observe(read(file), 3);
+    expect(run.observations()).toEqual([]);
+    const survey = createTaskMethodRun("survey-directory", "列出工作区有哪些文件", workspace, tools, () => [])!;
+    survey.observe({ toolId: "Glob", args: { pattern: "**/*" }, status: "succeeded",
+      output: JSON.stringify({ numFiles: 1, filenames: ["minutes.md"], truncated: true }) }, 1);
+    expect(survey.observations()).toEqual([]);
+  });
 });

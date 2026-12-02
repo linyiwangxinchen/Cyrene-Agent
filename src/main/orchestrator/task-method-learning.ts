@@ -8,6 +8,21 @@ const READ_TOOLS = ["Read", "read_file"] as const;
 const SEARCH_TOOLS = ["Grep", "search_text"] as const;
 const LIST_TOOLS = ["list_dir", "Glob"] as const;
 const DOCUMENT_NAME = /[\p{L}\p{N}_.-]+\.(?:md|txt|csv|tsv|rst|log)\b/iu;
+const QUOTED_DOCUMENT = /["“「『'\x60]([^"”」』'\x60\r\n]+\.(?:md|txt|csv|tsv|rst|log))["”」』'\x60]/iu;
+const READ_REQUEST_PREFIX = /^(?:(?:请|帮我|麻烦你|替我|给我)\s*)*(?:(?:详细|认真|直接|先)\s*)?(?:读取|读一下|读一读|读|阅读|打开|看看|看一下|查看|概括|总结)\s*/u;
+const LEADING_DOCUMENT = /^((?:[a-z]:[\\/])?[^:"“”「」『』'\x60\r\n，。！？；?*<>|]+?\.(?:md|txt|csv|tsv|rst|log))(?=$|[\s，。！？；,.!?;])/iu;
+
+/** Keep the complete named target; never recover a basename from an ambiguous path fragment. */
+function requestedDocument(text: string): string | undefined {
+  const quoted = QUOTED_DOCUMENT.exec(text);
+  if (quoted) {
+    const rest = text.slice(0, quoted.index) + text.slice(quoted.index + quoted[0].length);
+    return DOCUMENT_NAME.test(rest) ? undefined : quoted[1];
+  }
+  const request = text.trim().replace(READ_REQUEST_PREFIX, "");
+  const match = LEADING_DOCUMENT.exec(request);
+  return match && !DOCUMENT_NAME.test(request.slice(match[0].length)) ? match[1].trim() : undefined;
+}
 
 export function classifyTaskMethodRequest(text: string): CompanionTaskKind | undefined {
   const request = text.trim();
@@ -48,16 +63,16 @@ function workspacePath(root: string, value: unknown): string | undefined {
 }
 
 function jsonResult(output: string): Record<string, unknown> {
-  if (!output.startsWith("{")) return {};
   try {
-    return JSON.parse(output) as Record<string, unknown>;
+    const value: unknown = JSON.parse(output);
+    return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
   } catch {
     return {};
   }
 }
 
 function completeSearch(root: string, result: ToolCallResult, data: Record<string, unknown>): boolean {
-  if (data.rejectedPaths || data.truncated) return false;
+  if (incompleteResult(data)) return false;
   const grep = result.toolId === "Grep";
   const { args } = result;
   const sources = grep ? [args.path || "."] : Array.isArray(args.paths) ? args.paths : ["."];
@@ -70,6 +85,11 @@ function completeSearch(root: string, result: ToolCallResult, data: Record<strin
   } catch {
     return false;
   }
+}
+
+function incompleteResult(data: Record<string, unknown>): boolean {
+  return data.success === false || data.truncated === true
+    || (Array.isArray(data.rejectedPaths) ? data.rejectedPaths.length > 0 : Boolean(data.rejectedPaths));
 }
 
 function taskPrompt(lessons: readonly CompanionTaskLesson[], tools: ReadonlySet<string>): string {
@@ -119,8 +139,16 @@ export function createTaskMethodRun(
     ? SEARCH_TOOLS.some(id => toolIds.has(id)) && READ_TOOLS.some(id => toolIds.has(id))
     : task === "survey-directory" ? LIST_TOOLS.some(id => toolIds.has(id)) : READ_TOOLS.some(id => toolIds.has(id));
   if (!available) return;
-  const requestedName = userText.match(DOCUMENT_NAME)?.[0];
-  const expectedName = requestedName && documentName(requestedName);
+  const reference = requestedDocument(userText);
+  const expectedName = reference && documentName(reference);
+  const requestedPath = reference && /[\\/]/u.test(reference) ? reference : undefined;
+  const identity = (filename: string) => {
+    const resolved = path.resolve(root, filename);
+    return canonicalPath(resolved) ?? (process.platform === "win32" ? resolved.toLowerCase() : resolved);
+  };
+  const expectedPath = requestedPath && identity(requestedPath);
+  const matchesRequested = (filename: unknown): filename is string => typeof filename === "string"
+    && (expectedPath ? identity(filename) === expectedPath : documentName(filename) === expectedName);
   let search: LocatedFiles | undefined;
   let listing: LocatedFiles | undefined;
   let usedLocator = false;
@@ -142,25 +170,29 @@ export function createTaskMethodRun(
       const { toolId: id, args, output, status } = result;
       if ((SEARCH_TOOLS as readonly string[]).includes(id)) {
         usedLocator = true;
+        search = undefined;
         if (task !== "find-content" || status !== "succeeded") return;
         const data = jsonResult(output);
+        if (!completeSearch(root, result, data)) return;
         const reported = Array.isArray(data.matches)
           ? data.matches.map(item => item?.path)
           : Array.isArray(data.matchedPaths) ? data.matchedPaths
           : Array.isArray(data.filenames) ? data.filenames : [];
         const files = new Set(reported.flatMap(item => workspacePath(root, item) ?? []));
         search = { round, files };
-        if ((data.totalMatches === 0 || data.numMatches === 0) && completeSearch(root, result, data)) {
+        if (data.totalMatches === 0 || data.numMatches === 0) {
           missed = "search-then-read";
         }
         return;
       }
       if ((LIST_TOOLS as readonly string[]).includes(id)) {
         usedLocator = true;
+        listing = undefined;
         if (task === "find-content" || status !== "succeeded") return;
         const directory = workspacePath(root, args.path ?? ".");
         if (!directory) return;
         const data = id === "Glob" ? jsonResult(output) : undefined;
+        if (data && incompleteResult(data)) return;
         const count = data ? data.numFiles : /^dir: [^\r\n]+\r?\ncount: (\d+)/.exec(output)?.[1];
         if (count === undefined) return;
         const files = new Set((Array.isArray(data?.filenames) ? data.filenames : [])
@@ -178,7 +210,7 @@ export function createTaskMethodRun(
         return;
       }
       const requested = id === "Read" ? args.file_path : args.path;
-      const correctName = typeof requested === "string" && documentName(requested) === expectedName;
+      const correctName = matchesRequested(requested);
       if (status !== "succeeded") {
         if (task === "read-document" && correctName && !usedLocator && result.errorCode === "FILE_NOT_FOUND") {
           missed = "read-direct";
@@ -186,14 +218,16 @@ export function createTaskMethodRun(
         return;
       }
       const data = id === "read_file" ? jsonResult(output) : undefined;
+      if (data && incompleteResult(data)) return;
       const readableText = data ? data.content : output;
       if (typeof readableText !== "string" || !/^[^\S\r\n]*\d+ \|[^\S\r\n]+\S/m.test(readableText)) return;
       const filename = workspacePath(root, data?.path ?? requested);
       if (!filename) return;
+      const correctDocument = matchesRequested(filename);
       if (task === "find-content" && search && round > search.round && search.files.has(filename)) worked = "search-then-read";
-      if ((task === "survey-directory" || correctName) && listing && round > listing.round
+      if ((task === "survey-directory" || correctDocument) && listing && round > listing.round
         && (listing.files.has(filename) || listing.directory === path.dirname(filename))) worked = "list-then-read";
-      if (task === "read-document" && correctName && !usedLocator) worked = "read-direct";
+      if (task === "read-document" && correctDocument && !usedLocator) worked = "read-direct";
     },
   };
 }

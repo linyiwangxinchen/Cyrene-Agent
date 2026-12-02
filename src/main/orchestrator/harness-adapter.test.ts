@@ -387,7 +387,7 @@ describe("buildHarnessPromptLayers usageParts", () => {
     expect(layers.stablePrefix).toBe(layers.usageParts?.personaContent);
   });
 
-  it("chat keeps full soul persona without the harness compact persona; work/code keep both", () => {
+  it("chat keeps its persona and tools; work also gets execution communication guidance", () => {
     const base = {
       soulSystemBaseContent: "完整人设",
       toolSystemContent: "工具规则",
@@ -395,10 +395,12 @@ describe("buildHarnessPromptLayers usageParts", () => {
     const chatLayers = buildHarnessPromptLayers({ ...base, conversationMode: "chat" } as never);
     const workLayers = buildHarnessPromptLayers({ ...base, conversationMode: "work" }as never);
 
-    // chat：完整 soul 人在，不叠加 harness 精简人设（与 soul.md 逐字重复）
+    // Chat 保留完整人格、选定工具及无条件工作笔记，执行人设只由 Work 附加。
     expect(chatLayers.stablePrefix).toContain("完整人设");
     expect(chatLayers.stablePrefix).not.toContain("Execution Persona");
-    // work：mode 文件无 soul.md，仍靠 harness 精简人设补位
+    expect(chatLayers.stablePrefix).toContain("TODO_WORKING_NOTEBOOK_POLICY");
+    expect(chatLayers.stablePrefix).toContain("工具规则");
+    // Work 已有完整 soul；额外层只约束执行沟通。
     expect(workLayers.stablePrefix).toContain("完整人设");
     expect(workLayers.stablePrefix).toContain("Execution Persona");
   });
