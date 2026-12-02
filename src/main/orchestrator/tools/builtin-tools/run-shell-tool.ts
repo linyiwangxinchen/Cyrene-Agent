@@ -1,6 +1,6 @@
 // ── 工具 2：run_shell ─────────────────────────────────────
 // 在用户机器上跑一行命令，给 agent 装 MCP 时跑 git/npm/pip 等用
-// 注意：不开 shell（spawn shell:false），命令必须是真正的可执行文件，避免 shell 注入
+// 外层 spawn 使用 shell:false；命令字符串由已选择的解释器在执行计划限定的权限内解析。
 //
 // 原样迁自 built-in-tools.ts（纯搬移，逻辑未改——killTree/双计时器/kill 宽限期/
 // windowsVerbatimArguments/GBK 解码等平台细节一律保持原状）。注册方式调整：
@@ -32,7 +32,7 @@ const LOG_PREFIX = "[BuiltinTools]";
 
 // ── 工具 2：run_shell ─────────────────────────────────────
 // 在用户机器上跑一行命令，给 agent 装 MCP 时跑 git/npm/pip 等用
-// 注意：不开 shell（spawn shell:false），命令必须是真正的可执行文件，避免 shell 注入
+// 外层 spawn 使用 shell:false；受限档位仅启动沙箱包装后的进程。
 
 // 双计时器：不看命令跑了多久，看它多久没动静。
 // - idle：连续 2 分钟无任何 stdout/stderr → 判定卡死（serve/watch 类静默进程、网络死锁）。
@@ -605,6 +605,14 @@ async function executeRunShell(args: Record<string, unknown>, context?: import("
 
   const level = getFileAccessLevel(context);
   const effect: ShellEffect = classifyShellEffect(command);
+  if (level === "scoped" && !context?.resolvedWorkspaceRoot) {
+    return JSON.stringify({
+      success: false, errorCode: "WORKSPACE_REQUIRED", category: "permission_denied",
+      command, cwd, shell: requestedShell, exitCode: -1, timedOut: false,
+      captureTruncated: false, effect, sandboxed: false,
+      stderr: "[拒绝] 工作区运行需要先绑定工作区；命令的 cwd 只决定执行位置，不能代替工作区授权。本次未执行。", stdout: "",
+    });
+  }
   if (cwd) {
     const access = resolveFileAccessPath(cwd, "read", context);
     if (!access.ok) {
@@ -748,7 +756,8 @@ export const runShellTool: ToolDefinition = {
     "后台模式：传 run_in_background:true 后命令在后台启动，立即返回 jobId 与 logFile（输出流式写日志文件，" +
     "stdout+stderr 合计上限 64MB，超限自动终止），不阻塞本轮对话。执行上限沿用 timeout_ms（未传则 30 分钟）。" +
     "之后用 shell_job 工具查询状态（可带 wait_ms 阻塞等待）或终止任务。\n\n" +
-    "安全说明：受限权限（完全只读、只读、指定目录、每次审批）下，前后台所有命令（包括只读命令）都必须在沙箱可用且包装成功后执行。" +
+    "权限说明：工作区运行允许在沙箱中执行工作区内的可执行文件、脚本及可访问的开发工具，项目改动限定在当前工作区。命令效果未知不等于禁止执行；程序仍受沙箱权限约束。" +
+    "受限权限（完全只读、只读、工作区运行、每次审批）下，前后台所有命令（包括只读命令）都必须在沙箱可用且包装成功后执行。" +
     "沙箱被关闭或不可用时会拒绝执行；逐次批准不等于绕过已禁用的沙箱。Windows 可通过设置中的 Windows Shell 沙箱入口检查或修复。Linux/macOS 当前尚未接入受限 Shell 沙箱，安装依赖或单次审批不能启用；请使用专用读取、搜索或文件工具。完全访问属于扩大权限边界的选择，须由用户自行决定，不能自动切换。" +
     "灾难命令（format/shutdown/dd 等）一律拒绝。\n" +
     "参数：command (完整命令行字符串，如 \"git status\")，cwd (可选工作目录)，shell (Windows 默认 cmd，可选 bash；Linux/macOS 默认且仅支持 bash)，" +

@@ -814,7 +814,7 @@
     "panelTitle": "权限等级",
     "levelProjectReadOnly": "完全只读",
     "levelReadOnly": "允许访问",
-    "levelScoped": "指定目录",
+    "levelScoped": "工作区运行",
     "levelPerAction": "请求审批",
     "levelFull": "完全访问"
   },
@@ -2093,19 +2093,20 @@
       "permissionLevel": {
         "project-read-only": "全只读",
         "read-only": "只读",
+        "scoped": "工作区运行",
         "per-action": "审批",
         "full": "完全"
       },
       "permissionDescription": {
-        "project-read-only": "仅可在当前项目内只读；不能修改文件或执行命令。",
-        "read-only": "不会修改本地文件，也不能安装新工具。",
-        "scoped": "仅能访问已授权目录；此旧档位暂显示为只读。",
-        "per-action": "每次涉及文件或安装的操作都需在聊天里确认。",
+        "project-read-only": "仅可读取当前工作区文件，不允许写入。Windows 沙箱可用时，可执行受同样只读范围限制的命令。",
+        "read-only": "可读取本地文件，不允许修改文件或安装工具。Windows 沙箱可用时，可执行受只读限制的命令。",
+        "scoped": "可在 Windows 沙箱内运行程序和脚本，文件改动仅限当前工作区；需要绑定工作区且沙箱可用。",
+        "per-action": "文件读写、安装工具和执行命令需逐次确认；执行命令仍要求 Windows 沙箱可用。",
         "full": "可执行本地命令，存在不可恢复的数据损失风险。请先备份重要文件，并优先使用较低权限。"
       },
       "sandbox": {
         "title": "Windows Shell 沙箱",
-        "description": "受限权限下，Shell 需要沙箱保护。首次安装或修复可能弹出 Windows 管理员确认（UAC）；文件访问权限保持当前设置。",
+        "description": "受限权限下的命令执行目前仅支持 Windows，且需要可用的沙箱。首次安装或修复可能弹出 Windows 管理员确认（UAC）；文件访问权限保持当前设置。",
         "check": "重新检测",
         "repair": "安装 / 修复",
         "checking": "正在检测沙箱状态…",

@@ -90,6 +90,20 @@ async function chooseFull() {
   await click(document.querySelector(".cy-permission-control")!);
   await click(document.querySelector(".cy-permission-panel__option.is-full")!);
 }
+it.each(["zh-CN", "en", "ja-JP"])("%s 聊天工作区运行与设置同名，选择仍保存 scoped", async language => {
+  await i18next.changeLanguage(language);
+  const api = { getPermissionLevel: vi.fn().mockResolvedValue({ level: "read-only" }), setPermissionLevel: vi.fn().mockResolvedValue({ ok: true, level: "scoped" }) };
+  (window as any).settings = api;
+  await renderQuick(); await click(document.querySelector(".cy-permission-control")!);
+  const option = document.querySelector(".cy-permission-panel__option.is-scoped")!;
+  expect(option.textContent).toBe(i18next.t("settingsPage.tools.permissionLevel.scoped"));
+  expect(api.setPermissionLevel).not.toHaveBeenCalled();
+  await click(option);
+  expect(api.setPermissionLevel).toHaveBeenCalledExactlyOnceWith("scoped");
+  expect(document.querySelector(".cy-permission-control")?.className).toContain("is-scoped");
+  expect(document.querySelector(".cy-permission-control")?.textContent).toBe(i18next.t("settingsPage.tools.permissionLevel.scoped"));
+  expect(ok()).toBeNull();
+});
 it("工作区快捷入口必须确认后才发送 full IPC，取消不保存", async () => {
   const api = { getPermissionLevel: vi.fn().mockResolvedValue({ level: "read-only" }), setPermissionLevel: vi.fn().mockResolvedValue({ ok: true, level: "full" }) };
   (window as any).settings = api;

@@ -27,6 +27,7 @@ import { logger, LogTag } from "../../logger";
 import { getCurrentLevel } from "../../permission";
 import type { AgentFileAccessLevel } from "../../permission-policy";
 import type { SandboxDiagnosticCode, SandboxStatus } from "../../../shared/sandbox-status";
+import { discoverScopedRuntimeReadPaths } from "./scoped-runtime-paths";
 
 // ── 模块级单例 ──────────────────────────────────────────
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -40,7 +41,10 @@ let srtWinExePath: string | null = null;
 let sandboxReady = false;
 let sandboxDisabled = false;
 let initAttempted = false;
+/** 请求集合也包含未能应用的可选授权，避免每条命令重复尝试同一组 ACL。 */
 let sandboxSessionKey: string | null = null;
+/** 实际生效的授权；活动租约只能复用其子集，不能据请求集合推断已授权。 */
+let sandboxSession: { level: AgentFileAccessLevel; workspaceRoot: string; runtimeReadPaths: string[] } | null = null;
 
 /** 连续失败后停止重复尝试；更换工作区/档位或显式修复可恢复。 */
 const ENSURE_MAX_FAILURES = 3;
@@ -170,12 +174,13 @@ export function resolveSandboxSessionFilesystem(level: AgentFileAccessLevel, wor
   }
 }
 
-function buildSandboxConfig(level: AgentFileAccessLevel, workspaceRoot: string): SrtModule["SandboxRuntimeConfig"] {
+function buildSandboxConfig(level: AgentFileAccessLevel, workspaceRoot: string, runtimeReadPaths: string[]): SrtModule["SandboxRuntimeConfig"] {
   // 确保 allowWrite 目录存在（ACL grant 依赖）
   const filesystem = resolveSandboxSessionFilesystem(level, workspaceRoot);
   // initialize 的 WFP 验证早于 SDK 自己的文件授权，因此先 bootstrap，成功后
   // 再让 SDK 同 PID 幂等持有该单文件授权，纳入其正常 reset/进程退出清理。
-  filesystem.allowRead = [...(filesystem.allowRead ?? []), srtWinExePath!];
+  filesystem.allowRead = [...(filesystem.allowRead ?? []), ...runtimeReadPaths, srtWinExePath!];
+  filesystem.denyWrite = [...filesystem.denyWrite, ...runtimeReadPaths];
   for (const writableRoot of filesystem.allowWrite) {
     try {
       fs.mkdirSync(writableRoot, { recursive: true });
@@ -199,14 +204,13 @@ function buildSandboxConfig(level: AgentFileAccessLevel, workspaceRoot: string):
  * 初始化 SandboxManager（装好之后调用）。
  * 不做安装，不做状态检查 — 调用方确保已 provisioned。
  */
-async function initSandboxManager(level: AgentFileAccessLevel, cwd: string): Promise<void> {
+async function initSandboxManager(level: AgentFileAccessLevel, cwd: string, runtimeReadPaths: string[]): Promise<void> {
   if (!srtModule) throw new Error("SRT module not loaded");
   // ensureSandboxReady 已确定可信根目录；这里不能再向上推断项目扩大范围。
   const workspaceRoot = path.resolve(cwd);
-  const config = buildSandboxConfig(level, workspaceRoot);
+  const config = buildSandboxConfig(level, workspaceRoot, runtimeReadPaths);
   logger.info(LogTag.Runtime, `[Sandbox] initSandboxManager: cwd=${cwd} allowWrite=${config.filesystem.allowWrite.join(",")} srtWin=${config.windows.srtWin.path}`);
   await srtModule.SandboxManager.initialize(config);
-  sandboxSessionKey = JSON.stringify({ level, workspaceRoot });
   logger.info(LogTag.Runtime, "[Sandbox] SandboxManager.initialize completed");
 }
 
@@ -368,6 +372,7 @@ async function resetManager(): Promise<boolean> {
   } finally {
     sandboxReady = false;
     sandboxSessionKey = null;
+    sandboxSession = null;
   }
 }
 
@@ -401,7 +406,7 @@ export function repairSandbox(): Promise<SandboxStatus> {
   });
 }
 
-async function ensureReady(cwd: string, trustedWorkspaceRoot: string | undefined, level: AgentFileAccessLevel): Promise<boolean> {
+async function ensureReady(cwd: string, trustedWorkspaceRoot: string | undefined, level: AgentFileAccessLevel, binShell?: string): Promise<boolean> {
   const environment = environmentStatus();
   if (environment) { remember(environment); return false; }
   if (level === "full") return false;
@@ -413,8 +418,16 @@ async function ensureReady(cwd: string, trustedWorkspaceRoot: string | undefined
     remember({ state: "failed", code: "workspace_unavailable", stage: "initialize" });
     return false;
   }
-  const desiredSessionKey = JSON.stringify({ level, workspaceRoot });
+  const runtimeReadPaths = level === "scoped" ? discoverScopedRuntimeReadPaths({ workspaceRoot, binShell }) : [];
+  const desiredSessionKey = JSON.stringify({ level, workspaceRoot, runtimeReadPaths });
   if (sandboxReady && sandboxSessionKey === desiredSessionKey) return true;
+  // 后台 Bash 可能需要 PATH 之外的 Git；同根 CMD 需求更少时，不能撤销它的
+  // 活动授权，也不必报 busy。租约结束后仍按精确 key 重建会话以收窄权限。
+  if (activeLeases > 0 && sandboxReady && sandboxSession?.level === level
+    && sandboxSession.workspaceRoot.toLowerCase() === workspaceRoot.toLowerCase()
+    && runtimeReadPaths.every(runtime => sandboxSession!.runtimeReadPaths.some(
+      granted => granted.toLowerCase() === runtime.toLowerCase(),
+    ))) return true;
   if (activeLeases > 0) { remember(busyStatus()); return false; }
   if (lastFailedSessionKey !== null && lastFailedSessionKey !== desiredSessionKey) restoreRetryBudget();
   if (ensureFailCount >= ENSURE_MAX_FAILURES) return false;
@@ -434,15 +447,32 @@ async function ensureReady(cwd: string, trustedWorkspaceRoot: string | undefined
   }
   const { status } = installation;
   if (status.state !== "available") return rejectAttempt(status);
+  let appliedRuntimeReadPaths = runtimeReadPaths;
   try {
     await grantBootstrapRuntime(installation.sandboxUserSid);
     managerTouched = true;
-    await initSandboxManager(level, workspaceRoot);
+    try {
+      await initSandboxManager(level, workspaceRoot, runtimeReadPaths);
+    } catch (error) {
+      const code = error && typeof error === "object" ? (error as { code?: unknown }).code : undefined;
+      // 已安装的工具可能可执行但不可修改 DACL。仅此可选授权失败可重试基础
+      // 沙箱；SDK 先 grant 再 stamp，仅 grant 失败能确定尚未写入 deny ACE。
+      // stamp/bootstrap/WFP 等错误仍关闭执行，基础工作区 ACL 也必须真实成功。
+      if (runtimeReadPaths.length === 0 || code !== "acl_grant_failed") throw error;
+      if (!await resetManager()) return rejectAttempt(lastStatus);
+      appliedRuntimeReadPaths = [];
+      await grantBootstrapRuntime(installation.sandboxUserSid);
+      managerTouched = true;
+      await initSandboxManager(level, workspaceRoot, appliedRuntimeReadPaths);
+      logger.warn(LogTag.Runtime, "[Sandbox] Optional runtime read/execute grants were not applied; using the base workspace sandbox");
+    }
     if (getCurrentLevel() !== level) {
       if (!await resetManager()) return rejectAttempt(lastStatus);
       return rejectAttempt(busyStatus());
     }
     sandboxReady = true;
+    sandboxSessionKey = desiredSessionKey;
+    sandboxSession = { level, workspaceRoot, runtimeReadPaths: appliedRuntimeReadPaths };
     restoreRetryBudget();
     remember({ ...status, state: "ready", stage: "initialize" });
     return true;
@@ -476,7 +506,7 @@ export function wrapWithSandbox(
     if (environment) return { ok: false, reason: "disabled", diagnostic: remember(environment) };
     if (level === "full") return { ok: false, reason: "disabled", detail: "full level" };
     const resolvedCwd = cwd || process.cwd();
-    if (!await ensureReady(resolvedCwd, trustedWorkspaceRoot, level)) {
+    if (!await ensureReady(resolvedCwd, trustedWorkspaceRoot, level, binShell)) {
       return { ok: false, reason: "not_ready", diagnostic: { ...lastStatus } };
     }
     if (getCurrentLevel() !== level) return { ok: false, reason: "not_ready", diagnostic: busyStatus() };

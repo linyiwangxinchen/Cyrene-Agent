@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   initialize: vi.fn(),
   reset: vi.fn(),
   wrapArgv: vi.fn(),
+  runtimePaths: vi.fn(),
 }));
 
 const permState = vi.hoisted(() => ({
@@ -43,6 +44,8 @@ vi.mock("../../logger", () => ({
 vi.mock("../../permission", () => ({
   getCurrentLevel: () => permState.level,
 }));
+
+vi.mock("./scoped-runtime-paths", () => ({ discoverScopedRuntimeReadPaths: mocks.runtimePaths }));
 
 vi.mock("@anthropic-ai/sandbox-runtime", () => ({
   get VENDORED_SRT_WIN_EXE() {
@@ -96,6 +99,7 @@ beforeEach(async () => {
   mocks.grant.mockReset().mockReturnValue(undefined);
   mocks.revoke.mockReset().mockReturnValue([]);
   mocks.initialize.mockReset().mockResolvedValue(undefined);
+  mocks.runtimePaths.mockReset().mockReturnValue([]);
   mocks.reset.mockReset().mockResolvedValue(undefined);
   mocks.wrapArgv.mockReset().mockResolvedValue({
     argv: ["srt-win.exe", "--srt-win", "--", "cmd.exe", "/c", "echo hi"],
@@ -391,6 +395,202 @@ describe("wrapWithSandbox 会话管理", () => {
         filesystem: { allowRead: [unpackedExe], allowWrite: [cwd], denyRead: [], denyWrite: [] },
       }),
     );
+  });
+});
+
+describe("scoped 运行时读取执行授权", () => {
+  it("只在会话初始化授予运行时RX，运行时保持只读、工作区保持唯一写根", async () => {
+    permState.level = "scoped";
+    const cwd = makeTempDir();
+    const runtime = makeTempDir();
+    const bash = path.join(runtime, "bin", "bash.exe");
+    mocks.runtimePaths.mockReturnValue([runtime]);
+    await sb.initSandbox();
+    expect((await sb.wrapWithSandbox("python -V", cwd, bash, cwd)).ok).toBe(true);
+    expect(mocks.runtimePaths).toHaveBeenCalledWith({ workspaceRoot: cwd, binShell: bash });
+    expect(mocks.initialize).toHaveBeenCalledWith(expect.objectContaining({ filesystem: {
+      allowRead: [runtime, unpackedExe], allowWrite: [cwd], denyRead: [], denyWrite: [runtime],
+    } }));
+    expect(mocks.wrapArgv).toHaveBeenCalledWith("python -V", bash,
+      { filesystem: { denyRead: [], denyWrite: [] } }, undefined, cwd, undefined);
+  });
+
+  it.each(["project-read-only", "read-only", "per-action"] as const)("%s不自动扩大工具读取范围", async level => {
+    permState.level = level;
+    mocks.runtimePaths.mockReturnValue([makeTempDir()]);
+    await sb.initSandbox();
+    expect((await sb.wrapWithSandbox("echo", makeTempDir())).ok).toBe(true);
+    expect(mocks.runtimePaths).not.toHaveBeenCalled();
+  });
+
+  it("运行时集合变化时撤销旧会话再初始化，集合不变复用会话", async () => {
+    permState.level = "scoped";
+    const cwd = makeTempDir();
+    const firstRuntime = makeTempDir();
+    const secondRuntime = makeTempDir();
+    mocks.runtimePaths.mockReturnValue([firstRuntime]);
+    await sb.initSandbox();
+    await sb.wrapWithSandbox("node -v", cwd);
+    await sb.wrapWithSandbox("node -v", cwd);
+    expect(mocks.initialize).toHaveBeenCalledTimes(1);
+    mocks.runtimePaths.mockReturnValue([secondRuntime]);
+    await sb.wrapWithSandbox("python -V", cwd);
+    expect(mocks.reset).toHaveBeenCalledTimes(1);
+    expect(mocks.revoke).toHaveBeenCalledTimes(1);
+    expect(mocks.initialize).toHaveBeenCalledTimes(2);
+    expect(mocks.initialize).toHaveBeenLastCalledWith(expect.objectContaining({ filesystem: {
+      allowRead: [secondRuntime, unpackedExe], allowWrite: [cwd], denyRead: [], denyWrite: [secondRuntime],
+    } }));
+  });
+
+  it("正在使用的授权不会因PATH或Bash改变被撤回，释放后才切换", async () => {
+    permState.level = "scoped";
+    const cwd = makeTempDir();
+    mocks.runtimePaths.mockReturnValue([makeTempDir()]);
+    await sb.initSandbox();
+    const first = await sb.wrapWithSandbox("node -v", cwd, undefined, cwd, { holdSession: true });
+    if (!first.ok) throw new Error("expected session lease");
+    mocks.runtimePaths.mockReturnValue([makeTempDir()]);
+    await expect(sb.wrapWithSandbox("python -V", cwd)).resolves.toMatchObject({ ok: false, diagnostic: { code: "busy" } });
+    expect(mocks.reset).not.toHaveBeenCalled();
+    first.release!();
+    expect((await sb.wrapWithSandbox("python -V", cwd)).ok).toBe(true);
+    expect(mocks.reset).toHaveBeenCalledTimes(1);
+    expect(mocks.initialize).toHaveBeenCalledTimes(2);
+  });
+
+  it("后台Bash持有额外Git授权时同根CMD可复用子集，结束后才收窄", async () => {
+    permState.level = "scoped";
+    const cwd = makeTempDir();
+    const node = makeTempDir();
+    const git = makeTempDir();
+    const bash = path.join(git, "bin", "bash.exe");
+    mocks.runtimePaths.mockImplementation(({ binShell }: { binShell?: string }) => binShell ? [node, git] : [node]);
+    await sb.initSandbox();
+    const first = await sb.wrapWithSandbox("npm run watch", cwd, bash, cwd, { holdSession: true });
+    if (!first.ok) throw new Error("expected session lease");
+    expect((await sb.wrapWithSandbox("echo ready", cwd, undefined, cwd)).ok).toBe(true);
+    expect(mocks.initialize).toHaveBeenCalledTimes(1);
+    expect(mocks.reset).not.toHaveBeenCalled();
+    await expect(sb.wrapWithSandbox("echo other", makeTempDir())).resolves.toMatchObject({ ok: false, diagnostic: { code: "busy" } });
+    permState.level = "read-only";
+    await expect(sb.wrapWithSandbox("echo changed", cwd)).resolves.toMatchObject({ ok: false, diagnostic: { code: "busy" } });
+    permState.level = "scoped";
+    first.release!();
+    expect((await sb.wrapWithSandbox("echo done", cwd)).ok).toBe(true);
+    expect(mocks.reset).toHaveBeenCalledTimes(1);
+    expect(mocks.initialize).toHaveBeenLastCalledWith(expect.objectContaining({ filesystem: {
+      allowRead: [node, unpackedExe], allowWrite: [cwd], denyRead: [], denyWrite: [node],
+    } }));
+  });
+
+  it("可选grant完整清理后使用基础沙箱，同集合不重复失败", async () => {
+    permState.level = "scoped";
+    const cwd = makeTempDir();
+    mocks.runtimePaths.mockReturnValue([makeTempDir()]);
+    mocks.initialize.mockRejectedValueOnce(Object.assign(new Error("optional runtime ACL"), { code: "acl_grant_failed" }));
+    await sb.initSandbox();
+    expect((await sb.wrapWithSandbox("echo first", cwd)).ok).toBe(true);
+    expect(mocks.initialize).toHaveBeenCalledTimes(2);
+    expect(mocks.reset).toHaveBeenCalledTimes(1);
+    expect(mocks.revoke).toHaveBeenCalledTimes(1);
+    expect(mocks.revoke.mock.invocationCallOrder[0]).toBeLessThan(mocks.grant.mock.invocationCallOrder[1]);
+    expect(mocks.initialize).toHaveBeenLastCalledWith(expect.objectContaining({ filesystem: {
+      allowRead: [unpackedExe], allowWrite: [cwd], denyRead: [], denyWrite: [],
+    } }));
+    expect((await sb.wrapWithSandbox("echo next", cwd)).ok).toBe(true);
+    expect(mocks.initialize).toHaveBeenCalledTimes(2);
+    expect(mocks.wrapArgv).toHaveBeenCalledTimes(2);
+  });
+
+  it("可选授权失败缓存会被新集合和显式修复解除", async () => {
+    permState.level = "scoped";
+    const cwd = makeTempDir();
+    const firstRuntime = makeTempDir();
+    const nextRuntime = makeTempDir();
+    mocks.runtimePaths.mockReturnValue([firstRuntime]);
+    mocks.initialize.mockRejectedValueOnce(Object.assign(new Error("ACL"), { code: "acl_grant_failed" }));
+    await sb.initSandbox();
+    expect((await sb.wrapWithSandbox("echo", cwd)).ok).toBe(true);
+    mocks.runtimePaths.mockReturnValue([nextRuntime]);
+    mocks.initialize.mockRejectedValueOnce(Object.assign(new Error("ACL"), { code: "acl_grant_failed" }));
+    expect((await sb.wrapWithSandbox("echo changed PATH", cwd)).ok).toBe(true);
+    expect(mocks.initialize.mock.calls[2][0].filesystem.allowRead).toContain(nextRuntime);
+    expect(mocks.initialize).toHaveBeenCalledTimes(4);
+    await sb.repairSandbox();
+    expect((await sb.wrapWithSandbox("python -V", cwd)).ok).toBe(true);
+    expect(mocks.initialize).toHaveBeenCalledTimes(5);
+    expect(mocks.initialize.mock.lastCall![0].filesystem.allowRead).toContain(nextRuntime);
+  });
+
+  it("基础沙箱缓存不将未应用的运行时集合视为实际授权", async () => {
+    permState.level = "scoped";
+    const cwd = makeTempDir();
+    const node = makeTempDir();
+    mocks.runtimePaths.mockReturnValue([node, makeTempDir()]);
+    mocks.initialize.mockRejectedValueOnce(Object.assign(new Error("ACL"), { code: "acl_grant_failed" }));
+    await sb.initSandbox();
+    const first = await sb.wrapWithSandbox("echo waiting", cwd, undefined, cwd, { holdSession: true });
+    if (!first.ok) throw new Error("expected base sandbox lease");
+    mocks.runtimePaths.mockReturnValue([node]);
+    await expect(sb.wrapWithSandbox("node -v", cwd)).resolves.toMatchObject({ ok: false, diagnostic: { code: "busy" } });
+    expect(mocks.initialize).toHaveBeenCalledTimes(2);
+    first.release!();
+  });
+
+  it.each(["reset", "revoke"])("可选ACL失败后的%s清理不完整时不回退", async cleanup => {
+    permState.level = "scoped";
+    mocks.runtimePaths.mockReturnValue([makeTempDir()]);
+    mocks.initialize.mockRejectedValueOnce(Object.assign(new Error("partial grant"), { code: "acl_grant_failed" }));
+    if (cleanup === "reset") mocks.reset.mockRejectedValueOnce(Object.assign(new Error("reset"), { code: "acl_revoke_failed" }));
+    if (cleanup === "revoke") mocks.revoke.mockReturnValueOnce([{ status: "error" }]);
+    await sb.initSandbox();
+    await expect(sb.wrapWithSandbox("echo", makeTempDir())).resolves.toMatchObject({ ok: false, diagnostic: { code: "acl_failed" } });
+    expect(mocks.initialize).toHaveBeenCalledTimes(1);
+    expect(mocks.grant).toHaveBeenCalledTimes(1);
+    expect(mocks.wrapArgv).not.toHaveBeenCalled();
+  });
+
+  it("可选授权存在也不能绕过bootstrap授权失败", async () => {
+    permState.level = "scoped";
+    mocks.runtimePaths.mockReturnValue([makeTempDir()]);
+    mocks.grant.mockRejectedValueOnce(new Error("bootstrap access denied"));
+    await sb.initSandbox();
+    await expect(sb.wrapWithSandbox("echo", makeTempDir())).resolves.toMatchObject({ ok: false, diagnostic: { code: "acl_failed" } });
+    expect(mocks.initialize).not.toHaveBeenCalled();
+    expect(mocks.wrapArgv).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["wfp_fence_inactive", "wfp_fence_inactive"],
+    ["wfp_verify_inconclusive", "wfp_verify_inconclusive"],
+    ["acl_stamp_failed", "acl_failed"],
+  ])("初始化%s不触发基础沙箱重试", async (code, diagnostic) => {
+    permState.level = "scoped";
+    mocks.runtimePaths.mockReturnValue([makeTempDir()]);
+    mocks.initialize.mockRejectedValueOnce(Object.assign(new Error("WFP"), { code }));
+    await sb.initSandbox();
+    await expect(sb.wrapWithSandbox("echo", makeTempDir())).resolves.toMatchObject({ ok: false, diagnostic: { code: diagnostic } });
+    expect(mocks.initialize).toHaveBeenCalledTimes(1);
+    expect(mocks.wrapArgv).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["acl_grant_failed", "acl_failed"],
+    ["wfp_fence_inactive", "wfp_fence_inactive"],
+  ])("基础沙箱仍发生%s则关闭执行，不进一步降级", async (code, diagnostic) => {
+    permState.level = "scoped";
+    const cwd = makeTempDir();
+    mocks.runtimePaths.mockReturnValue([makeTempDir()]);
+    mocks.initialize
+      .mockRejectedValueOnce(Object.assign(new Error("optional ACL"), { code: "acl_grant_failed" }))
+      .mockRejectedValueOnce(Object.assign(new Error("base sandbox"), { code }));
+    await sb.initSandbox();
+    await expect(sb.wrapWithSandbox("echo", cwd)).resolves.toMatchObject({ ok: false, diagnostic: { code: diagnostic } });
+    expect(mocks.initialize).toHaveBeenCalledTimes(2);
+    expect(mocks.reset).toHaveBeenCalledTimes(2);
+    expect(mocks.initialize.mock.calls.every(([config]) => config.filesystem.disabled !== true && config.filesystem.allowWrite.length === 1 && config.filesystem.allowWrite[0] === cwd)).toBe(true);
+    expect(mocks.wrapArgv).not.toHaveBeenCalled();
   });
 });
 

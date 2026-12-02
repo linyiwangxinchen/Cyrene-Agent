@@ -2,7 +2,7 @@ import { getRelationshipStore } from "./relationship/relationship-log";
 import { companionToolPolicy } from "./persona/capability-policy";
 import type { ToolEffectKind } from "./orchestrator/tools/registry/tool-registry";
 // 文件/工具权限档位 — 控制 agent 能做什么
-// 四档：read-only / scoped / per-action / full
+// 五档：project-read-only / read-only / scoped / per-action / full
 // 未来 fetch_url、run_shell、install_mcp_server 等"危险工具"都要先过 checkPermission
 
 import { ipcMain, BrowserWindow } from "electron";
@@ -33,7 +33,7 @@ const LOG_PREFIX = "[Permission]";
 export const ACCESS_LEVEL_LABEL: Record<AgentFileAccessLevel, string> = {
   "project-read-only": "完全只读",
   "read-only": "只读",
-  "scoped": "指定目录",
+  "scoped": "工作区运行",
   "per-action": "每次审批",
   "full": "完全访问",
 };

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ wrap: vi.fn(), spawn: vi.fn(), kill: vi.fn(), start: vi.fn(), release: vi.fn() }));
 vi.mock("../../sandbox/sandbox-exec", () => ({ wrapWithSandbox: mocks.wrap }));
-vi.mock("../../../permission", () => ({ getCurrentLevel: () => "scoped" }));
+vi.mock("../../../permission", () => ({ getCurrentLevel: () => "read-only" }));
 vi.mock("../../../logger", () => ({ logger: { info: vi.fn(), warn: vi.fn() }, LogTag: {} }));
 vi.mock("../../shell-runtime", () => ({ getDefaultShellKind: () => "cmd", resolveShellExecutable: async () => ({ kind: "cmd", executable: "cmd.exe" }) }));
 vi.mock("child_process", () => ({ spawn: mocks.spawn }));

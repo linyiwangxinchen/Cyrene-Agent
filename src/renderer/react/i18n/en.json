@@ -814,7 +814,7 @@
     "panelTitle": "Permission level",
     "levelProjectReadOnly": "Read-only",
     "levelReadOnly": "Allow access",
-    "levelScoped": "Specific directory",
+    "levelScoped": "Workspace execution",
     "levelPerAction": "Ask before each action",
     "levelFull": "Full access"
   },
@@ -2093,19 +2093,20 @@
       "permissionLevel": {
         "project-read-only": "Project read-only",
         "read-only": "Read-only",
+        "scoped": "Workspace execution",
         "per-action": "Ask each time",
         "full": "Full access"
       },
       "permissionDescription": {
-        "project-read-only": "Read within the current project only; no writes or commands.",
-        "read-only": "Cannot modify local files or install tools.",
-        "scoped": "Access is limited to approved directories; this legacy level is shown as read-only.",
-        "per-action": "Each file or installation action needs confirmation in chat.",
+        "project-read-only": "Read files only within the current workspace, without writes. Commands can run under the same read-only scope when the Windows sandbox is available.",
+        "read-only": "Read local files without modifying them or installing tools. Commands can run with read-only access when the Windows sandbox is available.",
+        "scoped": "Run programs and scripts in the Windows sandbox, with file changes limited to the current workspace. Requires a bound workspace and an available sandbox.",
+        "per-action": "File reads, writes, tool installation and commands require individual approval. Commands still require an available Windows sandbox.",
         "full": "Can run local commands, with a risk of irreversible data loss. Back up important files first and prefer lower permissions."
       },
       "sandbox": {
         "title": "Windows Shell sandbox",
-        "description": "Shell commands require a sandbox under restricted permissions. Installation or repair may show a Windows administrator prompt (UAC). Your file access permissions stay as configured.",
+        "description": "Commands under restricted permissions currently require Windows and an available sandbox. Installation or repair may show a Windows administrator prompt (UAC). Your file access permissions stay as configured.",
         "check": "Check again",
         "repair": "Install / repair",
         "checking": "Checking sandbox status…",
