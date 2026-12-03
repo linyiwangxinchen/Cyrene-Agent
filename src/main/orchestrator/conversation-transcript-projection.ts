@@ -27,6 +27,15 @@ export interface CompactionRecoveryFallback {
   state: TranscriptCompactionRecoveryState;
 }
 
+function checkpointRecoveryState(checkpoint: CompactionEntry, fallback?: CompactionRecoveryFallback): TranscriptCompactionRecoveryState | undefined {
+  if (fallback?.checkpointId === checkpoint.id) return fallback.state;
+  const state = checkpoint.payload.recoveryState;
+  if (!state || state.taskStateScope === "compacted_prefix") return state;
+  // Older checkpoints may have copied notes from their retained suffix. Only
+  // the store-backed audit recovery can safely identify that prefix's notes.
+  return { uncertainEffects: state.uncertainEffects };
+}
+
 export interface TranscriptRunReader {
   refresh?(): Promise<void>;
   get(runId: string): HarnessRunSession | null;
@@ -1180,7 +1189,7 @@ export function buildCompactionSourceView(
   const materialized = materializeNodes(suffix, runReader);
   const allActiveMaterialized = materializeNodes(active.nodes, runReader);
   const recovery = materializeRecoveryState(entries, active.nodes, runReader, allActiveMaterialized.uncertainEffects,
-    checkpoint.payload.recoveryState ?? (fallback?.checkpointId === checkpoint.id ? fallback.state : undefined));
+    checkpointRecoveryState(checkpoint, fallback));
   const delivery = failedDeliveryNotesWithSources(entries, active.nodes, checkpoint.payload.sourceThroughSeq);
   const interruption = interruptionNotesWithSources(entries, active.nodes, checkpoint.payload.sourceThroughSeq);
   const suffixWithInternalNotes = insertInternalNotes(materialized, [...delivery.notes, ...interruption.notes]);
@@ -1200,6 +1209,26 @@ export function buildCompactionSourceView(
     // 新检查点即完整接管旧检查点所代表的历史。
     sourceSeqs: [checkpoint.payload.sourceThroughSeq, ...imageReference.sourceSeqs, ...suffixWithInternalNotes.sourceSeqs],
     previousReplacement: checkpoint.payload.replacement,
+  };
+}
+
+/** Snapshot task state only for compacted assistants; execution uncertainty is independent of that text boundary. */
+export function buildCompactionRecoveryState(
+  entries: TranscriptEntry[], runReader: TranscriptRunReader, sourceThroughSeq: number,
+  fallback?: CompactionRecoveryFallback,
+): TranscriptCompactionRecoveryState {
+  const active = reduceActiveTranscript(entries);
+  const checkpoint = latestValidCompaction(entries, active);
+  const seed = checkpoint ? checkpointRecoveryState(checkpoint, fallback) : undefined;
+  const reader = memoizeRunReader(runReader);
+  const prefixNodes = active.nodes.filter(node => node.entry.seq <= sourceThroughSeq);
+  const prefix = materializeRecoveryState(entries, prefixNodes, reader, [], seed);
+  const whole = materializeRecoveryState(entries, active.nodes, reader, materializeNodes(active.nodes, reader).uncertainEffects, seed);
+  return {
+    taskStateScope: "compacted_prefix",
+    ...(prefix.todoItems !== undefined ? { todoItems: prefix.todoItems } : {}),
+    ...(prefix.continuity ? { continuity: prefix.continuity } : {}),
+    uncertainEffects: whole.uncertainEffects,
   };
 }
 
@@ -1286,7 +1315,7 @@ export function buildModelContextFromCompactedView(
   // the compacted prefix.
   const allActiveMaterialized = materializeNodes(active.nodes, runReader);
   const recovery = materializeRecoveryState(entries, active.nodes, runReader, allActiveMaterialized.uncertainEffects,
-    checkpoint.payload.recoveryState ?? (fallback?.checkpointId === checkpoint.id ? fallback.state : undefined));
+    checkpointRecoveryState(checkpoint, fallback));
   const delivery = failedDeliveryNotesWithSources(entries, active.nodes, checkpoint.payload.sourceThroughSeq);
   const interruption = interruptionNotesWithSources(entries, active.nodes, checkpoint.payload.sourceThroughSeq);
   const suffixWithInternalNotes = insertInternalNotes(materialized, [...delivery.notes, ...interruption.notes]);

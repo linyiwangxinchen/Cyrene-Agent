@@ -70,6 +70,76 @@ it("finds never-opened schema-one sessions and avoids creating a record from a f
     db.prepare("SELECT id FROM conversations WHERE id = 'fabricated-by-model'").get())).toBeUndefined();
 });
 
+it("recalls only the current conversation with stable, deduplicated turn pagination and attributable original text", async () => {
+  const own = await createHistory("当前会话回查");
+  const foreign = await createHistory("同词其他会话");
+  await addTurn(foreign.id, "current-foreign", "石英参数 999", "不应串入当前会话");
+  for (let index = 1; index <= 5; index++) await addTurn(own.id, `current-${index}`, `石英参数 ${index * 17}`, `石英参数收到 ${index}`, index * 10);
+  await getConversationTranscriptStore(fixture.root).append(own.id, { id: "current-extra-reply", kind: "assistant", turnId: "current-extra-reply", at: 52,
+    payload: { role: "assistant", content: "石英参数补充解释" } });
+  const observed = vi.fn();
+  const running = context({ conversationId: own.id, runId: "current-recall", onHistorySourcesRead: observed });
+  const first = JSON.parse(await search.execute({ scope: "current", query: "石英参数", limit: 2 }, running));
+  expect(first.items).toHaveLength(2);
+  expect(first.items.map((item: { excerpt: string }) => item.excerpt)).toEqual(["石英参数 85", "石英参数 68"]);
+  expect(first.items.every((item: { conversationId: string }) => item.conversationId === own.id)).toBe(true);
+  expect(first.nextCursor).toBeTruthy();
+  const page = JSON.parse(await read.execute({ sourceRef: first.items[0].sourceRef, limit: 2 }, running));
+  expect(page.messages.map((item: { text: string }) => item.text)).toEqual(["石英参数 85", "石英参数收到 5"]);
+  const pointers = observed.mock.calls.find(call => call[1] === "read")![0];
+  expect(await filterCurrentHistorySourcePointers(pointers, own.id)).toEqual(pointers);
+  await addTurn(own.id, "current-new", "石英参数 新追加", "不倒灌旧游标", 100);
+  const next = JSON.parse(await search.execute({ searchCursor: first.nextCursor, limit: 2 }, running));
+  expect(next.items.map((item: { excerpt: string }) => item.excerpt)).toEqual(["石英参数 51", "石英参数 34"]);
+  const last = JSON.parse(await search.execute({ searchCursor: next.nextCursor, limit: 2 }, running));
+  expect(last.items.map((item: { excerpt: string }) => item.excerpt)).toEqual(["石英参数 17"]);
+  expect(last.nextCursor).toBeNull();
+  expect(JSON.parse(await search.execute({ searchCursor: first.nextCursor, scope: "past" }, running))).toHaveProperty("errorCode", "history_cursor_stale");
+  expect(JSON.parse(await read.execute({ scope: "current", conversationId: foreign.id }, running))).toHaveProperty("errorCode", "history_unavailable");
+  expect(JSON.parse(await read.execute({ sourceRef: first.items[0].sourceRef }, { ...running, runId: "other-run" }))).toHaveProperty("errorCode", "history_cursor_stale");
+});
+
+it("revalidates current-session sources after edits, withdrawal and permission changes", async () => {
+  const own = await createHistory("当前来源撤回");
+  await addTurn(own.id, "current-withdraw", "当前原文独特红色 37", "收到红色");
+  const running = context({ conversationId: own.id, runId: "withdraw-current" });
+  const first = JSON.parse(await search.execute({ scope: "current", query: "独特红色" }, running));
+  expect(first.items).toHaveLength(1);
+  await getConversationTranscriptStore(fixture.root).append(own.id, { id: "current-replace", kind: "turn_rewind", turnId: "current-withdraw",
+    revision: 2, at: 4, payload: { anchorUserTurnId: "current-withdraw", disposition: "replace_user", reason: "edit", replacementUser: { text: "改成独特绿色 41" } } });
+  expect(JSON.parse(await read.execute({ sourceRef: first.items[0].sourceRef }, running))).toHaveProperty("errorCode", "history_cursor_stale");
+  expect(JSON.parse(await search.execute({ scope: "current", query: "独特红色" }, running)).items).toEqual([]);
+  expect(JSON.parse(await search.execute({ scope: "current", query: "独特绿色" }, running)).items).toHaveLength(1);
+  await memoryStore.retractFact({ conversationId: own.id, messageId: "current-withdraw" }, "改成独特绿色 41");
+  expect(JSON.parse(await search.execute({ scope: "current", query: "独特绿色" }, running)).items).toEqual([]);
+  expect(JSON.parse(await read.execute({ scope: "current" }, { ...running, memoryScope: "peer:test" }))).toHaveProperty("errorCode", "history_unavailable");
+  setMemoryMode("off");
+  expect(JSON.parse(await search.execute({ scope: "current", query: "独特绿色" }, running))).toHaveProperty("errorCode", "history_unavailable");
+  setMemoryMode("vector");
+});
+
+it("bounds current-session raw pages and invalidates an edited pagination anchor", async () => {
+  const own = await createHistory("当前有界读取");
+  for (let index = 1; index <= 7; index++) await addTurn(own.id, `current-bound-${index}`, `有界词条 ${index} ${"中".repeat(2_000)}`, "文".repeat(2_000));
+  const running = context({ conversationId: own.id, runId: "bounded-current" });
+  const first = JSON.parse(await search.execute({ scope: "current", query: "有界词条", limit: 2 }, running));
+  const raw = await read.execute({ scope: "current", limit: 100_000 }, running);
+  expect(Buffer.byteLength(raw, "utf8")).toBeLessThan(11_000);
+  const page = JSON.parse(raw);
+  expect(page.messages.length).toBeGreaterThan(0);
+  expect(page.messages.length).toBeLessThanOrEqual(12);
+  expect(page.messages.every((message: { text: string }) => message.text.length <= 721)).toBe(true);
+  const second = JSON.parse(await read.execute({ beforeCursor: page.nextBeforeCursor, limit: 100_000 }, running));
+  expect(second.messages.length).toBeGreaterThan(0);
+  await getConversationTranscriptStore(fixture.root).append(own.id, { id: "current-page-edit", kind: "turn_rewind", turnId: "current-bound-6", revision: 2, at: 10,
+    payload: { anchorUserTurnId: "current-bound-6", disposition: "replace_user", reason: "edit", replacementUser: { text: "替换页锚点" } } });
+  expect(JSON.parse(await search.execute({ searchCursor: first.nextCursor }, running))).toHaveProperty("errorCode", "history_cursor_stale");
+  const external = getChannelConversationBindingStore();
+  external.observe({ sessionId: "current-bound-external", channel: "wechat", chatType: "private", chatId: "person", lastAt: 1 });
+  external.bind("current-bound-external", own.id);
+  expect(JSON.parse(await read.execute({ scope: "current" }, running))).toHaveProperty("errorCode", "history_unavailable");
+});
+
 it("finds old SQLite chat by title and body in all enabled modes, and pages through visible text", async () => {
   const source = await createSession({ mode: "chat", title: "很早的露营回顾", initialMessages: [
     { id: "legacy-u", role: "user", at: 11, content: "legacy question about 星轨计划", modelContext: "private hidden context" },

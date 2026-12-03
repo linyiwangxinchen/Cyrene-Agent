@@ -100,6 +100,28 @@ describe("exportMemoryToObsidianVault", () => {
     expect(l2md).toContain("tags: [记忆, 片段, active]")
   })
 
+  it("exports a consolidation only after its vector and parent archival are committed", async () => {
+    const { memoryStore } = await import("./memory-store")
+    const { exportMemoryToObsidianVault } = await import("./obsidian-exporter")
+    const parent = await memoryStore.addL2Memory({ content: "原始菌菇偏好", triggerText: "喜欢菌菇", sourceConversationId: "chat",
+      sourceMessageIds: ["user-entry"], ragId: "rag-parent", isPinned: false })
+    const draft = await memoryStore.addL2Memory({ content: "尚未发布的菌菇归纳", triggerText: "喜欢菌菇", sourceConversationId: "chat",
+      sourceLocators: [{ conversationId: "chat", messageId: "user-entry" }], subEntryIds: [parent.id], isSummary: true,
+      consolidationPending: true, isPinned: false })
+    const draftFile = path.join(outputDir, "记忆", `${draft.id}.md`)
+    expect((await exportMemoryToObsidianVault(outputDir)).ok).toBe(true)
+    expect(fs.existsSync(draftFile)).toBe(false)
+    expect(readFile(outputDir, ".cyrene-export-manifest.json")).not.toContain(draft.id)
+    await memoryStore.markL2SyncStatus(draft.id, "synced", "rag-draft")
+    await exportMemoryToObsidianVault(outputDir)
+    expect(fs.existsSync(draftFile)).toBe(false)
+    await memoryStore.commitL2Consolidation(draft.id, [parent], async () => {})
+    await exportMemoryToObsidianVault(outputDir)
+    expect(fs.readFileSync(draftFile, "utf8")).toContain("尚未发布的菌菇归纳")
+    expect(readFile(outputDir, ".cyrene-export-manifest.json")).toContain(draft.id)
+    expect((await memoryStore.getAllL2()).find(memory => memory.id === parent.id)?.status).toBe("archived")
+  })
+
   it("generates [[wikilinks]] for L2 -> L2 relations (subEntryIds, conflictWith, supersededBy)", async () => {
     const { memoryStore } = await import("./memory-store")
     const { exportMemoryToObsidianVault } = await import("./obsidian-exporter")

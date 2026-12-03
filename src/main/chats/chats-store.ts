@@ -46,7 +46,26 @@ export const clearStalePendingAdjustMarks = (...args: Parameters<typeof core.cle
 export const deleteSession = (...args: Parameters<typeof core.deleteSession>): Promise<Awaited<ReturnType<typeof core.deleteSession>>> => invoke('deleteSession', args);
 export const getLatestSessionId = (...args: Parameters<typeof core.getLatestSessionId>): Promise<Awaited<ReturnType<typeof core.getLatestSessionId>>> => invoke('getLatestSessionId', args);
 export const migrateLegacyMessages = (...args: Parameters<typeof core.migrateLegacyMessages>): Promise<Awaited<ReturnType<typeof core.migrateLegacyMessages>>> => invoke('migrateLegacyMessages', args);
-export const setWorkspaceBinding = (...args: Parameters<typeof core.setWorkspaceBinding>): Promise<Awaited<ReturnType<typeof core.setWorkspaceBinding>>> => invoke('setWorkspaceBinding', args);
+async function releasePreviousSummaryScope(workspaceRoot: string | undefined): Promise<void> {
+  if (!workspaceRoot) return;
+  // Binding commits remain successful if the disposable index cannot stop.
+  // Every recall independently checks the current binding and original sources.
+  try {
+    const { releaseSummaryWorkspaceIndex } = await import("../memory/summary-index-query.js");
+    await releaseSummaryWorkspaceIndex(app.getPath("userData"), workspaceRoot);
+  } catch { console.warn("[SummaryIndex] Previous workspace discovery could not be stopped."); }
+}
+export async function setWorkspaceBinding(...args: Parameters<typeof core.setWorkspaceBinding>): Promise<Awaited<ReturnType<typeof core.setWorkspaceBinding>>> {
+  const previous = await getWorkspaceBinding(args[0]);
+  const result = await invoke('setWorkspaceBinding', args);
+  if (result && previous?.workspaceRoot !== args[1].workspaceRoot) await releasePreviousSummaryScope(previous?.workspaceRoot);
+  return result;
+}
 export const getWorkspaceBinding = (...args: Parameters<typeof core.getWorkspaceBinding>): Promise<Awaited<ReturnType<typeof core.getWorkspaceBinding>>> => invoke('getWorkspaceBinding', args);
-export const clearWorkspaceBinding = (...args: Parameters<typeof core.clearWorkspaceBinding>): Promise<Awaited<ReturnType<typeof core.clearWorkspaceBinding>>> => invoke('clearWorkspaceBinding', args);
+export async function clearWorkspaceBinding(...args: Parameters<typeof core.clearWorkspaceBinding>): Promise<Awaited<ReturnType<typeof core.clearWorkspaceBinding>>> {
+  const previous = await getWorkspaceBinding(args[0]);
+  const result = await invoke('clearWorkspaceBinding', args);
+  if (result) await releasePreviousSummaryScope(previous?.workspaceRoot);
+  return result;
+}
 export function reconcilePendingDispatch(id: string): Promise<boolean> { return getConversationDatabase(app.getPath('userData')).call('chats.reconcilePendingDispatch', id); }

@@ -66,6 +66,10 @@ export interface L2Memory {
   conflictWith?: string[]
   evidenceIds?: string[]
   sourceMessageIds?: string[]
+  /** Host-resolved exact sources; authoritative when present, including an empty list. */
+  sourceLocators?: import("../../shared/memory-governance").MemorySourceLocator[]
+  /** A staged compression is hidden until vector sync and parent archival commit together. */
+  consolidationPending?: true
   supersededBy?: string
   mergedInto?: string
   /**
@@ -160,6 +164,7 @@ export interface MemoryEvidence {
   contextAfterSnippet?: string
   conversationId?: string
   messageIds?: string[]
+  sourceLocators?: import("../../shared/memory-governance").MemorySourceLocator[]
   createdAt: number
   sourceStatus: "active" | "archived" | "deleted"
 }

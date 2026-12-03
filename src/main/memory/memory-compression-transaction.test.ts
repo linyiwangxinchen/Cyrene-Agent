@@ -11,7 +11,8 @@ function createDeps(events: string[]): CompressionTransactionDeps {
       events.push(`add-vector:${String(metadata.isSummary)}`);
       return "rag_summary";
     }),
-    markSummarySynced: vi.fn(async () => { events.push("mark-synced"); }),
+    assertSourcesCurrent: vi.fn(async () => {}),
+    markSummarySynced: vi.fn(async () => { events.push("mark-synced"); return true; }),
     archiveSources: vi.fn(async () => { events.push("archive-sources"); }),
     restoreSources: vi.fn(async () => { events.push("restore-sources"); }),
     deactivateSummary: vi.fn(async () => { events.push("deactivate-summary"); }),
@@ -25,6 +26,7 @@ const input = {
   content: "用户喜欢菌菇类食物",
   triggerText: "我喜欢香菇",
   sourceConversationId: "conv",
+  sourceLocators: [{ conversationId: "conv", messageId: "user-a" }, { conversationId: "other-conv", messageId: "user-b" }],
   sources: [
     { id: "l2_a", ragId: "rag_a", status: "active" as const },
     { id: "l2_b", ragId: "rag_b", status: "active" as const },
@@ -32,6 +34,20 @@ const input = {
 };
 
 describe("memory compression transaction", () => {
+  it("does not create a draft when source authority changes before commit", async () => {
+    const deps = createDeps([]);
+    vi.mocked(deps.assertSourcesCurrent).mockRejectedValue(new Error("MEMORY_SOURCE_CHANGED"));
+    await expect(commitMemoryCompression(input, deps)).rejects.toThrow("MEMORY_SOURCE_CHANGED");
+    expect(deps.createSummary).not.toHaveBeenCalled();
+  });
+
+  it("does not archive parents when sync marking declines the deleted or changed draft", async () => {
+    const deps = createDeps([]);
+    vi.mocked(deps.markSummarySynced).mockResolvedValue(false);
+    await expect(commitMemoryCompression(input, deps)).rejects.toThrow("MEMORY_SUMMARY_SYNC_REJECTED");
+    expect(deps.archiveSources).not.toHaveBeenCalled();
+    expect(deps.deleteVectors).toHaveBeenCalledWith(["rag_summary"]);
+  });
   it("syncs the summary before archiving sources and cleaning old vectors", async () => {
     const events: string[] = [];
     const deps = createDeps(events);

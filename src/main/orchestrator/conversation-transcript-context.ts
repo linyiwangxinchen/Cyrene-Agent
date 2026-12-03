@@ -53,10 +53,7 @@ export async function buildModelContext(input: {
   const recovery = await recoverLegacyCompactionState(input.store, input.conversationId, snapshot.entries, input.runReader);
   const materialized = buildModelContextFromCompactedView(snapshot.entries, input.runReader, recovery);
   return {
-    messages: materialized.messages,
-    uncertainEffects: materialized.uncertainEffects,
-    ...(materialized.todoItems ? { todoItems: materialized.todoItems } : {}),
-    ...(materialized.todoItemsSource ? { todoItemsSource: materialized.todoItemsSource } : {}),
+    ...materialized,
     throughSeq: snapshot.throughSeq,
   };
 }

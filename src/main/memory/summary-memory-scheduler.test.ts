@@ -8,6 +8,7 @@ import { writeSummaryFileAtomic } from "./summary-memory-store";
 vi.mock("./memory-mode", () => ({ isSummaryMemoryEnabled: () => true }));
 vi.mock("./summary-memory-llm", () => ({ summarizeMemory: vi.fn() }));
 vi.mock("./summary-memory-store", () => ({
+  MAX_SUMMARY_SOURCES: 256,
   readSummaryFile: vi.fn(async () => ({ content: "", truncated: false })),
   writeSummaryFileAtomic: vi.fn(async () => undefined),
 }));

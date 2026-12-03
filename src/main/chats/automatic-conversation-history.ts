@@ -35,7 +35,7 @@ export function searchAutomaticConversationHistory(destinationId: string, input:
 }
 
 export function loadAutomaticConversationHistory(destinationId: string, input: Omit<HistoryReadInput, keyof HistoryLookupPolicy>) {
-  if (input.conversationId === destinationId) return;
+  if (input.conversationId === destinationId && input.scope !== "current") return;
   return lookup(destinationId, policy => getConversationDatabase(app.getPath("userData"))
     .call<HistoryReadPage | undefined>("history.read", { ...input, ...policy }));
 }

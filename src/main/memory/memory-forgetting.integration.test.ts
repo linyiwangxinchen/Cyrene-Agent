@@ -124,7 +124,11 @@ describe("provenance-bound forgetting", () => {
 
   it("rejects a stale reflection and a late compression derived from deleted memory", async () => {
     const f = await context();
-    await f.memoryManager.writeMemory([candidate(), { ...candidate(), layer: "L0", field: "longTermInterests", certainty: "explicit", attribution: "user_explicit" }]);
+    const { getConversationDatabase } = await import("../storage/conversation-database-client");
+    const db = getConversationDatabase(fixture.root);
+    closing.push(() => db.close());
+    await db.call("transcript.append", "chat", { id: "user:v1:t1:r1", kind: "user", turnId: "t1", revision: 1, at: 1, payload: { text: "我喜欢画画" } });
+    await f.memoryManager.writeMemory([candidate("user:v1:t1:r1"), { ...candidate("user:v1:t1:r1"), layer: "L0", field: "longTermInterests", certainty: "explicit", attribution: "user_explicit" }]);
     const memory = (await f.memoryStore.getAllL2())[0], preview = (await f.governance.explain(memory.id)).related!;
     let release!: (value: unknown) => void;
     fixture.reflect.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));

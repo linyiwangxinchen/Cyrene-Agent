@@ -10,6 +10,9 @@ import { resolveSummaryMemoryPaths } from "./summary-memory-paths";
 import { readSummaryFile, writeSummaryFileAtomic } from "./summary-memory-store";
 import { disposeSummaryMemoryScheduler, initializeSummaryMemoryScheduler } from "./summary-memory-scheduler";
 import { memorySourceKey } from "./memory-source-policy";
+import { createHash } from "node:crypto";
+import { MAX_LEGACY_SUMMARY_BYTES } from "./summary-memory-legacy-backup";
+import { listSummaryChapters } from "./summary-memory-chapters";
 
 const fixture = vi.hoisted(() => ({ forgotten: [] as string[] }));
 vi.mock("./memory-mode", () => ({ isSummaryMemoryEnabled: () => true }));
@@ -165,5 +168,118 @@ describe("source-backed summary memory", () => {
     expect((await context("legacy")).sessionContent).toBe(legacy);
     await fs.writeFile(sessionPath, `\uFEFF<!-- cyrene-summary-sources-v2:unreadable -->\n${legacy}`);
     expect((await context("legacy")).runtimeContext).not.toContain(legacy);
+  });
+
+  it.each(["chat", "work"] as const)("preserves %s legacy bytes without laundering them into new source-backed summaries", async selectedMode => {
+    mode = selectedMode;
+    const scheduler = startScheduler();
+    const paths = resolveSummaryMemoryPaths({ conversationId: "legacy", userDataRoot: root, session: await sessions.getSessionRecord("legacy") });
+    const summaryPaths = [paths.sessionPath, ...(paths.workspacePath ? [paths.workspacePath] : [])];
+    const originals = summaryPaths.map((_, index) => Buffer.from(`\uFEFF手工旧决定${index}：由周一改为周三\r\n仍未验证的备注。\r\n`));
+    for (let index = 0; index < summaryPaths.length; index++) {
+      await fs.mkdir(path.dirname(summaryPaths[index]), { recursive: true });
+      await fs.writeFile(summaryPaths[index], originals[index]);
+    }
+    expect((await context("legacy")).sessionContent).toContain("手工旧决定0");
+    const fresh = await record("legacy", "fresh", "这次确认预算为 17.25");
+    await scheduler.scheduleSummaryTurn(fresh);
+    vi.mocked(summarizeMemory).mockResolvedValueOnce({ sessionSummary: fresh.userText, workspaceSummary: mode === "work" ? fresh.userText : "" });
+    await scheduler.flushSummary("legacy");
+    expect(summarizeMemory).toHaveBeenLastCalledWith(expect.objectContaining({ sessionSummary: "", workspaceSummary: "",
+      turns: [{ userText: fresh.userText, assistantText: fresh.assistantText }] }));
+    for (let index = 0; index < summaryPaths.length; index++) {
+      const filePath = summaryPaths[index];
+      const hash = createHash("sha256").update(originals[index]).digest("hex");
+      const backupPath = path.join(path.dirname(filePath), ".legacy-backups", path.basename(filePath), `${hash}.legacy`);
+      expect(await fs.readFile(backupPath)).toEqual(originals[index]);
+      const updated = await readSummaryFile(filePath, 1200, mode === "work" ? path.join(root, "workspace") : root);
+      expect(updated.content).toBe(fresh.userText);
+      expect(updated.sources).toEqual([{ conversationId: "legacy", userTurnId: "fresh", userEntryId: fresh.userEntryId, assistantEntryId: fresh.assistantEntryId }]);
+    }
+    await getConversationDatabase(root).call("transcript.append", "legacy", { id: "withdraw-fresh", kind: "turn_tombstone", at: 3,
+      payload: { targetUserTurnId: "fresh", reason: "pending_withdrawn" } });
+    await getConversationDatabase(root).close();
+    const withdrawn = await context("legacy");
+    expect(withdrawn.sessionContent).toBe("");
+    expect(withdrawn.workspaceContent).toBe(mode === "work" ? "" : undefined);
+    expect(withdrawn.runtimeContext).not.toContain("手工旧决定");
+    expect(await listSummaryChapters(summaryPaths, mode === "work" ? path.join(root, "workspace") : root)).toEqual([]);
+  });
+
+  it.each(["oversize", "blocked-backup"] as const)("leaves the legacy original and pending batch intact when backup is %s", async failure => {
+    const scheduler = startScheduler();
+    const { sessionPath } = resolveSummaryMemoryPaths({ conversationId: "legacy", userDataRoot: root });
+    await fs.mkdir(path.dirname(sessionPath), { recursive: true });
+    const original = failure === "oversize" ? Buffer.alloc(MAX_LEGACY_SUMMARY_BYTES + 1, 65) : Buffer.from("必须保留的手工原文");
+    await fs.writeFile(sessionPath, original);
+    if (failure === "blocked-backup") await fs.writeFile(path.join(path.dirname(sessionPath), ".legacy-backups"), "not a directory");
+    await scheduler.scheduleSummaryTurn(await record("legacy", "fresh", "新的来源"));
+    await expect(scheduler.flushSummary("legacy")).rejects.toThrow(/SUMMARY_LEGACY_BACKUP_/u);
+    expect(summarizeMemory).not.toHaveBeenCalled();
+    expect(await fs.readFile(sessionPath)).toEqual(original);
+    expect(pending.get("legacy")).toHaveLength(1);
+  });
+
+  it("does not overwrite a concurrent manual legacy edit, and retry keeps both exact originals", async () => {
+    const scheduler = startScheduler();
+    const { sessionPath } = resolveSummaryMemoryPaths({ conversationId: "legacy", userDataRoot: root });
+    await writeSummaryFileAtomic(sessionPath, "手工旧原文", 800, root);
+    const fresh = await record("legacy", "fresh", "新事实");
+    await scheduler.scheduleSummaryTurn(fresh);
+    vi.mocked(summarizeMemory).mockImplementationOnce(async () => {
+      await fs.writeFile(sessionPath, "用户刚刚修订的原文");
+      return { sessionSummary: fresh.userText, workspaceSummary: "" };
+    });
+    await scheduler.flushSummary("legacy");
+    expect(await fs.readFile(sessionPath, "utf8")).toBe("用户刚刚修订的原文");
+    expect(pending.get("legacy")).toHaveLength(1);
+    vi.mocked(summarizeMemory).mockRejectedValueOnce(new Error("temporary provider failure"));
+    await expect(scheduler.flushSummary("legacy")).rejects.toThrow("temporary provider failure");
+    vi.mocked(summarizeMemory).mockResolvedValueOnce({ sessionSummary: fresh.userText, workspaceSummary: "" });
+    await scheduler.flushSummary("legacy");
+    const backupDirectory = path.join(path.dirname(sessionPath), ".legacy-backups", path.basename(sessionPath));
+    const names = await fs.readdir(backupDirectory);
+    expect(names).toHaveLength(2);
+    expect((await Promise.all(names.map(name => fs.readFile(path.join(backupDirectory, name), "utf8")))).sort()).toEqual(["手工旧原文", "用户刚刚修订的原文"].sort());
+    for (const [input] of vi.mocked(summarizeMemory).mock.calls) expect(input.sessionSummary).toBe("");
+    expect(pending.has("legacy")).toBe(false);
+  });
+
+  it("keeps the original pending if its recovery copy disappears during generation", async () => {
+    const scheduler = startScheduler();
+    const { sessionPath } = resolveSummaryMemoryPaths({ conversationId: "legacy", userDataRoot: root });
+    const original = "必须还能恢复的手工原文";
+    await writeSummaryFileAtomic(sessionPath, original, 800, root);
+    await scheduler.scheduleSummaryTurn(await record("legacy", "fresh", "新事实"));
+    vi.mocked(summarizeMemory).mockImplementationOnce(async () => {
+      const backupDirectory = path.join(path.dirname(sessionPath), ".legacy-backups", path.basename(sessionPath));
+      const [name] = await fs.readdir(backupDirectory);
+      await fs.unlink(path.join(backupDirectory, name));
+      return { sessionSummary: "新事实", workspaceSummary: "" };
+    });
+    await scheduler.flushSummary("legacy");
+    expect(await fs.readFile(sessionPath, "utf8")).toBe(original);
+    expect(pending.get("legacy")).toHaveLength(1);
+  });
+
+  it("preserves a manual legacy file created while the first automatic summary is in flight", async () => {
+    const scheduler = startScheduler();
+    const { sessionPath } = resolveSummaryMemoryPaths({ conversationId: "new-summary", userDataRoot: root });
+    await scheduler.scheduleSummaryTurn(await record("new-summary", "fresh", "已核验的新事实"));
+    const deferred = Promise.withResolvers<{ sessionSummary: string; workspaceSummary: string }>();
+    vi.mocked(summarizeMemory).mockReturnValueOnce(deferred.promise);
+    const generation = scheduler.flushSummary("new-summary");
+    await vi.waitFor(() => expect(summarizeMemory).toHaveBeenCalledTimes(1));
+    const manual = Buffer.from("\uFEFF生成期间刚保存的手工决定\r\n保留原始格式。\r\n");
+    try {
+      await fs.mkdir(path.dirname(sessionPath), { recursive: true });
+      await fs.writeFile(sessionPath, manual);
+    } finally {
+      deferred.resolve({ sessionSummary: "已核验的新事实", workspaceSummary: "" });
+    }
+    await generation;
+    expect(await fs.readFile(sessionPath)).toEqual(manual);
+    expect((await readSummaryFile(sessionPath, 800, root)).sources).toBeUndefined();
+    expect(pending.get("new-summary")).toHaveLength(1);
   });
 });

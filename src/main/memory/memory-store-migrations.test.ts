@@ -1,7 +1,37 @@
 import { describe, expect, it } from "vitest"
 import { repairMigrations } from "./memory-store-migrations"
+import type { L2Memory } from "./memory-types"
+import { candidateSources } from "./memory-source-policy"
 
 describe("repairMigrations", () => {
+  const memory = (id: string, patch: Partial<L2Memory> = {}): L2Memory => ({
+    id, content: id, triggerText: id, sourceConversationId: id, sourceMessageIds: ["same-message"],
+    createdAt: 1, lastAccessedAt: 1, accessCount: 0, weight: 0, status: "active", isPinned: false, ...patch,
+  });
+  it("inherits legacy summaries only from complete retained parent graphs across chats", () => {
+    const state = repairMigrations({ l2: [memory("a"), memory("b"), memory("summary", {
+      isSummary: true, sourceMessageIds: undefined, subEntryIds: ["a", "b"],
+    }), memory("missing", { isSummary: true, subEntryIds: ["a", "deleted"] })] });
+    expect(candidateSources(state.l2[2])).toEqual([
+      { conversationId: "a", messageId: "same-message" }, { conversationId: "b", messageId: "same-message" },
+    ]);
+    expect(candidateSources(state.l2[3])).toEqual([]);
+  });
+  it("repairs known legacy resolver parent tuples without trusting the mixed messageIds", () => {
+    const state = repairMigrations({ l2: [memory("a"), memory("b"), memory("resolved", { sourceConversationId: "b", sourceMessageIds: ["wrong"] })],
+      conflictLogs: [{ id: "conflict", sourceL2Id: "b", targetL2Id: "a", resolutionMemoryId: "resolved" } as never] });
+    expect(candidateSources(state.l2[2])).toEqual([...candidateSources(state.l2[0]), ...candidateSources(state.l2[1])]);
+    expect(state.l2[2].subEntryIds).toEqual(["a", "b"]);
+    expect(state.l2[2].sourceMessageIds).toBeUndefined();
+  });
+  it("does not manufacture partial provenance from cycles, deleted parents or malformed canonical locators", () => {
+    const state = repairMigrations({ l2: [memory("a", { subEntryIds: ["b"] }), memory("b", { subEntryIds: ["a"] }),
+      memory("bad", { sourceLocators: [{ conversationId: "a" } as never] }), memory("raw")],
+      forgetting: { memoryIds: ["raw"], sourceKeys: [], wikiClaimKeys: [] } });
+    expect(candidateSources(state.l2[0])).toEqual([]);
+    expect(candidateSources(state.l2[1])).toEqual([]);
+    expect(candidateSources(state.l2[2])).toEqual([]);
+  });
   it("repairs a legacy store missing keywords, syncStatus, evidenceIds and dmae states", () => {
     const legacy = {
       l0: { preferredName: "伙伴" },

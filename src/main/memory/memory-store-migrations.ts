@@ -1,4 +1,6 @@
 import { MemoryStore } from "./memory-types"
+import { candidateSources, normalizeMemorySources } from "./memory-source-policy"
+import type { MemorySourceLocator } from "../../shared/memory-governance"
 import {
   CURRENT_MEMORY_SCHEMA_VERSION,
   DEFAULT_L1,
@@ -42,6 +44,34 @@ export function repairMigrations(store: Partial<MemoryStore>): MemoryStore {
     },
     version: typeof store.version === "number" ? store.version : 1,
   }
+
+  // Repair only derivations whose complete parent graph is still retained. Never
+  // guess conversation IDs for old resolver arrays that mixed multiple chats.
+  const byId = new Map(repaired.l2.map(memory => [memory.id, memory]))
+  const visiting = new Set<string>()
+  const repairedSources = new Map<string, MemorySourceLocator[]>()
+  const sourcesFor = (id: string): MemorySourceLocator[] => {
+    if (visiting.has(id)) return []
+    const memory = byId.get(id)
+    if (!memory || repaired.forgetting?.memoryIds.includes(id)) return []
+    if (repairedSources.has(id)) return repairedSources.get(id)!
+    visiting.add(id)
+    const resolver = repaired.conflictLogs?.find(log => log.resolutionMemoryId === id)
+    const parents = memory.subEntryIds ?? (resolver ? [resolver.targetL2Id, resolver.sourceL2Id] : undefined)
+    if (memory.sourceLocators !== undefined) memory.sourceLocators = normalizeMemorySources(memory.sourceLocators)
+    else if (parents?.length) {
+      const inherited = parents.map(sourcesFor)
+      memory.sourceLocators = inherited.every(sources => sources.length) ? normalizeMemorySources(inherited.flat()) : []
+      memory.subEntryIds = [...parents]
+      // The old merged messageIds were ambiguous; canonical tuples now carry the evidence.
+      delete memory.sourceMessageIds
+    } else if (memory.isSummary) memory.sourceLocators = []
+    const sources = candidateSources(memory)
+    repairedSources.set(id, sources)
+    visiting.delete(id)
+    return sources
+  }
+  for (const memory of repaired.l2) sourcesFor(memory.id)
 
   // V5 DMAE：为没有 l2DmaeState 的 L2 补初始化
   const stateIds = new Set(repaired.l2DmaeStates?.map((s) => s.l2Id) ?? [])

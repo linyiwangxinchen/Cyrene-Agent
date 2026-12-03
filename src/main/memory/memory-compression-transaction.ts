@@ -1,4 +1,5 @@
 import type { L2MemoryStatus } from "./memory-types";
+import type { MemorySourceLocator } from "../../shared/memory-governance";
 
 export interface CompressionSource {
   id: string;
@@ -10,6 +11,7 @@ export interface CompressionTransactionInput {
   content: string;
   triggerText: string;
   sourceConversationId: string;
+  sourceLocators: MemorySourceLocator[];
   sources: CompressionSource[];
 }
 
@@ -18,14 +20,17 @@ export interface CompressionTransactionDeps {
     content: string;
     triggerText: string;
     sourceConversationId: string;
+    sourceLocators: MemorySourceLocator[];
+    consolidationPending: true;
     isPinned: false;
     isSummary: true;
     subEntryIds: string[];
     syncStatus: "pending_sync";
   }): Promise<{ id: string }>;
   addSummaryVector(text: string, l2Id: string, metadata: Record<string, unknown>): Promise<string>;
-  markSummarySynced(l2Id: string, ragId: string): Promise<unknown>;
-  archiveSources(ids: string[]): Promise<void>;
+  assertSourcesCurrent(): Promise<void>;
+  markSummarySynced(l2Id: string, ragId: string): Promise<boolean>;
+  archiveSources(ids: string[], summaryId: string): Promise<void>;
   restoreSources(sources: CompressionSource[]): Promise<void>;
   deactivateSummary(id: string): Promise<void>;
   deleteSummary(id: string): Promise<void>;
@@ -38,10 +43,13 @@ export async function commitMemoryCompression(
   deps: CompressionTransactionDeps,
 ): Promise<{ summaryId: string; ragId: string }> {
   const subEntryIds = input.sources.map((source) => source.id);
+  await deps.assertSourcesCurrent();
   const summary = await deps.createSummary({
     content: input.content,
     triggerText: input.triggerText,
     sourceConversationId: input.sourceConversationId,
+    sourceLocators: input.sourceLocators,
+    consolidationPending: true,
     isPinned: false,
     isSummary: true,
     subEntryIds,
@@ -56,9 +64,11 @@ export async function commitMemoryCompression(
       subEntryIds,
       source: "memory_compressor",
     });
-    await deps.markSummarySynced(summary.id, summaryRagId);
+    await deps.assertSourcesCurrent();
+    if (!await deps.markSummarySynced(summary.id, summaryRagId)) throw new Error("MEMORY_SUMMARY_SYNC_REJECTED");
+    await deps.assertSourcesCurrent();
     archiveStarted = true;
-    await deps.archiveSources(subEntryIds);
+    await deps.archiveSources(subEntryIds, summary.id);
   } catch (error) {
     try {
       await deps.deactivateSummary(summary.id);

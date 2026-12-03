@@ -20,6 +20,9 @@ export interface HistoryLookupPolicy {
 }
 
 export interface HistorySearchInput extends HistoryLookupPolicy {
+  scope?: "past" | "current";
+  currentBefore?: HistoryAnchor;
+  currentThroughSeq?: number;
   plan: RecallQueryPlan;
   offset: number;
   limit: number;
@@ -37,11 +40,13 @@ export interface HistoryMatch {
   matchedAt?: number;
   anchor?: HistoryAnchor;
   sources: HistorySourcePointer[];
+  excerpt?: string;
 }
 
 export interface HistoryAnchor { seq: number; entryId: string; version: string; throughSeq?: number }
 
 export interface HistoryReadInput extends HistoryLookupPolicy {
+  scope?: "past" | "current";
   conversationId: string;
   limit: number;
   before?: number;
@@ -66,6 +71,9 @@ export interface HistoryQuote {
 }
 
 export interface HistorySearchPage {
+  error?: "stale";
+  nextCurrentAnchor?: HistoryAnchor;
+  currentThroughSeq?: number;
   hits: HistoryMatch[];
   horizon: number;
   nextOffset: number | null;
@@ -377,6 +385,7 @@ export async function searchConversationHistory(database: ConversationDatabase, 
   importTranscript: ImportTranscript): Promise<HistorySearchPage> {
   const horizon = input.horizon ?? nextHorizon(database);
   if (!eligibleDestination(database, input)) throw new Error("HISTORY_DESTINATION_CHANGED");
+  if (input.scope === "current") return searchCurrentConversationHistory(database, input, importTranscript, horizon);
   if (input.plan.ambiguousTime || input.plan.wantsSessionContext) return {
     hits: [], horizon, nextOffset: null, legacyNextOffset: null, coverage: "complete", scannedIds: [],
   };
@@ -439,6 +448,53 @@ export async function searchConversationHistory(database: ConversationDatabase, 
   return { hits: remaining, horizon, nextOffset, legacyNextOffset, coverage, scannedIds: ids };
 }
 
+/** Current-session recall uses the same authoritative projection and withdrawal policy, including archived rows. */
+async function searchCurrentConversationHistory(database: ConversationDatabase, input: HistorySearchInput,
+  importTranscript: ImportTranscript, horizon: number): Promise<HistorySearchPage> {
+  const empty: HistorySearchPage = { hits: [], horizon, nextOffset: null, legacyNextOffset: null, coverage: "complete", scannedIds: [] };
+  const id = input.destinationId;
+  if (!id || input.plan.ambiguousTime || !isLocalChat(database, id, new Set(input.blockedIds))) return empty;
+  await importTranscript(id);
+  const { load, visibility, failed } = createLookup(database, input);
+  const source = load(id);
+  if (!source) return { ...empty, coverage: failed.size ? "partial" : "complete" };
+  const history = visibility.visible(source);
+  const messages = historyMessages(history);
+  const throughSeq = input.currentThroughSeq ?? messages.at(-1)?.seq ?? 0;
+  const turns = history.turns.filter(turn => turn.user.seq <= throughSeq && (!turn.reply || turn.reply.seq <= throughSeq));
+  if (input.currentBefore && !turns.some(turn => turn.user.seq === input.currentBefore!.seq
+    && turn.user.entryId === input.currentBefore!.entryId && historyMessageVersion(turn.user) === input.currentBefore!.version)) {
+    return { ...empty, error: "stale" };
+  }
+  const match = lexicalMatcher(input.plan);
+  const hits: HistoryMatch[] = [];
+  const matchedUsers = new Set<string>();
+  const limit = Math.min(8, Math.max(1, Math.floor(input.limit) || 5));
+  let nextCurrentAnchor: HistoryAnchor | undefined;
+  // One hit per user turn avoids repeating a match present in both question and answer.
+  for (const turn of [...turns].reverse()) {
+    if (matchedUsers.has(turn.user.entryId)) continue;
+    if (input.currentBefore && turn.user.seq >= input.currentBefore.seq) continue;
+    const candidates = [turn.user, ...(turn.reply ? [turn.reply] : [])].filter(message => input.plan.from === undefined
+      || input.plan.to === undefined || (message.at >= input.plan.from && message.at < input.plan.to));
+    const ranked = candidates.map(message => ({ message, score: input.plan.kind === "recent"
+      || (!input.plan.terms.length && !input.plan.exactPhrases.length) ? 1 : match(message.text) }))
+      .filter(item => item.score > 0).sort((a, b) => b.score - a.score || a.message.seq - b.message.seq);
+    if (!ranked.length) continue;
+    if (hits.length === limit) break;
+    matchedUsers.add(turn.user.entryId);
+    const best = ranked[0];
+    hits.push({ conversationId: id, title: history.title, updatedAt: history.updatedAt, score: best.score,
+      matchedAt: best.message.at, anchor: messageAnchor(best.message, throughSeq),
+      excerpt: excerptText(best.message.text, 400), sources: [historySourcePointer(id, turn)] });
+    nextCurrentAnchor = messageAnchor(turn.user, throughSeq);
+  }
+  // A continuation can legitimately be empty (all earlier matches were withdrawn).
+  const more = nextCurrentAnchor && turns.some(turn => turn.user.seq < nextCurrentAnchor!.seq);
+  return { ...empty, hits, currentThroughSeq: throughSeq, nextCurrentAnchor: more ? nextCurrentAnchor : undefined,
+    coverage: visibility.incomplete ? "partial" : "complete", scannedIds: [id] };
+}
+
 function excerptText(text: string, limit: number): string {
   return text.length > limit ? `${text.slice(0, limit).replace(/[\uD800-\uDBFF]$/u, "")}…` : text;
 }
@@ -449,8 +505,9 @@ function messageForWire(message: HistoryMessage) {
   return { value, size: Buffer.byteLength(JSON.stringify(value), "utf8") + 1 };
 }
 
-async function visibleConversationHistory(database: ConversationDatabase, id: string, policy: HistoryLookupPolicy, importTranscript: ImportTranscript) {
-  if (id === policy.destinationId || !eligibleDestination(database, policy)) return;
+async function visibleConversationHistory(database: ConversationDatabase, id: string, policy: HistoryLookupPolicy, importTranscript: ImportTranscript,
+  scope: "past" | "current" = "past") {
+  if ((scope === "current" ? id !== policy.destinationId : id === policy.destinationId) || !eligibleDestination(database, policy)) return;
   if (!isLocalChat(database, id, new Set(policy.blockedIds))) return;
   await importTranscript(id);
   const { load, visibility } = createLookup(database, policy);
@@ -471,11 +528,11 @@ export async function quoteConversationHistory(database: ConversationDatabase, i
 export async function readConversationHistory(database: ConversationDatabase, input: HistoryReadInput,
   importTranscript: ImportTranscript): Promise<HistoryReadPage | undefined> {
   const id = input.conversationId;
-  const history = await visibleConversationHistory(database, id, input, importTranscript);
+  const history = await visibleConversationHistory(database, id, input, importTranscript, input.scope);
   if (!history) return;
   const throughSeq = input.anchor?.throughSeq;
   const messages = throughSeq === undefined ? historyMessages(history) : historyMessages(history).filter(message => message.seq <= throughSeq);
-  if (!messages.length) return;
+  if (!messages.length) return input.anchor ? { error: "stale" } : undefined;
   const metadataBytes = Buffer.byteLength(JSON.stringify({ title: history.title, conversationId: id }), "utf8");
   const contentBudget = Math.min(PAGE_CONTENT_BYTES, 9_500 - metadataBytes);
   let first = Math.min(input.before ?? messages.length, messages.length);
@@ -516,5 +573,5 @@ export async function readConversationHistory(database: ConversationDatabase, in
 export function currentHistorySourcePointers(database: ConversationDatabase, pointers: readonly HistorySourcePointer[], policy: HistoryLookupPolicy) {
   if (!eligibleDestination(database, policy)) return [];
   const { visibility } = createLookup(database, policy);
-  return pointers.filter(pointer => pointer.conversationId !== policy.destinationId && visibility.allows(pointer));
+  return pointers.filter(pointer => visibility.allows(pointer));
 }

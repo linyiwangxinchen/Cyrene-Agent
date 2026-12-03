@@ -16,6 +16,7 @@ import { buildLegacyBackfillDrafts } from "../orchestrator/conversation-transcri
 import { diagnosticHash } from "./conversation-store-error";
 import { runMemoryCommand } from "./conversation-memory-repository";
 import { currentHistorySourcePointers, purgeConversationHistoryIndex, quoteConversationHistory, readConversationHistory, searchConversationHistory } from "./conversation-history-repository";
+import { purgeConversationSummaryIndex, runSummaryIndexCommand } from "./conversation-summary-index-repository";
 const database = initializeConversationDatabase(workerData.root);
 chats.initialize();
 importRuns(database);
@@ -163,11 +164,18 @@ async function execute(method: string, args: any[]): Promise<unknown> {
   }
   if (method === 'barrier')
     return;
+  if (method.startsWith('summaryIndex.')) return runSummaryIndexCommand(database, method, args[0]);
   if (method === 'history.search') return searchConversationHistory(database, args[0], importTranscript);
   if (method === 'history.read') return readConversationHistory(database, args[0], importTranscript);
   if (method === 'history.quote') return quoteConversationHistory(database, args[0], args[1], importTranscript);
   if (method === 'history.sources') return currentHistorySourcePointers(database, args[0], args[1]);
   if (method.startsWith('memory.')) {
+    if (method === 'memory.companionSources' && Array.isArray(args[0]) && args[0].length <= 20000) {
+      for (const id of new Set(args[0].map((source: any) => source?.conversationId))) {
+        if (typeof id === 'string' && id.length <= 256 && database.record(id)
+          && !database.db.prepare('SELECT deleted FROM conversations WHERE id=?').get(id)?.deleted) await importTranscript(id);
+      }
+    }
     if (method === 'memory.record') await importTranscript(args[0].conversationId);
     if (method === 'memory.batch') await importTranscript(args[0]);
     return database.transaction(() => runMemoryCommand(database, method, args));
@@ -332,6 +340,8 @@ async function execute(method: string, args: any[]): Promise<unknown> {
         // Derived data can be retried independently of the authoritative deletion.
         try { purgeConversationHistoryIndex(database, args[0]); }
         catch { /* Deleted conversations are ineligible even if derivative cleanup failed. */ }
+        try { purgeConversationSummaryIndex(database, args[0]); }
+        catch { /* Query eligibility still rejects the deleted source when cleanup must be retried. */ }
       }
       return result;
     }

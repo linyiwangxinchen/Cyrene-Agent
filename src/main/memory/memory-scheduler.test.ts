@@ -22,7 +22,9 @@ vi.mock("./memory-store", () => ({ memoryStore: {} }))
 vi.mock("./memory-pending-turns", () => ({ memoryPendingTurns: {} }))
 
 const fixtures: Array<{ db: ConversationDatabase; root: string }> = []
+const schedulers: MemoryScheduler[] = []
 afterEach(() => {
+  for (const scheduler of schedulers.splice(0)) scheduler.dispose()
   vi.useRealTimers()
   setMemoryMode("vector")
   for (const { db, root } of fixtures.splice(0)) {
@@ -44,8 +46,8 @@ function createScheduler(overrides: Partial<MemorySchedulerDeps> = {}) {
   const deps: MemorySchedulerDeps = {
     pending: {
       record: (turn, count) => command("memory.record", turn, count),
-      listReady: () => command("memory.listReady"),
-      batch: (id, throughSeq) => command("memory.batch", id, throughSeq),
+      listReady: options => command("memory.listReady", options),
+      batch: (id, throughSeq, options) => command("memory.batch", id, throughSeq, options),
       current: turns => command("memory.current", turns),
       consume: batch => command("memory.consume", batch),
       count: () => command("memory.count"),
@@ -88,6 +90,7 @@ function createScheduler(overrides: Partial<MemorySchedulerDeps> = {}) {
   }
 
   const rawScheduler = new MemoryScheduler(deps)
+  schedulers.push(rawScheduler)
   let sequence = 0
   const scheduler = {
     scheduleMemoryWrite(userInput: string, assistantReply: string, conversationId = "c1", source?: MemoryTurnSource) {
@@ -104,15 +107,122 @@ function createScheduler(overrides: Partial<MemorySchedulerDeps> = {}) {
     },
   }
   const restart = () => {
+    rawScheduler.dispose()
     db.close()
     db = new ConversationDatabase(root)
     fixture.db = db
-    return new MemoryScheduler(deps)
+    const resumed = new MemoryScheduler(deps)
+    schedulers.push(resumed)
+    return resumed
   }
   return { scheduler, rawScheduler, deps, calls, enqueueLabels, db, root, command, restart }
 }
 
 describe("MemoryScheduler", () => {
+  it("consolidates a single completed turn after idle without repeating it on later timer ticks", async () => {
+    vi.useFakeTimers()
+    const { scheduler, deps } = createScheduler()
+    scheduler.scheduleMemoryWrite("记住：我喜欢蓝色", "记好了")
+    await vi.waitFor(() => expect(deps.replaceL1Field).toHaveBeenCalledWith("roundCount", 1))
+    expect(deps.judgeMemory).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(deps.judgeMemory).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(deps.judgeMemory).mock.calls[0][0]).toEqual([{ userInput: "记住：我喜欢蓝色", assistantReply: "记好了" }])
+    expect(await deps.pending.batch("c1", undefined, { includePartial: true })).toBeNull()
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(deps.judgeMemory).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([1, 5])("recovers %i pending turns after reopening without requiring another reply", async count => {
+    const { scheduler, deps, restart } = createScheduler()
+    for (let i = 1; i <= count; i++) scheduler.scheduleMemoryWrite(`U${i}`, `A${i}`)
+    await vi.waitFor(() => expect(deps.replaceL1Field).toHaveBeenCalledWith("roundCount", count))
+    expect(deps.judgeMemory).not.toHaveBeenCalled()
+    const resumed = restart()
+    await resumed.resumePending()
+    expect(deps.judgeMemory).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(deps.judgeMemory).mock.calls[0][0]).toHaveLength(count)
+    expect(await deps.pending.count()).toBe(count)
+  })
+
+  it("recovers many old conversations in bounded passes and one queue task per batch", async () => {
+    vi.useFakeTimers()
+    const { scheduler, deps, restart } = createScheduler()
+    for (let i = 1; i <= 11; i++) scheduler.scheduleMemoryWrite(`U${i}`, `A${i}`, `c${i}`)
+    await vi.waitFor(() => expect(deps.replaceL1Field).toHaveBeenCalledWith("roundCount", 11))
+    const resumed = restart()
+    await Promise.all([resumed.resumePending(), resumed.resumePending()])
+    expect(deps.judgeMemory).toHaveBeenCalledTimes(4)
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(deps.judgeMemory).toHaveBeenCalledTimes(8)
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(deps.judgeMemory).toHaveBeenCalledTimes(11)
+    expect(new Set(vi.mocked(deps.judgeMemory).mock.calls.map(([, id]) => id)).size).toBe(11)
+  })
+
+  it("coalesces consecutive short turns until the conversation is idle", async () => {
+    vi.useFakeTimers()
+    const { scheduler, deps } = createScheduler()
+    scheduler.scheduleMemoryWrite("U1", "A1")
+    await vi.waitFor(() => expect(deps.replaceL1Field).toHaveBeenCalledTimes(1))
+    await vi.advanceTimersByTimeAsync(60_000)
+    scheduler.scheduleMemoryWrite("U2", "A2")
+    await vi.waitFor(() => expect(deps.replaceL1Field).toHaveBeenCalledTimes(2))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(deps.judgeMemory).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(deps.judgeMemory).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(deps.judgeMemory).mock.calls[0][0].map(turn => turn.userInput)).toEqual(["U1", "U2"])
+  })
+
+  it("cools down failed short batches, stops after one automatic retry and preserves recovery across restart", async () => {
+    vi.useFakeTimers()
+    const judge = vi.fn().mockRejectedValue(new Error("provider unavailable"))
+    const { scheduler, deps, restart } = createScheduler({ judgeMemory: judge })
+    scheduler.scheduleMemoryWrite("U1", "A1")
+    await vi.waitFor(() => expect(deps.replaceL1Field).toHaveBeenCalledTimes(1))
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(judge).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(299_000)
+    expect(judge).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(judge).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(3_600_000)
+    expect(judge).toHaveBeenCalledTimes(2)
+    expect((await deps.pending.batch("c1", undefined, { includePartial: true }))?.pending).toHaveLength(1)
+    judge.mockResolvedValue({ candidates: [], entities: [] })
+    const resumed = restart(); await resumed.resumePending()
+    expect(judge).toHaveBeenCalledTimes(3)
+    expect(await deps.pending.batch("c1", undefined, { includePartial: true })).toBeNull()
+  })
+
+  it.each(["off", "dispose", "delete"] as const)("does not start an idle request after %s", async action => {
+    vi.useFakeTimers()
+    const { scheduler, rawScheduler, deps, db } = createScheduler()
+    scheduler.scheduleMemoryWrite("U1", "A1")
+    await vi.waitFor(() => expect(deps.replaceL1Field).toHaveBeenCalledTimes(1))
+    if (action === "off") setMemoryMode("off")
+    if (action === "dispose") rawScheduler.dispose()
+    if (action === "delete") db.append("c1", { id: "withdraw", at: 2, kind: "turn_tombstone", payload: { targetUserTurnId: "u1", reason: "pending_withdrawn" } })
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(deps.judgeMemory).not.toHaveBeenCalled()
+  })
+
+  it("does not commit a short idle generation after scheduler disposal", async () => {
+    vi.useFakeTimers()
+    let release!: (value: MemoryJudgeResult) => void
+    const { scheduler, rawScheduler, deps } = createScheduler({ judgeMemory: vi.fn(() => new Promise(resolve => { release = resolve })) })
+    scheduler.scheduleMemoryWrite("U1", "A1")
+    await vi.waitFor(() => expect(deps.replaceL1Field).toHaveBeenCalledTimes(1))
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(release).toBeTypeOf("function")
+    rawScheduler.dispose()
+    release({ candidates: [{ layer: "L2", content: "旧结果", triggerText: "U1", confidence: 1 }], entities: [] })
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+    expect(deps.writeMemory).not.toHaveBeenCalled()
+    expect((await deps.pending.batch("c1", undefined, { includePartial: true }))?.pending).toHaveLength(1)
+  })
+
   it("does not count a regenerated user turn twice", async () => {
     const { scheduler, deps } = createScheduler()
     scheduler.scheduleMemoryWrite("U1", "old", "c1", { userTurnId: "u1", assistantEntryId: "a1" })
@@ -227,7 +337,8 @@ describe("MemoryScheduler", () => {
     ])
   })
 
-  it("still increments round count when judging fails", async () => {
+  it("counts new rounds during failure cooldown without immediately repeating the model request", async () => {
+    vi.useFakeTimers()
     const { scheduler, deps } = createScheduler({
       judgeMemory: vi.fn(async () => ({ candidates: [], entities: [] }) as MemoryJudgeResult)
         .mockRejectedValueOnce(new Error("judge failed")),
@@ -241,6 +352,8 @@ describe("MemoryScheduler", () => {
     expect((await deps.pending.batch("c1"))?.pending).toHaveLength(6)
     scheduler.scheduleMemoryWrite("U7", "A7")
     await vi.waitFor(() => expect(deps.replaceL1Field).toHaveBeenCalledTimes(7))
+    expect(deps.judgeMemory).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(300_000)
     expect(deps.judgeMemory).toHaveBeenCalledTimes(2)
     expect(vi.mocked(deps.judgeMemory).mock.calls[1][0].map(t => t.userInput)).toEqual(["U1", "U2", "U3", "U4", "U5", "U6"])
   })
@@ -324,6 +437,7 @@ describe("MemoryScheduler", () => {
     const recovery = rawScheduler.resumePending()
     await vi.waitFor(() => expect(release).toBeTypeOf("function"))
     setMemoryMode("off")
+    rawScheduler.dispose()
     release()
     await recovery
     await rawScheduler.resumePending()

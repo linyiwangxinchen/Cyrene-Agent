@@ -4,6 +4,7 @@ import type { ConversationTranscriptStore } from "./conversation-transcript-stor
 import { ConversationTranscriptArchive } from "./conversation-transcript-archive";
 import {
   buildCompactionSourceView,
+  buildCompactionRecoveryState,
   buildModelContextFromCompactedView,
   selectCompactionImageReference,
   type TranscriptRunReader,
@@ -245,7 +246,7 @@ export class ConversationTranscriptCompactor {
       }
 
       const recentUserImages = selectCompactionImageReference(afterSummary.entries, sourceThroughSeq);
-      const recovery = buildModelContextFromCompactedView(afterSummary.entries, this.runReader, legacyRecovery);
+      const recovery = buildCompactionRecoveryState(afterSummary.entries, this.runReader, sourceThroughSeq, legacyRecovery);
       const retirementSeq = before.entries.filter(entry => entry.kind === "background_event_retired").at(-1)?.seq;
       const checkpointInput: TranscriptAppendInput = {
         id: `compaction:${sourceThroughSeq}:${sourceDigest}${retirementSeq ? `:retired:${retirementSeq}` : ""}`,
@@ -256,7 +257,7 @@ export class ConversationTranscriptCompactor {
           sourceThroughSeq,
           sourceDigest,
           replacement,
-          recoveryState: { ...(recovery.todoItems !== undefined ? { todoItems: recovery.todoItems } : {}), ...(recovery.continuity ? { continuity: recovery.continuity } : {}), uncertainEffects: recovery.uncertainEffects },
+          recoveryState: recovery,
           recoveryThroughSeq: afterSummary.throughSeq,
           ...(recentUserImages ? { recentUserImages } : {}),
           trigger: request.trigger,

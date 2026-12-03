@@ -15,7 +15,11 @@ function candidateHasEventDate(memory: L2Memory, plan: RecallQueryPlan, timeZone
 }
 
 function memoryDateMatches(memory: L2Memory, plan: RecallQueryPlan, facts: Array<{ at: number; text: string } | undefined>, timeZone?: string): boolean {
-  if (plan.timeBasis === "conversation") return facts.some(fact => matchesRecallConversationDate(plan, fact?.at));
+  if (plan.timeBasis === "conversation") {
+    const matches = (fact: { at: number } | undefined) => Boolean(fact && matchesRecallConversationDate(plan, fact.at));
+    // A multi-source derivation cannot attribute its entire body to one matching day.
+    return memory.isSummary || memory.subEntryIds?.length ? facts.length > 0 && facts.every(matches) : facts.some(matches);
+  }
   return facts.some(fact => fact && [validateRecallEventDate(memory.eventDate, fact.text), ...verifiedRecallEventDates(memory.content, fact.text)]
     .some(date => recallEventDateMatches(plan, date, timeZone)));
 }

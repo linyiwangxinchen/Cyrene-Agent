@@ -1,7 +1,7 @@
 import * as fs from "fs"
 import * as os from "os"
 import * as path from "path"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ResolverPayload } from "./memory-resolver"
 
 const electronMock = vi.hoisted(() => ({
@@ -33,6 +33,23 @@ vi.mock("./memory-llm-client", () => ({
   getDefaultMaxOutputTokens: () => 700,
 }))
 
+async function addMemory(input: import("./memory-store").L2Input) {
+  const { getConversationDatabase } = await import("../storage/conversation-database-client");
+  const turn = `fixture-${Math.random().toString(36).slice(2)}`;
+  const messageId = `user:v1:${turn}:r1`;
+  await getConversationDatabase(electronMock.userDataDir).call("transcript.append", input.sourceConversationId, {
+    id: messageId, kind: "user", turnId: turn, revision: 1, at: 1, payload: { text: input.triggerText },
+  });
+  const { memoryStore } = await import("./memory-store");
+  return memoryStore.addL2Memory({ ...input, sourceMessageIds: [messageId] });
+}
+afterEach(async () => {
+  const { getConversationDatabase } = await import("../storage/conversation-database-client");
+  await getConversationDatabase(electronMock.userDataDir).close();
+  await vi.dynamicImportSettled();
+  fs.rmSync(electronMock.userDataDir, { recursive: true, force: true });
+});
+
 function setMockResolution(value: Record<string, unknown> | null, error: Error | null = null) {
   mockResolution.value = value;
   mockResolution.error = error;
@@ -50,14 +67,14 @@ describe("memory conflict resolver", () => {
   it("builds resolver payload from queued conflict log with both evidence chains", async () => {
     const { memoryStore } = await import("./memory-store")
     const { buildResolverPayload } = await import("./memory-resolver")
-    const oldMemory = await memoryStore.addL2Memory({
+    const oldMemory = await addMemory({
       content: "用户喜欢跑步",
       triggerText: "我喜欢跑步",
       sourceConversationId: "conv_old",
       ragId: "rag_old",
       isPinned: false,
     })
-    const newMemory = await memoryStore.addL2Memory({
+    const newMemory = await addMemory({
       content: "用户不喜欢跑步",
       triggerText: "我现在不喜欢跑步",
       sourceConversationId: "conv_new",
@@ -157,14 +174,14 @@ describe("memory conflict resolver", () => {
       },
     })
 
-    const oldMemory = await memoryStore.addL2Memory({
+    const oldMemory = await addMemory({
       content: "用户喜欢跑步",
       triggerText: "我喜欢跑步",
       sourceConversationId: "test",
       ragId: "rag_old",
       isPinned: false,
     })
-    const newMemory = await memoryStore.addL2Memory({
+    const newMemory = await addMemory({
       content: "用户不喜欢跑步",
       triggerText: "我现在不喜欢跑步",
       sourceConversationId: "test",
@@ -227,14 +244,14 @@ describe("memory conflict resolver", () => {
       },
     })
 
-    const oldMemory = await memoryStore.addL2Memory({
+    const oldMemory = await addMemory({
       content: "用户喜欢喝咖啡",
       triggerText: "我喜欢喝咖啡",
       sourceConversationId: "test",
       ragId: "rag_old",
       isPinned: false,
     })
-    const newMemory = await memoryStore.addL2Memory({
+    const newMemory = await addMemory({
       content: "用户现在不喜欢喝咖啡",
       triggerText: "我现在不喜欢喝咖啡",
       sourceConversationId: "test",
@@ -285,14 +302,14 @@ describe("memory conflict resolver", () => {
     })
 
     for (const topic of ["跑步", "咖啡"]) {
-      const oldMemory = await memoryStore.addL2Memory({
+      const oldMemory = await addMemory({
         content: `用户喜欢${topic}`,
         triggerText: `我喜欢${topic}`,
         sourceConversationId: "test",
         ragId: `rag_old_${topic}`,
         isPinned: false,
       })
-      const newMemory = await memoryStore.addL2Memory({
+      const newMemory = await addMemory({
         content: `用户现在不喜欢${topic}`,
         triggerText: `我现在不喜欢${topic}`,
         sourceConversationId: "test",
@@ -336,14 +353,14 @@ describe("memory conflict resolver", () => {
 
     setMockResolution(null, new Error("structured output failed: MODEL_REQUEST_FAILED"))
 
-    const oldMemory = await memoryStore.addL2Memory({
+    const oldMemory = await addMemory({
       content: "用户喜欢跑步",
       triggerText: "我喜欢跑步",
       sourceConversationId: "test",
       ragId: "rag_old",
       isPinned: false,
     })
-    const newMemory = await memoryStore.addL2Memory({
+    const newMemory = await addMemory({
       content: "用户不喜欢跑步",
       triggerText: "我现在不喜欢跑步",
       sourceConversationId: "test",

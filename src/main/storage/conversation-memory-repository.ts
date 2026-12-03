@@ -5,6 +5,7 @@ import type { MemorySourceLocator } from "../../shared/memory-governance";
 import type { SocialExtractionInput } from "../social-context/types";
 import type { SummaryMemoryTurnLookup } from "../memory/summary-memory-sources";
 import { historyDependentMemoryEntries } from "../memory/memory-source-policy";
+import type { CompanionSourceRef, CompanionSourceState } from "../../shared/companion-sources";
 
 type ActiveSource = { userTurnId: string; userEntryId: string; assistantEntryId: string; historyDependent: boolean };
 
@@ -83,6 +84,39 @@ function current(database: ConversationDatabase, turns: PendingMemoryTurn[]): bo
 }
 
 export function runMemoryCommand(database: ConversationDatabase, method: string, args: any[]): unknown {
+  if (method === 'memory.companionSources') {
+    const lookups = args[0] as CompanionSourceRef[];
+    if (!Array.isArray(lookups) || lookups.length > 20000 || lookups.some(source => !source
+      || [source.conversationId, source.userTurnId].some(id => typeof id !== 'string' || !id || id.length > 256)
+      || (source.userEntryId !== undefined && (typeof source.userEntryId !== 'string' || !source.userEntryId || source.userEntryId.length > 256))
+      || (source.userRevision !== undefined && (!Number.isSafeInteger(source.userRevision) || source.userRevision < 1)))) {
+      throw new Error('COMPANION_SOURCE_LOOKUP_INVALID');
+    }
+    const conversations = new Map<string, { deleted: boolean; exists: boolean; entries: ReturnType<ConversationDatabase['entries']>;
+      nodes: NonNullable<ReturnType<typeof reduceTranscriptProjection>['state']>['nodes'] }>();
+    return lookups.map((source): CompanionSourceState => {
+      let view = conversations.get(source.conversationId);
+      if (!view) {
+        const row = database.db.prepare('SELECT deleted FROM conversations WHERE id=?').get(source.conversationId);
+        const entries = row && !row.deleted ? database.entries(source.conversationId, true) : [];
+        view = { deleted: !!row?.deleted, exists: !!row, entries, nodes: reduceTranscriptProjection(entries).state?.nodes ?? [] };
+        conversations.set(source.conversationId, view);
+      }
+      if (view.deleted) return { state: 'retracted' };
+      if (!view.exists) return { state: 'unknown' };
+      const node = view.nodes.find(item => item.kind === 'user' && item.turnId === source.userTurnId);
+      const entry = node && view.entries.find(item => item.id === node.entryId);
+      const known = view.entries.some(item => item.id === source.userEntryId || item.turnId === source.userTurnId
+        || (item.kind === 'turn_rewind' && item.payload.anchorUserTurnId === source.userTurnId));
+      if (!entry) return { state: known ? 'retracted' : 'unknown' };
+      const revision = entry.revision ?? 1;
+      if (source.userEntryId && source.userEntryId !== entry.id || source.userRevision !== undefined && source.userRevision !== revision) return { state: 'retracted' };
+      // Old records without an entry ID remain usable only for an untouched original user turn.
+      // Never attach an old preference to a replacement message merely because its turn ID is reused.
+      if (!source.userEntryId && entry.kind !== 'user') return { state: 'retracted' };
+      return { state: 'active', userEntryId: entry.id, userRevision: revision };
+    });
+  }
   if (method === 'memory.activeSourceFacts') {
     const lookups = args[0] as readonly MemorySourceLocator[];
     const factsByConversation = new Map<string, Map<string, { at: number; text: string; role: "user" | "assistant" }>>();
@@ -197,17 +231,21 @@ export function runMemoryCommand(database: ConversationDatabase, method: string,
     return { roundCount: roundCount(database), added: !old, seq: Number(row.seq) };
   }
   if (method === 'memory.listReady') {
+    const options = (args[0] ?? {}) as { includePartial?: boolean; limit?: number; excludeConversationIds?: string[] };
+    const excluded = Array.isArray(options.excludeConversationIds) ? options.excludeConversationIds.filter(id => typeof id === 'string').slice(0, 1000) : [];
+    const limit = Number.isInteger(options.limit) ? Math.max(1, Math.min(100, options.limit!)) : 100;
     const ids = database.db.prepare('SELECT DISTINCT conversation_id FROM memory_pending_turns WHERE active=1 AND processed=0').all();
     for (const row of ids) reconcileMemoryTurns(database, row.conversation_id as string);
     return database.db.prepare(`SELECT conversation_id,MAX(seq) AS through_seq FROM memory_pending_turns
-      WHERE active=1 AND processed=0 GROUP BY conversation_id HAVING COUNT(*)>=6 ORDER BY MIN(seq)`).all()
+      WHERE active=1 AND processed=0 ${excluded.length ? `AND conversation_id NOT IN (${excluded.map(() => '?').join(',')})` : ''}
+      GROUP BY conversation_id HAVING COUNT(*)>=? ORDER BY MIN(seq) LIMIT ?`).all(...excluded, options.includePartial === true ? 1 : 6, limit)
       .map(row => ({ conversationId: row.conversation_id as string, throughSeq: Number(row.through_seq) }));
   }
   if (method === 'memory.batch') {
     const id = args[0] as string;
     reconcileMemoryTurns(database, id);
     const rows = database.db.prepare('SELECT * FROM memory_pending_turns WHERE conversation_id=? AND active=1 AND processed=0 AND seq<=? ORDER BY seq LIMIT 6').all(id, args[1] ?? Number.MAX_SAFE_INTEGER);
-    if (rows.length < 6) return null;
+    if (rows.length < (args[2]?.includePartial === true ? 1 : 6)) return null;
     const prior = database.db.prepare('SELECT * FROM memory_pending_turns WHERE conversation_id=? AND active=1 AND processed=1 AND payload_json IS NOT NULL AND seq<? ORDER BY seq DESC LIMIT 2').all(id, rows[0].seq!);
     const decode = (row: (typeof rows)[number]): PendingMemoryTurn => ({
       ...JSON.parse(row.payload_json as string), seq: Number(row.seq), conversationId: id,

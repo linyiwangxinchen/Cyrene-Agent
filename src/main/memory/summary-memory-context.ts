@@ -1,11 +1,14 @@
 import path from "node:path";
 import type { ChatSessionRecord } from "../../shared/chat-types";
 import { resolveSummaryMemoryPaths } from "./summary-memory-paths";
-import { readSummaryFile, type SummaryReadResult } from "./summary-memory-store";
+import { readSummaryFile } from "./summary-memory-store";
 import { areSummaryMemorySourcesCurrent } from "./summary-memory-sources";
-import { activeMemorySourceFacts } from "./memory-owner-recall";
-import { createRecallScorer, matchesRecallConversationDate, mergeScopedRecall, presentRecallDetail, recallAlreadyVisible, selectRecallByTopic } from "./recall-presentation";
-import { recallEventDateMatches, verifiedRecallEventDates, type RecallQueryPlan } from "./recall-query-plan";
+import type { RecallQueryPlan } from "./recall-query-plan";
+import { selectSummaryRecallText } from "./summary-memory-recall";
+import { recallSummaryChapters } from "./summary-chapter-recall";
+import { INCOMPLETE_SUMMARY_RECALL, mergeSummaryCoverage, releaseSummaryWorkspaceIndex } from "./summary-index-query";
+import type { SummaryIndexCoverage } from "../storage/conversation-summary-index-types";
+export { selectSummaryRecallText } from "./summary-memory-recall";
 
 export interface SummaryMemoryContext {
   sessionPath: string;
@@ -16,43 +19,8 @@ export interface SummaryMemoryContext {
   workspaceTruncated: boolean;
   stablePrompt: string;
   runtimeContext: string;
-}
-
-type SummaryRecallOptions = {
-  root: string; timeZone?: string; currentSession?: boolean; maxDetail?: number;
-};
-
-async function selectSummaryRecallParts(file: SummaryReadResult, plan: RecallQueryPlan, options: SummaryRecallOptions): Promise<string[]> {
-  if (!file.content.trim() || plan.kind === "recent" || plan.ambiguousTime) return [];
-  const match = createRecallScorer(plan);
-  const explicitCurrent = options.currentSession && plan.wantsSessionContext;
-  const textParts = explicitCurrent && plan.from === undefined ? [file.content]
-    : file.content.split(/\n\s*\n|\n(?=[-*#])|(?<=[。！？])\s*/u).filter(part => part.trim());
-  const ranked = textParts.map(text => ({ text, ...(explicitCurrent ? { score: 4, topics: [] } : match(text)) }))
-    .filter(({ text, score }) => score > 0 && !recallAlreadyVisible(plan, text)).sort((a, b) => b.score - a.score);
-  if (!ranked.length) return [];
-  let eligible = ranked;
-  if (plan.from !== undefined) {
-    if (!file.sources?.length) return [];
-    const facts = await activeMemorySourceFacts(file.sources.map(source => ({ conversationId: source.conversationId, messageId: source.userEntryId })), options.root);
-    if (facts.some(fact => !fact)) return [];
-    if (plan.timeBasis === "conversation") {
-      if (!facts.every(fact => matchesRecallConversationDate(plan, fact?.at))) return [];
-    } else {
-      eligible = ranked.filter(({ text }) => facts.some(fact => fact &&
-        verifiedRecallEventDates(text, fact.text).some(date => recallEventDateMatches(plan, date, options.timeZone))));
-    }
-  }
-  return selectRecallByTopic(eligible, 2).map(({ text, score }) => presentRecallDetail(text, score, { maxDetail: options.maxDetail }));
-}
-
-export async function selectSummaryRecallText(file: SummaryReadResult, plan: RecallQueryPlan, options: SummaryRecallOptions): Promise<string> {
-  const limit = options.maxDetail ?? 400;
-  const perDate = { ...options, maxDetail: Math.floor(limit / 2) - 36 };
-  const parts = plan.scoped
-    ? mergeScopedRecall(plan.scoped, await Promise.all(plan.scoped.map(scope => selectSummaryRecallParts(file, scope, perDate))), 2)
-    : await selectSummaryRecallParts(file, plan, options);
-  return parts.join("\n").slice(0, limit);
+  /** Actual bodies, shared with compatibility recall for deduplication and its character budget. */
+  recalledSummaryTexts: string[];
 }
 
 export async function loadSummaryMemoryContext(input: {
@@ -85,6 +53,19 @@ export async function loadSummaryMemoryContext(input: {
     readContextFile(paths.sessionPath, 800, true),
     paths.workspacePath ? readContextFile(paths.workspacePath, 1200) : undefined,
   ]);
+  let coverage: SummaryIndexCoverage = "complete";
+  const chapterCandidates = input.recallPlan ? await recallSummaryChapters({
+    summaryPaths: [paths.sessionPath, ...(paths.workspacePath ? [paths.workspacePath] : [])], allowedRoot,
+    userDataRoot: input.userDataRoot, plan: input.recallPlan, timeZone: input.timeZone,
+    exclude: [sessionFile.content, workspaceFile?.content ?? ""].filter(Boolean),
+    onCoverage: value => { coverage = mergeSummaryCoverage(coverage, value); },
+  }) : [];
+  let remaining = Math.max(0, 2000 - sessionFile.content.length - (workspaceFile?.content.length ?? 0));
+  const chapters = chapterCandidates.filter(text => {
+    if (text.length > remaining) return false;
+    remaining -= text.length;
+    return true;
+  });
   // 这里只保留跨会话不变的规则。具体路径、模式和正文属于运行事实，
   // 放在 runtimeContext，避免每个会话的绝对路径切碎 stablePrefix 缓存。
   const stablePrompt = [
@@ -118,8 +99,10 @@ export async function loadSummaryMemoryContext(input: {
       sessionFile.truncated && !input.recallPlan ? "（文件超出注入上限，以下为开头截取内容。）" : "",
       sessionFile.content || "（暂无会话摘要。）",
     ]),
+    ...(chapters.length ? ["[此前对话章节·已核对来源]", ...chapters] : []),
+    ...(coverage !== "complete" ? [INCOMPLETE_SUMMARY_RECALL] : []),
   ].filter(Boolean);
-  return {
+  const result: SummaryMemoryContext = {
     sessionPath: paths.sessionPath,
     ...(paths.workspacePath ? { workspacePath: paths.workspacePath } : {}),
     sessionContent: sessionFile.content,
@@ -127,7 +110,17 @@ export async function loadSummaryMemoryContext(input: {
     sessionTruncated: sessionFile.truncated,
     workspaceTruncated: workspaceFile?.truncated ?? false,
     stablePrompt,
+    recalledSummaryTexts: [sessionFile.content, workspaceFile?.content ?? "", ...chapters].filter(Boolean),
     runtimeContext: input.recallPlan && sessionFile.omitted && (!workspaceFile || workspaceFile.omitted)
-      && !sessionFile.hidden && !workspaceFile?.hidden ? "" : `[摘要记忆]\n${runtimeParts.join("\n")}`,
+      && !sessionFile.hidden && !workspaceFile?.hidden && !chapters.length && coverage === "complete" ? "" : `[摘要记忆]\n${runtimeParts.join("\n")}`,
   };
+  if (paths.workspacePath) {
+    const latest = await input.getSessionRecord(input.conversationId);
+    const currentPaths = resolveSummaryMemoryPaths({ conversationId: input.conversationId, userDataRoot: input.userDataRoot, session: latest });
+    if (currentPaths.sessionPath !== paths.sessionPath || currentPaths.workspacePath !== paths.workspacePath) {
+      await releaseSummaryWorkspaceIndex(input.userDataRoot, allowedRoot).catch(() => undefined);
+      return { ...result, sessionContent: "", workspaceContent: "", runtimeContext: "", recalledSummaryTexts: [] };
+    }
+  }
+  return result;
 }

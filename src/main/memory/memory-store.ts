@@ -158,8 +158,9 @@ class MemoryStoreManager {
 
   async upsertL0Field(field: L0WritableField, value: L0Profile[L0WritableField], assertSourceCurrent?: () => Promise<void>, sources?: MemorySourceLocator[], ownerManaged?: true): Promise<void> {
     if (assertSourceCurrent) await assertSourceCurrent()
-    const store = await this.load()
-    if (sources?.some(source => isForgottenSource(store, source))) throw new Error("MEMORY_SOURCE_FORGOTTEN")
+    const store = structuredClone(await this.load())
+    if (sources?.some(source => isForgottenSource(store, source) || (typeof value === "string" && isForgottenFact(store, source, value)))) throw new Error("MEMORY_SOURCE_FORGOTTEN")
+    if (!sources && !ownerManaged && store.l0[field] === value) return
     store.l0 = { ...store.l0, [field]: value, updatedAt: Date.now() }
     store.profileSources ??= {}
     if ((sources?.length || ownerManaged) && typeof value === "string") store.profileSources[`L0.${field}`] = { content: value, sources: sources ?? [], ...(ownerManaged ? { ownerManaged } : {}) }
@@ -187,8 +188,9 @@ class MemoryStoreManager {
 
   async replaceL1Field(field: L1WritableField, value: L1Profile[L1WritableField], assertSourceCurrent?: () => Promise<void>, sources?: MemorySourceLocator[], ownerManaged?: true): Promise<void> {
     if (assertSourceCurrent) await assertSourceCurrent()
-    const store = await this.load()
-    if (sources?.some(source => isForgottenSource(store, source))) throw new Error("MEMORY_SOURCE_FORGOTTEN")
+    const store = structuredClone(await this.load())
+    if (sources?.some(source => isForgottenSource(store, source) || (typeof value === "string" && isForgottenFact(store, source, value)))) throw new Error("MEMORY_SOURCE_FORGOTTEN")
+    if (!sources && !ownerManaged && store.l1[field] === value) return
     store.l1 = { ...store.l1, [field]: value }
     store.profileSources ??= {}
     if ((sources?.length || ownerManaged) && typeof value === "string") store.profileSources[`L1.${field}`] = { content: value, sources: sources ?? [], ...(ownerManaged ? { ownerManaged } : {}) }
@@ -210,7 +212,7 @@ class MemoryStoreManager {
 
   async addL2Memory(input: L2Input, assertSourceCurrent?: () => Promise<void>): Promise<L2Memory> {
     if (assertSourceCurrent) await assertSourceCurrent()
-    const store = await this.load()
+    const store = structuredClone(await this.load())
     if (candidateSources(input).some(source => isForgottenSource(store, source))) throw new Error("MEMORY_SOURCE_FORGOTTEN")
     if (input.subEntryIds?.some(id => store.forgetting?.memoryIds.includes(id))) throw new Error("MEMORY_SOURCE_FORGOTTEN")
     const memory: L2Memory = {
@@ -266,6 +268,7 @@ class MemoryStoreManager {
       quoteSnippet: boundMemorySnippet(input.triggerText || input.content, QUOTE_SNIPPET_MAX) ?? "",
       conversationId: input.sourceConversationId || undefined,
       messageIds: input.sourceMessageIds,
+      sourceLocators: input.sourceLocators,
       createdAt: Date.now(),
       sourceStatus: "active",
     }
@@ -581,8 +584,9 @@ class MemoryStoreManager {
       .slice(0, limit)
   }
 
-  async applyResolverResolution(conflictLogId: string, resolution: MemoryConflictResolution): Promise<ConflictLog | null> {
-    const store = await this.load()
+  async applyResolverResolution(conflictLogId: string, resolution: MemoryConflictResolution, assertSourceCurrent?: () => Promise<void>): Promise<ConflictLog | null> {
+    if (assertSourceCurrent) await assertSourceCurrent()
+    const store = structuredClone(await this.load())
     const log = (store.conflictLogs ?? []).find((entry) => entry.id === conflictLogId)
     if (!log) return null
     const newMemory = store.l2.find((memory) => memory.id === log.sourceL2Id)
@@ -597,10 +601,8 @@ class MemoryStoreManager {
         content: resolvedSummary,
         triggerText: resolution.reason,
         sourceConversationId: newMemory.sourceConversationId || oldMemory.sourceConversationId,
-        sourceMessageIds: [
-          ...(oldMemory.sourceMessageIds ?? []),
-          ...(newMemory.sourceMessageIds ?? []),
-        ],
+        sourceLocators: [...candidateSources(oldMemory), ...candidateSources(newMemory)],
+        subEntryIds: [oldMemory.id, newMemory.id],
         isPinned: false,
         syncStatus: "pending_sync",
         evidenceIds: [
@@ -692,6 +694,22 @@ class MemoryStoreManager {
 
   async archiveL2Batch(ids: string[]): Promise<void> {
     await this.updateL2Status(ids, "archived")
+  }
+
+  /** Publish one synced summary and archive its exact inputs in one atomic file replacement. */
+  async commitL2Consolidation(summaryId: string, expected: readonly L2Memory[], assertSourceCurrent: () => Promise<void>): Promise<void> {
+    await assertSourceCurrent()
+    const store = structuredClone(await this.load())
+    const summary = store.l2.find(memory => memory.id === summaryId)
+    if (!summary?.consolidationPending || summary.syncStatus !== "synced" || !summary.ragId) throw new Error("MEMORY_SUMMARY_SYNC_REJECTED")
+    for (const source of expected) {
+      const current = store.l2.find(memory => memory.id === source.id)
+      if (!current || current.content !== source.content || current.status !== source.status || current.ragId !== source.ragId
+        || JSON.stringify(candidateSources(current)) !== JSON.stringify(candidateSources(source))) throw new Error("MEMORY_SOURCE_CHANGED")
+    }
+    delete summary.consolidationPending
+    for (const source of expected) store.l2.find(memory => memory.id === source.id)!.status = "archived"
+    await this.save(store)
   }
 
   async decayL2Weights(delta = 1): Promise<number> {

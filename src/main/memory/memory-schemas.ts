@@ -161,6 +161,9 @@ export const MEMORY_REFLECTION_JSON_SCHEMA: Record<string, unknown> = {
           field: { type: "string" },
           content: { type: "string" },
           confidence: { type: "number" },
+          evidence: { type: "array", items: { type: "object", properties: {
+            sourceId: { type: "string" }, quote: { type: "string" },
+          }, required: ["sourceId", "quote"], additionalProperties: false } },
         },
         required: ["layer", "content", "confidence"],
         additionalProperties: false,
@@ -414,6 +417,8 @@ export interface MemoryReflectionItem {
   field?: string;
   content: string;
   confidence: number;
+  /** IDs only select host-provided evidence; they are never treated as raw CTA IDs. */
+  evidence?: Array<{ sourceId: string; quote: string }>;
 }
 
 function parseReflectionItem(value: unknown): MemoryReflectionItem {
@@ -425,6 +430,15 @@ function parseReflectionItem(value: unknown): MemoryReflectionItem {
     field: optionalString(obj.field),
     content: requiredString(obj.content, "content"),
     confidence: requiredNumber(obj.confidence, "confidence"),
+    ...(obj.evidence === undefined ? {} : { evidence: (() => {
+      if (!Array.isArray(obj.evidence) || obj.evidence.length > 16) throw new Error("evidence must contain at most 16 references");
+      return obj.evidence.map(value => {
+        const evidence = requiredObject(value, "evidence");
+        const quote = requiredString(evidence.quote, "evidence.quote");
+        if (quote.length < 2 || quote.length > 1000) throw new Error("evidence.quote must contain 2-1000 characters");
+        return { sourceId: requiredString(evidence.sourceId, "evidence.sourceId"), quote };
+      });
+    })() }),
   };
 }
 

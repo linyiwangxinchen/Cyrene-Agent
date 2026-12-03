@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import type { SummaryMemoryTurnSource } from "./summary-memory-sources";
+import { notifySummaryIndexFile } from "./summary-index-events";
 
 export interface SummaryReadResult {
   content: string;
@@ -13,6 +15,7 @@ export interface SummaryReadResult {
 export const MAX_SUMMARY_SOURCES = 256;
 const SUMMARY_SOURCE_MARKER = "<!-- cyrene-summary-sources-";
 const MAX_SUMMARY_SOURCE_BYTES = 512 * 1024;
+const RENAME_RETRY_DELAYS_MS = [25, 75, 175];
 
 function validSummarySources(value: unknown): value is SummaryMemoryTurnSource[] {
   const isId = (id: unknown): id is string => typeof id === "string" && id.length > 0 && id.length <= 256;
@@ -63,6 +66,24 @@ async function ensureSafeDirectories(root: string, directories: string[]): Promi
     }
   }
   return current;
+}
+
+async function assertSafeSummaryParents(root: string, directories: string[]): Promise<void> {
+  let current = root;
+  for (const segment of ["", ...directories]) {
+    current = path.join(current, segment);
+    const stat = await fs.lstat(current);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error("SUMMARY_MEMORY_UNSAFE_DIRECTORY");
+  }
+}
+
+async function assertSafeSummaryTarget(filePath: string): Promise<void> {
+  try {
+    const existing = await fs.lstat(filePath);
+    if (existing.isSymbolicLink() || !existing.isFile()) throw new Error("SUMMARY_MEMORY_UNSAFE_FILE");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
 }
 
 export async function readSummaryFile(filePath: string, maxChars: number, allowedRoot: string): Promise<SummaryReadResult> {
@@ -148,21 +169,32 @@ export async function writeSummaryFileAtomic(
   const parentRelative = path.dirname(relative);
   const parentParts = parentRelative === "." ? [] : parentRelative.split(path.sep);
   const parent = await ensureSafeDirectories(absoluteRoot, parentParts);
-  try {
-    const existing = await fs.lstat(absolutePath);
-    if (existing.isSymbolicLink() || !existing.isFile()) throw new Error("SUMMARY_MEMORY_UNSAFE_FILE");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
+  await assertSafeSummaryParents(absoluteRoot, parentParts);
+  await assertSafeSummaryTarget(absolutePath);
   const tempPath = path.join(parent, `.${path.basename(absolutePath)}.${randomUUID()}.tmp`);
   try {
     await fs.writeFile(tempPath, markdown, { encoding: "utf8", flag: "wx" });
-    if (shouldCommit && !(await shouldCommit())) throw new Error("SUMMARY_MEMORY_CANCELLED");
-    await fs.rename(tempPath, absolutePath);
+    for (let attempt = 0; ; attempt++) {
+      if (shouldCommit && !(await shouldCommit())) throw new Error("SUMMARY_MEMORY_CANCELLED");
+      await assertSafeSummaryParents(absoluteRoot, parentParts);
+      await assertSafeSummaryTarget(absolutePath);
+      try {
+        await fs.rename(tempPath, absolutePath);
+        break;
+      } catch (error) {
+        const wait = RENAME_RETRY_DELAYS_MS[attempt];
+        if (wait === undefined || !["EBUSY", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+        // Windows scanners can briefly hold the destination. Retry the same
+        // atomic replacement, never unlink the last committed summary.
+        await delay(wait);
+      }
+    }
   } catch (error) {
-    await fs.rm(tempPath, { force: true }).catch(() => undefined);
+    await assertSafeSummaryParents(absoluteRoot, parentParts)
+      .then(() => fs.rm(tempPath, { force: true })).catch(() => undefined);
     throw error;
   }
+  notifySummaryIndexFile({ filePath: absolutePath, allowedRoot: absoluteRoot, kind: "write" });
 }
 
 export async function deleteSummaryFile(filePath: string, allowedRoot: string): Promise<void> {
@@ -181,7 +213,10 @@ export async function deleteSummaryFile(filePath: string, allowedRoot: string): 
       if (parentStat.isSymbolicLink() || !parentStat.isDirectory()) throw new Error("SUMMARY_MEMORY_UNSAFE_DIRECTORY");
     }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      notifySummaryIndexFile({ filePath: absolutePath, allowedRoot: absoluteRoot, kind: "delete" });
+      return;
+    }
     throw error;
   }
   try {
@@ -191,4 +226,5 @@ export async function deleteSummaryFile(filePath: string, allowedRoot: string): 
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
+  notifySummaryIndexFile({ filePath: absolutePath, allowedRoot: absoluteRoot, kind: "delete" });
 }

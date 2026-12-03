@@ -7,16 +7,15 @@
 // 通过 enqueueLLMTask 在后台执行，不影响主对话流程。
 
 import { memoryStore } from "./memory-store";
-import type { L0WritableField } from "./memory-store";
 import { addL2MemoryVector, deleteUserMemoryVectors, getEntriesBySource } from "../rag/index";
 import { cosineSimilarity } from "../rag/vectorstore";
-import { L0_FIELD_DESCRIPTIONS } from "./memory-types";
 import type { L2Memory } from "./memory-types";
-import { resolveL1Field } from "./memory-manager";
 import { commitMemoryCompression } from "./memory-compression-transaction";
-import { invokeMemoryLlm, invokeMemoryStructuredOutput, getDefaultMaxOutputTokens } from "./memory-llm-client";
-import { parseMemoryReflectionResult, validateMemoryReflectionBusiness } from "./memory-schemas";
-import type { MemoryReflectionItem } from "./memory-schemas";
+import { invokeMemoryLlm } from "./memory-llm-client";
+import { runMemoryReflection } from "./memory-reflection";
+import { captureConsolidationSources, memoryConsolidationGeneration } from "./memory-consolidation-sources";
+import { selectOwnerL2Memories } from "./memory-owner-recall";
+import { candidateSources } from "./memory-source-policy";
 
 // ── 阶段 A：片段压缩（纯文本总结，不需要结构化输出） ──
 
@@ -28,8 +27,8 @@ interface GroupedEntry {
   embedding: number[];
 }
 
-async function compressMemories(): Promise<number> {
-  const allL2 = await memoryStore.getAllL2();
+async function compressMemories(assertGeneration: () => void): Promise<number> {
+  const allL2 = structuredClone(await selectOwnerL2Memories(await memoryStore.load()));
   const activeL2 = allL2.filter((m) => m.status === "active" && !m.isSummary && m.ragId);
 
   if (activeL2.length < MIN_GROUP_SIZE) {
@@ -76,6 +75,8 @@ async function compressMemories(): Promise<number> {
   let totalCompressed = 0;
   for (const group of groups) {
     try {
+      const parents = group.map(entry => entry.l2);
+      const guard = await captureConsolidationSources(parents.flatMap(candidateSources), parents, assertGeneration);
       const texts = group.map((g) => `- ${g.l2.content}`);
       const prompt = [
         "你是一个记忆总结助手。以下是一组相似的用户记忆条目，请将它们合并成一条简洁的总结。",
@@ -106,23 +107,20 @@ async function compressMemories(): Promise<number> {
         content: cleanSummary,
         triggerText: group[0].l2.triggerText,
         sourceConversationId: group[0].l2.sourceConversationId,
+        sourceLocators: guard.sources,
         sources: group.map((entry) => ({
           id: entry.l2.id,
           ragId: entry.l2.ragId,
           status: entry.l2.status,
         })),
       }, {
-        createSummary: (input) => memoryStore.addL2Memory(input),
+        createSummary: (input) => memoryStore.addL2Memory(input, guard.assertCurrent),
+        assertSourcesCurrent: guard.assertCurrent,
         addSummaryVector: addL2MemoryVector,
-        markSummarySynced: (l2Id, ragId) => memoryStore.markL2SyncStatus(l2Id, "synced", ragId),
-        archiveSources: (ids) => memoryStore.archiveL2Batch(ids),
-        restoreSources: async (sources) => {
-          const byStatus = new Map<L2Memory["status"], string[]>();
-          for (const source of sources) {
-            byStatus.set(source.status, [...(byStatus.get(source.status) ?? []), source.id]);
-          }
-          for (const [status, ids] of byStatus) await memoryStore.updateL2Status(ids, status);
-        },
+        markSummarySynced: async (l2Id, ragId) => Boolean(await memoryStore.markL2SyncStatus(l2Id, "synced", ragId)),
+        archiveSources: (_ids, summaryId) => memoryStore.commitL2Consolidation(summaryId, parents, guard.assertCurrent),
+        // Atomic commit cannot partially archive parents. Never undo a concurrent owner edit.
+        restoreSources: async () => {},
         deactivateSummary: (id) => memoryStore.updateL2Status([id], "archived"),
         deleteSummary: (id) => memoryStore.deleteL2(id),
         deleteVectors: (ids) => deleteUserMemoryVectors(ids),
@@ -146,128 +144,29 @@ async function compressMemories(): Promise<number> {
   return totalCompressed;
 }
 
-// ── 阶段 B：回顾（画像/近况 元认知更新） ──
-
-async function runReflection(): Promise<void> {
-  try {
-    const l0 = await memoryStore.getL0();
-    const l1 = await memoryStore.getL1();
-    const forgettingVersion = JSON.stringify((await memoryStore.load()).forgetting);
-    const assertNotForgotten = async () => {
-      if (JSON.stringify((await memoryStore.load()).forgetting) !== forgettingVersion) throw new Error("MEMORY_SOURCE_FORGOTTEN");
-    };
-
-    if (l0.isPinned) {
-      console.log("[PMRS/Recap] L0 已锁定，跳过更新建议");
-    }
-
-    // 构建 LLM prompt
-    const currentProfile = [
-      "当前用户画像：",
-      l0.preferredName ? `  称呼：${l0.preferredName}` : "",
-      l0.occupation ? `  职业：${l0.occupation}` : "",
-      l0.longTermInterests ? `  长期兴趣：${l0.longTermInterests}` : "",
-      l0.language ? `  常用语言：${l0.language}` : "",
-      l0.permanentNote ? `  备注：${l0.permanentNote}` : "",
-      "",
-      "当前近期状态：",
-      l1.recentGoals ? `  最近目标：${l1.recentGoals}` : "",
-      l1.recentPreferences ? `  近期偏好：${l1.recentPreferences}` : "",
-      l1.currentProject ? `  当前项目：${l1.currentProject}` : "",
-      `  对话轮数：${l1.roundCount}`,
-    ].filter(Boolean).join("\n");
-
-    const fieldDescriptions = Object.entries(L0_FIELD_DESCRIPTIONS)
-      .map(([field, desc]) => `  ${field}：${desc}`)
-      .join("\n");
-
-    const systemPrompt = [
-      "你是一个谨慎的用户画像反思助手。",
-      "你只能输出 JSON，不要 Markdown 代码块、不要解释、不要注释。",
-      "输出必须是顶层 JSON 对象，唯一的顶层字段为 updates。",
-      "updates 是 JSON 数组，每个元素格式：",
-      '{ "layer": "L0" 或 "L1", "field": "字段名（可选）", "content": "新的用户画像内容", "confidence": 0.0 到 1.0 }',
-      "没有更新时输出 {\"updates\":[]}。",
-    ].join("\n");
-
-    const userPrompt = [
-      "回顾与用户的长期互动，判断是否需要更新用户画像或近期状态。",
-      "",
-      currentProfile,
-      "",
-      "请分析：",
-      "1. 是否有信息可以更新画像字段（稳定身份信息）？",
-      `   可用字段：\n${fieldDescriptions}`,
-      "2. 是否有信息可以更新近况字段（近期目标/偏好/项目）？",
-      "",
-      "输出格式：",
-      "{",
-      '  "updates": [',
-      '    { "layer": "L1", "field": "recentGoals", "content": "想系统性学习 Transformer", "confidence": 0.85 }',
-      "  ]",
-      "}",
-      "",
-      "近况字段可以选择 recentGoals / recentPreferences / currentProject。",
-      "如果没有需要更新的信息，输出 {\"updates\":[]}。",
-      "只输出 JSON，不要额外解释。",
-    ].join("\n");
-
-    const items = await invokeMemoryStructuredOutput<MemoryReflectionItem[]>({
-      operation: "reflect",
-      systemPrompt,
-      userPrompt,
-      maxOutputTokens: getDefaultMaxOutputTokens("reflect"),
-      parseSchema: parseMemoryReflectionResult,
-      validateBusiness: validateMemoryReflectionBusiness,
-    });
-
-    if (items.length === 0) {
-      console.log("[PMRS/Recap] 无 L0/L1 更新建议");
-      return;
-    }
-
-    const validFields = Object.keys(L0_FIELD_DESCRIPTIONS);
-    let updateCount = 0;
-
-    for (const item of items) {
-      if (!item.content || !item.confidence || item.confidence < 0.6) continue;
-
-      if (item.layer === "L0" && item.field && validFields.includes(item.field) && !l0.isPinned) {
-        await memoryStore.upsertL0Field(item.field as L0WritableField, item.content.trim(), assertNotForgotten);
-        await memoryStore.appendReflectionLog({
-          type: "l0_update",
-          summary: `L0.${item.field} 更新为 "${item.content.slice(0, 30)}"（置信度 ${item.confidence.toFixed(2)}）`,
-        });
-        updateCount++;
-        console.log(`[PMRS/Recap] L0.${item.field} 更新: "${item.content.slice(0, 30)}"`);
-      } else if (item.layer === "L1") {
-        const l1Field = resolveL1Field(item.field, item.content)
-        await memoryStore.replaceL1Field(l1Field, item.content.trim(), assertNotForgotten);
-        await memoryStore.appendReflectionLog({
-          type: "l1_update",
-          summary: `L1.${l1Field} 更新为 "${item.content.slice(0, 30)}"（置信度 ${item.confidence.toFixed(2)}）`,
-        });
-        updateCount++;
-        console.log(`[PMRS/Recap] L1.${l1Field} 更新: "${item.content.slice(0, 30)}"`);
-      }
-    }
-
-    console.log(`[PMRS/Recap] 完成，更新了 ${updateCount} 个字段`);
-  } catch (err) {
-    console.warn("[PMRS/Recap] 执行失败:", err);
-  }
-}
-
 // ── 公开入口 ──
 
 /**
  * 运行片段压缩 + 回顾。
  * 由 scheduleMemoryWrite 在每 20 轮时触发。
  */
-export async function runMemoryCompression(): Promise<void> {
+export async function runMemoryCompression(assertRunCurrent: () => void = () => {}): Promise<void> {
   console.log("[PMRS/Compressor] 达到 20 轮，触发回顾 + 片段压缩");
-  await runReflection();
-  await compressMemories();
+  const assertMode = memoryConsolidationGeneration();
+  const assertGeneration = () => { assertRunCurrent(); assertMode(); };
+  assertGeneration();
+  // A crash before the atomic publication leaves a hidden draft; clean only those drafts.
+  for (const memory of (await memoryStore.getAllL2()).filter(item => item.consolidationPending)) {
+    assertGeneration();
+    const vectors = [...new Set([...(memory.ragId ? [memory.ragId] : []),
+      ...getEntriesBySource("user_memory").filter(entry => entry.metadata?.l2Id === memory.id).map(entry => entry.id)])];
+    if (vectors.length) await deleteUserMemoryVectors(vectors);
+    await memoryStore.deleteL2(memory.id);
+  }
+  try { await runMemoryReflection(assertGeneration); }
+  catch (error) { console.warn("[PMRS/Recap] 来源核验或更新失败，保留原画像:", error); }
+  assertGeneration();
+  await compressMemories(assertGeneration);
 }
 
 /** @deprecated Use runMemoryCompression instead. */

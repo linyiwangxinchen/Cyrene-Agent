@@ -44,7 +44,7 @@ export async function filterActiveSocialAtoms(atoms: SocialAtom[]): Promise<Soci
 }
 
 export async function selectOwnerL2Memories(state: MemoryStore, ids?: ReadonlySet<string>): Promise<L2Memory[]> {
-  const candidates = state.l2.filter(memory => (!ids || ids.has(memory.id)) && (memory.status === "active" || memory.status === "aging"));
+  const candidates = state.l2.filter(memory => !memory.consolidationPending && (!ids || ids.has(memory.id)) && (memory.status === "active" || memory.status === "aging"));
   const active = await activeOwnerSourceKeys(candidates.flatMap(candidateSources));
   return candidates.filter(memory => {
     const sources = candidateSources(memory);

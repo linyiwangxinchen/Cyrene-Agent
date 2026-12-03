@@ -130,6 +130,7 @@ function isValidTranscriptPayload(entry: Partial<TranscriptEntry>): boolean {
 function isValidCompactionRecoveryState(value: unknown): boolean {
   if (!isRecord(value)) return false;
   return (value.todoItems === undefined || (Array.isArray(value.todoItems) && value.todoItems.every(isValidTranscriptTodoItem)))
+    && (value.taskStateScope === undefined || value.taskStateScope === "compacted_prefix")
     && (value.continuity === undefined || isTaskContinuity(value.continuity))
     && Array.isArray(value.uncertainEffects) && value.uncertainEffects.every(effect => isRecord(effect)
       && ["id", "toolCallId", "fingerprint", "toolName", "message"].every(key => typeof effect[key] === "string" && effect[key].length > 0)

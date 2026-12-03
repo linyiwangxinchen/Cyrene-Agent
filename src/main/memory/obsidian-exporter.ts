@@ -466,7 +466,7 @@ export async function exportMemoryToObsidianVault(outputDir: string): Promise<Ex
     const [l0, l1, l2List, reflectionLogs, conflictLogs] = await Promise.all([
       memoryStore.getL0(),
       memoryStore.getL1(),
-      memoryStore.getAllL2(),
+      memoryStore.getAllL2().then(memories => memories.filter(memory => !memory.consolidationPending)),
       memoryStore.getReflectionLogs(),
       memoryStore.getConflictLogs(),
     ]);

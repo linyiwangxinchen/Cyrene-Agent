@@ -12,6 +12,7 @@ import { memoryStore } from "./memory-store";
 import { readMemoryEpisodes } from "./memory-episode-recall";
 import { buildRecallQueryPlan } from "./recall-query-plan";
 import { loadSummaryMemoryContext } from "./summary-memory-context";
+import { disposeSummaryRetrievalIndex } from "./summary-index-query";
 import { resolveSummaryMemorySources } from "./summary-memory-sources";
 import { resolveSummaryMemoryPaths } from "./summary-memory-paths";
 import { writeSummaryFileAtomic } from "./summary-memory-store";
@@ -172,6 +173,7 @@ it("reads each previous store after a mode switch and rejects stale, forgotten, 
     expect(await inFlight).toBe("");
   } finally {
     await store.close();
+    await disposeSummaryRetrievalIndex(fixture.root);
     await getConversationDatabase(fixture.root).close();
     await fs.rm(fixture.root, { recursive: true, force: true });
     setMemoryMode("vector");

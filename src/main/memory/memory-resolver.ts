@@ -1,4 +1,6 @@
-import { addL2MemoryVector } from "../rag/index"
+import { addL2MemoryVector, deleteUserMemoryVectors } from "../rag/index"
+import { captureConsolidationSources, memoryConsolidationGeneration } from "./memory-consolidation-sources"
+import { candidateSources } from "./memory-source-policy"
 import { appendMemoryTrace } from "./memory-trace"
 import { memoryStore } from "./memory-store"
 import type { ConflictLog, L2Memory, MemoryEvidence } from "./memory-types"
@@ -48,6 +50,7 @@ export interface ResolverRunResult {
 export interface ResolverRunOptions {
   now?: number
   minIntervalMs?: number
+  assertCurrent?: () => void
 }
 
 const DEFAULT_RESOLVER_MIN_INTERVAL_MS = 60_000
@@ -165,7 +168,7 @@ async function markResolverFailed(conflictLogId: string, error: unknown): Promis
   })
 }
 
-async function syncResolvedMemoryToRag(log: ConflictLog): Promise<void> {
+async function syncResolvedMemoryToRag(log: ConflictLog, assertSourceCurrent: () => Promise<void>): Promise<void> {
   if (!log.resolutionMemoryId || !log.resolutionType) return
   const store = await memoryStore.load()
   const resolvedMemory = store.l2.find((memory) => memory.id === log.resolutionMemoryId)
@@ -179,7 +182,13 @@ async function syncResolvedMemoryToRag(log: ConflictLog): Promise<void> {
       sourceL2Id: log.sourceL2Id,
       targetL2Id: log.targetL2Id,
     })
-    await memoryStore.markL2SyncStatus(resolvedMemory.id, "synced", ragId)
+    try {
+      await assertSourceCurrent()
+      if (!await memoryStore.markL2SyncStatus(resolvedMemory.id, "synced", ragId)) throw new Error("MEMORY_SOURCE_CHANGED")
+    } catch (error) {
+      await deleteUserMemoryVectors([ragId])
+      throw error
+    }
   } catch (err) {
     console.warn("[PMRS/Resolver] sync resolved memory to RAG failed:", err)
     await memoryStore.markL2SyncStatus(resolvedMemory.id, "sync_failed", undefined, err instanceof Error ? err : new Error(String(err)))
@@ -217,9 +226,16 @@ export async function resolveNextConflict(
   try {
     await markResolverProcessing(next.id)
     const payload = await buildResolverPayload(next.id)
+    const parents = structuredClone([payload.oldMemory, payload.newMemory])
+    const assertMode = memoryConsolidationGeneration()
+    const assertGeneration = () => { options?.assertCurrent?.(); assertMode() }
+    const guard = await captureConsolidationSources(parents.flatMap(candidateSources), parents, assertGeneration)
     const resolution = await resolvePayload(payload)
-    const appliedLog = await memoryStore.applyResolverResolution(next.id, resolution)
-    if (appliedLog) await syncResolvedMemoryToRag(appliedLog)
+    const appliedLog = await memoryStore.applyResolverResolution(next.id, resolution, guard.assertCurrent)
+    if (!appliedLog) throw new Error("MEMORY_SOURCE_CHANGED")
+    // Parent statuses intentionally change at commit; retain exact source authority for vector publication.
+    const committedGuard = await captureConsolidationSources(guard.sources, [], assertGeneration)
+    if (appliedLog) await syncResolvedMemoryToRag(appliedLog, committedGuard.assertCurrent)
     appendMemoryTrace({
       op: "resolver.run.success",
       layer: "L2",

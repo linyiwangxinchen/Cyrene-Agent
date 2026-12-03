@@ -6,6 +6,8 @@ import { resolveSummaryMemoryPaths } from "./summary-memory-paths";
 import { MAX_SUMMARY_SOURCES, readSummaryFile, writeSummaryFileAtomic, type SummaryReadResult } from "./summary-memory-store";
 import { summarizeMemory } from "./summary-memory-llm";
 import { areSummaryMemorySourcesCurrent, resolveSummaryMemorySources, type SummaryMemoryTurnSource } from "./summary-memory-sources";
+import { archiveSummaryChapter } from "./summary-memory-chapters";
+import { preserveLegacySummary } from "./summary-memory-legacy-backup";
 
 export interface SummaryMemoryProgressStore {
   getSessionRecord(id: string): (ChatSessionRecord | null) | Promise<ChatSessionRecord | null>;
@@ -21,6 +23,11 @@ export interface SummaryMemorySchedulerOptions {
   onError?: (conversationId: string, error: unknown) => void;
   isTurnCurrent?: (conversationId: string, turn: SummaryMemoryPendingTurn) => Promise<boolean>;
   trackSources?: boolean;
+  /** Quiet-time consolidation also drains short durable batches after restart. */
+  idleMs?: number;
+  retryDelayMs?: number;
+  recoverySessionLimit?: number;
+  batchTurnLimit?: number;
 }
 
 type QueueMap = Map<string, Promise<unknown>>;
@@ -32,6 +39,12 @@ export class SummaryMemoryScheduler {
   private readonly workspaceQueues: QueueMap = new Map();
   private readonly abortControllers = new Set<AbortController>();
   private readonly cancelledSessions = new Set<string>();
+  private idleTimer?: ReturnType<typeof setTimeout>;
+  private readonly retryAfter = new Map<string, number>();
+  private readonly consecutiveFailures = new Map<string, number>();
+  private recoveryCursor = 0;
+  private recovering = false;
+  private readonly backgroundWrites = new Map<string, Promise<void>>();
 
   constructor(private readonly options: SummaryMemorySchedulerOptions) {}
 
@@ -40,9 +53,73 @@ export class SummaryMemoryScheduler {
     this.enabled = enabled;
     this.generation++;
     if (!enabled) {
+      if (this.idleTimer) clearTimeout(this.idleTimer);
+      this.idleTimer = undefined;
       for (const controller of this.abortControllers) controller.abort();
       this.abortControllers.clear();
+      this.backgroundWrites.clear();
+      this.recovering = false;
+    } else {
+      this.retryAfter.clear();
+      this.consecutiveFailures.clear();
+      this.armIdle();
     }
+  }
+
+  private armIdle(): void {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    if (!this.enabled) return;
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = undefined;
+      void this.resumePending().catch(error => this.reportError("pending-recovery", error)).finally(() => this.armIdle());
+    }, Math.max(1, this.options.idleMs ?? 120_000));
+    this.idleTimer.unref?.();
+  }
+
+  /** One bounded pass, with a rotating cursor so old short sessions are not starved. */
+  async resumePending(): Promise<void> {
+    if (this.recovering || !this.enabled || !isSummaryMemoryEnabled()) return;
+    this.recovering = true;
+    const generation = this.generation;
+    try {
+      const sessions = await this.options.sessions.listSessions();
+      let attempted = 0;
+      const start = this.recoveryCursor % Math.max(1, sessions.length);
+      for (let offset = 0; offset < sessions.length; offset++) {
+        if (!this.enabled || !isSummaryMemoryEnabled() || generation !== this.generation) break;
+        const index = (start + offset) % sessions.length;
+        this.recoveryCursor = index + 1;
+        const { id } = sessions[index];
+        if (this.cancelledSessions.has(id) || (this.consecutiveFailures.get(id) ?? 0) >= 2 || (this.retryAfter.get(id) ?? 0) > Date.now()) continue;
+        if (!(await this.options.sessions.getSummaryMemoryProgress(id))?.pendingTurns.length) continue;
+        if (!this.enabled || generation !== this.generation) break;
+        await this.flushInBackground(id);
+        if (++attempted >= Math.max(1, this.options.recoverySessionLimit ?? 4)) break;
+      }
+    } finally { if (generation === this.generation) this.recovering = false; }
+  }
+
+  private flushInBackground(conversationId: string): Promise<void> {
+    const previous = this.backgroundWrites.get(conversationId);
+    if (previous) return previous;
+    if ((this.consecutiveFailures.get(conversationId) ?? 0) >= 2 || (this.retryAfter.get(conversationId) ?? 0) > Date.now()) return Promise.resolve();
+    const generation = this.generation;
+    const run = (async () => {
+      try {
+        await this.queueSummary(conversationId);
+        if (generation !== this.generation) return;
+        this.retryAfter.delete(conversationId);
+        this.consecutiveFailures.delete(conversationId);
+      } catch (error) {
+        if (generation !== this.generation) return;
+        this.consecutiveFailures.set(conversationId, (this.consecutiveFailures.get(conversationId) ?? 0) + 1);
+        this.retryAfter.set(conversationId, Date.now() + Math.max(1, this.options.retryDelayMs ?? 300_000));
+        this.reportError(conversationId, error);
+      }
+    })();
+    this.backgroundWrites.set(conversationId, run);
+    void run.finally(() => { if (this.backgroundWrites.get(conversationId) === run) this.backgroundWrites.delete(conversationId); });
+    return run;
   }
 
   async scheduleSummaryTurn(input: {
@@ -65,16 +142,25 @@ export class SummaryMemoryScheduler {
         assistantText: input.assistantText,
       }));
       if (!recorded) return;
+      // Fresh evidence may wake parked work, but cannot bypass an existing cooldown.
+      if ((this.consecutiveFailures.get(input.conversationId) ?? 0) >= 2) this.consecutiveFailures.delete(input.conversationId);
+      this.armIdle();
       const progress = (await this.options.sessions.getSummaryMemoryProgress(input.conversationId));
       if ((progress?.pendingTurns.length ?? 0) >= 10) {
-        void this.flushSummary(input.conversationId).catch((error) => this.reportError(input.conversationId, error));
+        void this.flushInBackground(input.conversationId);
       }
     } catch (error) {
       this.reportError(input.conversationId, error);
     }
   }
 
-  flushSummary(conversationId: string): Promise<void> {
+  async flushSummary(conversationId: string): Promise<void> {
+    await this.queueSummary(conversationId);
+    this.consecutiveFailures.delete(conversationId);
+    this.retryAfter.delete(conversationId);
+  }
+
+  private queueSummary(conversationId: string): Promise<void> {
     if (!this.enabled || !isSummaryMemoryEnabled() || this.cancelledSessions.has(conversationId)) return Promise.resolve();
     return this.enqueue(this.sessionQueues, conversationId, () => this.flushOne(conversationId));
   }
@@ -88,6 +174,8 @@ export class SummaryMemoryScheduler {
 
   async cancelSession(conversationId: string): Promise<void> {
     this.cancelledSessions.add(conversationId);
+    this.retryAfter.delete(conversationId);
+    this.consecutiveFailures.delete(conversationId);
     const active = [...this.abortControllers];
     // Session deletion invalidates the current generation only for this session.
     for (const controller of active) {
@@ -113,7 +201,9 @@ export class SummaryMemoryScheduler {
     const session = (await this.options.sessions.getSessionRecord(conversationId));
     if (!session) return;
     const progress = (await this.options.sessions.getSummaryMemoryProgress(conversationId));
-    const pending = progress?.pendingTurns ?? [];
+    // Consume the oldest bounded batch. Previously taking the last 256 and
+    // acknowledging all pending turns could silently discard a restart backlog.
+    const pending = (progress?.pendingTurns ?? []).slice(0, Math.max(1, Math.min(MAX_SUMMARY_SOURCES, this.options.batchTurnLimit ?? 32)));
     if (pending.length === 0) return;
     const { isTurnCurrent, trackSources, userDataRoot } = this.options;
     const sourceCandidates = trackSources ? await resolveSummaryMemorySources(userDataRoot, pending.map(turn => ({
@@ -124,7 +214,7 @@ export class SummaryMemoryScheduler {
       if (validity?.[index] === false || (trackSources && !sourceCandidates?.[index])) return [];
       return [{ turn, source: sourceCandidates?.[index] }];
     });
-    const batch = trackSources ? eligible.slice(-MAX_SUMMARY_SOURCES) : eligible;
+    const batch = eligible;
     const turns = batch.map(({ turn }) => turn);
     const batchSources = batch.flatMap(({ source }) => source ? [source] : []);
     const processed = pending.map(({ assistantEntryId }) => ({ assistantEntryId }));
@@ -143,9 +233,18 @@ export class SummaryMemoryScheduler {
       : `session:${conversationId}`;
     await this.enqueue(this.workspaceQueues, workspaceKey, async () => {
       if (!(await this.isCurrent(conversationId, generation))) return;
+      const legacyGuards = new Map<string, () => Promise<boolean>>();
       const previous = async (filePath: string, limit: number) => {
         const file = await readSummaryFile(filePath, limit, workspaceRoot);
         const empty: SummaryReadResult = { content: "", truncated: false };
+        if (trackSources && file.sources === undefined) {
+          const backup = await preserveLegacySummary({ summaryPath: filePath, allowedRoot: workspaceRoot,
+            shouldCommit: () => this.isCurrentTarget(conversationId, generation, paths.sessionPath, paths.workspacePath) });
+          if (backup) legacyGuards.set(filePath, backup.isCurrent);
+          // Keep manual notes recoverable, but never attach only the fresh batch's
+          // provenance to facts inherited from an untracked legacy summary.
+          return empty;
+        }
         return file.sources === null || (file.sources && !await areSummaryMemorySourcesCurrent(userDataRoot, file.sources)) ? empty : file;
       };
       const sessionFile = await previous(paths.sessionPath, 800);
@@ -156,10 +255,21 @@ export class SummaryMemoryScheduler {
         ...(sessionFile.sources ?? []), ...(workspaceFile?.sources ?? []), ...batchSources,
       ].map(source => [JSON.stringify(source), source])).values()];
       const refresh = trackSources && allSources.length > MAX_SUMMARY_SOURCES;
+      if (refresh) {
+        // A bounded short summary may roll over, but its verified older chapter
+        // remains discoverable. A failed archive leaves both old files and progress intact.
+        const canArchive = async () => await this.isCurrentTarget(conversationId, generation, paths.sessionPath, paths.workspacePath)
+          && await areSummaryMemorySourcesCurrent(userDataRoot, allSources);
+        await archiveSummaryChapter({ summaryPath: paths.sessionPath, allowedRoot: workspaceRoot, file: sessionFile, shouldCommit: canArchive });
+        if (paths.workspacePath && workspaceFile) {
+          await archiveSummaryChapter({ summaryPath: paths.workspacePath, allowedRoot: workspaceRoot, file: workspaceFile, shouldCommit: canArchive });
+        }
+      }
       const activeSources = refresh ? batchSources : allSources;
       const sessionSummary = refresh ? "" : sessionFile.content;
       const workspaceSummary = refresh ? "" : workspaceFile?.content ?? "";
       const isCurrentTarget = async () => {
+        if (!(await Promise.all([...legacyGuards.values()].map(check => check()))).every(Boolean)) return false;
         if (isTurnCurrent && !(await Promise.all(turns.map(turn => isTurnCurrent(conversationId, turn)))).every(Boolean)) return false;
         if (!await areSummaryMemorySourcesCurrent(userDataRoot, activeSources)) return false;
         return this.isCurrentTarget(conversationId, generation, paths.sessionPath, paths.workspacePath);
@@ -187,11 +297,13 @@ export class SummaryMemoryScheduler {
       if (paths.workspacePath && result.workspaceSummary && result.workspaceSummary !== workspaceSummary) {
         await writeSummaryFileAtomic(paths.workspacePath, result.workspaceSummary, 1200, workspaceRoot, isCurrentTarget,
           trackSources ? activeSources : undefined);
+        legacyGuards.delete(paths.workspacePath);
       }
       if (!(await isCurrentTarget())) return;
       if (result.sessionSummary !== sessionSummary) {
         await writeSummaryFileAtomic(paths.sessionPath, result.sessionSummary, 800, workspaceRoot, isCurrentTarget,
           trackSources ? activeSources : undefined);
+        legacyGuards.delete(paths.sessionPath);
       }
       if (!(await isCurrentTarget())) return;
       await this.options.sessions.markSummaryMemoryProcessed(conversationId, processed);

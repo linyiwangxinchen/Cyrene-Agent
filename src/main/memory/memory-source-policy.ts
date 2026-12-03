@@ -21,8 +21,18 @@ export function memorySourceKey(source: MemorySourceLocator): string {
   return JSON.stringify([source.conversationId, source.messageId]);
 }
 export function wikiClaimKey(pageId: string, claimId: string): string { return JSON.stringify([pageId, claimId]); }
-export function candidateSources(candidate: Pick<MemoryCandidate, "sourceConversationId" | "sourceMessageIds">): MemorySourceLocator[] {
-  return candidate.sourceConversationId ? [...new Set(Array.isArray(candidate.sourceMessageIds) ? candidate.sourceMessageIds : [])].filter(id => typeof id === "string" && Boolean(id) && id.length <= 512).map(messageId => ({ conversationId: candidate.sourceConversationId!, messageId })) : [];
+export function normalizeMemorySources(value: unknown): MemorySourceLocator[] {
+  if (!Array.isArray(value) || value.some(source => !source || typeof source.conversationId !== "string"
+    || !source.conversationId || source.conversationId.length > 512 || typeof source.messageId !== "string"
+    || !source.messageId || source.messageId.length > 512)) return [];
+  return [...new Map(value.map(source => {
+    const locator = { conversationId: source.conversationId, messageId: source.messageId };
+    return [memorySourceKey(locator), locator];
+  })).values()];
+}
+export function candidateSources(candidate: Pick<MemoryCandidate, "sourceConversationId" | "sourceMessageIds"> & { sourceLocators?: MemorySourceLocator[] }): MemorySourceLocator[] {
+  if (candidate.sourceLocators !== undefined) return normalizeMemorySources(candidate.sourceLocators);
+  return candidate.sourceConversationId ? normalizeMemorySources((Array.isArray(candidate.sourceMessageIds) ? candidate.sourceMessageIds : []).map(messageId => ({ conversationId: candidate.sourceConversationId!, messageId }))) : [];
 }
 export function isForgottenSource(store: MemoryStore, source: MemorySourceLocator): boolean {
   return store.forgetting?.sourceKeys.includes(memorySourceKey(source)) === true;

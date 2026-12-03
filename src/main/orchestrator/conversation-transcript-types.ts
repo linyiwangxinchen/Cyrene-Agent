@@ -249,6 +249,8 @@ export type TranscriptCompactionCheckpointPayload = {
 };
 
 export interface TranscriptCompactionRecoveryState {
+  /** Task notes come only from assistants covered by sourceThroughSeq, never the retained suffix. */
+  taskStateScope?: "compacted_prefix";
   todoItems?: TodoItem[];
   continuity?: import("./harness/task-continuity").TaskContinuity;
   uncertainEffects: UncertainEffect[];
