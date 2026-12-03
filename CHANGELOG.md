@@ -5,6 +5,17 @@ Cyrene-Agent 的版本变更记录。格式参考 [Keep a Changelog](https://kee
 
 > 本文件由 `pnpm run release` 生成，请勿手工编辑；需要调整措辞请改写对应的提交信息。
 
+## [1.3.7-10](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7-9...v1.3.7-10) (2026-12-03)
+
+### 新增
+
+* **陪伴交互:** 完善角色连续性与跨端互动 ([848bf8a](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/848bf8a6a4b45db84ce92d503f441cdb0323e47e))
+* **长期记忆:** 完善可追溯的跨会话回忆 ([826c16d](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/826c16da5ca953976bfcb91ffb50f2562558d76a))
+
+### 修复
+
+* **工作区执行:** 修复子任务 Shell 与运行时目录授权 ([ac87fab](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/ac87fab389cd70b2e5d64a2e014b6cea5034f2ad))
+
 ## [1.3.7-9](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7-8...v1.3.7-9) (2026-12-02)
 
 ### 新增

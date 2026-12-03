@@ -8,10 +8,15 @@
 
 在 Windows 安装 Node.js 24、pnpm 10.33.0 和 Rust stable 后，于仓库根目录执行：
 
+构建前确认 `pnpm --version` 为 10.33.0。electron-builder 的依赖收集器也从 PATH 查找 pnpm；
+即使入口使用 `corepack pnpm exec`，仍需防止 PATH 中的其他版本覆盖它。必要时仅为构建进程
+前置本机 Corepack shims，示例见当前发行验收记录。
+
 ```powershell
 pnpm install --frozen-lockfile
 pnpm run build
 node scripts/build/screenshot-helper.mjs
+node scripts/packaging/prepare-mxc.mjs
 node scripts/packaging/prepare-mingit.mjs
 node scripts/packaging/prepare-mpv.mjs
 pnpm exec electron-builder --config electron-builder.fork.yml --win nsis --x64 --publish never
@@ -75,7 +80,8 @@ systemd 使用该启动器作为 ExecStart，数据目录继续由 `CYRENE_DATA_
 Windows 打包完成后可执行 `node scripts/verify/windows-packaged.mjs release/win-unpacked`，
 使用独立临时数据运行实际发行程序，验证 CLI、翁法罗斯 IPC/界面、历史读取与重启持久化。
 该检查抑制系统登录项、全局快捷键和窗口显示，不替代完整安装/卸载测试。
-本版构建与验收记录见 [1.3.5-2 发行验收](releases/2026-11-11-v1.3.5-2.md)。
+当前构建与验收记录见 [1.3.7-10 发行验收](releases/2026-12-03-v1.3.7-10.md)；
+历史记录见 [1.3.5-2 发行验收](releases/2026-11-11-v1.3.5-2.md)。
 
 Fork 使用独立且不覆盖上游的标签，例如 `1.3.4+fork.20261019`。不要移动已存在的
 上游 `v1.3.4` 标签。发布说明注明 Windows/Linux 平台、源码提交、上游基线、
