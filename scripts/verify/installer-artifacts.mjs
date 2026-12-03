@@ -20,6 +20,7 @@ import * as yaml from "yaml";
 import { verifyScreenshotHelper } from "./screenshot-helper.mjs";
 import { verifyMpvHelper } from "./mpv-helper.mjs";
 import { verifyFilesystemMcp } from "./filesystem-mcp.mjs";
+import { verifyMxcHelper } from "./mxc-helper.mjs";
 
 const parseYaml = yaml.parse;
 const execFileAsync = promisify(execFile);
@@ -91,6 +92,7 @@ export async function verifyInstallerArtifacts(options = {}) {
   }
   const screenshot = await verifyScreenshotHelper(path.join(resourcesDir, "bin", "cyrene-screenshot.exe"));
   const mpv = await verifyMpvHelper(path.join(resourcesDir, "bin", "mpv", "mpv.exe"));
+  const mxc = await verifyMxcHelper(path.join(resourcesDir, "bin", "mxc"));
   // MinGit 的 cmd/git.exe 只是启动器（几十 KB），真二进制在 mingw64/bin/，
   // 体积阈值无意义，以 --version 运行探测为准（与 prepare-mingit 同一判定）
   const gitExe = path.join(resourcesDir, "mingit", "cmd", "git.exe");
@@ -112,6 +114,8 @@ export async function verifyInstallerArtifacts(options = {}) {
     installerSize: installerStat.size,
     version: pkg.version,
     mpvVersion: mpv.version,
+    mxcVersion: mxc.version,
+    mxcSha256: mxc.sha256,
     gitVersion: gitVersion.trim(),
     screenshotSize: screenshot.size,
   };
@@ -135,6 +139,7 @@ if (isDirectRun) {
         `[installer] verified ${result.installerPath} (${result.installerSize} bytes) — v${result.version}`,
       );
       console.log(`[installer] mpv: ${result.mpvVersion}`);
+      console.log(`[installer] mxc: ${result.mxcVersion} SHA-256 ${result.mxcSha256}`);
       console.log(`[installer] mingit: ${result.gitVersion}`);
       console.log(`[installer] screenshot helper: ${result.screenshotSize} bytes`);
     })

@@ -103,4 +103,10 @@ describe("scoped Windows runtime discovery", () => {
     fs.mkdirSync(workspace);
     expect(discover([outer])).toEqual([]);
   });
+  it("includes exact protected installations for policy-only containers without granting Program Files", () => {
+    const installed = node("Program Files/nodejs"), programs = path.join(root, "Program Files");
+    expect(discoverScopedRuntimeReadPaths({ workspaceRoot: workspace, includeSystemInstallations: true,
+      env: { PATH: installed, ProgramFiles: programs } })).toEqual([installed]);
+    expect(discover([installed], { ProgramFiles: programs })).toEqual([]);
+  });
 });

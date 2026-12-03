@@ -2,7 +2,7 @@ name: package-windows
 
 # Windows 安装包构建工作流（治理方案阶段 B）：
 # - 复用与本地 package:win:dir 相同的构建链（build / build:screenshot-helper /
-#   prepare:mingit / prepare:mpv），产出 NSIS 安装器并留存为工作流产物
+#   prepare:mxc / prepare:mingit / prepare:mpv），产出 NSIS 安装器并留存为工作流产物
 # - --publish never：只构建不上传；应用更新源（GitHub Releases，由
 #   update-packaging-config.test.ts 固定）不在本工作流变更
 # - 发布（草稿 Release）待 GitHub 托管恢复后另建独立工作流：仅版本标签触发、
@@ -62,6 +62,9 @@ jobs:
 
       - name: Build screenshot helper (Rust, --locked)
         run: pnpm run build:screenshot-helper
+
+      - name: Prepare MXC (pinned npm integrity)
+        run: pnpm run prepare:mxc
 
       # 两个脚本自带 sha256 清单校验（vendor/*-manifest.json），缓存命中则跳过下载
       - name: Prepare MinGit

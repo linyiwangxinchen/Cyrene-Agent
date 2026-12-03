@@ -16,9 +16,11 @@ import type { ShellOutputUpdate } from "../registry/tool-context";
 import { SHELL_VISIBLE_OUTPUT_LIMIT } from "../../../../shared/shell-output";
 import type { SandboxDiagnosticCode, SandboxStatus } from "../../../../shared/sandbox-status";
 import { wrapWithSandbox, type SandboxWrapOutcome } from "../../sandbox/sandbox-exec";
+import { diagnoseShellOsError, type ShellExecutionDiagnostic } from "./run-shell-diagnostics";
 import { getFileAccessLevel, resolveFileAccessPath } from "../file-access";
 import { classifyShellEffect, isCatastrophicCommand, type ShellEffect } from "../../shell-execution-policy";
 import { logger, LogTag } from "../../../logger";
+import { getCurrentLevel } from "../../../permission";
 import {
   buildDirectShellInvocation,
   getDefaultShellKind,
@@ -169,6 +171,7 @@ interface ShellResult {
   shell: ShellKind;
   shellExecutable?: string;
   errorCode?: "BASH_UNAVAILABLE";
+  executionDiagnostic?: ShellExecutionDiagnostic;
   exitCode: number | null;
   stdout: string;
   stderr: string;
@@ -211,6 +214,8 @@ async function resolveExecutionPlan(
   requestedShell: ShellKind,
   resolvedShell: ResolvedShellExecutable,
   trustedWorkspaceRoot?: string,
+  writeRoot?: string,
+  gitReadPaths?: string[],
 ): Promise<ExecutionPlan> {
   const base = { command, cwd, requestedShell };
   let outcome: SandboxWrapOutcome;
@@ -220,7 +225,7 @@ async function resolveExecutionPlan(
       cwd,
       requestedShell === "bash" ? resolvedShell.executable : undefined,
       trustedWorkspaceRoot,
-      { holdSession: true },
+      { holdSession: true, ...(writeRoot ? { isolation: { writeRoot, allowWrites: true, ...(gitReadPaths?.length ? { gitReadPaths } : {}) } } : {}) },
     );
   } catch {
     // 契约上 wrapWithSandbox 永不抛错；此处兜底防止 API 破约重新打开 fail-open 缺口
@@ -234,8 +239,8 @@ async function resolveExecutionPlan(
     let released = false;
     return { ...base, kind: "sandboxed", argv: outcome.argv, env: outcome.env, release: () => {
       if (released) return;
-      released = true;
       outcome.release?.();
+      released = true;
     } };
   }
 
@@ -259,7 +264,7 @@ async function resolveExecutionPlan(
       reason: REJECT_REASON.disabled + (specific ? ` ${specific}` : "") };
   }
   return { ...base, kind: "rejected", diagnostic,
-    reason: specific ? `${specific} 本次未执行。${diagnostic?.code === "unsupported_platform" || diagnostic?.code === "busy" ? "" : "请打开「设置 → 工具 → Windows Shell 沙箱」检查或修复后重试。"}`
+    reason: specific ? `${specific} 本次未执行。${["unsupported_platform", "busy", "write_boundary_unverified", "worktree_read_only", "worktree_shell_unsupported"].includes(diagnostic?.code ?? "") ? "" : "请打开「设置 → 工具 → Windows Shell 沙箱」检查或修复后重试。"}`
       : REJECT_REASON[outcome.reason] };
 }
 
@@ -281,6 +286,9 @@ const SANDBOX_DIAGNOSTIC_MESSAGES: Record<SandboxDiagnosticCode, string> = {
   busy: "其他沙箱命令仍在运行，暂时无法切换工作区、权限或修复；请等待完成或停止后台 Shell 任务。",
   environment_disabled: "CYRENE_SRT 环境开关已禁用沙箱，请恢复该开关并重启应用。",
   unsupported_platform: "当前平台无法运行 Windows 沙箱组件。",
+  write_boundary_unverified: "worktree 容器未能准备成功。请检查工作目录、随应用提供的执行组件与 Windows 原生容器支持；更新 Windows 或应用后重试。提升主任务权限不会绕过子任务的容器要求。",
+  worktree_read_only: "当前只读权限不允许为 worktree 子任务启动可写 Shell，请使用只读文件工具。",
+  worktree_shell_unsupported: "当前 Windows worktree 容器不支持 Git Bash 的 MSYS 命名对象。请将命令改写为 shell=cmd 或通过 cmd 调用原生 Node 程序；不会自动转换 Bash 语法或绕过容器执行。",
 };
 
 function describeSandboxRejection(plan: Extract<ExecutionPlan, { kind: "rejected" }>, effect: ShellEffect): string {
@@ -299,7 +307,7 @@ function describeSandboxRejection(plan: Extract<ExecutionPlan, { kind: "rejected
 }
 
 /**
- * 从执行计划构造 spawn 规格：沙箱计划用 SRT 给的 argv/env，直跑计划包装 shell 调用。
+ * 从执行计划构造 spawn 规格：沙箱计划使用后端给出的 argv/env，直跑计划包装 shell 调用。
  * 前台 executePlan 与后台 startShellJob 共用，保证两条路径的进程构造完全一致。
  */
 function buildSpawnSpec(plan: ExecutablePlan, resolvedShell: ResolvedShellExecutable): ShellSpawnSpec {
@@ -307,7 +315,7 @@ function buildSpawnSpec(plan: ExecutablePlan, resolvedShell: ResolvedShellExecut
     return {
       command: plan.argv[0],
       args: plan.argv.slice(1),
-      // 沙箱 env 是 SRT 给的（含必要的 PATH/token 等）
+      // 原样使用对应后端准备的环境；不能合并回宿主的任意变量。
       env: { ...plan.env },
       cwd: plan.cwd,
       windowsVerbatimArguments: false,
@@ -345,13 +353,17 @@ function executePlan(
     let released = false;
     const releaseSession = () => {
       if (released) return;
-      released = true;
       if (plan.kind === "sandboxed") plan.release?.();
+      released = true;
     };
     const processClosed = () => {
       // 取消时父进程可能先退出；等待 taskkill 完成进程树清理才允许撤销 ACL。
-      if (termination) void termination.then(releaseSession, () => {});
-      else releaseSession();
+      const cleanup = () => {
+        try { releaseSession(); }
+        catch { logger.warn(LogTag.BuiltinTools, "[run_shell] 已退出进程的沙箱策略清理等待重试"); }
+      };
+      if (termination) void termination.then(cleanup, () => {});
+      else cleanup();
     };
     (async () => {
       const requestedShell = plan.requestedShell;
@@ -463,16 +475,21 @@ function executePlan(
       // 已发起强制终止的原因。kill 后 close 常在宽限计时器之前到达（taskkill /F 收尸很快），
       // 此时也必须如实上报 timedOut=true + 终止原因，而不是伪装成正常退出（exitCode=1、原因文案丢失）
       let stuckReason: StuckReason | null = null;
+      let terminationFailure: string | undefined;
+      let terminationConfirmed = false;
       // 统一结果构造：被强制终止时 exitCode 置 null、stderr 追加终止原因与引导
-      const buildResult = (exitCode: number | null, spawnError?: string): ShellResult => ({
+      const buildResult = (exitCode: number | null, spawnError?: Error): ShellResult => ({
         shell: requestedShell,
         shellExecutable: resolvedShell.executable,
         exitCode: stuckReason !== null ? null : exitCode,
         stderr: decodeShellOutput(stderrChunks)
           + (stuckReason !== null
-            ? `\n[已终止] ${reasonText[stuckReason]}，进程树已被强制终止。${hintByReason[stuckReason]}`
+            ? terminationFailure
+              ? `\n[终止未确认] ${reasonText[stuckReason]}。${terminationFailure}${ranViaSandbox ? "；沙箱租约仍被保留" : ""}。`
+              : `\n[${terminationConfirmed ? "已终止" : "正在终止"}] ${reasonText[stuckReason]}，${terminationConfirmed ? "进程树终止命令已成功完成" : "已请求终止进程树，尚未确认完成"}。${hintByReason[stuckReason]}`
             : "")
-          + (spawnError ? "\n[spawn error] " + spawnError + (ranViaSandbox ? " [sandbox]" : "") : ""),
+          + (spawnError ? "\n[spawn error] " + spawnError.message + (ranViaSandbox ? " [sandbox]" : "") : ""),
+        ...(spawnError ? { executionDiagnostic: diagnoseShellOsError(spawnError, ranViaSandbox ? "sandbox_launcher" : "shell") } : {}),
         stdout: decodeShellOutput(stdoutChunks),
         captureTruncated,
         ranViaSandbox,
@@ -483,6 +500,11 @@ function executePlan(
         stuckReason = reason;
         console.warn(LOG_PREFIX, `run_shell 终止(${reason})，kill 进程树:`, command);
         termination = killTree(child);
+        void termination.then(() => { terminationConfirmed = true; }, error => {
+          terminationFailure = error instanceof Error ? error.message : "PROCESS_TREE_TERMINATION_FAILED";
+          logger.warn(LogTag.BuiltinTools, `[run_shell] ${terminationFailure}`);
+          finish(buildResult(null));
+        });
         // 宽限期后强制收尸：close 事件要求 stdio 管道全关，taskkill 漏杀孙进程时
         // 管道保持打开、close 永不触发。宽限期内 close 正常到达则由 close 路径带终止原因结算。
         killGraceTimer = setTimeout(() => {
@@ -535,22 +557,27 @@ function executePlan(
         queueOutput("stderr", accepted);
       });
       child.on("error", (err) => {
-        finish(buildResult(-1, err.message));
+        finish(buildResult(-1, err));
       });
       child.on("close", (code) => {
         // kill 发起后 close 先到：buildResult 内部按 stuckReason 合并终止原因，不再伪装正常退出
-        finish(buildResult(code));
+        if (termination) void termination.then(() => finish(buildResult(code)), () => finish(buildResult(code)));
+        else finish(buildResult(code));
       });
     })().catch((err) => {
       // async wrapper 异常兜底（理论上不会走到，wrapWithSandbox 内部已 try/catch，
       // 且安全决策在 resolveExecutionPlan 已完成，此处只影响单次执行的错误上报）
       const msg = err instanceof Error ? err.message : String(err);
-      if (!spawnedChild || spawnedChild.pid == null) releaseSession();
-      else termination = killTree(spawnedChild);
+      if (!spawnedChild || spawnedChild.pid == null) processClosed();
+      else {
+        termination = killTree(spawnedChild);
+        void termination.catch(error => logger.warn(LogTag.BuiltinTools, `[run_shell] 进程树终止未确认，保留沙箱租约: ${String(error)}`));
+      }
       resolve({
         shell: plan.requestedShell,
         exitCode: -1,
         stderr: "[executePlan internal error] " + msg,
+        executionDiagnostic: diagnoseShellOsError(err, plan.kind === "sandboxed" ? "sandbox_launcher" : "shell"),
         stdout: "",
         captureTruncated: false,
         ranViaSandbox: false,
@@ -605,6 +632,8 @@ async function executeRunShell(args: Record<string, unknown>, context?: import("
 
   const level = getFileAccessLevel(context);
   const effect: ShellEffect = classifyShellEffect(command);
+  if (context?.readOnly || (context?.writeRoot && (getCurrentLevel() === "read-only" || getCurrentLevel() === "project-read-only"))) return JSON.stringify({ success: false, errorCode: "TASK_READ_ONLY", category: "permission_denied",
+    command, cwd, exitCode: -1, sandboxed: false, stderr: "[拒绝] 只读子任务不执行 Shell 命令。", stdout: "" });
   if (level === "scoped" && !context?.resolvedWorkspaceRoot) {
     return JSON.stringify({
       success: false, errorCode: "WORKSPACE_REQUIRED", category: "permission_denied",
@@ -624,9 +653,10 @@ async function executeRunShell(args: Record<string, unknown>, context?: import("
     }
     cwd = access.path;
     try {
-      if (!fs.statSync(cwd).isDirectory()) throw new Error("不是目录");
-    } catch {
+      if (!fs.statSync(cwd).isDirectory()) throw Object.assign(new Error("不是目录"), { code: "ENOTDIR" });
+    } catch (error) {
       return JSON.stringify({ success: false, errorCode: "INVALID_CWD", category: "invalid_arguments",
+        executionDiagnostic: diagnoseShellOsError(error, "working_directory"),
         error: `工作目录不存在或无法访问：${cwd}` });
     }
   }
@@ -649,9 +679,9 @@ async function executeRunShell(args: Record<string, unknown>, context?: import("
   // 后台任务不做"无输出判卡死"检测，执行上限沿用 timeout_ms（未传则 30 分钟）；
   // 与本轮 agent 调用解耦——取消本轮不杀后台任务，由用户 stop / 执行上限 / 应用退出控制。
   if (args.run_in_background === true || args.run_in_background === "true") {
-    const plan: ExecutionPlan = level === "full"
+    const plan: ExecutionPlan = level === "full" && !context?.writeRoot
       ? { kind: "direct", command, cwd, requestedShell }
-      : await resolveExecutionPlan(command, cwd, requestedShell, resolvedShell, context?.resolvedWorkspaceRoot);
+      : await resolveExecutionPlan(command, cwd, requestedShell, resolvedShell, context?.resolvedWorkspaceRoot, context?.writeRoot, context?.worktreeGitReadPaths);
     if (plan.kind === "rejected") return describeSandboxRejection(plan, effect);
     let spec: ShellSpawnSpec;
     let started: { jobId: string; logFile: string };
@@ -665,7 +695,13 @@ async function executeRunShell(args: Record<string, unknown>, context?: import("
     } catch (error) {
       // startShellJob 拒绝只发生于未启动的路径；成功交接后的租约由真实进程结束回调释放。
       if (plan.kind === "sandboxed") plan.release?.();
-      throw error;
+      // Database/log/cancellation failures also reject here. Only a native spawn
+      // error identifies the launcher; preserve other errors and AbortError.
+      const syscall = error && typeof error === "object" ? (error as NodeJS.ErrnoException).syscall : undefined;
+      if (context?.signal?.aborted || typeof syscall !== "string" || !syscall.startsWith("spawn ")) throw error;
+      return JSON.stringify({ command, cwd, shell: requestedShell, success: false, errorCode: "SHELL_START_FAILED",
+        executionDiagnostic: diagnoseShellOsError(error, plan.kind === "sandboxed" ? "sandbox_launcher" : "shell"),
+        exitCode: -1, sandboxed: plan.kind === "sandboxed", stderr: error instanceof Error ? error.message : String(error), stdout: "" });
     }
     const { jobId, logFile } = started;
     logger.info(LogTag.BuiltinTools, `[run_shell] background ${jobId} started: command="${command}" totalMs=${timeoutPolicy.totalMs}`);
@@ -684,7 +720,7 @@ async function executeRunShell(args: Record<string, unknown>, context?: import("
   }
 
   // full 档位：直接 spawn，不走沙箱（用户已选择完全信任）
-  if (level === "full") {
+  if (level === "full" && !context?.writeRoot) {
     logger.info(LogTag.BuiltinTools, `[run_shell] full level → direct ${requestedShell} (no sandbox)`);
     const result = await executePlan({ kind: "direct", command, cwd, requestedShell }, resolvedShell, context?.signal, timeoutPolicy, context?.onShellOutput);
     logger.info(LogTag.BuiltinTools, `[run_shell] [full] done: exitCode=${result.exitCode} timedOut=${result.timedOut} stdout.len=${result.stdout.length} stderr.len=${result.stderr.length}`);
@@ -692,6 +728,7 @@ async function executeRunShell(args: Record<string, unknown>, context?: import("
     // 尾窗始终覆盖 stdout 末尾——测试/构建命令的汇总行（Test Files/Tests passed）就在那里。
     return JSON.stringify({
       command, cwd, shell: result.shell, shellExecutable: result.shellExecutable, errorCode: result.errorCode,
+      executionDiagnostic: result.executionDiagnostic,
       exitCode: result.exitCode,
       timedOut: result.timedOut,
       captureTruncated: result.captureTruncated,
@@ -702,7 +739,7 @@ async function executeRunShell(args: Record<string, unknown>, context?: import("
     });
   }
 
-  const plan = await resolveExecutionPlan(command, cwd, requestedShell, resolvedShell, context?.resolvedWorkspaceRoot);
+  const plan = await resolveExecutionPlan(command, cwd, requestedShell, resolvedShell, context?.resolvedWorkspaceRoot, context?.writeRoot, context?.worktreeGitReadPaths);
   if (plan.kind === "rejected") return describeSandboxRejection(plan, effect);
 
   const result = await executePlan(plan, resolvedShell, context?.signal, timeoutPolicy, context?.onShellOutput);
@@ -710,6 +747,7 @@ async function executeRunShell(args: Record<string, unknown>, context?: import("
   // 字段顺序契约同 full 档位：stdout 置尾，保证尾窗覆盖汇总行
   return JSON.stringify({
     command, cwd, shell: result.shell, shellExecutable: result.shellExecutable, errorCode: result.errorCode,
+    executionDiagnostic: result.executionDiagnostic,
     exitCode: result.exitCode,
     timedOut: result.timedOut,
     captureTruncated: result.captureTruncated,

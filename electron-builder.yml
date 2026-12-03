@@ -50,6 +50,8 @@ extraFiles:
   - from: skills
     to: skills
 extraResources:
+  - from: resources/bin/mxc
+    to: bin/mxc
   - from: resources/bin/cyrene-screenshot.exe
     to: bin/cyrene-screenshot.exe
   - from: resources/bin/mpv

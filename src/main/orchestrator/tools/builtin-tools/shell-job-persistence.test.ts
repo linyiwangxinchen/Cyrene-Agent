@@ -11,9 +11,10 @@ import { createShutdownCoordinator } from "../../../application/shutdown";
 import { createStartupReadiness } from "../../../application/readiness";
 import { executeToolDefinition } from "../registry/tool-executor";
 
-const mocks = vi.hoisted(() => ({ root: "", spawn: vi.fn(), resolveShellExecutable: vi.fn() }));
+const mocks = vi.hoisted(() => ({ root: "", spawn: vi.fn(), resolveShellExecutable: vi.fn(), captureIdentity: vi.fn(), terminateVerified: vi.fn() }));
 vi.mock("electron", () => ({ app: { getPath: () => mocks.root } }));
 vi.mock("child_process", () => ({ spawn: mocks.spawn }));
+vi.mock("./shell-process-identity", () => ({ captureShellProcessIdentity: mocks.captureIdentity, terminateVerifiedShellTree: mocks.terminateVerified }));
 // This suite owns mocked job processes, not interpreter discovery. Otherwise
 // Linux Bash probes receive the same never-finishing fake job and time out.
 vi.mock("../../shell-runtime", async importOriginal => ({
@@ -43,6 +44,8 @@ beforeEach(async () => {
     queueMicrotask(() => child.emit("spawn"));
     return child;
   });
+  mocks.captureIdentity.mockReset().mockResolvedValue("123456789");
+  mocks.terminateVerified.mockReset().mockResolvedValue(undefined);
   mocks.resolveShellExecutable.mockReset().mockImplementation(async kind => ({
     kind, executable: kind === "cmd" ? "fixture-cmd.exe" : "/fixture/bin/bash",
   }));
@@ -90,13 +93,93 @@ describe("shell job SQLite lifecycle (isolated data, mocked processes)", () => {
     const terminator = new EventEmitter();
     mocks.spawn.mockReturnValueOnce(terminator);
     const stopping = manager.stopShellJob(jobId);
-    await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledWith("taskkill", ["/pid", "12345", "/T", "/F"], expect.any(Object)));
+    await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledWith(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"), ["/pid", "12345", "/T", "/F"], expect.any(Object)));
     child.emit("close", 1);
     await Promise.resolve();
     expect(onProcessExit).not.toHaveBeenCalled();
     terminator.emit("close", 0);
     await stopping;
     expect(onProcessExit).toHaveBeenCalledTimes(1);
+  });
+
+  it.runIf(process.platform === "win32").each(["nonzero", "spawn-error"])("taskkill %s 不释放后台租约，失败诊断写入持久日志", async failure => {
+    Object.assign(child, { pid: 12345 });
+    const onProcessExit = vi.fn();
+    const { jobId, logFile } = await manager.startShellJob({ ...options(), onProcessExit });
+    const terminator = new EventEmitter();
+    mocks.spawn.mockReturnValueOnce(terminator);
+    const stopping = manager.stopShellJob(jobId);
+    const rejected = expect(stopping).rejects.toMatchObject({ code: "PROCESS_TREE_TERMINATION_FAILED" });
+    await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledTimes(2));
+    child.emit("close", 1);
+    if (failure === "nonzero") terminator.emit("close", 5);
+    else terminator.emit("error", Object.assign(new Error("unavailable"), { code: "ENOENT" }));
+    await rejected;
+    await expect.poll(() => fs.readFileSync(logFile, "utf8")).toContain("PROCESS_TREE_TERMINATION_FAILED");
+    expect(fs.readFileSync(logFile, "utf8")).toContain(failure === "nonzero" ? "exit=5" : "ENOENT");
+    expect(onProcessExit).not.toHaveBeenCalled();
+    child.emit("close", 1); await Promise.resolve();
+    expect(onProcessExit).not.toHaveBeenCalled();
+  });
+
+  it.runIf(process.platform === "win32")("retries a failed tree stop using the captured creation identity, then releases once", async () => {
+    Object.assign(child, { pid: 12345 });
+    const release = vi.fn();
+    const { jobId } = await manager.startShellJob({ ...options(), onProcessExit: release });
+    const terminator = new EventEmitter(); mocks.spawn.mockReturnValueOnce(terminator);
+    const first = manager.stopShellJob(jobId);
+    const rejection = expect(first).rejects.toMatchObject({ code: "PROCESS_TREE_TERMINATION_FAILED" });
+    await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledTimes(2));
+    terminator.emit("close", 5); await rejection;
+    await expect.poll(async () => (await database().call<ShellJobRecord>("shellJobs.get", jobId)).status).toBe("stopped");
+    expect(release).not.toHaveBeenCalled();
+    mocks.terminateVerified.mockImplementationOnce(async () => { child.emit("close", 1); });
+    expect(await manager.stopShellJob(jobId)).toMatchObject({ status: "stopped" });
+    expect(mocks.terminateVerified).toHaveBeenCalledWith(12345, "123456789");
+    await expect.poll(() => release.mock.calls.length).toBe(1);
+    await manager.stopShellJob(jobId); expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it.runIf(process.platform === "win32")("retains cleanup when the PID identity changes instead of killing a replacement process", async () => {
+    Object.assign(child, { pid: 12345 });
+    const release = vi.fn();
+    const { jobId } = await manager.startShellJob({ ...options(), onProcessExit: release });
+    const terminator = new EventEmitter(); mocks.spawn.mockReturnValueOnce(terminator);
+    const first = manager.stopShellJob(jobId), rejected = expect(first).rejects.toThrow("TERMINATION_FAILED");
+    await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledTimes(2));
+    terminator.emit("close", 5); await rejected;
+    mocks.terminateVerified.mockRejectedValue(new Error("PROCESS_TREE_IDENTITY_UNVERIFIED"));
+    await expect(manager.stopShellJob(jobId)).rejects.toThrow("IDENTITY_UNVERIFIED");
+    expect(mocks.spawn).toHaveBeenCalledTimes(2); expect(release).not.toHaveBeenCalled();
+    child.emit("close", 1);
+    await expect(manager.stopShellJob(jobId)).rejects.toThrow("IDENTITY_UNVERIFIED");
+    expect(release).not.toHaveBeenCalled();
+  });
+
+  it.runIf(process.platform === "win32")("does not trust a late identity or retry a parent that exited while descendants still hold stdio", async () => {
+    Object.assign(child, { pid: 12345 });
+    let identity!: (value: string) => void;
+    mocks.captureIdentity.mockReturnValueOnce(new Promise<string>(resolve => { identity = resolve; }));
+    const release = vi.fn();
+    const { jobId } = await manager.startShellJob({ ...options(), onProcessExit: release });
+    const terminator = new EventEmitter(); mocks.spawn.mockReturnValueOnce(terminator);
+    const first = manager.stopShellJob(jobId), rejected = expect(first).rejects.toThrow("TERMINATION_FAILED");
+    await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledTimes(2));
+    terminator.emit("close", 5); await rejected;
+    child.emit("exit", 1); // deliberately no close: a descendant still owns the pipes
+    identity("replacement-process-identity");
+    await expect(manager.stopShellJob(jobId)).rejects.toThrow("IDENTITY_UNVERIFIED");
+    expect(mocks.terminateVerified).not.toHaveBeenCalled();
+    expect(mocks.spawn).toHaveBeenCalledTimes(2); expect(release).not.toHaveBeenCalled();
+  });
+
+  it("retries only resource cleanup after confirmed process exit without repeating the command", async () => {
+    const release = vi.fn().mockImplementationOnce(() => { throw new Error("policy busy"); });
+    const { jobId } = await manager.startShellJob({ ...options(), onProcessExit: release });
+    child.emit("close", 0);
+    await expect.poll(() => release.mock.calls.length).toBe(1);
+    expect(await manager.stopShellJob(jobId)).toMatchObject({ status: "exited", exitCode: 0 });
+    expect(release).toHaveBeenCalledTimes(2); expect(mocks.spawn).toHaveBeenCalledTimes(1);
   });
 
   it("waits for the child spawn event before confirming startup", async () => {
@@ -357,7 +440,7 @@ describe("shell job SQLite lifecycle (isolated data, mocked processes)", () => {
     let finished = false;
     const shutdown = manager.disposeAllShellJobs().then(() => { finished = true; });
     try {
-      await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledWith("taskkill", ["/pid", "12345", "/T", "/F"], expect.any(Object)));
+      await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledWith(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"), ["/pid", "12345", "/T", "/F"], expect.any(Object)));
       await vi.waitFor(async () => expect(await database().call("shellJobs.get", jobId)).toMatchObject({ status: "stopped", reason: "app_exiting" }));
       expect(finished).toBe(false);
     } finally { terminator.emit("close", 0); await shutdown; }

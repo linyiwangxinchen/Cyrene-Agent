@@ -40,12 +40,62 @@ const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("
 const notice = () => host.querySelector('[role="status"]')?.textContent ?? "";
 async function click(label: string) { await act(async () => button(label).click()); }
 
+it("额外目录只在用户选择后增加，撤销按 id 传给主进程", async () => {
+  const entry = { id: "opaque-runtime", path: "D:\\Tools\\Extra Runtime", createdAt: 1, available: true };
+  const list = vi.fn().mockResolvedValue({ directories: [entry] });
+  const add = vi.fn().mockResolvedValue({ ok: false, code: "cancelled", directories: [entry] });
+  const remove = vi.fn().mockResolvedValue({ ok: true, directories: [] });
+  Object.assign(api, { listSandboxRuntimeDirectories: list, addSandboxRuntimeDirectory: add, removeSandboxRuntimeDirectory: remove });
+  await render();
+  expect(host.textContent).toContain(entry.path);
+  expect(add).not.toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
+  await click("选择目录");
+  expect(add).toHaveBeenCalledExactlyOnceWith();
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  await click("撤销");
+  expect(remove).toHaveBeenCalledExactlyOnceWith(entry.id);
+  expect(host.textContent).not.toContain(entry.path);
+  expect(host.textContent).toContain("未添加额外目录");
+});
+
+it("活动命令导致撤销失败时保持列表并显示可操作原因", async () => {
+  const entry = { id: "runtime", path: "D:\\runtime", createdAt: 1, available: false };
+  Object.assign(api, {
+    listSandboxRuntimeDirectories: vi.fn().mockResolvedValue({ directories: [entry] }),
+    addSandboxRuntimeDirectory: vi.fn(),
+    removeSandboxRuntimeDirectory: vi.fn().mockResolvedValue({ ok: false, code: "busy", directories: [entry] }),
+  });
+  await render();
+  expect(host.textContent).toContain("目录不可用");
+  await click("撤销");
+  expect(host.textContent).toContain(entry.path);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("等待结束或停止");
+});
+
+it("目录修改并发点击只发出一个请求，等待期间禁用增删", async () => {
+  let finish!: (result: unknown) => void;
+  const add = vi.fn().mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  Object.assign(api, {
+    listSandboxRuntimeDirectories: vi.fn().mockResolvedValue({ directories: [] }),
+    addSandboxRuntimeDirectory: add, removeSandboxRuntimeDirectory: vi.fn(),
+  });
+  await render();
+  await act(async () => { button("选择目录").click(); button("选择目录").click(); });
+  expect(add).toHaveBeenCalledTimes(1);
+  expect(button("选择目录").disabled).toBe(true);
+  await act(async () => finish({ ok: true, directories: [] }));
+  expect(button("选择目录").disabled).toBe(false);
+});
+
 it("打开设置只检测，明确安装需要管理员确认", async () => {
   await render();
   expect(api.getSandboxStatus).toHaveBeenCalledTimes(1);
   expect(api.repairSandbox).not.toHaveBeenCalled();
   expect(notice()).toContain("尚未安装");
   expect(host.textContent).toContain("Windows 管理员确认（UAC）");
+  expect(host.textContent).toContain("沿用该账号既有文件权限");
+  expect(host.textContent).toContain("worktree 子任务使用独立的 Windows 原生容器");
 });
 
 it("仅用户点击修复才安装，并发点击只调用一次，依赖通过不标记会话就绪", async () => {
@@ -137,4 +187,59 @@ it("桥接异常仅显示固定错误，检测失败后可以重试", async () =
   expect(notice()).not.toMatch(/Authorization|sk-secret|private-body/);
   await click("重新检测");
   expect(notice()).toContain("尚未安装");
+});
+
+it("SRT 尚未安装与 MXC 可用独立显示，打开设置不触发安装", async () => {
+  const probe = vi.fn().mockResolvedValue({ state: "available" });
+  Object.assign(api, { getWorktreeSandboxStatus: probe });
+  await render();
+  expect(notice()).toContain("尚未安装");
+  expect(host.querySelector('[data-testid="worktree-sandbox-status"]')?.textContent).toContain("原生容器能力检查通过");
+  expect(host.textContent).toContain("此结果不代表任务已经运行");
+  expect(probe).toHaveBeenCalledTimes(1);
+  expect(api.repairSandbox).not.toHaveBeenCalled();
+});
+it("SRT 可用不会掩盖 MXC 缺失，独立重试也不安装 SRT", async () => {
+  api.getSandboxStatus.mockResolvedValue({ state: "available" });
+  const probe = vi.fn().mockResolvedValueOnce({ state: "failed", code: "helper_missing", raw: "private sk-secret" })
+    .mockResolvedValueOnce({ state: "available" });
+  Object.assign(api, { getWorktreeSandboxStatus: probe });
+  await render();
+  expect(notice()).toContain("依赖检查通过");
+  expect(host.textContent).toContain("MXC 程序缺失");
+  expect(host.textContent).not.toMatch(/private|sk-secret/);
+  await click("检测 worktree 容器");
+  expect(probe).toHaveBeenCalledTimes(2);
+  expect(api.getSandboxStatus).toHaveBeenCalledTimes(1);
+  expect(api.repairSandbox).not.toHaveBeenCalled();
+});
+it("非 Windows 平台保留明确的 worktree 支持范围", async () => {
+  api.getSandboxStatus.mockResolvedValue({ state: "unsupported", code: "unsupported_platform" });
+  Object.assign(api, { getWorktreeSandboxStatus: vi.fn().mockResolvedValue({ state: "unsupported", code: "unsupported_platform" }) });
+  await render();
+  expect(host.textContent).toContain("Worktree Shell 当前仅支持 Windows");
+  expect(button("安装 / 修复")).toBeUndefined();
+});
+it("MXC 检测并发仅发一次，错误只显示固定文案", async () => {
+  let fail!: (error: Error) => void;
+  const probe = vi.fn().mockImplementation(() => new Promise((_resolve, reject) => { fail = reject; }));
+  Object.assign(api, { getWorktreeSandboxStatus: probe });
+  await render();
+  await act(async () => { button("检测 worktree 容器").click(); button("检测 worktree 容器").click(); });
+  expect(probe).toHaveBeenCalledTimes(1);
+  await act(async () => fail(new Error("private-secret")));
+  expect(host.textContent).toContain("MXC 能力检测未完成");
+  expect(host.textContent).not.toContain("private-secret");
+  expect(button("检测 worktree 容器").disabled).toBe(false);
+});
+it("损坏的目录配置明确报错并禁用增删，不冒充空列表", async () => {
+  const add = vi.fn(), remove = vi.fn();
+  Object.assign(api, { listSandboxRuntimeDirectories: vi.fn().mockResolvedValue({ directories: [], loadError: "settings_unreadable" }),
+    addSandboxRuntimeDirectory: add, removeSandboxRuntimeDirectory: remove });
+  await render();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("已保留原文件并停用额外目录");
+  expect(host.textContent).not.toContain("未添加额外目录");
+  expect(button("选择目录").disabled).toBe(true);
+  await click("选择目录");
+  expect(add).not.toHaveBeenCalled(); expect(remove).not.toHaveBeenCalled();
 });

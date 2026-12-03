@@ -26,8 +26,10 @@ import * as path from "path";
 import { logger, LogTag } from "../../logger";
 import { getCurrentLevel } from "../../permission";
 import type { AgentFileAccessLevel } from "../../permission-policy";
-import type { SandboxDiagnosticCode, SandboxStatus } from "../../../shared/sandbox-status";
+import type { SandboxDiagnosticCode, SandboxStatus, SandboxRuntimeDirectories, SandboxRuntimeDirectoryResult } from "../../../shared/sandbox-status";
 import { discoverScopedRuntimeReadPaths } from "./scoped-runtime-paths";
+import { getRuntimeDirectoryStore } from "./runtime-directory-store";
+import { prepareWorktreeShell, recoverWorktreeShellPolicies } from "./worktree-shell";
 
 // ── 模块级单例 ──────────────────────────────────────────
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -40,6 +42,40 @@ let srtWin: any = null;
 let srtWinExePath: string | null = null;
 let sandboxReady = false;
 let sandboxDisabled = false;
+let activeWorktreeLeases = 0;
+const pendingWorktreeReleases = new Set<() => void>();
+let policyRecovery: Promise<void> | undefined;
+function retryWorktreeReleases(): boolean {
+  for (const release of [...pendingWorktreeReleases]) {
+    try { release(); } catch { /* Retain the exact callback and its lease for retry. */ }
+  }
+  return pendingWorktreeReleases.size === 0;
+}
+function holdWorktreePolicy(prepared: Awaited<ReturnType<typeof prepareWorktreeShell>>): () => void {
+  activeWorktreeLeases++;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    try { prepared.release(); }
+    catch (error) {
+      pendingWorktreeReleases.add(release);
+      logger.warn(LogTag.Runtime, "[Sandbox] Worktree request file cleanup pending retry");
+      throw error;
+    }
+    released = true;
+    pendingWorktreeReleases.delete(release);
+    activeWorktreeLeases--;
+  };
+  return release;
+}
+async function recoverOldWorktreePolicies(): Promise<void> {
+  await (policyRecovery ??= recoverWorktreeShellPolicies().then(result => {
+    if (result.failed) logger.warn(LogTag.Runtime, "[Sandbox] Some old worktree request files remain for recovery");
+  }).catch(() => {
+    policyRecovery = undefined;
+    logger.warn(LogTag.Runtime, "[Sandbox] Worktree request file recovery could not complete");
+  }));
+}
 let initAttempted = false;
 /** 请求集合也包含未能应用的可选授权，避免每条命令重复尝试同一组 ACL。 */
 let sandboxSessionKey: string | null = null;
@@ -349,8 +385,9 @@ async function revokeBootstrapRuntime(): Promise<void> {
     // revoke 按 holder 撤销全部 grants，无单路径选项；只在无活动租约、整个
     // SDK 会话停止后调用。使用授权时捕获的身份，不受后续状态探测/重装影响。
     const outcomes = await srtModule.revokeWindowsAcl(bootstrapGrant);
+    const restored = await srtModule.restoreWindowsAcl(bootstrapGrant);
     const success = new Set(["revoked", "stillHeld", "restored", "alreadyOriginal"]);
-    if (!Array.isArray(outcomes) || outcomes.some(entry => !success.has(entry?.status))) {
+    if (!Array.isArray(outcomes) || !Array.isArray(restored) || [...outcomes, ...restored].some(entry => !success.has(entry?.status))) {
       throw new Error("Sandbox runtime access cleanup incomplete");
     }
     bootstrapGrant = null;
@@ -390,6 +427,7 @@ async function installSandbox(): Promise<InstallationProbe> {
 /** 仅由用户点击安装/修复触发；安装后显示 available，工作区仍需实际初始化。 */
 export function repairSandbox(): Promise<SandboxStatus> {
   return serialized(async () => {
+    retryWorktreeReleases();
     const environment = environmentStatus();
     if (environment) return remember(environment);
     if (activeLeases > 0) return busyStatus();
@@ -418,7 +456,12 @@ async function ensureReady(cwd: string, trustedWorkspaceRoot: string | undefined
     remember({ state: "failed", code: "workspace_unavailable", stage: "initialize" });
     return false;
   }
-  const runtimeReadPaths = level === "scoped" ? discoverScopedRuntimeReadPaths({ workspaceRoot, binShell }) : [];
+  const runtimeStore = level === "scoped" ? await getRuntimeDirectoryStore() : undefined;
+  const explicitRuntimeReadPaths = runtimeStore?.readPaths(workspaceRoot) ?? [];
+  const runtimeReadPaths = runtimeStore ? [...new Set([
+    ...runtimeStore.filterDiscoveredPaths(discoverScopedRuntimeReadPaths({ workspaceRoot, binShell })),
+    ...explicitRuntimeReadPaths,
+  ])].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())) : [];
   const desiredSessionKey = JSON.stringify({ level, workspaceRoot, runtimeReadPaths });
   if (sandboxReady && sandboxSessionKey === desiredSessionKey) return true;
   // 后台 Bash 可能需要 PATH 之外的 Git；同根 CMD 需求更少时，不能撤销它的
@@ -458,7 +501,9 @@ async function ensureReady(cwd: string, trustedWorkspaceRoot: string | undefined
       // 已安装的工具可能可执行但不可修改 DACL。仅此可选授权失败可重试基础
       // 沙箱；SDK 先 grant 再 stamp，仅 grant 失败能确定尚未写入 deny ACE。
       // stamp/bootstrap/WFP 等错误仍关闭执行，基础工作区 ACL 也必须真实成功。
-      if (runtimeReadPaths.length === 0 || code !== "acl_grant_failed") throw error;
+      // Explicit user grants must either apply or produce an actionable failure;
+      // silently dropping them would make saved settings claim unavailable access.
+      if (runtimeReadPaths.length === 0 || explicitRuntimeReadPaths.length > 0 || code !== "acl_grant_failed") throw error;
       if (!await resetManager()) return rejectAttempt(lastStatus);
       appliedRuntimeReadPaths = [];
       await grantBootstrapRuntime(installation.sandboxUserSid);
@@ -491,17 +536,54 @@ export type SandboxWrapOutcome =
   | { ok: true; argv: string[]; env: NodeJS.ProcessEnv; release?: () => void }
   | { ok: false; reason: "disabled" | "not_ready" | "wrap_failed"; detail?: string; diagnostic?: SandboxStatus };
 
+/** Trusted tool context only; never sourced from model command arguments. */
+export interface SandboxIsolation { writeRoot: string; allowWrites: boolean; gitReadPaths?: string[] }
+
 /** 租约保留到子进程真正结束，防止运行中的会话被 repair/reset 或另一工作区撤销。 */
 export function wrapWithSandbox(
   command: string,
   cwd?: string,
   binShell?: string,
   trustedWorkspaceRoot?: string,
-  options?: { holdSession?: boolean },
+  options?: { holdSession?: boolean; isolation?: SandboxIsolation },
 ): Promise<SandboxWrapOutcome> {
   const level = getCurrentLevel();
   return serialized(async () => {
     if (getCurrentLevel() !== level) return { ok: false, reason: "not_ready", diagnostic: busyStatus() };
+    const worktreeCleanupReady = retryWorktreeReleases();
+    // A subtask has its own container policy even when its parent has full access.
+    // MXC does not share the SRT account, installation, ACLs, or global session.
+    if (options?.isolation) {
+      if (!isWindows()) return { ok: false, reason: "disabled", diagnostic: { state: "unsupported", code: "unsupported_platform" } };
+      if (!worktreeCleanupReady) return { ok: false, reason: "not_ready", diagnostic: busyStatus() };
+      await recoverOldWorktreePolicies();
+      if (!options.isolation.allowWrites || level === "read-only" || level === "project-read-only") {
+        return { ok: false, reason: "not_ready", diagnostic: { state: "failed", code: "worktree_read_only" } };
+      }
+      let prepared: Awaited<ReturnType<typeof prepareWorktreeShell>> | undefined;
+      let releasePrepared: (() => void) | undefined;
+      try {
+        const writeRoot = fs.realpathSync.native(options.isolation.writeRoot);
+        const runtimeStore = await getRuntimeDirectoryStore();
+        const readPaths = [...new Set([
+          ...runtimeStore.filterDiscoveredPaths(discoverScopedRuntimeReadPaths({ workspaceRoot: writeRoot, binShell, includeSystemInstallations: true })),
+          ...runtimeStore.readPaths(writeRoot),
+          ...(options.isolation.gitReadPaths ?? []),
+        ])];
+        prepared = await prepareWorktreeShell({ command, cwd: cwd || writeRoot, writeRoot, readPaths, binShell });
+        releasePrepared = holdWorktreePolicy(prepared);
+        if (getCurrentLevel() !== level) {
+          releasePrepared();
+          return { ok: false, reason: "not_ready", diagnostic: busyStatus() };
+        }
+        return { ok: true, argv: prepared.argv, env: prepared.env, release: releasePrepared };
+      } catch (error) {
+        try { releasePrepared?.(); } catch { /* The exact policy and lease remain in the retry queue. */ }
+        const unsupportedShell = (error as { code?: string; reason?: string })?.code === "worktree_shell_unavailable"
+          && (error as { reason?: string }).reason === "unsupported_shell";
+        return { ok: false, reason: "not_ready", diagnostic: { state: "failed", code: unsupportedShell ? "worktree_shell_unsupported" : "write_boundary_unverified", stage: "initialize" } };
+      }
+    }
     const environment = environmentStatus();
     if (environment) return { ok: false, reason: "disabled", diagnostic: remember(environment) };
     if (level === "full") return { ok: false, reason: "disabled", detail: "full level" };
@@ -515,9 +597,9 @@ export function wrapWithSandbox(
       if (!customConfig) return { ok: false, reason: "not_ready", diagnostic: busyStatus() };
       const wrapped = await srtModule.SandboxManager.wrapWithSandboxArgv(command, binShell, customConfig, undefined, resolvedCwd, undefined);
       if (!wrapped || !Array.isArray(wrapped.argv) || wrapped.argv.length === 0 || !wrapped.argv.every((arg: unknown) => typeof arg === "string")) {
-        return { ok: false, reason: "wrap_failed", diagnostic: remember({ state: "failed", code: "wrap_failed", stage: "wrap" }) };
+        throw new Error("Invalid sandbox argv");
       }
-      if (getCurrentLevel() !== level) return { ok: false, reason: "not_ready", diagnostic: busyStatus() };
+      if (getCurrentLevel() !== level) throw new Error("Permission changed during sandbox preparation");
       let release: (() => void) | undefined;
       if (options?.holdSession) {
         activeLeases++;
@@ -533,6 +615,7 @@ export function wrapWithSandbox(
 
 export function resetSandbox(): Promise<SandboxStatus> {
   return serialized(async () => {
+    retryWorktreeReleases();
     if (activeLeases > 0) return busyStatus();
     restoreRetryBudget();
     if (!await resetManager()) return { ...lastStatus };
@@ -541,5 +624,33 @@ export function resetSandbox(): Promise<SandboxStatus> {
     if (environment) return remember(environment);
     return remember(srtModule && srtWin ? (await probeInstallation()).status
       : { state: "failed", code: "module_unavailable", stage: "load" });
+  });
+}
+
+export async function listSandboxRuntimeDirectories(): Promise<SandboxRuntimeDirectories> {
+  return (await getRuntimeDirectoryStore()).list();
+}
+
+/** Settings-only host operation. Never offered as a tool or accepted from model arguments.
+ * Reset and verify cleanup before changing the durable grant set; running processes keep
+ * their current session and make edits fail busy instead of falsely reporting revocation. */
+export function changeSandboxRuntimeDirectory(change: { add: string } | { remove: string }): Promise<SandboxRuntimeDirectoryResult> {
+  return serialized(async () => {
+    retryWorktreeReleases();
+    const store = await getRuntimeDirectoryStore();
+    const reject = (code: Exclude<SandboxRuntimeDirectoryResult, { ok: true }>["code"]): SandboxRuntimeDirectoryResult => ({ ok: false, code, ...store.list() });
+    if (!isWindows()) return reject("unsupported_platform");
+    if (activeLeases > 0 || activeWorktreeLeases > 0) return reject("busy");
+    let canonical: string | undefined;
+    if ("add" in change) {
+      const checked = store.validate(change.add);
+      if ("code" in checked) return reject(checked.code);
+      canonical = checked.path;
+    } else if (!store.has(change.remove)) return reject("not_found");
+    if (!await resetManager()) return reject("cleanup_failed");
+    const failure = "add" in change ? store.add(canonical!) : store.remove(change.remove);
+    if (failure) return reject(failure);
+    restoreRetryBudget();
+    return { ok: true, ...store.list() };
   });
 }

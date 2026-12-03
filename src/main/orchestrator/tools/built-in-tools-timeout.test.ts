@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import path from "node:path";
 import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { executeToolDefinition } from "./registry/tool-executor";
 import { toolRegistry } from "./registry/tool-registry";
@@ -19,6 +20,7 @@ class FakeChildProcess extends EventEmitter {
 
 describe.runIf(process.platform === "win32")("run_shell timeout lifecycle", () => {
   let commandChild: FakeChildProcess;
+  let terminatorChild: FakeChildProcess;
   let nextPid = 4100;
 
   beforeAll(async () => {
@@ -30,7 +32,8 @@ describe.runIf(process.platform === "win32")("run_shell timeout lifecycle", () =
     childProcessMock.spawn.mockReset();
     childProcessMock.spawn.mockImplementation((command: string) => {
       const child = new FakeChildProcess(nextPid++);
-      if (command.toLowerCase() !== "taskkill") commandChild = child;
+      if (/^taskkill(?:\.exe)?$/i.test(path.win32.basename(command))) terminatorChild = child;
+      else commandChild = child;
       return child;
     });
   });
@@ -70,11 +73,14 @@ describe.runIf(process.platform === "win32")("run_shell timeout lifecycle", () =
     await vi.advanceTimersByTimeAsync(1);
     const outcome = await pending;
 
-    expect(childProcessMock.spawn).toHaveBeenCalledWith(
-      "taskkill",
+    const terminationCall = childProcessMock.spawn.mock.calls.at(-1)!;
+    // Only compare the termination command: dumping a failed spawn call also
+    // prints the command's inherited environment, which may contain secrets.
+    expect(terminationCall.slice(0, 2)).toEqual([
+      path.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"),
       ["/pid", String(commandChild.pid), "/T", "/F"],
-      expect.objectContaining({ shell: false }),
-    );
+    ]);
+    expect(terminationCall[2].shell).toBe(false);
     expect(outcome).toMatchObject({
       status: "failed",
       errorCode: "E_TOOL_TIMEOUT",
@@ -149,8 +155,13 @@ describe.runIf(process.platform === "win32")("run_shell timeout lifecycle", () =
 
   it("kill 后 close 先于宽限期到达：仍如实上报 timedOut=true 与终止原因（而非伪装成正常退出）", async () => {
     const { pending } = await start();
+    let settled = false;
+    void pending.then(() => { settled = true; });
     await vi.advanceTimersByTimeAsync(121_000); // idle 触发 → killTree
-    commandChild.emit("close", 1);              // taskkill 收尸快，close 在 2s 宽限内到达
+    commandChild.emit("close", 1);              // 父进程先关闭，不代表整棵树已停止
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toBe(false);
+    terminatorChild.emit("close", 0);           // taskkill 成功后才确认终止
     const outcome = await pending;
 
     expect(outcome).toMatchObject({ status: "failed", errorCode: "E_TOOL_TIMEOUT", category: "timeout" });

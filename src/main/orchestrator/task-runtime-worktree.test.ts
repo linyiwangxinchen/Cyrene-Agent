@@ -102,7 +102,16 @@ describe("task isolation=worktree", () => {
 
     const worktreePath = path.join(repo, ".cyrene", "worktrees", result.taskId);
     expect(contexts[0]).toMatchObject({ resolvedWorkspaceRoot: worktreePath, writeRoot: worktreePath });
+    expect(contexts[0].worktreeGitReadPaths).toEqual([
+      fs.realpathSync.native(path.join(repo, ".git")), fs.realpathSync.native(path.join(repo, ".git", "worktrees", result.taskId)),
+    ]);
     expect(systemPrompt).toContain("独立 git worktree");
+    expect(systemPrompt).toContain("Git 元数据只读");
+    expect(systemPrompt).toContain("提交与合并由主任务处理");
+    if (process.platform === "win32") {
+      expect(systemPrompt).toContain("Git Bash/MSYS 当前与容器不兼容");
+      expect(systemPrompt).toContain("联网默认不可用，应使用已有本地依赖");
+    } else expect(systemPrompt).not.toContain("Git Bash/MSYS 当前与容器不兼容");
     expect(fs.readFileSync(path.join(repo, "README.md"), "utf8")).toBe("hello\n");
     expect(fs.readFileSync(path.join(worktreePath, "README.md"), "utf8")).toBe("from task\n");
     expect(result.worktree).toMatchObject({ kind: "retained", branch: `cyrene/task-${result.taskId}`, worktreePath, uncommitted: true });

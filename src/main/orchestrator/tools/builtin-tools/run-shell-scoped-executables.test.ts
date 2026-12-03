@@ -7,18 +7,19 @@ import type { ToolContext } from "../registry/tool-context";
 
 const mocks = vi.hoisted(() => ({
   wrap: vi.fn(), spawn: vi.fn(), start: vi.fn(), release: vi.fn(),
+  level: "scoped" as "scoped" | "full" | "read-only" | "project-read-only",
 }));
 vi.mock("../../sandbox/sandbox-exec", () => ({ wrapWithSandbox: mocks.wrap }));
 vi.mock("../../../permission", async () => ({
   ...await import("../../../permission-policy"),
-  getCurrentLevel: () => "scoped",
+  getCurrentLevel: () => mocks.level,
   ACCESS_LEVEL_LABEL: { scoped: "工作区内读写" },
 }));
 vi.mock("../../../logger", () => ({ logger: { info: vi.fn(), warn: vi.fn() }, LogTag: {} }));
 vi.mock("../../shell-runtime", () => ({
   getDefaultShellKind: () => "cmd",
   resolveShellExecutable: async () => ({ kind: "cmd", executable: "cmd.exe" }),
-  buildDirectShellInvocation: () => { throw new Error("scoped commands must not use the host shell"); },
+  buildDirectShellInvocation: (_shell: unknown, command: string) => ({ command: "cmd.exe", args: ["/c", command] }),
 }));
 vi.mock("child_process", () => ({ spawn: mocks.spawn }));
 vi.mock("./shell-job-manager", () => ({ killTree: vi.fn(), startShellJob: mocks.start }));
@@ -75,6 +76,7 @@ function expectSandboxDispatch(command: string, cwd: string, background: boolean
 beforeEach(() => {
   Object.defineProperty(process, "platform", { configurable: true, value: "win32" });
   vi.clearAllMocks();
+  mocks.level = "scoped";
   fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "cyrene-scoped-executables-"));
   workspaceRoot = fs.realpathSync.native(fixtureRoot);
   fs.mkdirSync(path.join(workspaceRoot, "src", "nested"), { recursive: true });
@@ -83,6 +85,98 @@ beforeEach(() => {
   mocks.wrap.mockReset().mockImplementation(async (command: string) => wrapped(command));
   mocks.spawn.mockReset().mockReturnValue(child);
   mocks.start.mockReset().mockResolvedValue({ jobId: "scoped-fixture", logFile: "fixture.log" });
+});
+
+describe.each([false, true])("子任务 worktree 隔离（后台=%s）", background => {
+  it.each(["read-only", "project-read-only"] as const)("%s 全局只读不会被 allow_all 子任务变成可写容器", async level => {
+    mocks.level = level;
+    context = { ...context, permissionMode: "allow_all", writeRoot: workspaceRoot };
+    expect(await run("node work.js", background)).toMatchObject({ errorCode: "TASK_READ_ONLY" });
+    expect(mocks.wrap).not.toHaveBeenCalled();
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(mocks.start).not.toHaveBeenCalled();
+  });
+  it("传递宿主捕获的只读Git元数据目录", async () => {
+    const metadata = path.join(fixtureRoot, "host-git");
+    context = { ...context, writeRoot: workspaceRoot, worktreeGitReadPaths: [metadata] };
+    const pending = run("git status", background);
+    await flush();
+    if (!background) child.emit("close", 0);
+    await pending;
+    expect(mocks.wrap).toHaveBeenCalledWith("git status", workspaceRoot, undefined, workspaceRoot,
+      { holdSession: true, isolation: { writeRoot: workspaceRoot, allowWrites: true, gitReadPaths: [metadata] } });
+  });
+  it("解释Bash容器不兼容而不提示重新安装沙箱", async () => {
+    context = { ...context, writeRoot: workspaceRoot };
+    mocks.wrap.mockResolvedValue({ ok: false, reason: "not_ready", diagnostic: { code: "worktree_shell_unsupported" } });
+    const result = JSON.parse(await runShellTool.execute({ command: "pwd", shell: "bash", run_in_background: background }, context));
+    expect(result.error).toContain("MSYS 命名对象");
+    expect(result.error).not.toContain("检查或修复");
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(mocks.start).not.toHaveBeenCalled();
+  });
+  it.each(["normal", "allow_all"] as const)("%s 子任务即使full也走严格包装且保留命令原文", async permissionMode => {
+    mocks.level = permissionMode === "normal" ? "full" : "scoped";
+    context = { ...context, permissionMode, writeRoot: workspaceRoot };
+    const command = 'node script.js --output "C:\\outside\\result.txt"';
+    const pending = run(command, background, workspaceRoot);
+    await flush();
+    if (!background) child.emit("close", 0);
+    expect(await pending).toMatchObject({ command, sandboxed: true });
+    expect(mocks.wrap).toHaveBeenCalledWith(command, workspaceRoot, undefined, workspaceRoot,
+      { holdSession: true, isolation: { writeRoot: workspaceRoot, allowWrites: true } });
+    expectSandboxDispatch(command, workspaceRoot, background);
+  });
+  it("严格包装不可用时full也不降级直跑", async () => {
+    mocks.level = "full";
+    context = { ...context, writeRoot: workspaceRoot };
+    mocks.wrap.mockResolvedValue({ ok: false, reason: "not_ready", diagnostic: { code: "write_boundary_unverified" } });
+    expect(await run("node work.js", background)).toMatchObject({ errorCode: "SANDBOX_UNAVAILABLE", sandboxed: false });
+    expect(mocks.wrap).toHaveBeenCalled();
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(mocks.start).not.toHaveBeenCalled();
+  });
+  it("普通 full 主任务继续直接执行", async () => {
+    mocks.level = "full";
+    const pending = run("node work.js", background);
+    await flush();
+    expect(mocks.wrap).not.toHaveBeenCalled();
+    if (!background) child.emit("close", 0);
+    expect((await pending).sandboxed).toBe(false);
+  });
+  it("readOnly 的上层工具过滤即使被绕过也不执行 Shell", async () => {
+    context = { ...context, permissionMode: "allow_all", readOnly: true };
+    expect(await run("node work.js", background)).toMatchObject({ errorCode: "TASK_READ_ONLY" });
+    expect(mocks.wrap).not.toHaveBeenCalled();
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(mocks.start).not.toHaveBeenCalled();
+  });
+});
+
+describe("已知启动故障诊断", () => {
+  it("后台保留确定的 spawn 故障并释放尚未启动的会话", async () => {
+    mocks.start.mockRejectedValue(Object.assign(new Error("fixture missing"), { code: "ENOENT", syscall: "spawn fixture-srt.exe" }));
+    expect(await run("python task.py", true)).toMatchObject({ errorCode: "SHELL_START_FAILED",
+      executionDiagnostic: { code: "executable_not_found", target: "sandbox_launcher", osCode: "ENOENT" } });
+    expect(mocks.release).toHaveBeenCalledTimes(1);
+  });
+  it.each(["ENOENT", "EACCES", "EPERM"])("保留 OS %s 与实际失败的沙箱启动器", async code => {
+    const pending = run("python task.py", false);
+    await flush();
+    child.emit("error", Object.assign(new Error("fixture launch failure"), { code }));
+    const result = await pending;
+    expect(result.executionDiagnostic).toEqual({ code: code === "ENOENT" ? "executable_not_found" : "launch_access_denied", target: "sandbox_launcher", osCode: code });
+  });
+  it("内层程序普通非零退出不猜测为缺失程序或权限故障", async () => {
+    const pending = run("python task.py", false);
+    await flush();
+    child.stderr.emit("data", Buffer.from("Access denied: program not found"));
+    child.emit("close", 9009);
+    const result = await pending;
+    expect(result.exitCode).toBe(9009);
+    expect(result.executionDiagnostic).toBeUndefined();
+    expect(result.stderr).toContain("Access denied");
+  });
 });
 
 afterEach(() => {

@@ -5,6 +5,8 @@ export interface ScopedRuntimePathsInput {
   workspaceRoot: string;
   binShell?: string;
   env?: NodeJS.ProcessEnv;
+  /** Policy-only backends can name protected installs without editing their ACLs. */
+  includeSystemInstallations?: boolean;
 }
 
 function realPath(value: string): string | undefined {
@@ -95,7 +97,7 @@ export function discoverScopedRuntimeReadPaths(input: ScopedRuntimePathsInput): 
     if (broadRoots.some(broad => within(broad, root))) continue;
     // System installations already carry machine-wide RX. Attempting to alter
     // their DACL as an ordinary user can make otherwise usable tools unusable.
-    if (systemRoots.some(system => within(root, system))) continue;
+    if (!input.includeSystemInstallations && systemRoots.some(system => within(root, system))) continue;
     // Workspace executables already have RX through MODIFY. An ancestor grant
     // is also excluded so its denyWrite cannot deny the workspace itself.
     if (within(root, workspace) || within(workspace, root)) continue;

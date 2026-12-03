@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { ToolDefinition } from "./tools/registry/tool-registry";
+import { prepareWorktreeDependencies, type WorktreeDependencyStatus } from "./worktree-dependencies";
 
 export const TASK_WORKTREE_BRANCH_PREFIX = "cyrene/task-";
 const WORKTREE_DIR_SEGMENTS = [".cyrene", "worktrees"] as const;
@@ -62,6 +63,9 @@ export interface TaskWorktreeHandle {
   worktreePath: string;
   /** 子任务的工作区根：主工作区在仓库中的相对位置映射到 worktree 内。 */
   workspaceRoot: string;
+  /** 宿主创建/复用时核验的 Git 元数据目录；只读授权，不能从每次 Shell 的 .git 内容推导。 */
+  gitReadPaths: string[];
+  dependencyStatus?: WorktreeDependencyStatus[];
   mainWorkspaceRoot: string;
   branch: string;
   baseCommit: string;
@@ -149,6 +153,36 @@ function createGitRunner(resolveGit: () => Promise<GitInvocation | null>): GitRu
       });
     });
   };
+}
+
+/** Capture only this repository's registered Git metadata before the child starts. */
+export async function captureWorktreeGitReadPaths(repoRoot: string, worktreePath: string, git: GitRunner): Promise<string[]> {
+  const directory = (value: string): string => {
+    const target = value.trim();
+    if (!path.isAbsolute(target) || /[\0\r\n]/u.test(target)) throw new Error("Git 元数据目录不是有效绝对路径");
+    const resolved = fs.realpathSync.native(target);
+    if (!fs.statSync(resolved).isDirectory() || samePath(resolved, path.parse(resolved).root)) throw new Error("Git 元数据目录无效");
+    return resolved;
+  };
+  try {
+    const [repositoryCommon, worktreeCommon, privateGit] = await Promise.all([
+      git(["rev-parse", "--path-format=absolute", "--git-common-dir"], repoRoot),
+      git(["rev-parse", "--path-format=absolute", "--git-common-dir"], worktreePath),
+      git(["rev-parse", "--absolute-git-dir"], worktreePath),
+    ]);
+    const common = directory(repositoryCommon), ownCommon = directory(worktreeCommon), own = directory(privateGit);
+    const registrations = directory(path.join(common, "worktrees"));
+    if (!samePath(common, ownCommon) || !isWithin(registrations, common) || !samePath(path.dirname(own), registrations)) {
+      throw new Error("worktree 的 Git 元数据不属于已绑定仓库");
+    }
+    const pointer = path.join(fs.realpathSync.native(worktreePath), ".git");
+    if (!fs.lstatSync(pointer).isFile()) throw new Error("worktree 的 .git 不是普通文件");
+    const backlink = fs.readFileSync(path.join(own, "gitdir"), "utf8").trim();
+    if (!path.isAbsolute(backlink) || !samePath(fs.realpathSync.native(backlink), pointer)) throw new Error("Git 注册信息未绑定当前 worktree");
+    return [common, own];
+  } catch (error) {
+    throw new TaskIsolationError("TASK_WORKTREE_FAILED", `无法核验隔离 worktree 的 Git 只读目录：${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 /** 子任务 shell 不允许推送：匹配 `git ... push`（含 `git -C x push`），宁可误拒。 */
@@ -376,11 +410,15 @@ export function createTaskWorktreeManager(options: TaskWorktreeManagerOptions = 
         writeRecord(repoRoot, record);
         const childRoot = path.join(record.worktreePath, relative);
         fs.mkdirSync(childRoot, { recursive: true });
+        const gitReadPaths = await captureWorktreeGitReadPaths(repoRoot, record.worktreePath, git);
+        const dependencyStatus = await prepareWorktreeDependencies({ repoRoot, worktreePath: record.worktreePath, mainWorkspaceRoot });
         return {
           taskId,
           repoRoot,
           worktreePath: realPath(record.worktreePath),
           workspaceRoot: realPath(childRoot),
+          gitReadPaths,
+          dependencyStatus,
           mainWorkspaceRoot,
           branch: record.branch,
           baseCommit: record.baseCommit,
@@ -455,9 +493,11 @@ export function getTaskWorktreeManager(options?: TaskWorktreeManagerOptions): Ta
 /**
  * 把子任务工具收窄到 worktree 内：
  * - run_shell 的 cwd 必须在 worktree 内，且禁止 git push；
+ * - run_shell 固定可信 writeRoot 与已核验的只读 Git 元数据；提交由主任务处理；
  * - 文件写入边界由 ToolContext.writeRoot 在 file-access 统一落实。
  */
-export function isolateTaskTools(tools: ToolDefinition[], handle: Pick<TaskWorktreeHandle, "worktreePath" | "workspaceRoot">): ToolDefinition[] {
+export function isolateTaskTools(tools: ToolDefinition[], handle: Pick<TaskWorktreeHandle, "worktreePath" | "workspaceRoot" | "gitReadPaths">): ToolDefinition[] {
+  const gitReadPaths = [...handle.gitReadPaths];
   return tools.map((tool) => {
     if (tool.id !== "run_shell") return tool;
     return {
@@ -475,7 +515,8 @@ export function isolateTaskTools(tools: ToolDefinition[], handle: Pick<TaskWorkt
               error: `隔离子任务的命令只能在 worktree 内执行：${handle.worktreePath}` });
           }
         }
-        return tool.execute(args, context);
+        return tool.execute(args, { userQuery: context?.userQuery ?? "", ...context,
+          resolvedWorkspaceRoot: handle.workspaceRoot, writeRoot: handle.worktreePath, worktreeGitReadPaths: [...gitReadPaths] });
       },
     };
   });

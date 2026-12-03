@@ -3,6 +3,8 @@ import { Alert, Button } from "antd";
 import type { SandboxStatus } from "../../../../shared/sandbox-status";
 import { Card } from "../../components/ui/Card";
 import { useTranslation } from "../../i18n";
+import { SandboxRuntimeDirectories } from "./SandboxRuntimeDirectories";
+import { WorktreeSandboxSettingsCard } from "./WorktreeSandboxSettingsCard";
 
 interface SandboxSettingsApi {
   getSandboxStatus(): Promise<SandboxStatus>;
@@ -16,6 +18,10 @@ function sandboxApi(): SandboxSettingsApi | undefined {
 }
 
 export function SandboxSettingsCard() {
+  return <><SrtSandboxSettingsCard /><WorktreeSandboxSettingsCard /></>;
+}
+
+function SrtSandboxSettingsCard() {
   const { t } = useTranslation();
   const [api] = useState(sandboxApi);
   const [status, setStatus] = useState<SandboxStatus>();
@@ -70,5 +76,6 @@ export function SandboxSettingsCard() {
           : status ? `settingsPage.tools.sandbox.states.${status.state}` : "settingsPage.tools.sandbox.checking")}
       description={!requestError && status?.code && pending === null
         ? t(`settingsPage.tools.sandbox.diagnostics.${status.code}`) : undefined} />
+    <SandboxRuntimeDirectories onChanged={() => void perform("check")} />
   </Card>;
 }

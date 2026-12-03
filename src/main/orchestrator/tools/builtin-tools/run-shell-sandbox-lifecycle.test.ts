@@ -21,11 +21,28 @@ beforeEach(() => {
   mocks.wrap.mockResolvedValue({ ok: true, argv: ["sandbox-fixture.exe"], env: {}, release: mocks.release });
   mocks.spawn.mockReset().mockReturnValue(child);
   mocks.kill.mockReset().mockResolvedValue(undefined);
+  mocks.release.mockReset();
   mocks.start.mockReset().mockResolvedValue({ jobId: "fixture", logFile: "fixture.log" });
 });
 afterEach(() => { Object.defineProperty(process, "platform", platform); vi.useRealTimers(); });
 
 describe("Shell 沙箱租约与诊断", () => {
+  it("does not turn foreground policy cleanup failure into an uncaught exception", async () => {
+    mocks.release.mockImplementationOnce(() => { throw Error("policy busy"); });
+    const pending = run(); await flush();
+    expect(() => child.emit("close", 0)).not.toThrow();
+    expect((await pending).exitCode).toBe(0);
+    // The sandbox layer retains its exact cleanup callback; repeated OS close
+    // events are not a retry mechanism and must not change the completed result.
+    child.emit("close", 0); expect(mocks.release).toHaveBeenCalledTimes(1);
+  });
+  it("keeps the background release callback retryable when underlying cleanup fails once", async () => {
+    mocks.release.mockImplementationOnce(() => { throw Error("policy busy"); });
+    await run({ run_in_background: true });
+    const release = mocks.start.mock.calls[0][0].onProcessExit;
+    expect(() => release()).toThrow("policy busy");
+    release(); release(); expect(mocks.release).toHaveBeenCalledTimes(2);
+  });
   it("前台命令真实关闭后才释放，调用包装时明确持有会话", async () => {
     const pending = run();
     await flush();
@@ -55,11 +72,28 @@ describe("Shell 沙箱租约与诊断", () => {
     await flush();
     controller.abort();
     child.emit("close", 1);
-    expect((await pending).timedOut).toBe(true);
     expect(mocks.release).not.toHaveBeenCalled();
     completeKill();
+    expect((await pending).timedOut).toBe(true);
     await flush();
     expect(mocks.release).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["exit=5", "ENOENT"])("父进程已关闭但 taskkill %s 时保留租约并返回实际终止诊断", async cause => {
+    let failKill!: (error: Error) => void;
+    mocks.kill.mockReturnValue(new Promise<void>((_resolve, reject) => { failKill = reject; }));
+    const controller = new AbortController();
+    const pending = run({}, { signal: controller.signal });
+    await flush(); controller.abort(); child.emit("close", 1);
+    expect(mocks.release).not.toHaveBeenCalled();
+    failKill(new Error(`PROCESS_TREE_TERMINATION_FAILED: taskkill ${cause}`));
+    const result = await pending;
+    expect(result.timedOut).toBe(true);
+    expect(result.stderr).toContain(cause);
+    expect(result.stderr).toContain("终止未确认");
+    expect(result.stderr).not.toContain("已被强制终止");
+    child.emit("close", 1); await flush();
+    expect(mocks.release).not.toHaveBeenCalled();
   });
 
   it("强制返回部分输出不代表进程关闭，租约继续持有直到 close", async () => {

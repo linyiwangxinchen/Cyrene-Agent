@@ -22,6 +22,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { app } from "electron";
 import { logger, LogTag } from "../../../logger";
+import { captureShellProcessIdentity, terminateVerifiedShellTree } from "./shell-process-identity";
 
 // ── 常量 ─────────────────────────────────────────────
 /** 单任务日志上限：stdout+stderr 合计 64MB，超限杀进程树并判 failed */
@@ -63,6 +64,13 @@ interface ShellJob extends ShellJobRecord {
   onComplete?: (snapshot: ShellJobSnapshot) => void;
   onProcessExit?: () => void;
   termination?: Promise<void>;
+  terminationFailed?: boolean;
+  treeTerminationConfirmed?: boolean;
+  processClosed?: boolean;
+  processExited?: boolean;
+  processIdentity?: Promise<string | null>;
+  cleanup?: Promise<void>;
+  terminalPersisted?: boolean;
   processExitNotified?: boolean;
 }
 
@@ -105,20 +113,32 @@ export function killTree(child: ChildProcess | undefined | null): Promise<void> 
   if (process.platform === "win32") {
     // /T=含整棵子树  /F=强制  砍掉进程树，避免孙进程成为孤儿
     // Keep the owning process alive until taskkill has walked its process tree.
-    const pending = new Promise<void>((resolve) => {
-      const terminator = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+    const pending = new Promise<void>((resolve, reject) => {
+      const terminator = spawn(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"), ["/pid", String(child.pid), "/T", "/F"], {
         windowsHide: true,
         shell: false,
         stdio: "ignore",
       });
-      terminator.once("close", () => resolve());
-      terminator.once("error", (error) => {
-        logger.warn(LogTag.BuiltinTools, `[shell_job] taskkill failed: ${String(error)}`);
-        resolve();
+      const deadline = setTimeout(() => {
+        try { terminator.kill(); } catch { /* The target tree remains unverified. */ }
+        reject(Object.assign(new Error("PROCESS_TREE_TERMINATION_FAILED: taskkill timed out"), { code: "PROCESS_TREE_TERMINATION_FAILED", osCode: "ETIMEDOUT" }));
+      }, 15_000);
+      deadline.unref();
+      terminator.once("close", (exitCode, signal) => {
+        clearTimeout(deadline);
+        if (exitCode === 0 && !signal) resolve();
+        else reject(Object.assign(new Error(`PROCESS_TREE_TERMINATION_FAILED: taskkill exit=${exitCode ?? "unknown"}`), { code: "PROCESS_TREE_TERMINATION_FAILED", exitCode: exitCode ?? null }));
+      });
+      terminator.once("error", (error: NodeJS.ErrnoException) => {
+        clearTimeout(deadline);
+        reject(Object.assign(new Error(`PROCESS_TREE_TERMINATION_FAILED: taskkill ${error.code || "launch_failed"}`, { cause: error }), { code: "PROCESS_TREE_TERMINATION_FAILED", osCode: error.code }));
       });
     });
     terminatingTrees.add(pending);
-    void pending.then(() => terminatingTrees.delete(pending));
+    void pending.then(() => terminatingTrees.delete(pending), error => {
+      terminatingTrees.delete(pending);
+      logger.warn(LogTag.BuiltinTools, `[shell_job] ${String(error)}`);
+    });
     return pending;
   } else {
     // Unix：后台任务以 detached 启动（自成进程组组长），负 pid 组杀覆盖整棵子树；
@@ -131,15 +151,65 @@ export function killTree(child: ChildProcess | undefined | null): Promise<void> 
 }
 
 /** 生命周期清理与完成通知分开：停止、退出也须释放租约，终态落盘不代表进程已退出。 */
+function forgetCleanedJob(job: ShellJob): void {
+  if (job.terminalPersisted && job.processExitNotified) jobs.delete(job.jobId);
+}
+
 function notifyProcessExit(job: ShellJob): void {
-  if (job.processExitNotified) return;
-  job.processExitNotified = true;
-  void (job.termination ?? Promise.resolve()).then(() => job.onProcessExit?.())
-    .catch(error => logger.warn(LogTag.BuiltinTools, `[shell_job] 进程清理回调失败 ${job.jobId}: ${String(error)}`));
+  job.processClosed = true;
+  void retryJobCleanup(job).catch(error => logger.warn(LogTag.BuiltinTools, `[shell_job] 进程清理回调失败 ${job.jobId}: ${String(error)}`));
+}
+
+function retryJobCleanup(job: ShellJob): Promise<void> {
+  if (job.processExitNotified || !job.processClosed) return Promise.resolve();
+  if (job.cleanup) return job.cleanup;
+  const pending = (async () => {
+    if (job.termination) await job.termination;
+    if (job.terminationFailed && !job.treeTerminationConfirmed) throw new Error("PROCESS_TREE_TERMINATION_UNCONFIRMED");
+    job.onProcessExit?.();
+    job.processExitNotified = true;
+    forgetCleanedJob(job);
+  })();
+  job.cleanup = pending;
+  void pending.finally(() => { job.cleanup = undefined; }).catch(() => {});
+  return pending;
 }
 
 function terminateJobTree(job: ShellJob): Promise<void> {
-  return job.termination ??= killTree(job.child);
+  if (!job.termination) {
+    const retry = job.terminationFailed === true;
+    const originalExited = job.processExited || job.child?.exitCode != null || job.child?.signalCode != null;
+    const pending = process.platform === "win32" && originalExited
+      ? Promise.reject(new Error("PROCESS_TREE_IDENTITY_UNVERIFIED"))
+      : retry && process.platform === "win32"
+      ? (async () => {
+        // A missing/exited original parent cannot prove its descendants stopped.
+        // Never taskkill a recycled PID or release its retained lease on that basis.
+        if (job.processClosed || !job.child?.pid) throw new Error("PROCESS_TREE_IDENTITY_UNVERIFIED");
+        await terminateVerifiedShellTree(job.child.pid, await job.processIdentity ?? null);
+      })()
+      : killTree(job.child);
+    job.termination = pending;
+    if (retry) {
+      terminatingTrees.add(pending);
+      void pending.finally(() => terminatingTrees.delete(pending)).catch(() => {});
+    }
+    void pending.then(() => {
+      job.treeTerminationConfirmed = true;
+      job.terminationFailed = false;
+      if (job.processClosed) void retryJobCleanup(job).catch(() => {});
+    }, async error => {
+      job.terminationFailed = true;
+      job.termination = undefined; // A later explicit stop may retry this same owned process.
+      // Terminal status is immutable; persist the separate cleanup failure in
+      // the owned log, so subsequent status/restart queries retain the evidence.
+      logger.warn(LogTag.BuiltinTools, `[shell_job] 进程树终止未确认 ${job.jobId}: ${String(error)}`);
+      await job.logClosed;
+      await fs.promises.appendFile(job.logFile, `\n[termination_failed] ${String(error)}; ${job.onProcessExit ? "sandbox lease retained" : "process cleanup not confirmed"}\n`);
+    }).catch(error => logger.warn(LogTag.BuiltinTools, `[shell_job] 无法记录终止诊断 ${job.jobId}: ${String(error)}`));
+    return pending;
+  }
+  return job.termination;
 }
 
 function defaultJobsDir(): string {
@@ -213,7 +283,8 @@ function persistTerminal(job: ShellJob): Promise<void> {
   if (job.persisted) return job.persisted;
   const write = job.logClosed!.then(async () => {
     await database().call("shellJobs.finish", recordOf(job));
-    jobs.delete(job.jobId);
+    job.terminalPersisted = true;
+    forgetCleanedJob(job);
   });
   job.persisted = write;
   void write.catch(error => {
@@ -375,6 +446,13 @@ async function startJob(opts: StartShellJobOptions): Promise<{ jobId: string; lo
     throw error;
   }
   job.child = child;
+  // exit precedes close when descendants retain inherited stdio. Its PID must
+  // never be treated as the still-running original merely because pipes are open.
+  child.once("exit", () => { job.processExited = true; });
+  if (child.pid && process.platform === "win32") {
+    job.processIdentity = captureShellProcessIdentity(child.pid).then(value =>
+      job.processClosed || job.processExited || child.exitCode != null || child.signalCode != null ? null : value);
+  }
 
   const totalMs = Math.min(Math.max(opts.totalMs ?? SHELL_JOB_TOTAL_TIMEOUT_MS, 1_000), SHELL_JOB_TOTAL_TIMEOUT_MS);
   job.totalTimer = setTimeout(() => {
@@ -461,7 +539,10 @@ export async function stopShellJob(jobId: string): Promise<ShellJobSnapshot | nu
   if (job.status === "running") {
     settleJob(job, "stopped");
     await terminateJobTree(job);
+  } else if (job.terminationFailed) {
+    await terminateJobTree(job);
   }
+  await retryJobCleanup(job);
   await persistTerminal(job);
   return snapshotJob(job, job.child?.pid ?? null);
 }
@@ -474,6 +555,10 @@ export async function disposeAllShellJobs(): Promise<void> {
     if (job.status === "running") {
       settleJob(job, "stopped", { reason: "app_exiting" });
       void terminateJobTree(job);
+    } else if (job.terminationFailed && !job.processClosed) {
+      void terminateJobTree(job);
+    } else if (job.processClosed) {
+      void retryJobCleanup(job).catch(() => {});
     }
   }
   const writes = [...jobs.values()].map(persistTerminal);

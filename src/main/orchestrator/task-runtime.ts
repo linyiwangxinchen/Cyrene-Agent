@@ -23,6 +23,7 @@ import type { SkillEntry } from "../skills/types";
 import { buildSkillCatalog } from "../skills/skill-catalog";
 import { ACCESS_LEVEL_LABEL } from "../permission";
 import { getFileAccessLevel } from "./tools/file-access";
+import { describeWorktreeDependencies } from "./worktree-dependencies";
 import {
   describeTaskWorktreeOutcome,
   getTaskWorktreeManager,
@@ -122,7 +123,7 @@ export function buildChildPromptLayers(
   profilePrompt: string,
   accessMode: TaskAccessMode = "write",
   skills: readonly SkillEntry[] = [],
-  worktree?: Pick<TaskWorktreeHandle, "workspaceRoot" | "worktreePath" | "mainWorkspaceRoot" | "branch">,
+  worktree?: Pick<TaskWorktreeHandle, "workspaceRoot" | "worktreePath" | "mainWorkspaceRoot" | "branch" | "dependencyStatus">,
 ): PromptLayers {
   const workspaceRoot = worktree?.workspaceRoot ?? parent.resolvedWorkspaceRoot;
   const workspace = workspaceRoot
@@ -131,7 +132,8 @@ export function buildChildPromptLayers(
   const isolationNote = worktree
     ? `本任务在独立 git worktree 中执行：${worktree.worktreePath}（分支 ${worktree.branch}，基于主工作区当前 HEAD）。`
       + `所有读写和命令都在该 worktree 内进行，不能写入主工作区 ${worktree.mainWorkspaceRoot}；不要 git push，不要切换或删除分支。`
-      + "可以在 worktree 内提交改动；未提交的改动同样会保留。结束时在结果中说明改了什么，合并由主代理决定。"
+      + "Git 元数据只读，可用 git status、diff、log 检查；不要 git add 或 git commit，提交与合并由主任务处理。未提交的改动会保留，结束时说明改了什么。"
+      + (process.platform === "win32" ? "Shell 使用 CMD 或原生 Windows 程序，Git Bash/MSYS 当前与容器不兼容；联网默认不可用，应使用已有本地依赖。" : "")
     : "";
   return {
     stablePrefix: [
@@ -142,6 +144,7 @@ export function buildChildPromptLayers(
           ? "本任务可在主代理当前权限允许的范围内按指令写入，写入范围限定在隔离 worktree 内。"
           : "本任务可在主代理当前权限允许的范围内按指令写入；并行委派时，只读子任务可并行，写入子任务排队串行执行。",
       isolationNote,
+      worktree?.dependencyStatus ? describeWorktreeDependencies(worktree.dependencyStatus) : "",
       "专用能力由主代理协调；若缺少完成任务所需的工具，请在结果中说明。技能只提供执行指令，实际操作以可用工具和权限为准。",
       buildSkillCatalog(skills.map((skill) => ({ ...skill, manifest: undefined,
         description: skill.description.split(/\r?\n/)[0].slice(0, 240) }))),
@@ -353,7 +356,7 @@ export function createTaskExecutor(input: {
       runId: session.childRunId,
       signal: input.parent.signal,
       resolvedWorkspaceRoot: worktree?.workspaceRoot ?? input.parent.resolvedWorkspaceRoot,
-      ...(worktree ? { writeRoot: worktree.worktreePath } : {}),
+      ...(worktree ? { writeRoot: worktree.worktreePath, worktreeGitReadPaths: [...worktree.gitReadPaths] } : {}),
       mode: input.parent.mode,
       allowedSkillIds: new Set(taskSkills.map((skill) => skill.id)),
       permissionMode: input.parent.permissionMode,

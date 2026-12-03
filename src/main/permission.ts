@@ -5,7 +5,7 @@ import type { ToolEffectKind } from "./orchestrator/tools/registry/tool-registry
 // 五档：project-read-only / read-only / scoped / per-action / full
 // 未来 fetch_url、run_shell、install_mcp_server 等"危险工具"都要先过 checkPermission
 
-import { ipcMain, BrowserWindow } from "electron";
+import { ipcMain, BrowserWindow, dialog } from "electron";
 import { app } from "electron";
 import { createIpcScope, type IpcScope } from "./application/ipc-scope";
 import * as fs from "fs";
@@ -208,9 +208,30 @@ export function registerPermissionIpc(ipcOption?: IpcScope): void {
     const { getSandboxStatus } = await import("./orchestrator/sandbox/sandbox-exec.js");
     return getSandboxStatus();
   });
+  ipc.handle(IPC.SANDBOX_WORKTREE_STATUS, async () => {
+    const { getWorktreeSandboxStatus } = await import("./orchestrator/sandbox/worktree-shell-status.js");
+    return getWorktreeSandboxStatus();
+  });
   ipc.handle(IPC.SANDBOX_REPAIR, async () => {
     const { repairSandbox } = await import("./orchestrator/sandbox/sandbox-exec.js");
     return repairSandbox();
+  });
+  ipc.handle(IPC.SANDBOX_RUNTIME_LIST, async () => {
+    const { listSandboxRuntimeDirectories } = await import("./orchestrator/sandbox/sandbox-exec.js");
+    return listSandboxRuntimeDirectories();
+  });
+  ipc.handle(IPC.SANDBOX_RUNTIME_ADD, async () => {
+    const { listSandboxRuntimeDirectories, changeSandboxRuntimeDirectory } = await import("./orchestrator/sandbox/sandbox-exec.js");
+    if (process.platform !== "win32") return { ok: false, code: "unsupported_platform", ...await listSandboxRuntimeDirectories() };
+    // Do not accept a renderer-provided path. The desktop user selects one directory.
+    const selected = await dialog.showOpenDialog({ properties: ["openDirectory"] });
+    if (selected.canceled || selected.filePaths.length !== 1) return { ok: false, code: "cancelled", ...await listSandboxRuntimeDirectories() };
+    return changeSandboxRuntimeDirectory({ add: selected.filePaths[0] });
+  });
+  ipc.handle(IPC.SANDBOX_RUNTIME_REMOVE, async (_event, id: unknown) => {
+    const { listSandboxRuntimeDirectories, changeSandboxRuntimeDirectory } = await import("./orchestrator/sandbox/sandbox-exec.js");
+    if (typeof id !== "string" || !id) return { ok: false, code: "not_found", ...await listSandboxRuntimeDirectories() };
+    return changeSandboxRuntimeDirectory({ remove: id });
   });
 
   // 渲染端审批 UI 回传结果

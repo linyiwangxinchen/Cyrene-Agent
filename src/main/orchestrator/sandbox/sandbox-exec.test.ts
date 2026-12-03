@@ -21,15 +21,20 @@ const mocks = vi.hoisted(() => ({
   install: vi.fn(),
   grant: vi.fn(),
   revoke: vi.fn(),
+  restore: vi.fn(),
   initialize: vi.fn(),
   reset: vi.fn(),
   wrapArgv: vi.fn(),
   runtimePaths: vi.fn(),
+  taskPrepare: vi.fn(),
+  taskRelease: vi.fn(),
+  policyRecovery: vi.fn(),
 }));
 
 const permState = vi.hoisted(() => ({
   level: "read-only" as "project-read-only" | "read-only" | "scoped" | "per-action" | "full",
 }));
+const store = vi.hoisted(() => ({ readPaths: vi.fn(), filterDiscoveredPaths: vi.fn(), list: vi.fn(), validate: vi.fn(), has: vi.fn(), add: vi.fn(), remove: vi.fn() }));
 
 // SRT 替身的 VENDORED_SRT_WIN_EXE 路径。工厂里不能引用顶层 import（如 path），
 // 所以用 getter 在运行期读取；路径在模块体里用真实 path.sep 拼好注入，
@@ -46,6 +51,8 @@ vi.mock("../../permission", () => ({
 }));
 
 vi.mock("./scoped-runtime-paths", () => ({ discoverScopedRuntimeReadPaths: mocks.runtimePaths }));
+vi.mock("./runtime-directory-store", () => ({ getRuntimeDirectoryStore: async () => store }));
+vi.mock("./worktree-shell", () => ({ prepareWorktreeShell: mocks.taskPrepare, recoverWorktreeShellPolicies: mocks.policyRecovery }));
 
 vi.mock("@anthropic-ai/sandbox-runtime", () => ({
   get VENDORED_SRT_WIN_EXE() {
@@ -56,6 +63,7 @@ vi.mock("@anthropic-ai/sandbox-runtime", () => ({
   installWindowsSandboxAsync: mocks.install,
   grantWindowsAcl: mocks.grant,
   revokeWindowsAcl: mocks.revoke,
+  restoreWindowsAcl: mocks.restore,
   SandboxManager: {
     initialize: mocks.initialize,
     reset: mocks.reset,
@@ -86,6 +94,13 @@ beforeEach(async () => {
   Object.defineProperty(process, "platform", { value: "win32", configurable: true });
 
   permState.level = "read-only";
+  store.readPaths.mockReset().mockReturnValue([]);
+  store.filterDiscoveredPaths.mockReset().mockImplementation((paths: string[]) => paths);
+  store.list.mockReset().mockReturnValue({ directories: [] });
+  store.validate.mockReset().mockImplementation((value: string) => ({ path: value }));
+  store.has.mockReset().mockReturnValue(true);
+  store.add.mockReset();
+  store.remove.mockReset();
 
   mocks.resolveSrtWin
     .mockReset()
@@ -98,9 +113,13 @@ beforeEach(async () => {
     .mockResolvedValue({ user: { provisioned: true, credPresent: true, sid: "S-1-5-21" }, wfp: { state: "installed" } });
   mocks.grant.mockReset().mockReturnValue(undefined);
   mocks.revoke.mockReset().mockReturnValue([]);
+  mocks.restore.mockReset().mockReturnValue([]);
   mocks.initialize.mockReset().mockResolvedValue(undefined);
   mocks.runtimePaths.mockReset().mockReturnValue([]);
   mocks.reset.mockReset().mockResolvedValue(undefined);
+  mocks.taskRelease.mockReset();
+  mocks.policyRecovery.mockReset().mockResolvedValue({ removed: 0, retained: 0, failed: 0 });
+  mocks.taskPrepare.mockReset().mockResolvedValue({ argv: ["wxc-exec.exe", "--config-base64", "policy"], env: { PATH: "safe" }, release: mocks.taskRelease });
   mocks.wrapArgv.mockReset().mockResolvedValue({
     argv: ["srt-win.exe", "--srt-win", "--", "cmd.exe", "/c", "echo hi"],
     env: { CYRENE_SANDBOX: "1" },
@@ -125,6 +144,170 @@ afterAll(() => {
 });
 
 // ── 纯函数：会话级 fs 授权 ──────────────────────────────
+
+describe("strict worktree boundary and explicit runtime edits", () => {
+  it("recovers old policy files on first use only, without invoking SRT", async () => {
+    permState.level = "full";
+    const worktree = makeTempDir();
+    for (let i = 0; i < 2; i++) {
+      const result = await sb.wrapWithSandbox("echo test", worktree, undefined, worktree, { isolation: { writeRoot: worktree, allowWrites: true } });
+      if (!result.ok) throw Error("expected isolated policy"); result.release?.();
+    }
+    expect(mocks.policyRecovery).toHaveBeenCalledTimes(1);
+    expect(mocks.initialize).not.toHaveBeenCalled();
+  });
+  it("retains a failed release until a later runtime edit cleans it, then permits revocation", async () => {
+    permState.level = "full";
+    const worktree = makeTempDir();
+    const result = await sb.wrapWithSandbox("echo test", worktree, undefined, worktree, { isolation: { writeRoot: worktree, allowWrites: true } });
+    if (!result.ok) throw Error("expected isolated policy");
+    mocks.taskRelease.mockImplementation(() => { throw new Error("fixture file busy"); });
+    expect(() => result.release?.()).toThrow("fixture file busy");
+    expect(await sb.changeSandboxRuntimeDirectory({ remove: "runtime" })).toMatchObject({ ok: false, code: "busy" });
+    expect(store.remove).not.toHaveBeenCalled();
+    mocks.taskRelease.mockImplementation(() => {});
+    expect(await sb.changeSandboxRuntimeDirectory({ remove: "runtime" })).toMatchObject({ ok: true });
+    expect(store.remove).toHaveBeenCalledTimes(1);
+    const calls = mocks.taskRelease.mock.calls.length; result.release?.();
+    expect(mocks.taskRelease).toHaveBeenCalledTimes(calls);
+  });
+  it("does not release a running task while retrying a different completed task's policy", async () => {
+    permState.level = "full";
+    const worktree = makeTempDir(), firstRelease = vi.fn().mockImplementationOnce(() => { throw Error("busy"); });
+    mocks.taskPrepare.mockResolvedValueOnce({ argv: ["wxc-exec.exe"], env: {}, release: firstRelease });
+    const first = await sb.wrapWithSandbox("echo first", worktree, undefined, worktree, { isolation: { writeRoot: worktree, allowWrites: true } });
+    if (!first.ok) throw Error("expected isolated policy"); expect(() => first.release?.()).toThrow("busy");
+    const next = await sb.wrapWithSandbox("echo next", worktree, undefined, worktree, { isolation: { writeRoot: worktree, allowWrites: true } });
+    expect(firstRelease).toHaveBeenCalledTimes(2);
+    expect(mocks.taskRelease).not.toHaveBeenCalled();
+    expect(await sb.changeSandboxRuntimeDirectory({ remove: "runtime" })).toMatchObject({ ok: false, code: "busy" });
+    if (next.ok) next.release?.();
+  });
+  it.each(["read-only", "project-read-only"] as const)("%s never grants writable worktree policy", async level => {
+    permState.level = level;
+    const worktree = makeTempDir();
+    await expect(sb.wrapWithSandbox("echo changed > result.txt", worktree, undefined, worktree,
+      { isolation: { writeRoot: worktree, allowWrites: true } })).resolves.toMatchObject({ ok: false, diagnostic: { code: "worktree_read_only" } });
+    expect(mocks.taskPrepare).not.toHaveBeenCalled();
+    expect(mocks.initialize).not.toHaveBeenCalled();
+  });
+  it("reports known Bash incompatibility without SRT fallback or repair advice", async () => {
+    permState.level = "scoped";
+    mocks.taskPrepare.mockRejectedValue(Object.assign(new Error("not exposed"), { code: "worktree_shell_unavailable", reason: "unsupported_shell" }));
+    const worktree = makeTempDir();
+    await expect(sb.wrapWithSandbox("pwd", worktree, "bash.exe", worktree,
+      { isolation: { writeRoot: worktree, allowWrites: true } })).resolves.toMatchObject({ ok: false, diagnostic: { code: "worktree_shell_unsupported" } });
+    expect(mocks.wrapArgv).not.toHaveBeenCalled();
+  });
+  it("includes only the host-captured Git metadata as extra reads", async () => {
+    permState.level = "scoped";
+    const worktree = makeTempDir(), metadata = makeTempDir();
+    const result = await sb.wrapWithSandbox("git status", worktree, undefined, worktree,
+      { isolation: { writeRoot: worktree, allowWrites: true, gitReadPaths: [metadata] } });
+    expect(mocks.taskPrepare).toHaveBeenCalledWith(expect.objectContaining({ readPaths: [metadata] }));
+    if (result.ok) result.release?.();
+  });
+  it.each(["full", "scoped"] as const)("%s routes a task through its own policy without initializing SRT", async level => {
+    permState.level = level;
+    const worktree = makeTempDir(), runtime = makeTempDir();
+    store.readPaths.mockReturnValue([runtime]);
+    process.env.CYRENE_SRT = "0";
+    const result = await sb.wrapWithSandbox("node task.js", worktree, undefined, makeTempDir(),
+      { holdSession: true, isolation: { writeRoot: worktree, allowWrites: true } });
+    expect(result).toMatchObject({ ok: true, argv: ["wxc-exec.exe", "--config-base64", "policy"] });
+    expect(mocks.taskPrepare).toHaveBeenCalledWith({ command: "node task.js", cwd: worktree, writeRoot: worktree, readPaths: [runtime], binShell: undefined });
+    expect(mocks.initialize).not.toHaveBeenCalled();
+    expect(mocks.install).not.toHaveBeenCalled();
+    expect(mocks.wrapArgv).not.toHaveBeenCalled();
+    expect(permState.level).toBe(level);
+    await expect(sb.changeSandboxRuntimeDirectory({ remove: runtime })).resolves.toMatchObject({ ok: false, code: "busy" });
+    if (result.ok) { result.release?.(); result.release?.(); }
+    expect(mocks.taskRelease).toHaveBeenCalledTimes(1);
+  });
+  it("unavailable native container never dispatches through the broader SRT backend", async () => {
+    permState.level = "full";
+    mocks.taskPrepare.mockRejectedValue(new Error("missing helper"));
+    const worktree = makeTempDir();
+    const result = await sb.wrapWithSandbox("node task.js", worktree, undefined, worktree,
+      { isolation: { writeRoot: worktree, allowWrites: true } });
+    expect(result).toMatchObject({ ok: false, diagnostic: { code: "write_boundary_unverified" } });
+    expect(mocks.initialize).not.toHaveBeenCalled();
+    expect(mocks.wrapArgv).not.toHaveBeenCalled();
+  });
+  it("cleans the prepared policy and refuses dispatch when permission changes during preparation", async () => {
+    permState.level = "full";
+    mocks.taskPrepare.mockImplementation(async () => {
+      permState.level = "read-only";
+      return { argv: ["wxc-exec.exe"], env: {}, release: mocks.taskRelease };
+    });
+    const worktree = makeTempDir();
+    await expect(sb.wrapWithSandbox("echo test", worktree, undefined, worktree,
+      { isolation: { writeRoot: worktree, allowWrites: true } })).resolves.toMatchObject({ ok: false, diagnostic: { code: "busy" } });
+    expect(mocks.taskRelease).toHaveBeenCalledTimes(1);
+    expect(mocks.wrapArgv).not.toHaveBeenCalled();
+  });
+  it("keeps separate worktree policies concurrent without reusing a global writable root", async () => {
+    permState.level = "full";
+    const a = makeTempDir(), b = makeTempDir();
+    const first = await sb.wrapWithSandbox("echo a", a, undefined, a, { isolation: { writeRoot: a, allowWrites: true } });
+    const second = await sb.wrapWithSandbox("echo b", b, undefined, b, { isolation: { writeRoot: b, allowWrites: true } });
+    expect(mocks.taskPrepare.mock.calls.map(([input]) => input.writeRoot)).toEqual([a, b]);
+    if (!first.ok || !second.ok) throw Error("Expected isolated policies");
+    first.release?.(); second.release?.();
+  });
+  it("custom directories reach initialize as RX plus denyWrite, never workspace writes", async () => {
+    permState.level = "scoped";
+    const runtime = makeTempDir();
+    const workspace = makeTempDir();
+    store.readPaths.mockReturnValue([runtime]);
+    await sb.initSandbox();
+    expect((await sb.wrapWithSandbox("unknown.exe", workspace, undefined, workspace)).ok).toBe(true);
+    expect(mocks.initialize.mock.calls[0][0].filesystem).toMatchObject({ allowRead: expect.arrayContaining([runtime]), allowWrite: [workspace], denyWrite: [runtime] });
+  });
+  it("listing explicit directories never initializes or installs the sandbox", async () => {
+    expect(await sb.listSandboxRuntimeDirectories()).toEqual({ directories: [] });
+    expect(mocks.checkStatus).not.toHaveBeenCalled();
+    expect(mocks.initialize).not.toHaveBeenCalled();
+    expect(mocks.grant).not.toHaveBeenCalled();
+  });
+  it("a failed explicit directory grant is not silently dropped by optional-runtime fallback", async () => {
+    permState.level = "scoped";
+    store.readPaths.mockReturnValue([makeTempDir()]);
+    await sb.initSandbox();
+    mocks.initialize.mockRejectedValueOnce(Object.assign(new Error("fixture ACL failed"), { code: "acl_grant_failed" }));
+    const workspace = makeTempDir();
+    expect(await sb.wrapWithSandbox("extra.exe", workspace, undefined, workspace)).toMatchObject({ ok: false, diagnostic: { code: "acl_failed" } });
+    expect(mocks.initialize).toHaveBeenCalledTimes(1);
+    expect(mocks.wrapArgv).not.toHaveBeenCalled();
+  });
+  it("an active shell blocks removal; after exit all ACL cleanup precedes persistence", async () => {
+    await sb.initSandbox();
+    const workspace = makeTempDir();
+    const lease = await sb.wrapWithSandbox("long.exe", workspace, undefined, workspace, { holdSession: true });
+    if (!lease.ok) throw new Error("lease missing");
+    expect(await sb.changeSandboxRuntimeDirectory({ remove: "runtime" })).toMatchObject({ ok: false, code: "busy" });
+    expect(store.remove).not.toHaveBeenCalled();
+    expect(mocks.reset).not.toHaveBeenCalled();
+    lease.release!();
+    expect(await sb.changeSandboxRuntimeDirectory({ remove: "runtime" })).toMatchObject({ ok: true });
+    expect(mocks.restore.mock.invocationCallOrder[0]).toBeLessThan(store.remove.mock.invocationCallOrder[0]);
+  });
+  it("unverified deny restoration preserves the entry and fails closed", async () => {
+    await sb.initSandbox();
+    const workspace = makeTempDir();
+    await sb.wrapWithSandbox("echo", workspace, undefined, workspace);
+    mocks.restore.mockReturnValue([{ status: "leftChanged" }]);
+    expect(await sb.changeSandboxRuntimeDirectory({ remove: "runtime" })).toMatchObject({ ok: false, code: "cleanup_failed" });
+    expect(store.remove).not.toHaveBeenCalled();
+    expect((await sb.wrapWithSandbox("echo", workspace, undefined, workspace)).ok).toBe(false);
+  });
+  it("rejected broad directory never resets a session or persists a grant", async () => {
+    store.validate.mockReturnValue({ code: "broad_directory" });
+    expect(await sb.changeSandboxRuntimeDirectory({ add: "C:\\" })).toMatchObject({ ok: false, code: "broad_directory" });
+    expect(mocks.reset).not.toHaveBeenCalled();
+    expect(store.add).not.toHaveBeenCalled();
+  });
+});
 
 describe("resolveSandboxSessionFilesystem", () => {
   it("limits scoped Windows grants to the active workspace instead of the app or home directory", () => {

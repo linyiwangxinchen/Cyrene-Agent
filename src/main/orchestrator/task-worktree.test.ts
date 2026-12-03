@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createTaskWorktreeManager,
+  captureWorktreeGitReadPaths,
   isGitPushCommand,
   isolateTaskTools,
   TaskIsolationError,
@@ -16,6 +17,14 @@ const roots: string[] = [];
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", windowsHide: true });
+}
+
+// Git marks its pointer hidden on Windows; opening an existing file avoids
+// CREATE_ALWAYS's EPERM without changing attributes or ACLs.
+function rewritePointer(file: string, contents: string | Buffer): void {
+  const descriptor = fs.openSync(file, "r+");
+  try { fs.ftruncateSync(descriptor); fs.writeFileSync(descriptor, contents); }
+  finally { fs.closeSync(descriptor); }
 }
 
 /** 真实临时仓库：含一个已提交文件与一个子目录，覆盖工作区是仓库子目录的情形。 */
@@ -41,7 +50,9 @@ afterEach(() => {
   }
 });
 
-describe("TaskWorktreeManager", () => {
+// Real Git processes (including three serial worktree creations) need a bounded
+// integration budget when this suite shares a Windows host with other workers.
+describe("TaskWorktreeManager", { timeout: 20_000 }, () => {
   it("creates a branch worktree from HEAD and keeps the main workspace untouched", async () => {
     const repo = createRepo();
     const manager = createTaskWorktreeManager();
@@ -50,6 +61,7 @@ describe("TaskWorktreeManager", () => {
     expect(handle.worktreePath).toBe(fs.realpathSync.native(path.join(repo, ".cyrene", "worktrees", "task-a")));
     expect(handle.branch).toBe("cyrene/task-task-a");
     expect(handle.baseCommit).toBe(git(repo, "rev-parse", "HEAD").trim());
+    expect(handle.gitReadPaths).toEqual([fs.realpathSync.native(path.join(repo, ".git")), fs.realpathSync.native(path.join(repo, ".git", "worktrees", "task-a"))]);
     expect(fs.readFileSync(path.join(handle.worktreePath, "README.md"), "utf8")).toBe("hello\n");
 
     fs.writeFileSync(path.join(handle.workspaceRoot, "README.md"), "changed\n");
@@ -150,9 +162,36 @@ describe("TaskWorktreeManager", () => {
     // 恢复同一子任务时复用保留的 worktree，不丢改动
     const resumed = await restarted.acquire({ workspaceRoot: repo, taskId: "left-dirty" });
     expect(resumed.reused).toBe(true);
+    expect(resumed.gitReadPaths).toEqual(dirty.gitReadPaths);
     expect(fs.readFileSync(path.join(resumed.worktreePath, "README.md"), "utf8")).toBe("unsaved work\n");
     expect((await restarted.finalize(resumed)).kind).toBe("retained");
     await restarted.finalize(handle);
+  }, 30_000); // Real Git creates/recovers four worktrees and validates each metadata binding.
+
+  it("refuses a retained worktree whose editable .git now points to another repository", async () => {
+    const repo = createRepo(), unrelated = createRepo(), manager = createTaskWorktreeManager();
+    const handle = await manager.acquire({ workspaceRoot: repo, taskId: "redirected" });
+    fs.writeFileSync(path.join(handle.worktreePath, "README.md"), "keep work\n");
+    await manager.finalize(handle);
+    const pointer = path.join(handle.worktreePath, ".git"), original = fs.readFileSync(pointer, "utf8");
+    rewritePointer(pointer, `gitdir: ${path.join(unrelated, ".git")}\n`);
+    try {
+      await expect(manager.acquire({ workspaceRoot: repo, taskId: "redirected" })).rejects.toMatchObject({ code: "TASK_WORKTREE_FAILED" });
+      expect(fs.existsSync(path.join(handle.worktreePath, "README.md"))).toBe(true);
+    } finally { rewritePointer(pointer, original); }
+  });
+
+  it("rejects another registered worktree's private gitdir even within the same repository", async () => {
+    const repo = createRepo(), manager = createTaskWorktreeManager();
+    const own = await manager.acquire({ workspaceRoot: repo, taskId: "own-git" });
+    const other = await manager.acquire({ workspaceRoot: repo, taskId: "other-git" });
+    const pointer = path.join(own.worktreePath, ".git"), original = fs.readFileSync(pointer, "utf8");
+    rewritePointer(pointer, fs.readFileSync(path.join(other.worktreePath, ".git")));
+    try {
+      await expect(captureWorktreeGitReadPaths(repo, own.worktreePath, async (args, cwd) => git(cwd, ...args)))
+        .rejects.toThrow("未绑定当前 worktree");
+    } finally { rewritePointer(pointer, original); }
+    await manager.finalize(own); await manager.finalize(other);
   });
 });
 
@@ -177,13 +216,35 @@ describe("worktree isolation boundaries", () => {
     roots.push(root);
     const worktreePath = path.join(root, "wt");
     fs.mkdirSync(worktreePath);
-    const [isolated] = isolateTaskTools([shell], { worktreePath, workspaceRoot: worktreePath });
+    const [isolated] = isolateTaskTools([shell], { worktreePath, workspaceRoot: worktreePath, gitReadPaths: [] });
 
     expect(JSON.parse(await isolated.execute({ command: "git push origin HEAD" }))).toMatchObject({ errorCode: "TASK_GIT_PUSH_FORBIDDEN" });
     expect(JSON.parse(await isolated.execute({ command: "git status", cwd: root }))).toMatchObject({ errorCode: "TASK_WORKTREE_CWD_OUTSIDE" });
     expect(JSON.parse(await isolated.execute({ command: "git status", cwd: ".." }))).toMatchObject({ errorCode: "TASK_WORKTREE_CWD_OUTSIDE" });
     expect(await isolated.execute({ command: "git status", cwd: "." })).toBe("ran");
     expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute.mock.calls[0][1]).toMatchObject({ resolvedWorkspaceRoot: worktreePath, writeRoot: worktreePath });
+    await isolated.execute({ command: "node task.js" }, { userQuery: "test", permissionMode: "allow_all", writeRoot: root, resolvedWorkspaceRoot: root });
+    expect(execute.mock.calls[1][1]).toMatchObject({ permissionMode: "allow_all", resolvedWorkspaceRoot: worktreePath, writeRoot: worktreePath });
+  });
+
+  it("keeps captured Git read paths fixed across .git edits and ignores supplied replacement scopes", async () => {
+    const repo = createRepo(), unrelated = createRepo(), manager = createTaskWorktreeManager();
+    const handle = await manager.acquire({ workspaceRoot: repo, taskId: "fixed-git" });
+    const execute = vi.fn(async () => "ran");
+    const shell: ToolDefinition = { id: "run_shell", name: "shell", description: "", enabled: true, inputSchema: { type: "object", properties: {} }, execute };
+    const captured = [...handle.gitReadPaths], [isolated] = isolateTaskTools([shell], handle);
+    const pointer = path.join(handle.worktreePath, ".git"), original = fs.readFileSync(pointer, "utf8");
+    rewritePointer(pointer, `gitdir: ${path.join(unrelated, ".git")}\n`);
+    handle.gitReadPaths.push(unrelated);
+    try {
+      await isolated.execute({ command: "git status", worktreeGitReadPaths: [unrelated] }, { userQuery: "", worktreeGitReadPaths: [unrelated] });
+      expect(execute.mock.calls[0][1]?.worktreeGitReadPaths).toEqual(captured);
+      execute.mock.calls[0][1]!.worktreeGitReadPaths!.push(unrelated);
+      await isolated.execute({ command: "git diff" });
+      expect(execute.mock.calls[1][1]?.worktreeGitReadPaths).toEqual(captured);
+    } finally { rewritePointer(pointer, original); }
+    await manager.finalize(handle);
   });
 
   it("detects push across common shell spellings", () => {

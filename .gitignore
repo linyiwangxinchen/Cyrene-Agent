@@ -270,3 +270,7 @@ key.txt
 *.sqlite
 *.sqlite-*
 
+# Verified MXC runtime is reproduced by prepare:mxc, not committed as a binary.
+/resources/bin/mxc/
+/.cache/mxc/
+
