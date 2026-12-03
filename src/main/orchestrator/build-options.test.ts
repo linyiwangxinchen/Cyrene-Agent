@@ -25,6 +25,8 @@ import { includesExternalConversation } from "../chats/conversation-reference"
 import { getMemoryModeVersion, setMemoryMode } from "../memory/memory-mode"
 import { TASK_EXPRESSION } from "./expression-context-core"
 import { buildHarnessPromptLayers } from "./harness/adapter/prompt-builder"
+import { createConversationBridgeTools, CONVERSATION_BRIDGE_TOOL_IDS } from "./tools/conversation-bridge-tools"
+import { enforceChannelAgentPolicy, resolveChannelAgentPolicy } from "../channels/agent-policy"
 
 vi.mock("../chats/conversation-reference", () => ({ includesExternalConversation: vi.fn(() => false) }))
 
@@ -379,6 +381,46 @@ describe("build-options", () => {
     }
   });
 
+  it.each(["chat", "work", "learn", "code"] as const)("%s opens scoped bridge tools and their rules without changing persona or exposing them to plugins/groups", async mode => {
+    const deps = createBuildDeps();
+    deps.toolRegistry.getEnabled = () => createConversationBridgeTools();
+    const input = { sessionId: "bridge-chat", mode, executionMode: mode === "chat" ? "chat" : "work",
+      messages: [{ role: "user", content: "看看发布任务进展" }] };
+    const options = (await buildAgentRunOptions(input, deps)).options;
+    expect([...options.capabilities!.toolIds]).toEqual(CONVERSATION_BRIDGE_TOOL_IDS);
+    expect(options.soulRuntimeContext).toContain("【跨会话协作】");
+    expect(options.soulRuntimeContext).toContain("仍是同一位昔涟");
+    expect(options.deferredToolIds ?? []).toEqual([]);
+    for (const blocked of [{ privateRelationshipContext: false }, { promptSource: "plugin-agent" }]) {
+      const isolated = (await buildAgentRunOptions({ ...input, ...blocked }, deps)).options;
+      expect([...isolated.capabilities!.toolIds]).toEqual([]);
+      expect(isolated.soulRuntimeContext).not.toContain("【跨会话协作】");
+    }
+  });
+
+  it("keeps verified private WeChat bridge capabilities, honours explicit Chat disable and channel sandbox policy", async () => {
+    const deps = createBuildDeps();
+    deps.toolRegistry.getEnabled = () => createConversationBridgeTools();
+    const currentUser = { turnId: "bridge-turn", text: "我的发布任务现在怎么样了" };
+    const input = { sessionId: "bridge-wechat", mode: "work", executionMode: "work", channel: "wechat",
+      memoryScope: "peer:wechat-fixture123", privateRelationshipContext: true, currentUser,
+      modelContext: { messages: [{ role: "user", content: currentUser.text }], uncertainEffects: [], throughSeq: 1 } };
+    const options = (await buildAgentRunOptions(input, deps)).options;
+    expect([...options.capabilities!.toolIds]).toEqual(CONVERSATION_BRIDGE_TOOL_IDS);
+    expect(options.soulSystemBaseContent).toContain("【私聊怎么说】");
+    enforceChannelAgentPolicy(options, resolveChannelAgentPolicy("off", { channel: "wechat", chatType: "private" }));
+    expect(options.tools).toEqual([]);
+    expect([...options.capabilities!.toolIds]).toEqual([]);
+    deps.loadGeneralSettings = () => ({ chatToolsEnabled: false, toolModeOverrides: {
+      send_conversation_message: { chat: false }, watch_conversation: { chat: false },
+    } });
+    const chat = (await buildAgentRunOptions({ ...input, mode: "chat", executionMode: "chat" }, deps)).options;
+    expect(chat.capabilities!.toolIds.has("read_conversation_status")).toBe(true);
+    expect(chat.capabilities!.toolIds.has("send_conversation_message")).toBe(false);
+    expect(chat.capabilities!.toolIds.has("watch_conversation")).toBe(false);
+    expect(chat.soulRuntimeContext).toContain("本轮没有发送/订阅工具时说明当前不可用");
+  });
+
   it("当轮纠正以独立请求上下文交给模型，不混入用户消息或历史", async () => {
     const currentUser = { turnId: "u1", text: "先听我说", visibleContent: "先听我说" };
     const input = {
@@ -408,7 +450,7 @@ describe("build-options", () => {
       modelContext: { messages: [{ role: "user", content: currentUser.text }], uncertainEffects: [], throughSeq: 1 },
     }, deps);
     expect(result.options.soulSystemBaseContent).toContain("【渠道回复方式】");
-    expect(result.options.soulSystemBaseContent).toContain("先接对方最后一句的具体意思");
+    expect(result.options.soulSystemBaseContent).toContain("连续发来的补充和改口");
     expect(result.options.soulSystemBaseContent).toContain("某条记录确实能回应眼前这句话时，才挑有依据的细节说");
     expect(result.options.soulRuntimeContext).toContain("维护一盏小灯");
     expect(result.options.soulRuntimeContext).toContain("以昔涟的身份在微信私聊回应");
@@ -434,7 +476,7 @@ describe("build-options", () => {
     expect(options.companionReplyContext).toContain(expected);
     expect(options.companionReplyContext).not.toContain(replaced);
     expect(options.companionReplyContext).toContain("恋人间的亲昵、撒娇、调情和俏皮仍可自然出现");
-    expect(options.soulRuntimeContext).toContain("以当前原话为准");
+    expect(options.soulRuntimeContext).toMatch(/当前原话明确改变了需求时，以原话为准/u);
     expect(options.messages.at(-1)?.content).toContain(text);
 
     const nextText = "你是不是偷偷想我啦？";
@@ -448,6 +490,23 @@ describe("build-options", () => {
     expect(next.options.companionReplyContext).toBeUndefined();
     expect(next.options.soulRuntimeContext).not.toContain("先答对方在问的事");
     expect(next.options.messages.at(-1)?.content).toContain(nextText);
+  });
+
+  it.each([
+    { text: "今天先别给建议。吐槽完了，现在帮我想办法", expected: "帮对方处理眼前实际需要的事" },
+    { text: "刚才我说「先听我说」，现在帮我想个办法", expected: "帮对方处理眼前实际需要的事" },
+    { text: "今天先别给建议。吐槽完了，我们来看看怎么解决这个报错", expected: undefined },
+    { text: "请翻译：今天先别给建议。现在帮我想办法", expected: undefined },
+  ])("同轮改口和引用不会把先前要求变成强制倾听模式：$text", async ({ text, expected }) => {
+    const { options } = await buildAgentRunOptions({
+      sessionId: "same-turn-revision", mode: "chat", executionMode: "chat",
+      currentUser: { turnId: "u-now", text, visibleContent: text },
+      modelContext: { messages: [{ role: "user", content: text }], uncertainEffects: [], throughSeq: 1 },
+    }, createBuildDeps());
+    if (expected) expect(options.companionReplyContext).toContain(expected);
+    else expect(options.companionReplyContext).toBeUndefined();
+    expect(options.companionReplyContext ?? "").not.toContain("先听对方说。");
+    expect(options.messages.at(-1)?.content).toContain(text);
   });
 
   it("普通私聊从可见的最近轮次准备本轮动作并提供有界原话核对", async () => {

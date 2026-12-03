@@ -13,6 +13,7 @@ vi.mock("electron", () => ({
 import {
   buildPopQuizPublication,
   cancelPendingQuizzesForRun,
+  hasPendingQuizForRun,
   gradeQuizSubmission,
   parseQuizInput,
   registerPopQuizIpc,
@@ -357,11 +358,15 @@ describe("requestPopQuiz 端到端（IPC 往返）", () => {
   });
 
   it("跳过抽查：settle skipped，不产生掌握度证据", async () => {
+    expect(hasPendingQuizForRun("run-skip")).toBe(false);
     const pending = requestPopQuiz([sampleChoice()], { runId: "run-skip" });
+    expect(hasPendingQuizForRun("run-skip")).toBe(true);
+    expect(hasPendingQuizForRun("other-run")).toBe(false);
     const card = lastQuizCard();
     const response = ipcHandler(IPC.POP_QUIZ_SKIP)({}, { quizId: card.quizId }) as { ok: boolean };
     expect(response.ok).toBe(true);
     await expect(pending).resolves.toMatchObject({ quizId: card.quizId, status: "skipped" });
+    expect(hasPendingQuizForRun("run-skip")).toBe(false);
     expect(takeQuizEvidenceForRun("run-skip")).toHaveLength(0);
     const settled = send.mock.calls.filter(([channel]) => channel === IPC.POP_QUIZ_SETTLED).at(-1);
     expect(settled?.[1]).toMatchObject({ reason: "skipped" });

@@ -3,6 +3,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { ConversationDatabase, persisted, withoutStickerModelText, comparableRequestFacts } from "./conversation-database";
 import { ConversationStoreError, diagnosticHash } from "./conversation-store-error";
+import { reduceTranscriptProjection } from "../orchestrator/conversation-transcript-projection";
 import type { CreateHarnessRunInput, HarnessRunSession } from "../orchestrator/harness/run-store";
 export function importRuns(database: ConversationDatabase): void {
   if (database.db.prepare("SELECT version FROM schema_migrations WHERE version=101").get())
@@ -51,6 +52,28 @@ export interface DispatchReceipt {
 }
 export function runCommand(database: ConversationDatabase, method: string, args: any[]): unknown {
   const db = database.db;
+  if (method === "runs.bridgeInstructionExists") {
+    return Boolean(db.prepare("SELECT 1 FROM conversation_requests WHERE conversation_id=? AND request_id=?").get(args[0], args[1])
+      || db.prepare("SELECT 1 FROM transcript_entries WHERE conversation_id=? AND kind='user' AND turn_id=? LIMIT 1").get(args[0], args[1]));
+  }
+  if (method === "runs.bridgeLatest") {
+    // Use the conversation index; never materialize every historical run for a status poll.
+    const row = args[1]
+      ? db.prepare("SELECT record_json FROM runs WHERE conversation_id=? AND run_id=?").get(args[0], args[1])
+      : db.prepare("SELECT record_json FROM runs WHERE conversation_id=? ORDER BY rowid DESC LIMIT 1").get(args[0]);
+    if (!row) return null;
+    const run = JSON.parse(row.record_json as string);
+    const entries = database.entries(args[0], true);
+    const projection = reduceTranscriptProjection(entries);
+    const ids = new Set(entries.filter(entry => entry.kind === "assistant" && entry.runId === run.runId).map(entry => entry.id));
+    const ownedIds = new Set(entries.filter(entry => entry.kind === "assistant" && entry.runId).map(entry => entry.id));
+    const messageIds = new Set(projection.state?.nodes.filter(node => node.kind === "assistant" && ids.has(node.entryId)).map(node => node.messageId));
+    const canonicalIds = new Set(projection.state?.nodes.filter(node => node.kind === "assistant" && ownedIds.has(node.entryId)).map(node => node.messageId));
+    const visible = [...projection.messages].reverse().find(message => message.role === "model"
+      && (messageIds.has(message.id) || (!canonicalIds.has(message.id) && message.runSnapshot?.runId === run.runId)));
+    return { ...run, summary: (visible?.content || visible?.processMessages?.at(-1)?.content || "").slice(0, 1600),
+      waitingUser: visible?.runSnapshot?.status === "waiting_user" };
+  }
   if (method === "runs.cancelUnstartedRequest") {
     return database.transaction(() => {
       const request = db.prepare("SELECT run_id FROM conversation_requests WHERE conversation_id=? AND request_id=? AND dispatch_json IS NULL AND status='admitted'").get(args[0], args[1]);

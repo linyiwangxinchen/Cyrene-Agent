@@ -345,6 +345,11 @@ interface PendingQuiz {
 }
 
 const pendingQuizzes = new Map<string, PendingQuiz>();
+
+/** Only exposes whether input is needed, never quiz answers or grading evidence. */
+export function hasPendingQuizForRun(runId: string): boolean {
+  return !!runId && [...pendingQuizzes.values()].some(pending => pending.runId === runId);
+}
 let quizCounter = 0;
 
 /** 本轮 run 的作答证据：learn-post-turn 消费（consume-once，skipped 不入账）。 */

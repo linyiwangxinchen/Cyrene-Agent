@@ -379,7 +379,7 @@ export async function startHeadlessCore() {
           mcpAbort.abort(); await restoreMcp;
           await Promise.allSettled(listMcpServers().map(server => disconnectMcpServer(server.id)));
           toast.dispose();
-          scheduler.stop(); proactive.stopWorld(); proactive.stopProactiveTrigger(); momentsService.stopReactionScanner(); await browser.close(); await music.shutdown();
+          await scheduler.stop(); proactive.stopWorld(); proactive.stopProactiveTrigger(); momentsService.stopReactionScanner(); await browser.close(); await music.shutdown();
           await channels.shutdown(); await plugins?.stop();
           await enableWikiMemoryScheduler(false); await flushRAGStore(); await flushUsage();
           await disposeVectorMemory();

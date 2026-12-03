@@ -2,8 +2,8 @@ import { detectUserMood } from "./mood-cues"
 import { createHash, randomUUID } from "node:crypto"
 import { RelationshipRepository } from "./relationship-repository"
 import { normalizeFollowups, resolveExplicitFollowupReply } from "./followup-state"
-import { classifyCompanionFeedback, isDirectCompanionWording, isTemporaryCompanionWording, stripCompanionQuotedBlocks, type CompanionFeedbackObservation, type CompanionLearningPreference } from "./companion-learning"
-import { COMPANION_LEARNING_TOPICS, COMPANION_PREFERENCE_CONTEXTS, type CompanionIdentityReadScopes, type CompanionPreferenceChoice, type CompanionPreferenceContext, type CompanionLearnedPreference, type CompanionLearningTopic, type CompanionFollowup, type CompanionCommitment, type CompanionCommitmentStatus } from "../../shared/companion"
+import { classifyCompanionFeedback, classifyCurrentCompanionFeedback, currentCompanionSituation, isDirectCompanionWording, isTemporaryCompanionWording, stripCompanionQuotedBlocks, type CompanionFeedbackObservation, type CompanionLearningPreference } from "./companion-learning"
+import { COMPANION_LEARNING_TOPICS, COMPANION_PREFERENCE_CONTEXTS, COMPANION_PREFERENCE_SITUATIONS, type CompanionPreferenceSituation, type CompanionIdentityReadScopes, type CompanionPreferenceChoice, type CompanionPreferenceContext, type CompanionLearnedPreference, type CompanionLearningTopic, type CompanionFollowup, type CompanionCommitment, type CompanionCommitmentStatus } from "../../shared/companion"
 import { COMPANION_TASK_KINDS, COMPANION_TASK_METHODS, type CompanionTaskConditions, type CompanionTaskEvidence, type CompanionTaskKind, type CompanionTaskLesson, type CompanionTaskMethod } from "../../shared/companion"
 import type { CompanionSnapshot, CompanionCommand, CompanionPermissions, CompanionRecord, CompanionPreferenceState, CompanionTaskLearningState, RelationshipPreferences, RepairCase, RepairCaseStatus, RelationshipMode, SelfieFrequency } from "../../shared/companion"
 import { isCompanionEvent, sanitizeCompanionEvent, type CompanionEvent } from "../../shared/companion-events"
@@ -232,8 +232,8 @@ const LEARNED_STYLE: Record<CompanionLearningTopic, string> = {
 
 function learnedPreferences(records: readonly CompanionFeedbackRecord[], share = false): CompanionLearnedPreference[] {
   const states = new Map<string, { pending: string; contextHash?: string; source: CompanionSourceRef; active?: CompanionLearnedPreference }>();
-  for (const { conversationId, topic, at, explicit, preference, speechScope, contextHash, userTurnId, userEntryId, userRevision, direction, intensity, context, pendingOnly } of records) {
-    const key = JSON.stringify([share && speechScope ? speechScope : conversationId, topic, context ?? "all"]);
+  for (const { conversationId, topic, at, explicit, preference, speechScope, contextHash, userTurnId, userEntryId, userRevision, direction, intensity, context, situation, pendingOnly } of records) {
+    const key = JSON.stringify([share && speechScope ? speechScope : conversationId, topic, context ?? "all", situation ?? "all"]);
     const previous = states.get(key);
     const pending = JSON.stringify([preference, direction ?? "less", intensity ?? "gentle"]);
     const confirmed = !pendingOnly && (explicit || (previous?.pending === pending && (!contextHash || !previous.contextHash || contextHash !== previous.contextHash)));
@@ -244,6 +244,7 @@ function learnedPreferences(records: readonly CompanionFeedbackRecord[], share =
       source,
       active: confirmed ? (preference === "prefer" ? { conversationId, topic, updatedAt: at, userTurnId,
         ...(direction ? { direction } : {}), ...(intensity ? { intensity } : {}), ...(context ? { context } : {}),
+        ...(situation ? { situation } : {}),
         ...(userEntryId ? { userEntryId, userRevision } : {}),
         sources: explicit || !previous ? [source] : [previous.source, source],
       } : undefined) : previous?.active,
@@ -256,7 +257,7 @@ function preferenceStates(records: readonly CompanionFeedbackRecord[], share: bo
   const active: CompanionPreferenceState[] = learnedPreferences(records, share).map(item => ({ ...item, status: enabled ? "active" : "paused" }));
   const pending: CompanionPreferenceState[] = records.filter(item => item.pendingOnly).map(item => ({
     conversationId: item.conversationId, userTurnId: item.userTurnId, topic: item.topic, updatedAt: item.at,
-    direction: item.direction, intensity: item.intensity, context: item.context, preference: item.preference,
+    direction: item.direction, intensity: item.intensity, context: item.context, situation: item.situation, preference: item.preference,
     status: enabled ? "pending" : "paused", sources: [learningSource(item)!],
   }));
   return [...active, ...pending].sort((a, b) => b.updatedAt - a.updatedAt);
@@ -266,7 +267,7 @@ function preferenceStates(records: readonly CompanionFeedbackRecord[], share: bo
 function compactPreferenceEvidence(records: readonly CompanionFeedbackRecord[], share: boolean): CompanionFeedbackRecord[] {
   const groups = new Map<string, { active: CompanionFeedbackRecord[]; pending: CompanionFeedbackRecord }>();
   for (const record of records) {
-    const key = JSON.stringify([share && record.speechScope ? record.speechScope : record.conversationId, record.topic, record.context ?? "all"]);
+    const key = JSON.stringify([share && record.speechScope ? record.speechScope : record.conversationId, record.topic, record.context ?? "all", record.situation ?? "all"]);
     const previous = groups.get(key);
     const choice = (item: CompanionFeedbackRecord) => JSON.stringify([item.preference, item.direction ?? "less", item.intensity ?? "gentle"]);
     const confirmed = !record.pendingOnly && (record.explicit || (previous && choice(previous.pending) === choice(record)
@@ -299,7 +300,8 @@ function filterCompanionFeedback(data: RelationshipLogData, keep: (record: Compa
   };
 }
 
-function preferenceApplies(choice: CompanionPreferenceChoice, current: CompanionPreferenceContext): boolean {
+function preferenceApplies(choice: CompanionPreferenceChoice, current: CompanionPreferenceContext, situation?: CompanionPreferenceSituation): boolean {
+  if (choice.situation && choice.situation !== situation) return false;
   const scene = choice.context ?? "all";
   return scene === "all" || scene === current.channel
     || (scene === "work" && ["work", "code", "learn"].includes(current.mode ?? ""))
@@ -327,7 +329,8 @@ function appendFeedback(
   const fresh = observations.filter(observation => !known.some(item =>
     item.conversationId === source.conversationId && item.userTurnId === source.userTurnId
     && item.userEntryId === source.userEntryId && item.userRevision === source.userRevision && item.speechScope === source.speechScope
-    && item.topic === observation.topic && (item.context ?? "all") === (observation.context ?? "all")));
+    && item.topic === observation.topic && (item.context ?? "all") === (observation.context ?? "all")
+    && item.situation === observation.situation));
   if (!fresh.length) return false;
   const additions = fresh.map(observation => ({ ...observation, ...source }));
   data.companionFeedback = [...data.companionFeedback, ...additions].slice(-MAX_COMPANION_FEEDBACK);
@@ -350,6 +353,7 @@ function validCompanionFeedback(item: CompanionFeedbackRecord): boolean {
     && (item.direction === undefined || item.direction === "less" || item.direction === "more")
     && (item.intensity === undefined || item.intensity === "gentle" || item.intensity === "strong")
     && (item.context === undefined || COMPANION_PREFERENCE_CONTEXTS.includes(item.context))
+    && (item.situation === undefined || COMPANION_PREFERENCE_SITUATIONS.includes(item.situation))
     && (item.pendingOnly === undefined || typeof item.pendingOnly === "boolean")
     && typeof item.explicit === "boolean");
 }
@@ -748,6 +752,22 @@ export class RelationshipLogStore {
     const data = this.repository.read();
     return { revision: data.revision, learningRevision: data.learningRevision, paused: data.relationshipState.paused, permissions: data.permissions };
   }
+  /** Exact typed expression provenance only; never infer a label from arbitrary conversation text. */
+  async expressionSourceKeys(scopes: readonly string[]): Promise<ReadonlySet<string>> {
+    const allowed = new Set(scopes.filter(scope => typeof scope === "string" && scope.length > 0));
+    if (!allowed.size) return new Set();
+    const { data } = await this.verifiedLearning(false);
+    const keys = new Set<string>();
+    const add = (row: { conversationId: string; userEntryId?: string }, scope: string | undefined) => {
+      // Unsourced legacy records cannot label a newer entry with the same turn id.
+      if (scope && allowed.has(scope) && row.userEntryId) keys.add(JSON.stringify([row.conversationId, row.userEntryId]));
+    };
+    for (const row of [...data.companionFeedback, ...data.companionPreferenceEvidence.local, ...data.companionPreferenceEvidence.shared]) {
+      if (Object.hasOwn(LEARNED_STYLE, row.topic)) add(row, row.speechScope);
+    }
+    for (const row of data.speech) add(row, row.scope);
+    return keys;
+  }
   getTaskLearningRevision(): number | undefined {
     const data = this.repository.read();
     return taskLearningEnabled(data.relationshipState) ? data.taskLearningRevision : undefined;
@@ -1118,8 +1138,11 @@ export class RelationshipLogStore {
     } else if (command.type === "forget_learned_preference") {
       if (typeof command.conversationId !== "string" || !command.conversationId.trim()
         || !COMPANION_LEARNING_TOPICS.includes(command.topic)
-        || (command.context !== undefined && !COMPANION_PREFERENCE_CONTEXTS.includes(command.context))) throw new Error("聊天偏好无效");
-      const matchesScene = (item: CompanionFeedbackRecord) => command.context === undefined || (item.context ?? "all") === command.context;
+        || (command.context !== undefined && !COMPANION_PREFERENCE_CONTEXTS.includes(command.context))
+        || (command.situation !== undefined && command.situation !== "all" && !COMPANION_PREFERENCE_SITUATIONS.includes(command.situation))) throw new Error("聊天偏好无效");
+      // Older clients can forget their old unconditioned rows without deleting new situation-specific preferences.
+      const matchesScene = (item: CompanionFeedbackRecord) => (command.context === undefined || (item.context ?? "all") === command.context)
+        && (item.situation ?? "all") === (command.situation ?? "all");
       const scope = data.relationshipState.learnPrivateExpressions && currentPreferenceEvidence(data, true).slice().reverse().find(item => item.conversationId === command.conversationId && item.topic === command.topic && matchesScene(item))?.speechScope;
       filterCompanionFeedback(data, item => item.topic !== command.topic || !matchesScene(item) || (scope ? item.speechScope !== scope : item.conversationId !== command.conversationId));
       data.learningRevision++;
@@ -1386,13 +1409,16 @@ export class RelationshipLogStore {
     const replyHint = currentUserText ? MOOD_REPLY_HINTS[detectUserMood(currentUserText)] : undefined;
     if (replyHint) lines.push("【本轮语气参考】", "这是从这一条消息自动识别的线索，可能误判。以对方原话、原话说的时间和明确要求为准。只调整接话方式，省去给对方贴标签。", replyHint);
     if (useLearnedStyle && conversationId && rel.recordHistory && rel.learnConversationStyle !== false) {
-      const currentTopics = new Set(classifyCompanionFeedback(preferenceContext.currentUserText ?? currentUserText ?? "").filter(item => preferenceApplies(item, preferenceContext)).map(item => item.topic));
+      const request = preferenceContext.currentUserText ?? currentUserText ?? "";
+      const situation = currentCompanionSituation(request);
+      const currentTopics = new Set(classifyCurrentCompanionFeedback(request).filter(item => preferenceApplies(item, preferenceContext, situation)).map(item => item.topic));
       const share = !!rel.learnPrivateExpressions || Boolean(identityScopes && expressionScopes.some(scope => scope !== speechScope));
       const scopedFeedback = currentPreferenceEvidence(data, share).filter(item => item.speechScope
         ? expressionScopes.includes(item.speechScope) && (share || item.conversationId === conversationId)
         : speechScope === "owner" && expressionScopes.includes("owner") && item.conversationId === conversationId);
-      const applicable = learnedPreferences(scopedFeedback, share).filter(item => !currentTopics.has(item.topic) && preferenceApplies(item, preferenceContext));
-      const specificity = (item: CompanionLearnedPreference) => !item.context || item.context === "all" ? 0 : item.context === "wechat" || item.context === "qq" ? 2 : 1;
+      const applicable = learnedPreferences(scopedFeedback, share).filter(item => !currentTopics.has(item.topic) && preferenceApplies(item, preferenceContext, situation));
+      const specificity = (item: CompanionLearnedPreference) => (item.situation ? 4 : 0)
+        + (!item.context || item.context === "all" ? 0 : item.context === "wechat" || item.context === "qq" ? 2 : 1);
       applicable.sort((a, b) => specificity(b) - specificity(a) || b.updatedAt - a.updatedAt);
       const preferences = applicable.filter((item, index) => applicable.findIndex(other => other.topic === item.topic) === index);
       for (const { updatedAt: _at, ...preference } of preferences) {

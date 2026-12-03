@@ -16,6 +16,8 @@ import type { SocialAtom } from "../social-context/types";
 import { resolveChannelMemoryScope } from "../channels/memory-scope";
 import { getRelationshipStore } from "../relationship/relationship-log";
 import { CyreneAgent } from "./cyrene-agent";
+import { ConversationTranscriptStore } from "./conversation-transcript-store";
+import { ConversationJournalService } from "./conversation-journal-service";
 
 const mocks = vi.hoisted(() => ({
   onAgentRunFinished: vi.fn(),
@@ -548,6 +550,7 @@ it("分别向两个已验证私聊发送各自习惯，并保留公开人设、�
     });
     await store.command({ type: "repair", expectedRevision: store.getControls().revision, note: "主人全局纠正" });
     const conversationId = "wire-fixture-bound-conversation";
+    const journal = new ConversationJournalService(new ConversationTranscriptStore(root));
     await store.command({ type: "repair", expectedRevision: store.getControls().revision, note: "主人旧会话纠正", conversationId });
     for (const [speechScope, phrase, correction] of [
       ["owner", "主人宵夜暗号", "纠正：以后别用主人专用结尾"],
@@ -556,7 +559,8 @@ it("分别向两个已验证私聊发送各自习惯，并保留公开人设、�
     ]) {
       for (const [index, text] of [`以后把宵夜叫作“${phrase}”`, correction].entries()) {
         const id = `${speechScope}-${index}`;
-        store.recordAcceptedCompanionFeedback({
+        await journal.appendUser(conversationId, { id, turnId: id, revision: 1, text, at: Date.now() });
+        await store.recordAcceptedCompanionFeedback({
           conversationId, userEntryId: id, userTurnId: id, userRevision: 1, speechScope,
           channel: speechScope === "owner" ? "desktop" : "wechat", text,
         });

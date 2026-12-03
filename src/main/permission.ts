@@ -114,6 +114,11 @@ interface PendingApproval {
 }
 
 const pendingApprovals = new Map<string, PendingApproval>();
+
+/** Read-only run status; never exposes tool arguments or grants an approval. */
+export function hasPendingApprovalForRun(runId: string): boolean {
+  return !!runId && [...pendingApprovals.values()].some(pending => pending.runId === runId);
+}
 let approvalCounter = 0;
 
 /**

@@ -6,6 +6,7 @@ import { recallEventDateMatches, validateRecallEventDate, verifiedRecallEventDat
 import { candidateSources, memorySourceKey } from "./memory-source-policy";
 import { memoryStore } from "./memory-store";
 import type { L2Memory } from "./memory-types";
+import type { MemoryFactObserver } from "./memory-mention-types";
 
 const MAX_CANDIDATES = 40;
 
@@ -25,7 +26,7 @@ function memoryDateMatches(memory: L2Memory, plan: RecallQueryPlan, facts: Array
 }
 
 /** Vector-body recall and its local fallback share the same selection and source checks. */
-export async function readMemoryEpisodes(input: { query: string; plan: RecallQueryPlan; timeZone?: string; semantic?: boolean }): Promise<string[]> {
+export async function readMemoryEpisodes(input: { query: string; plan: RecallQueryPlan; timeZone?: string; semantic?: boolean; onFact?: MemoryFactObserver }): Promise<string[]> {
   if (!isPersonalMemoryEnabled() || input.plan.kind === "recent") return [];
   const version = getMemoryModeVersion();
   if (input.plan.scoped) {
@@ -68,5 +69,8 @@ export async function readMemoryEpisodes(input: { query: string; plan: RecallQue
     }) + (memory.conflictWith?.length ? "（存在矛盾记录）" : "");
     return [{ ...previous, text }];
   });
-  return getMemoryModeVersion() === version ? selectRecallByTopic(checked, 4).map(item => item.text) : [];
+  return getMemoryModeVersion() === version ? selectRecallByTopic(checked, 4).map(item => {
+    input.onFact?.({ text: item.text, sources: candidateSources(item.item), kind: item.item.mentionKind ?? "unknown" });
+    return item.text;
+  }) : [];
 }

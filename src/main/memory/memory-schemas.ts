@@ -10,6 +10,7 @@ import type { BusinessValidationResult } from "../orchestrator/structured-output
 import type { StructuredErrorDisposition } from "../orchestrator/structured-output/errors";
 import type { MemoryCandidate, MemoryConflictResolution } from "./memory-types";
 import type { ExtractedEntity } from "./entity-graph";
+import { normalizeMemoryMentionKind } from "./memory-mention-types";
 
 // ── 公共工具 ──
 
@@ -114,6 +115,7 @@ export const MEMORY_JUDGE_JSON_SCHEMA: Record<string, unknown> = {
           sourceQuote: { type: "string" },
           gist: { type: "string" },
           eventDate: { type: "string" },
+          mentionKind: { type: "string", enum: ["fact", "expression", "unknown"] },
           content: { type: "string" },
           confidence: { type: "number" },
           triggerText: { type: "string" },
@@ -236,6 +238,7 @@ function parseMemoryCandidate(value: unknown): MemoryCandidate {
   }
   if (layer === "L2" && typeof obj.gist === "string" && obj.gist.trim() && obj.gist.trim().length <= 160) result.gist = obj.gist.trim();
   if (layer === "L2" && typeof obj.eventDate === "string" && /^\d{4}-\d\d-\d\d$/u.test(obj.eventDate)) result.eventDate = obj.eventDate;
+  if (layer === "L2" && obj.mentionKind !== undefined) result.mentionKind = normalizeMemoryMentionKind(obj.mentionKind);
   if (VALID_IMPORTANCE.has(obj.importance as string)) result.importance = obj.importance as MemoryCandidate["importance"];
   if (VALID_STABILITY.has(obj.stability as string)) result.stability = obj.stability as MemoryCandidate["stability"];
   if (VALID_CERTAINTY.has(obj.certainty as string)) result.certainty = obj.certainty as MemoryCandidate["certainty"];

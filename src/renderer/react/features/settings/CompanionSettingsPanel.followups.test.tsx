@@ -176,6 +176,36 @@ it("forgets only the selected chat preference and saves an opt-out at the latest
   }));
 });
 
+it("labels combined conditions and forgets only the selected situation", async () => {
+  let snapshot: CompanionSnapshot = {
+    revision: 2, relationship: { ...createDefaultRelationshipState(), relationshipMode: "partner", affection: true },
+    affect: createDefaultAffectState(), permissions: { preset: "inherit", paused: false, deniedTools: [], confirmTools: [] }, records: [],
+    preferenceStates: ["venting", "celebrating"].map(situation => ({ conversationId: "chat", topic: "length", status: "active",
+      updatedAt: 1, context: "wechat", situation: situation as "venting" | "celebrating" })),
+  };
+  const update = vi.fn(async (command: CompanionCommand) => {
+    if (command.type === "forget_learned_preference") snapshot = { ...snapshot, revision: 3,
+      preferenceStates: snapshot.preferenceStates?.filter(item => item.situation !== command.situation) };
+    return snapshot;
+  });
+  Object.assign(window, { companion: { get: async () => snapshot, update }, settings: { getToolCatalog: async () => [] },
+    chatStore: { list: async () => [{ id: "chat", title: "私聊" }] } });
+  const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  await act(async () => root!.render(createElement(CompanionSettingsPanel)));
+  expect(host.textContent).toContain("微信 · 倾诉时");
+  expect(host.textContent).toContain("微信 · 庆祝时");
+  const remove = host.querySelector<HTMLButtonElement>('[aria-label="忘记私聊中的“日常回复短一点”偏好（微信）（倾诉时）"]')!;
+  expect(remove).not.toBeNull();
+  await act(async () => remove.click());
+  const confirm = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent?.replace(/\s/g, "") === "确认")!;
+  await act(async () => confirm.click());
+  expect(update).toHaveBeenCalledExactlyOnceWith({ type: "forget_learned_preference", expectedRevision: 2,
+    conversationId: "chat", topic: "length", context: "wechat", situation: "venting" });
+  expect(host.textContent).not.toContain("微信 · 倾诉时");
+  expect(host.textContent).toContain("微信 · 庆祝时");
+  expect(snapshot.relationship).toMatchObject({ relationshipMode: "partner", affection: true });
+});
+
 it("preserves unsaved capability learning settings when forgetting one workspace method", async () => {
   const relationship = createDefaultRelationshipState();
   delete relationship.learnTaskMethods;

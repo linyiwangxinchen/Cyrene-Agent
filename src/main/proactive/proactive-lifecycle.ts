@@ -24,6 +24,7 @@ import { resolveChatContextTimezone } from "../chat-time-context";
 import { buildAlwaysOnContext, buildMemoryInjection } from "../orchestrator";
 import { getMemoryModeVersion, normalizeMemoryMode } from "../memory/memory-mode";
 import { filterActiveSocialAtoms } from "../memory/memory-owner-recall";
+import { prepareMemoryMentions, stageMemoryMentions, confirmDesktopMemoryMentions, type MemoryMentionFact } from "../memory/memory-mention-policy";
 import type { ProactiveDeliveryTarget } from "../../shared/preferences";
 import { loadPromptFile } from "../prompts/prompt-loader";
 import type { GeneralSettings } from "../settings/general-settings";
@@ -388,9 +389,10 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
     generationShares = { history: histories.proactive, ordinary: histories.ordinary, worldShare: initiative?.source === "amphoreus" || candidate.sceneId.startsWith("world:") };
     const recentTopic = histories.ordinary.slice(-4).map((turn) => turn.content).join("\n");
     const retrievalQuery = `${candidate.sceneId}\n${recentTopic}`.trim();
+    const mentionCandidates: MemoryMentionFact[] = [];
     const [profileContext, memoryContext] = standaloneCare || memoryMode === "off" || target !== "local" || !histories.careAllowed ? ["", ""] : await Promise.all([
       buildAlwaysOnContext(retrievalQuery, histories.ordinary.map((turn) => ({ role: turn.role, content: turn.content }))).catch(() => ""),
-      buildMemoryInjection(retrievalQuery).catch(() => ""),
+      buildMemoryInjection(retrievalQuery, fact => mentionCandidates.push(fact)).catch(() => ""),
     ]);
     const relationshipContext = !standaloneCare && target === "local"
       ? await buildRelationshipContext(historyTarget?.conversationId ?? historyTarget?.sessionId ?? "proactive-local", true, undefined, false, false) : "";
@@ -403,6 +405,19 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
     const personAtoms = !standaloneCare && memoryMode !== "off" && memoryScope && memoryConversationId && histories.careAllowed
       ? await filterActiveSocialAtoms(options.listPersonMemory?.(memoryConversationId, snapshot.now, memoryScope) ?? []) : [];
     const personMemory = buildPersonMemoryContext(personAtoms, retrievalQuery, { now: snapshot.now, timezone: snapshot.timezone }).contextBlock;
+    if (followup || initiative?.source === "user_care" || initiative?.source === MEMORY_FOLLOWUP_SOURCE || standaloneCare) mentionCandidates.length = 0;
+    for (const atom of personAtoms) {
+      const text = socialAtomDisplayText(atom);
+      if (atom.sourceEntryId && personMemory.includes(text)) mentionCandidates.push({ text: atom.quoteOnly ? atom.evidenceQuote : text, kind: atom.mentionKind ?? "unknown",
+        sources: [{ conversationId: atom.conversationId, messageId: atom.sourceEntryId }] });
+    }
+    const expressionSources = memoryScope && mentionCandidates.some(fact => fact.kind === "fact")
+      ? await getRelationshipStore().expressionSourceKeys([memoryScope]).catch(() => null) : undefined;
+    const mentions = memoryScope && memoryMode !== "off" ? await prepareMemoryMentions(app.getPath("userData"), {
+      recipientScope: memoryScope, facts: mentionCandidates.map(fact => expressionSources === null || fact.sources.some(source =>
+        expressionSources?.has(JSON.stringify([source.conversationId, source.messageId]))) ? { ...fact, kind: "expression" } : fact),
+    }).catch(() => undefined) : undefined;
+    if (mentions) generationDeliveryContext.memoryMentionFacts = mentions.facts;
     const rememberedAtom = initiative?.source === MEMORY_FOLLOWUP_SOURCE ? personAtoms.find(atom => atom.id === initiative.sourceEventId) : undefined;
     if (initiative?.source === MEMORY_FOLLOWUP_SOURCE && !isMemoryFollowupAtomOpen(rememberedAtom, snapshot.now)) generationShares.careStale = true;
     const channelSystem = target === "local" ? "" : buildChannelSystem(target as RelationshipChannel);
@@ -415,7 +430,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
         expression?.text,
         buildRecentPhrasingHint(composeHistory.slice().sort((a, b) => a.at - b.at).map(turn => ({ role: turn.role, content: turn.content })), target === "local" && !standaloneCare ? companion.relationship.userLabel : undefined)]
         .filter(part => part?.trim()).join("\n\n---\n\n"),
-      personMemory,
+      personMemory: [personMemory, mentions?.context].filter(Boolean).join("\n\n"),
       history: composeHistory,
       timezone: snapshot.timezone,
       replyBurden: candidate.replyBurden,
@@ -446,7 +461,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
     return buildProactiveMessages({
       basePersona: buildProactivePersonaPrompt() + "\n\n" + relationshipContext,
       userProfile: profileContext,
-      relevantMemory: [careContext ? "" : memoryContext, personMemory].filter(part => part?.trim()).join("\n\n"),
+      relevantMemory: [careContext ? "" : memoryContext, personMemory, mentions?.context].filter(part => part?.trim()).join("\n\n"),
       ordinaryHistory: standaloneCare ? [] : histories.ordinary,
       proactiveHistory: standaloneCare ? [] : histories.proactive,
       sceneId: candidate.sceneId,
@@ -599,6 +614,12 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
     );
     broadcastChatsChanged();
 
+    try {
+      await stageMemoryMentions(app.getPath("userData"), { conversationId: session.id, assistantEntryId,
+        recipientScope: "owner", facts: input.deliveryContext?.memoryMentionFacts ?? [] });
+      await confirmDesktopMemoryMentions(app.getPath("userData"), session.id, assistantEntryId);
+    } catch { /* Visible delivery remains authoritative if its derived mention state is unavailable. */ }
+
     // 文本已落库；上次落库后没有 panel/show 步骤要做（opener 气泡已被移除，fallback 路径没有了）。
     void input;
     return { kind: "committed" };
@@ -656,6 +677,10 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
             content: input.text, channelSource: { channel, chatType: "private", ...(frozen?.recipientScope ? { recipientScope: frozen.recipientScope } : {}) },
             runSnapshot: { runId, status: "terminal", updatedAt: input.intentAt ?? 0 },
           });
+          if (frozen?.recipientScope) try {
+            await stageMemoryMentions(app.getPath("userData"), { conversationId, assistantEntryId: messageId,
+              recipientScope: frozen.recipientScope, facts: frozen.memoryMentionFacts ?? [] });
+          } catch { /* Only the eventual full receipt confirms a factual mention. */ }
           const channelResult = await sendProactiveChannelMessage({
             operationId, assistantTurnId, runId,
             channel, text: input.text, mobileMessageSegmentation: settings.mobileMessageSegmentation,

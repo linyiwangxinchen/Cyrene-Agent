@@ -227,6 +227,23 @@ export class ConversationJournalService {
     });
   }
 
+  /** Publish a bridge reply and its recipient label in one transaction, including on retry. */
+  async appendBridgeNotification(conversationId: string, input: {
+    runId: string;
+    assistantTurnId: string;
+    text: string;
+    channelSource?: TranscriptPresentationPatch["channelSource"];
+  }): Promise<string> {
+    const entry = await this.store.appendAssistantWithPresentation(conversationId, {
+      id: `${input.runId}:assistant:notification`, kind: "assistant", runId: input.runId,
+      turnId: input.assistantTurnId, roundId: "notification", at: Date.now(),
+      payload: { role: "assistant", content: input.text },
+    }, `${input.runId}:presentation`, {
+      content: input.text, ...(input.channelSource ? { channelSource: input.channelSource } : {}),
+    });
+    return entry.id;
+  }
+
   async withdrawUserTurn(conversationId: string, userTurnId: string): Promise<"written" | "absent"> {
     const projection = await this.readProjection(conversationId);
     const activeUser = projection.state?.nodes.some(

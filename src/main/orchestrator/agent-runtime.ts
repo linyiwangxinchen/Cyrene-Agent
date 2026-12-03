@@ -19,6 +19,7 @@ import { captionImageSafe, IMAGE_CAPTION_PROMPT } from "../chat/image-caption";
 import { buildEnvironmentContext } from "./environment";
 import { buildToneInjection } from "./tone-injector";
 import { buildAlwaysOnContext, buildVectorMemoryContext, scheduleMemoryWrite } from "./index";
+import { prepareMemoryMentions } from "../memory/memory-mention-policy";
 import { buildMemoryCompatibilityContext } from "../memory/memory-compatibility-context";
 import { filterActiveSocialAtoms } from "../memory/memory-owner-recall";
 import { getMemoryModeVersion, isPersonalMemoryEnabled, normalizeMemoryMode } from "../memory/memory-mode";
@@ -298,6 +299,8 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
       buildAlwaysOnContext: ((userText, messages, includeProfile) =>
         buildAlwaysOnContext(userText, messages as any, includeProfile, true)) as BuildOptionsDeps["buildAlwaysOnContext"],
       buildVectorMemoryContext,
+      prepareMemoryMentions: input => prepareMemoryMentions(app.getPath("userData"), input),
+      memoryExpressionSourceKeys: scopes => getRelationshipStore().expressionSourceKeys(scopes),
       resolveIdentitySharing,
       isIdentitySharingCurrent,
       buildMemoryCompatibilityContext,

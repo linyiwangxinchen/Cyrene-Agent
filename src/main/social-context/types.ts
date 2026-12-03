@@ -20,6 +20,7 @@ export interface SocialExtractionInput {
 }
 
 export interface SocialAtom {
+  mentionKind?: import("../memory/memory-mention-types").MemoryMentionKind;
   id: string;
   conversationId: string;
   memoryScope?: string;

@@ -1,4 +1,4 @@
-import { COMPANION_LEARNING_TOPICS, COMPANION_PREFERENCE_CONTEXTS, type CompanionLearningTopic, type CompanionPreferenceChoice } from "./companion";
+import { COMPANION_LEARNING_TOPICS, COMPANION_PREFERENCE_CONTEXTS, COMPANION_PREFERENCE_SITUATIONS, type CompanionLearningTopic, type CompanionPreferenceChoice } from "./companion";
 import type { CompanionSourceRef } from "./companion-sources";
 
 type ReferenceSource = { conversationId: string; userTurnId?: string };
@@ -57,6 +57,7 @@ function isReference(value: unknown): value is CompanionReference {
       && (row.direction === undefined || row.direction === "more" || row.direction === "less")
       && (row.intensity === undefined || row.intensity === "gentle" || row.intensity === "strong")
       && (row.context === undefined || COMPANION_PREFERENCE_CONTEXTS.includes(row.context as any))
+      && (row.situation === undefined || COMPANION_PREFERENCE_SITUATIONS.includes(row.situation as any))
       && (row.userEntryId === undefined || isReferenceId(row.userEntryId))
       && (row.userRevision === undefined || Number.isSafeInteger(row.userRevision) && Number(row.userRevision) >= 1)
       && (row.sources === undefined || Array.isArray(row.sources) && row.sources.length <= 3 && row.sources.every(source => source
@@ -64,7 +65,7 @@ function isReference(value: unknown): value is CompanionReference {
         && (source.userEntryId === undefined || isReferenceId(source.userEntryId))
         && (source.userRevision === undefined || Number.isSafeInteger(source.userRevision) && source.userRevision >= 1)
         && Object.keys(source).every(key => ["conversationId", "userTurnId", "userEntryId", "userRevision"].includes(key))))
-      && fields.every(key => ["kind", "topic", "conversationId", "userTurnId", "userEntryId", "userRevision", "sources", "direction", "intensity", "context"].includes(key));
+      && fields.every(key => ["kind", "topic", "conversationId", "userTurnId", "userEntryId", "userRevision", "sources", "direction", "intensity", "context", "situation"].includes(key));
   }
   if (row.kind === "conversation") {
     return typeof row.title === "string" && row.title.length > 0 && row.title.length <= 180

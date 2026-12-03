@@ -2,6 +2,7 @@
 // 核心回归点（Task 1）：createSchedulerSubsystem 在构造期不加载 store、不注册 IPC、
 // 不启动 engine —— initialize / start / stop 必须显式调用。
 import { describe, it, expect, vi, beforeEach } from "vitest";
+vi.mock("../conversation-bridge/runtime", () => ({ getConversationBridge: () => ({ start: vi.fn(async () => {}), stop: vi.fn(async () => {}) }) }));
 
 vi.mock("electron", () => ({
   app: { getPath: () => "/tmp" },

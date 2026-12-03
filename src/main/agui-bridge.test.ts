@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   getPendingDispatch: vi.fn(),
   composeSession: vi.fn(),
   getPendingMessages: vi.fn(),
+  claimPendingMessage: vi.fn(),
   listPendingWithdrawals: vi.fn(() => []),
   markPendingAdjust: vi.fn(),
   resetPendingAdjustByRun: vi.fn(),
@@ -140,6 +141,7 @@ vi.mock("./chats/chats-store", () => ({
   getPendingDispatch: mocks.getPendingDispatch,
   composeSession: mocks.composeSession,
   getPendingMessages: mocks.getPendingMessages,
+  claimPendingMessage: mocks.claimPendingMessage,
   listPendingWithdrawals: mocks.listPendingWithdrawals,
   markPendingAdjust: mocks.markPendingAdjust,
   resetPendingAdjustByRun: mocks.resetPendingAdjustByRun,
@@ -2737,6 +2739,157 @@ describe("agui-bridge background shell smoke (mock sessions, isolated SQLite)", 
       // 启动或前置断言失败时也释放闸门，避免 afterEach 等待自身测试阻塞。
       release();
     }
+  });
+});
+
+describe("agui-bridge cross-conversation dispatch (real SQLite)", () => {
+  let bridge: typeof import("./agui-bridge");
+  let dispatch: typeof import("./conversation-bridge/dispatch").dispatchConversationBridgeMessage;
+  let databaseModule: typeof import("./storage/conversation-database-client");
+  let database: ReturnType<typeof getConversationDatabase>;
+  let buildOptions: ReturnType<typeof vi.fn>;
+  let modelSpy: ReturnType<typeof vi.spyOn>;
+  const sessions: string[] = [];
+  let restoreMockImplementations: Array<() => void> = [];
+
+  beforeEach(async () => {
+    vi.resetModules();
+    restoreMockImplementations = [mocks.getSession, mocks.getSessionRecord, mocks.getWorkspaceBinding, mocks.getPendingDispatch,
+      mocks.getPendingMessages, mocks.claimPendingMessage, mocks.composeSession, mocks.markPendingAdjust, mocks.resetPendingAdjustByRun,
+      mocks.relationshipControls, mocks.taskLearningRevision, mocks.taskLessons, mocks.recordTaskObservation,
+      mocks.recordAcceptedCompanionFeedback, mocks.retainCompanionFeedbackTurns, mocks.listPendingWithdrawals].map(mock => {
+      const implementation = mock.getMockImplementation();
+      return () => { mock.mockReset(); if (implementation) mock.mockImplementation(implementation as never); };
+    });
+    mocks.handlers.clear(); mocks.runCyreneAgent.mockReset(); mocks.finishRuns.clear(); mocks.failRuns.clear();
+    mocks.agentEvents = []; mocks.runFinishedResult = undefined; mocks.emitDuplicateRunFinished = false;
+    mocks.errorAfterRunFinished = null; mocks.skipDefaultRunFinished = false; mocks.neverComplete = false;
+    mocks.completeOnAbort = false; mocks.beforeAbortSettlement = null;
+    mocks.relationshipControls.mockReset().mockReturnValue({ learningRevision: 1 });
+    mocks.taskLearningRevision.mockReset().mockReturnValue(1); mocks.taskLessons.mockReset().mockResolvedValue([]);
+    mocks.recordTaskObservation.mockReset(); mocks.recordAcceptedCompanionFeedback.mockReset();
+    mocks.retainCompanionFeedbackTurns.mockReset(); mocks.listPendingWithdrawals.mockReturnValue([]);
+    databaseModule = await import("./storage/conversation-database-client");
+    database = databaseModule.getConversationDatabase(mocks.userDataRoot);
+    const { composeSession } = await import("./chats/chats-store-view");
+    mocks.composeSession.mockImplementation(composeSession);
+    for (const [method, mock] of [
+      ["getSession", mocks.getSession], ["getSessionRecord", mocks.getSessionRecord],
+      ["getWorkspaceBinding", mocks.getWorkspaceBinding], ["getPendingDispatch", mocks.getPendingDispatch],
+      ["getPendingMessages", mocks.getPendingMessages], ["claimPendingMessage", mocks.claimPendingMessage],
+      ["markPendingAdjust", mocks.markPendingAdjust], ["resetPendingAdjustByRun", mocks.resetPendingAdjustByRun],
+    ] as const) mock.mockReset().mockImplementation((...args: unknown[]) => database.call(`chats.${method}`, ...args));
+    const modelSettings = await import("./settings/model-settings");
+    modelSpy = vi.spyOn(modelSettings, "loadModelSettings").mockReturnValue({
+      mode: "manual", provider: "openai", baseUrl: "https://fixture.invalid", apiKey: "fixture-only", model: "caller-default",
+      defaultModelProfileId: "caller-profile", modelProfiles: [
+        { id: "caller-profile", provider: "openai", baseUrl: "https://caller.invalid", apiKey: "caller-fixture", model: "caller-default" },
+        { id: "target-profile", provider: "openai", baseUrl: "https://target.invalid", apiKey: "target-fixture", model: "target-model" },
+      ],
+    } as never);
+    // Keep the normal session-model resolver and workspace storage real. Replace only
+    // the options factory/provider boundary; the host must supply the target identity.
+    buildOptions = vi.fn(async (input: import("./agui-bridge").AguiRunInput & {
+      permissionMode?: "normal" | "allow_all"; bypassCompanionApproval?: boolean;
+    }) => ({ options: {
+      settings: input.sessionModelSettings!, messages: input.modelContext?.messages ?? [],
+      resolvedWorkspaceRoot: (await database.call<{ workspaceRoot: string } | undefined>("chats.getWorkspaceBinding", input.sessionId))?.workspaceRoot,
+      permissionMode: input.permissionMode ?? "normal", bypassCompanionApproval: input.bypassCompanionApproval,
+      timeoutMs: 1000, toolSystemContent: "TOOL", soulSystemBaseContent: "SOUL",
+    }, latestUserText: input.currentUser?.text ?? "" }));
+    bridge = await import("./agui-bridge");
+    bridge.registerAgUiIpc(buildOptions, async () => {}, () => null);
+    ({ dispatchConversationBridgeMessage: dispatch } = await import("./conversation-bridge/dispatch"));
+  });
+
+  afterEach(async () => {
+    for (const finish of mocks.finishRuns.values()) finish();
+    for (const id of sessions.splice(0)) await expect.poll(() => bridge.__getSessionActiveRunForTest(id)).toBeUndefined();
+    await bridge.disposeShellCompletionDispatch();
+    await databaseModule.closeConversationDatabases();
+    modelSpy.mockRestore();
+    mocks.skipDefaultRunFinished = false; mocks.neverComplete = false; mocks.completeOnAbort = false;
+    for (const restore of restoreMockImplementations) restore();
+  });
+
+  async function createSession(mode: "chat" | "work", profile = "target-profile") {
+    const session = await database.call<{ id: string }>("chats.createSession", { title: `bridge-${mode}`, mode, modelProfileId: profile });
+    sessions.push(session.id);
+    const workspaceRoot = path.join(mocks.userDataRoot, `workspace-${session.id}`);
+    fs.mkdirSync(workspaceRoot);
+    await database.call("chats.setWorkspaceBinding", session.id, { workspaceRoot, displayName: mode, boundAt: 1 });
+    return { ...session, workspaceRoot };
+  }
+  const enqueue = (id: string, messageId: string, text = "补充：先核对测试结果") => database.call("chats.enqueuePendingMessage", id, {
+    id: messageId, rawContent: text, visibleContent: text,
+  });
+
+  it("claims the idle target into the actual dispatch using its mode, workspace, model and normal permissions", async () => {
+    const caller = await createSession("chat", "caller-profile");
+    const target = await createSession("work");
+    await mocks.handlers.get(IPC.AGUI_RUN)!({}, { sessionId: caller.id, assistantTurnId: "caller-reply",
+      currentUser: { turnId: "caller-user", text: "转交给工作会话", visibleContent: "转交给工作会话" },
+      permissionMode: "allow_all", bypassCompanionApproval: true });
+    await expect.poll(() => bridge.__getSessionActiveRunForTest(caller.id)).toBeUndefined();
+    expect(mocks.runCyreneAgent.mock.calls[0][0]).toMatchObject({ executionMode: "chat", permissionMode: "allow_all",
+      settings: { model: "caller-default" }, resolvedWorkspaceRoot: caller.workspaceRoot });
+    const id = "bridge:idle-message";
+    await enqueue(target.id, id);
+    const ack = await dispatch(target.id, id) as { success: boolean; runId: string };
+    expect(ack.success).toBe(true);
+    expect(mocks.claimPendingMessage).toHaveBeenCalledWith(target.id, id);
+    const prepared = buildOptions.mock.calls.at(-1)![0];
+    expect(prepared).toMatchObject({ sessionId: target.id, mode: "work", executionMode: "work", modelProfileId: "target-profile",
+      currentUser: { turnId: id, text: "补充：先核对测试结果" }, sessionModelSettings: { model: "target-model", baseUrl: "https://target.invalid" } });
+    expect(prepared.permissionMode).toBeUndefined(); expect(prepared.bypassCompanionApproval).toBeUndefined();
+    expect(prepared.channel).toBeUndefined(); expect(prepared.channelContext).toBeUndefined();
+    expect(mocks.runCyreneAgent.mock.calls.at(-1)![0]).toMatchObject({ conversationMode: "work", executionMode: "work",
+      resolvedWorkspaceRoot: target.workspaceRoot, settings: { model: "target-model" }, permissionMode: "normal", runId: ack.runId });
+    const audit = await database.call<Array<{ kind: string; turnId?: string }>>("transcript.audit", target.id);
+    expect(audit.filter(entry => entry.kind === "user" && entry.turnId === id)).toHaveLength(1);
+    expect(await database.call("chats.getPendingMessages", target.id)).toEqual([]);
+    expect(await database.call("runs.bridgeLatest", target.id)).toMatchObject({ runId: ack.runId });
+  });
+
+  it("does not claim or start a second run while the target is active", async () => {
+    const target = await createSession("work");
+    mocks.skipDefaultRunFinished = true; mocks.neverComplete = true;
+    const ack = await mocks.handlers.get(IPC.AGUI_RUN)!({}, { sessionId: target.id, assistantTurnId: "active-reply",
+      currentUser: { turnId: "active-user", text: "处理项目", visibleContent: "处理项目" } }) as { runId: string };
+    await enqueue(target.id, "bridge:busy-message");
+    await dispatch(target.id, "bridge:busy-message");
+    expect(mocks.claimPendingMessage).not.toHaveBeenCalled();
+    expect(mocks.runCyreneAgent).toHaveBeenCalledOnce();
+    expect(bridge.__getSessionActiveRunForTest(target.id)).toBe(ack.runId);
+    expect(await database.call("chats.getPendingMessages", target.id)).toEqual([expect.objectContaining({ id: "bridge:busy-message" })]);
+  });
+
+  it("leaves a bridge message behind an earlier queue head without skipping or running either", async () => {
+    const target = await createSession("work");
+    await enqueue(target.id, "earlier-user", "先处理这项");
+    await enqueue(target.id, "bridge:later-message");
+    await dispatch(target.id, "bridge:later-message");
+    expect(mocks.claimPendingMessage).toHaveBeenCalledWith(target.id, "bridge:later-message");
+    expect(mocks.runCyreneAgent).not.toHaveBeenCalled(); expect(buildOptions).not.toHaveBeenCalled();
+    expect(await database.call("chats.getPendingMessages", target.id)).toEqual([
+      expect.objectContaining({ id: "earlier-user" }), expect.objectContaining({ id: "bridge:later-message" }),
+    ]);
+    expect(await database.call("transcript.audit", target.id)).toEqual([]);
+  });
+
+  it("does not duplicate a claimed message or run when the host retries dispatch", async () => {
+    const target = await createSession("chat");
+    const id = "bridge:retry-message";
+    await enqueue(target.id, id);
+    const first = await dispatch(target.id, id) as { runId: string };
+    await expect.poll(() => bridge.__getSessionActiveRunForTest(target.id)).toBeUndefined();
+    await dispatch(target.id, id);
+    await dispatch(target.id, id);
+    expect(mocks.runCyreneAgent).toHaveBeenCalledOnce(); expect(buildOptions).toHaveBeenCalledOnce();
+    const audit = await database.call<Array<{ kind: string; turnId?: string }>>("transcript.audit", target.id);
+    expect(audit.filter(entry => entry.kind === "user" && entry.turnId === id)).toHaveLength(1);
+    expect(await database.call("runs.bridgeLatest", target.id)).toMatchObject({ runId: first.runId });
+    expect(await database.call("chats.getPendingMessages", target.id)).toEqual([]);
   });
 });
 

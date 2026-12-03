@@ -45,6 +45,55 @@ describe("CTA-backed companion learning", () => {
   const raw = () => JSON.parse(derived(database => database.prepare("SELECT body FROM companion_state").get()!.body) as string);
   const context = (conversationId = "first") => store.buildContext(conversationId, true, "继续聊", true);
 
+  it("returns only exact typed expression sources in the supplied identity scopes", async () => {
+    await store.updatePreferences({ learnPrivateExpressions: true });
+    const preference = await accept("preference", "以后微信里倾诉时回复短一点", "owner-preference");
+    const peer = `peer:${"a".repeat(64)}`;
+    const expression = await user("expression", "以后把加班叫作星光夜航", "peer-expression");
+    await store.recordAcceptedCompanionFeedback({ ...expression, text: "以后把加班叫作星光夜航", speechScope: peer, channel: "wechat" });
+    const fact = await user("fact", "我去年搬到了杭州", "ordinary-fact");
+    await store.recordTurn({ conversationId: fact.conversationId, companionTurnId: fact.userTurnId, speechScope: "owner",
+      userText: "我去年搬到了杭州", assistantText: "知道了", cyreneFeeling: "平静", channel: "desktop",
+      companionFeedback: { text: "我去年搬到了杭州", userTurnId: fact.userTurnId, revision: store.getControls().learningRevision,
+        source: { userEntryId: fact.userEntryId, userRevision: 1 } } });
+    await store.recordTaskObservation({ ...fact, workspaceKey: "project", task: "read-document", method: "read-direct", outcome: "worked", revision: store.getTaskLearningRevision()! });
+    const ownerKey = JSON.stringify([preference.conversationId, preference.userEntryId]);
+    const peerKey = JSON.stringify([expression.conversationId, expression.userEntryId]);
+    expect(await store.expressionSourceKeys(["owner"])).toEqual(new Set([ownerKey]));
+    expect(await store.expressionSourceKeys([peer])).toEqual(new Set([peerKey]));
+    expect(await store.expressionSourceKeys([peer, "owner"])).toEqual(new Set([ownerKey, peerKey]));
+    expect(await store.expressionSourceKeys([peer])).not.toContain(ownerKey); // Removing the identity link takes effect immediately.
+    expect(await store.expressionSourceKeys([])).toEqual(new Set());
+  });
+
+  it("reads expression source withdrawal without cleanup writes and keeps unavailable sources unclassified", async () => {
+    const source = await accept("expression-only", "以后多撒娇一点", "source-expression");
+    const before = raw();
+    await edit(source);
+    expect(await store.expressionSourceKeys(["owner"])).toEqual(new Set());
+    expect(raw()).toEqual(before); // This exclusion query must not mutate the learning store.
+    await db().close();
+    store = new RelationshipLogStore(file, { sourceAuthority: createCompanionSourceAuthority(root) });
+    expect(await store.expressionSourceKeys(["owner"])).toEqual(new Set());
+    store = new RelationshipLogStore(file, { sourceAuthority: { checkMany: async () => { throw new Error("fixture unavailable"); } } });
+    expect(await store.expressionSourceKeys(["owner"])).toEqual(new Set());
+    expect(raw()).toEqual(before);
+  });
+
+  it("withdraws a conditioned preference after its CTA source is edited, preserving an independent condition", async () => {
+    await accept("celebrating", "以后微信里庆祝时回复短一点");
+    const first = await accept("venting", "以后微信里倾诉时回复短一点");
+    const read = (text: string) => store.buildContext("first", true, text, true, false, "owner", undefined, { mode: "chat", channel: "wechat" });
+    expect(await read("我想倾诉一下")).toContain("日常接话短一点");
+    await edit(first);
+    await db().close();
+    store = new RelationshipLogStore(file, { sourceAuthority: createCompanionSourceAuthority(root) });
+    expect(await read("我想倾诉一下")).not.toContain("日常接话短一点");
+    expect(await read("我在庆祝")).toContain("日常接话短一点");
+    expect((await store.snapshot()).learnedPreferences).toMatchObject([{ situation: "celebrating" }]);
+    expect(raw().companionPreferenceEvidence.shared.some((item: any) => item.situation === "venting")).toBe(false);
+  });
+
   it("checks original, edited, withdrawn, missing and deleted sources together without requiring an assistant reply", async () => {
     const original = await user();
     const session = await db().call<{ id: string }>("chats.createSession", { mode: "chat" });

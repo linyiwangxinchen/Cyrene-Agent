@@ -134,6 +134,8 @@ export interface CyreneRunOptions {
   memoryScope?: string;
   memoryUserTurnId?: string;
   memoryModeVersion?: number;
+  memoryMentionScope?: string;
+  memoryMentionFacts?: import("../memory/memory-mention-types").PreparedMemoryMentionFact[];
   onHistorySourcesRead?: import("../../shared/companion-references").HistorySourceObserver;
   historyTimeZone?: string;
   /** 当前外部渠道消息的可信回信目标，供提醒等渠道工具绑定原会话。 */

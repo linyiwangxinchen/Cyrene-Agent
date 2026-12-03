@@ -125,3 +125,78 @@ test("non-retryable failure is not retried and dry run never loads model setting
   assert.equal(report.cases[0].completed, false);
   assert.ok(report.cases[0].turns.every(turn => !turn.output));
 });
+
+test("continuous service errors stop the evaluation with an explicit incomplete result", async t => {
+  const args = fixture(t); let calls = 0;
+  const report = await runEvaluation({ ...args, caseIds: ["affection", "listen", "work-format"], retryCount: 0, maxConsecutiveFailures: 2 }, {
+    generate: async () => { calls++; throw Object.assign(new Error("not saved"), { modelFailure: { category: "UNAVAILABLE", status: 503 } }); },
+  });
+  assert.equal(calls, 2);
+  assert.equal(report.stopped, "CONSECUTIVE_MODEL_FAILURES");
+  assert.ok(report.cases.every(item => !item.completed && item.semanticReview === "pending"));
+});
+
+test("long conversation driver makes thirty stubbed calls without counting structural checks as semantic approval", async t => {
+  const args = fixture(t); let calls = 0;
+  const report = await runEvaluation({ ...args, caseIds: ["natural-long-chat"], stream: true, sourceFingerprint: "fixture-source" }, {
+    generate: async input => {
+      calls++;
+      input.onDelta?.({ type: "text_delta", delta: "合成" });
+      return { text: '{"ok":true}', toolCalls: [], finishReason: "stop" };
+    },
+  });
+  assert.equal(calls, 30);
+  assert.equal(report.cases[0].completed, true);
+  assert.equal(report.cases[0].semanticReview, "pending");
+  assert.equal(report.sourceFingerprint, "fixture-source");
+  assert.ok(report.cases[0].turns.every(turn => typeof turn.firstTextLatencyMs === "number"));
+});
+
+test("resume reuses only successful provenance-matched turns and retries the failed turn", async t => {
+  const args = { ...fixture(t), caseIds: ["affection"], sourceFingerprint: "source-for-resume", retryCount: 0 };
+  let first = 0;
+  await runEvaluation(args, { generate: async () => {
+    if (++first === 2) throw new Error("not saved");
+    return { text: "好呀♪", toolCalls: [], finishReason: "stop" };
+  } });
+  let retried = 0;
+  const report = await runEvaluation({ ...args, resume: true }, { generate: async () => {
+    retried++; return { text: "人家也想你啦♪", toolCalls: [], finishReason: "stop" };
+  } });
+  assert.equal(retried, 1);
+  assert.equal(report.cases[0].turns[0].resumed, true);
+  assert.equal(report.cases[0].completed, true);
+  await assert.rejects(runEvaluation({ ...args, resume: true, sourceFingerprint: "other-source" }), /provenance/);
+});
+
+test("public preparation never receives a private persona relationship, nickname or old evidence", () => {
+  const prompts = createEvaluationPromptLoader(root);
+  const output = buildEvaluationPrompt({ load: prompts.load, mode: "chat", privateContext: false, channel: "qq", variant: "production",
+    text: "群里聊聊", history: [{ role: "user", content: "群里聊聊" }] });
+  const serialized = JSON.stringify(output.messages);
+  assert.doesNotMatch(serialized, /【评测合成关系】|昵称是小橘|【前文核对·只读对话证据】/);
+  assert.match(serialized, /公开/);
+});
+
+test("completed API calls with broken strict output are structural failures, not a validation pass", async t => {
+  const args = fixture(t);
+  const report = await runEvaluation({ ...args, caseIds: ["work-format"] }, {
+    generate: async () => ({ text: "好的哦，{\"ok\":true}♪", toolCalls: [], finishReason: "stop" }),
+  });
+  assert.equal(report.cases[0].completed, true);
+  assert.equal(report.structuralReview.failedChecks, 2);
+  assert.equal(report.cases[0].semanticReview, "pending");
+});
+
+test("cross-session generation uses isolated persisted learning, resets history and keeps public turns separate", async t => {
+  const args = fixture(t), requests = [];
+  const report = await runEvaluation({ ...args, caseIds: ["natural-cross-session"] }, {
+    generate: async input => { requests.push(input.request.messages); return { text: '{"ok":true}', toolCalls: [], finishReason: "stop" }; },
+  });
+  const turns = report.cases[0].turns;
+  assert.equal(requests.length, 36);
+  assert.equal(report.cases[0].completed, true);
+  for (const index of [0, 6, 12, 18, 24, 30, 33]) assert.equal(turns[index].priorVisibleMessages, 0, `turn ${index + 1}`);
+  assert.ok(turns.every(turn => turn.storageChecks && Object.values(turn.storageChecks).every(value => value === true)));
+  assert.doesNotMatch(JSON.stringify(requests[33]), /我们刚买了一盆薄荷|【这段私聊的表达习惯】|昵称是小橘/);
+});

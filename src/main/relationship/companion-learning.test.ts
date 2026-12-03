@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   classifyCompanionFeedback,
   classifyCompanionPragmatics,
+  classifyCurrentCompanionFeedback,
+  currentCompanionSituation,
   type CompanionLearningPreference,
   type CompanionLearningTopic,
 } from "./companion-learning";
@@ -47,8 +49,6 @@ describe("classifyCompanionFeedback", () => {
     ["可以偶尔加一个音符啦", "flourishes", "default", false],
     ["还是可以撒娇", "flourishes", "default", false],
     ["我不喜欢你一上来就给我建议", "support", "prefer", false],
-    ["我想倾诉的时候，希望你先听我说", "support", "prefer", false],
-    ["请记住，以后我难过的时候先听我说", "support", "prefer", true],
     ["今后也可以给我建议", "support", "default", true],
     ["你可以给我建议了", "support", "default", false],
     ["不必再只听我说了", "support", "default", false],
@@ -105,6 +105,38 @@ describe("classifyCompanionFeedback", () => {
     ]);
   });
 
+  it("retains the condition instead of learning a general reaction to distress", () => {
+    expect(classifyCompanionFeedback("我想倾诉的时候，希望你先听我说")).toEqual([
+      { topic: "support", preference: "prefer", explicit: false, situation: "venting" },
+    ]);
+    expect(classifyCompanionFeedback("请记住，以后我难过的时候先听我说")).toEqual([
+      { topic: "support", preference: "prefer", explicit: true, situation: "venting" },
+    ]);
+  });
+
+  it("intersects conditions with channels and modes without carrying a prior condition into another scene", () => {
+    expect(classifyCompanionFeedback("以后微信里倾诉时回复短一点，工作时回答详细一点，庆祝时多撒娇一点")).toEqual([
+      { topic: "length", preference: "prefer", explicit: true, context: "wechat", situation: "venting" },
+      { topic: "length", preference: "prefer", explicit: true, context: "work", direction: "more", intensity: "gentle" },
+      { topic: "flourishes", preference: "prefer", explicit: true, situation: "celebrating", direction: "more", intensity: "gentle" },
+    ]);
+    expect(classifyCompanionFeedback("以后倾诉时在微信里回复短一点")).toEqual([
+      { topic: "length", preference: "prefer", explicit: true, context: "wechat", situation: "venting" },
+    ]);
+    expect(classifyCompanionFeedback("以后微信里，倾诉时回复短一点")).toEqual([
+      { topic: "length", preference: "prefer", explicit: true, context: "wechat", situation: "venting" },
+    ]);
+  });
+
+  it.each(["今天回复详细一点", "这次先别给我建议", "今晚工作时回复短一点", "这次可以给我建议"])("uses %s this turn without durable evidence", text => {
+    expect(classifyCompanionFeedback(text)).toEqual([]);
+    expect(classifyCurrentCompanionFeedback(text)).toHaveLength(1);
+  });
+
+  it.each(["她说以后倾诉时回复短一点", "如果我倾诉时回复短一点", "请翻译：以后庆祝时多撒娇一点", "以后今天倾诉时先听我说", "「以后倾诉时少问我问题」"])("does not learn a situation from %s", text => {
+    expect(classifyCompanionFeedback(text)).toEqual([]);
+  });
+
   it("omits contradictory choices without suppressing independent preferences", () => {
     expect(classifyCompanionFeedback("以后少问我问题，还是可以问我问题。以后直接叫我名字。")).toEqual([
       { topic: "nicknames", preference: "prefer", explicit: true },
@@ -118,7 +150,38 @@ describe("classifyCompanionFeedback", () => {
   });
 });
 
+describe("currentCompanionSituation", () => {
+  it.each([
+    ["我想倾诉一下，先听我说完", "venting"],
+    ["我这会儿在忙正事", "focused"],
+    ["我们今天庆祝答辩通过", "celebrating"],
+  ])("recognizes the user's explicitly stated current activity: %s", (text, situation) => {
+    expect(currentCompanionSituation(text)).toBe(situation);
+  });
+  it.each(["嗯", "继续", "好难过", "今天很开心", "我难过的时候先听我说", "以后庆祝时多撒娇", "明天我想倾诉一下", "她说我想倾诉一下", "「我在忙正事」", "不是让你认为我在忙正事", "请翻译：我想倾诉一下", "我想倾诉一下，我在忙正事", "我在庆祝？"])("does not infer or retain a situation from %s", text => {
+    expect(currentCompanionSituation(text)).toBeUndefined();
+  });
+});
+
 describe("classifyCompanionPragmatics", () => {
+  it.each([
+    ["今天先别给建议。吐槽完了，现在帮我想办法", "help"],
+    ["先给我一个建议。算了，今天先听我说", "listen"],
+    ["刚才我说「先听我说」，现在帮我想个办法", "help"],
+    ["先听我说，还是给我一个建议", "help"],
+  ])("follows the final complete current request after a change: %s", (text, mode) => {
+    expect(classifyCompanionPragmatics(text)).toEqual({ responseMode: mode });
+  });
+
+  it.each([
+    "今天先别给建议。吐槽完了，我们来看看怎么解决这个报错",
+    "先听我说。这是朋友刚才发给我的原话",
+    "先听我说，再给我一个建议",
+    "请翻译：今天先别给建议。现在帮我想办法",
+    "「今天先别给建议。现在帮我想办法」",
+  ])("does not force an earlier mode from ambiguous or quoted wording: %s", text => {
+    expect(classifyCompanionPragmatics(text)).toEqual({});
+  });
   it.each([
     ["这次先听我说", "listen"],
     ["我只想倾诉一下", "listen"],

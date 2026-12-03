@@ -117,6 +117,7 @@ export class MemoryManager {
     const gist = validMemoryGist(candidate.gist, candidate.content)
     const l2Input: Omit<L2Memory, "id" | "createdAt" | "lastAccessedAt" | "accessCount" | "weight" | "status"> = {
       content: candidate.content,
+      ...(candidate.mentionKind ? { mentionKind: candidate.mentionKind } : {}),
       ...(gist ? { gist } : {}),
       ...(candidate.eventDate && candidate.sourceMessageIds?.length ? { eventDate: candidate.eventDate } : {}),
       triggerText: candidate.triggerText,

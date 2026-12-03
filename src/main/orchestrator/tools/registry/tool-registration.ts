@@ -24,6 +24,7 @@ import { registerLspTool } from "../lsp-tool";
 import "../built-in-tools";
 import { registerReminderTool } from "../reminder-tool";
 import { registerChannelFileTool } from "../channel-file-tool";
+import { registerConversationBridgeTools } from "../conversation-bridge-tools";
 import { registerPersonMemoryTools } from "../person-memory-tools";
 import type { SocialAtomStore } from "../../../social-context/store";
 
@@ -33,6 +34,7 @@ export function registerAllTools(deps: { lspManager: LspManager; gmailService?: 
   registerAstGrepTools();
   registerRecallHistoryTool();
   registerChatHistoryTools();
+  registerConversationBridgeTools(toolRegistry);
   registerWikiMemoryTools();
   registerKnowledgeBaseTools();
   registerDocumentTools();

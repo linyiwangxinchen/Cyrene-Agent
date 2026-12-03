@@ -86,9 +86,11 @@ beforeEach(() => {
   mocks.history = [];
   random = vi.spyOn(Math, "random").mockReturnValue(0.5);
 });
-afterEach(() => {
+afterEach(async () => {
   pluginPromptRegistry.clear();
   lifecycle?.stopProactiveTrigger(); vi.clearAllTimers(); vi.useRealTimers(); random.mockRestore();
+  // Real mention preparation opens the CTA worker even when the journal is mocked.
+  await getConversationDatabase(mocks.root).close();
   fs.rmSync(mocks.root, { recursive: true, force: true });
 });
 function setup(patch: Partial<GeneralSettings> = {}, listPersonMemory?: () => SocialAtom[]) {

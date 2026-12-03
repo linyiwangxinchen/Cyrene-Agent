@@ -15,6 +15,7 @@ import { reduceTranscriptProjection, isUserTurnRewindableInModelView } from "../
 import { buildLegacyBackfillDrafts } from "../orchestrator/conversation-transcript-coordinator";
 import { diagnosticHash } from "./conversation-store-error";
 import { runMemoryCommand } from "./conversation-memory-repository";
+import { runMemoryMentionCommand, observeMemoryMentionReceipt, purgeMemoryMentions } from "./conversation-memory-mention-repository";
 import { currentHistorySourcePointers, purgeConversationHistoryIndex, quoteConversationHistory, readConversationHistory, searchConversationHistory } from "./conversation-history-repository";
 import { purgeConversationSummaryIndex, runSummaryIndexCommand } from "./conversation-summary-index-repository";
 const database = initializeConversationDatabase(workerData.root);
@@ -169,6 +170,9 @@ async function execute(method: string, args: any[]): Promise<unknown> {
   if (method === 'history.read') return readConversationHistory(database, args[0], importTranscript);
   if (method === 'history.quote') return quoteConversationHistory(database, args[0], args[1], importTranscript);
   if (method === 'history.sources') return currentHistorySourcePointers(database, args[0], args[1]);
+  if (method.startsWith('memoryMentions.')) {
+    return database.transaction(() => runMemoryMentionCommand(database, method, args));
+  }
   if (method.startsWith('memory.')) {
     if (method === 'memory.companionSources' && Array.isArray(args[0]) && args[0].length <= 20000) {
       for (const id of new Set(args[0].map((source: any) => source?.conversationId))) {
@@ -181,6 +185,7 @@ async function execute(method: string, args: any[]): Promise<unknown> {
     return database.transaction(() => runMemoryCommand(database, method, args));
   }
   if (method.startsWith('runs.')) {
+    if (method === 'runs.bridgeLatest' || method === 'runs.bridgeInstructionExists') await importTranscript(args[0]);
     if (method === 'runs.admit' || method === 'runs.rejectLearnBusy') {
       await importTranscript(args[0]);
       return database.transaction(() => {
@@ -337,6 +342,7 @@ async function execute(method: string, args: any[]): Promise<unknown> {
         return result;
       });
       if (name === 'deleteSession') {
+        try { purgeMemoryMentions(database, args[0]); } catch { /* Final source checks remain authoritative. */ }
         // Derived data can be retried independently of the authoritative deletion.
         try { purgeConversationHistoryIndex(database, args[0]); }
         catch { /* Deleted conversations are ineligible even if derivative cleanup failed. */ }
@@ -369,8 +375,26 @@ async function execute(method: string, args: any[]): Promise<unknown> {
         : ['background_event_pending', 'background_event', 'background_event_retired']);
     if (name === 'audit')
       return database.entries(id, true);
-    if (name === 'append')
-      return database.append(id, args[1]);
+    if (name === 'append') {
+      const entry = database.append(id, args[1]);
+      if (entry.kind === "turn_rewind" || entry.kind === "turn_tombstone") {
+        try { purgeMemoryMentions(database, id, false); } catch { /* Changed branches are rejected at read time. */ }
+      }
+      // Mention bookkeeping is derived: its failure must never undo or disguise delivery evidence.
+      try { database.transaction(() => observeMemoryMentionReceipt(database, id, entry)); } catch { /* unknown stays allowed */ }
+      return entry;
+    }
+    if (name === 'appendWithPresentation') {
+      const input = args[1] as Extract<TranscriptAppendInput, { kind: 'assistant' }>;
+      const mutationKey = args[2];
+      if (input?.kind !== 'assistant' || typeof mutationKey !== 'string' || !mutationKey || /[\u0000-\u001f\u007f]/.test(mutationKey))
+        throw new Error('TRANSCRIPT_INVALID_PRESENTATION_PATCH');
+      return database.transaction(() => {
+        const entry = database.append(id, input);
+        presentation(id, entry.id, mutationKey, args[3], input.at ?? Date.now());
+        return entry;
+      });
+    }
     if (name === 'presentation')
       return presentation(id, args[1], args[2], args[3], args[4]);
     if (name === 'compaction')
@@ -410,6 +434,7 @@ async function execute(method: string, args: any[]): Promise<unknown> {
         database.db.prepare('UPDATE conversations SET archived_through=? WHERE id=?').run(boundary, id);
       });
     if (name === 'delete') {
+      try { purgeMemoryMentions(database, id); } catch { /* Deleted sources cannot participate in recall. */ }
       database.transaction(() => { database.db.prepare('DELETE FROM memory_pending_turns WHERE conversation_id=?').run(id); database.db.prepare('DELETE FROM transcript_entries WHERE conversation_id=?').run(id); database.db.prepare("UPDATE conversations SET max_seq=0,archived_through=0,projection_json=NULL,transcript_imported=1 WHERE id=?").run(id); });
       return;
     }

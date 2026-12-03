@@ -9,6 +9,8 @@ import { isMemoryEnabled, isPersonalMemoryEnabled } from "../memory/memory-mode"
 import { selectOwnerL2Memories, selectOwnerProfileFields } from "../memory/memory-owner-recall";
 import { readMemoryEpisodes } from "../memory/memory-episode-recall";
 import { buildRecallQueryPlan, type RecallQueryPlan } from "../memory/recall-query-plan";
+import type { MemoryFactObserver } from "../memory/memory-mention-types";
+import { candidateSources } from "../memory/memory-source-policy";
 
 export { ToolCallResult } from "./types";
 
@@ -24,7 +26,7 @@ export { buildToneInjection } from "./tone-injector";
  * 构建相关记忆注入：返回经 V5 DMAE 排序后的 active L2 记忆，以及实体关系。
  * L2 DMAE 状态更新由调用方（call-prompt-builder.ts）在调用本函数前完成。
  */
-export async function buildMemoryInjection(_userInput: string): Promise<string> {
+export async function buildMemoryInjection(_userInput: string, onFact?: MemoryFactObserver): Promise<string> {
   if (!isMemoryEnabled()) return "";
   const parts: string[] = [];
 
@@ -35,6 +37,7 @@ export async function buildMemoryInjection(_userInput: string): Promise<string> 
     recordRecentMemoryInjection(activeL2.map((l2) => l2.id));
     if (activeL2.length > 0) {
       const annotated = activeL2.map((l2) => {
+        onFact?.({ text: l2.content, kind: l2.mentionKind ?? "unknown", sources: candidateSources(l2) });
         const sourceQuote = l2.sourceQuote ?? l2.triggerText;
         const hasConflict = !!(l2.conflictWith && l2.conflictWith.length > 0);
         const conflictSuffix = hasConflict ? " ⚠️（该信息可能存在矛盾记录）" : "";
@@ -56,9 +59,9 @@ export async function buildMemoryInjection(_userInput: string): Promise<string> 
 }
 
 /** 文字聊天使用同一份受来源约束的 L2；索引未就绪时仍可匹配可信的本地正文。 */
-export async function buildVectorMemoryContext(query: string, plan?: RecallQueryPlan, timeZone?: string): Promise<string> {
+export async function buildVectorMemoryContext(query: string, plan?: RecallQueryPlan, timeZone?: string, onFact?: MemoryFactObserver): Promise<string> {
   if (!isMemoryEnabled() || !query.trim()) return "";
-  const content = await readMemoryEpisodes({ query, plan: plan ?? buildRecallQueryPlan({ query, timeZone }), timeZone, semantic: true });
+  const content = await readMemoryEpisodes({ query, plan: plan ?? buildRecallQueryPlan({ query, timeZone }), timeZone, semantic: true, onFact });
   return content.length === 0 ? "" : [
     "【相关事件记忆】",
     "这份资料来自旧的用户消息，只作背景。与本轮明确说明冲突时，以本轮用户说明为准。",

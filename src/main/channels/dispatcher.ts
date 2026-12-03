@@ -488,6 +488,26 @@ export class ChannelDispatcher {
         return null;
       }
 
+      // Freeze the exact prepared text and trusted recipient before sending. A
+      // later outbox recovery may only append a receipt; generation is still
+      // explicitly unconfirmed until all parts have been acknowledged.
+      const assistantEntryId = transcriptSink.getLastAssistantEntryId?.();
+      if (assistantEntryId) {
+        const assistantPresentation = {
+          content: prepared.assistantText,
+          channelSource: {
+            channel: msg.channel,
+            chatType: msg.chatType ?? "private",
+            ...(msg.senderName ? { senderName: msg.senderName } : {}),
+            ...(recipientScope ? { recipientScope } : {}),
+          },
+          ...(result.sticker && prepared.message.parts.some((part) => part.kind === "sticker") ? { sticker: result.sticker } : {}),
+        } as const;
+        try {
+          if (journal.appendPresentationNext) await journal.appendPresentationNext(target.conversationId, assistantEntryId, "channel:assistant:delivery", assistantPresentation);
+          else await journal.appendPresentation(target.conversationId, assistantEntryId, 1, assistantPresentation);
+        } catch (error) { console.warn(LOG, "渠道回复展示更新失败:", error); }
+      }
       let deliveryResult: Awaited<ReturnType<ChannelDeliveryService["send"]>>;
       try {
         if (batch && !batch.seal()) {
@@ -524,24 +544,6 @@ export class ChannelDispatcher {
         return null;
       }
 
-      const assistantEntryId = transcriptSink.getLastAssistantEntryId?.();
-      if (assistantEntryId) {
-        const assistantPresentation = {
-          content: prepared.assistantText,
-          channelSource: {
-            channel: msg.channel,
-            chatType: msg.chatType ?? "private",
-            ...(msg.senderName ? { senderName: msg.senderName } : {}),
-            ...(recipientScope ? { recipientScope } : {}),
-          },
-          ...(result.sticker && prepared.message.parts.some((part) => part.kind === "sticker")
-            ? { sticker: result.sticker } : {}),
-        } as const;
-        try {
-          if (journal.appendPresentationNext) await journal.appendPresentationNext(target.conversationId, assistantEntryId, "channel:assistant:delivery", assistantPresentation);
-          else await journal.appendPresentation(target.conversationId, assistantEntryId, 1, assistantPresentation);
-        } catch (error) { console.warn(LOG, "渠道回复展示更新失败:", error); }
-      }
       try {
         await journal.appendDeliveryReceipt(target.conversationId, {
           assistantTurnId,

@@ -29,6 +29,7 @@ export interface L1Profile {
 export type L2SyncStatus = "pending_sync" | "synced" | "sync_failed"
 
 export interface L2Memory {
+  mentionKind?: import("./memory-mention-types").MemoryMentionKind
   id: string
   content: string
   triggerText: string
@@ -170,6 +171,7 @@ export interface MemoryEvidence {
 }
 
 export interface MemoryCandidate {
+  mentionKind?: import("./memory-mention-types").MemoryMentionKind
   layer: "L0" | "L1" | "L2"
   field?: string
   summary?: string

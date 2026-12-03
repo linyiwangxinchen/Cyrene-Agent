@@ -12,7 +12,7 @@ vi.mock("electron", () => ({
 }));
 
 import { IPC } from "../shared/ipc-channels";
-import { cancelPendingApprovalsForRun, requestApproval } from "./permission";
+import { cancelPendingApprovalsForRun, hasPendingApprovalForRun, requestApproval } from "./permission";
 
 function approval(runId: string) {
   return {
@@ -33,12 +33,16 @@ describe("permission cancellation", () => {
 
   it("rejects a pending approval with AbortError when its run is cancelled", async () => {
     let outcome: unknown;
+    expect(hasPendingApprovalForRun("run-signal")).toBe(false);
     void requestApproval(approval("run-signal")).then(
       (value) => { outcome = { status: "resolved", value }; },
       (error) => { outcome = { status: "rejected", name: (error as Error).name }; },
     );
 
+    expect(hasPendingApprovalForRun("run-signal")).toBe(true);
+    expect(hasPendingApprovalForRun("other-run")).toBe(false);
     cancelPendingApprovalsForRun("run-signal");
+    expect(hasPendingApprovalForRun("run-signal")).toBe(false);
     await Promise.resolve();
 
     expect(outcome).toEqual({ status: "rejected", name: "AbortError" });

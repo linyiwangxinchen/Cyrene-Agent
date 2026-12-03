@@ -195,8 +195,12 @@ const RESOLVE_SUFFIXES = [".ts", ".tsx", ".js", ".jsx", `${path.sep}index.ts`];
 function resolveRelativeSpecifier(fromFile: string, specifier: string): string | null {
   if (!specifier.startsWith(".")) return null;
   const base = path.resolve(path.dirname(fromFile), specifier);
-  for (const suffix of RESOLVE_SUFFIXES) {
-    const candidate = `${base}${suffix}`;
+  // Emitted ESM imports use .js even while their implementation is a TS source.
+  // Prefer that source, then accept explicit existing JS/TS files as well.
+  const extension = path.extname(base);
+  const substituted = [".js", ".jsx"].includes(extension)
+    ? [base.slice(0, -extension.length) + ".ts", base.slice(0, -extension.length) + ".tsx"] : [];
+  for (const candidate of [...substituted, base, ...RESOLVE_SUFFIXES.map(suffix => `${base}${suffix}`)]) {
     if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
   }
   return null;

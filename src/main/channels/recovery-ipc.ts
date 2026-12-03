@@ -45,6 +45,8 @@ export function registerChannelRecoveryIpc(ipc: IpcScope): void {
     if (!record) throw new Error("recovery_record_not_found");
     if (active(record)) throw new Error("recovery_already_running");
     if (request.confirmed !== true) throw new Error("recovery_confirmation_required");
+    // Bridge delivery freezes recipient consent; generic retries cannot reconstruct it.
+    if (record.id.startsWith("bridge:")) throw new Error("请在原对话查看或重新设置跨会话通知，不能从通用恢复入口重发");
     if (record.kind === "inbox") {
       const inbox = getDurableChannelInbox(); if (!inbox) throw new Error("inbox_not_initialized");
       await inbox.retry(record.id, true); return { ok: true };

@@ -485,9 +485,11 @@ export async function dispatchToolCall(
     ...(tool.sensitiveOutput ? {
       activityPreview: CHAT_HISTORY_TOOL_IDS.has(call.name)
         ? result.status === "succeeded" ? "已查阅过往会话" : "查阅过往会话未完成"
-        : result.status === "succeeded"
-        ? tool.name.includes("draft") || args.action === "draft" ? "邮件草稿已准备" : "邮件操作已完成"
-        : "邮件操作未成功",
+        : call.name === "send_email" || call.name.startsWith("gmail_") || call.name.startsWith("email_")
+          ? result.status === "succeeded"
+            ? tool.name.includes("draft") || args.action === "draft" ? "邮件草稿已准备" : "邮件操作已完成"
+            : "邮件操作未成功"
+          : result.status === "succeeded" ? `${tool.name}已返回结果` : `${tool.name}未完成`,
     } : {}),
     ...(presentation ? { presentation } : {}),
     ...(images ? { images } : {}),

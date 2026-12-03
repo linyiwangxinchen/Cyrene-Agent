@@ -56,18 +56,20 @@ it.each([
   const host = document.createElement("div");
   const root = createRoot(host);
   const reference = { kind: "preference" as const, topic: "length" as const, conversationId: "source", userTurnId: "turn",
-    direction: "more" as const, intensity: "strong" as const, context: "work" as const, userEntryId: "entry", userRevision: 2,
+    direction: "more" as const, intensity: "strong" as const, context: "work" as const, situation: "focused" as const, userEntryId: "entry", userRevision: 2,
     sources: [{ conversationId: "source", userTurnId: "turn", userEntryId: "entry", userRevision: 2 }] };
   try {
     expect(isCompanionReferenceList([reference])).toBe(true);
     expect(isCompanionReferenceList([{ ...reference, direction: "invented" }])).toBe(false);
     expect(isCompanionReferenceList([{ ...reference, context: "invented" }])).toBe(false);
+    expect(isCompanionReferenceList([{ ...reference, situation: "invented" }])).toBe(false);
     await act(async () => { setUiLocale(locale); root.render(<AssistantCompanionReferences references={[reference,
       { kind: "preference", topic: "length", conversationId: "legacy-source" },
     ]} />); });
     expect(host.querySelectorAll("li")[0].textContent).toContain(more);
     expect(host.querySelectorAll("li")[0].textContent).toContain(scene);
     expect(host.querySelectorAll("li")[0].textContent).toContain(strong);
+    expect(host.querySelectorAll("li")[0].textContent).toContain(({ "zh-CN": "专心做事时", en: "While focused", "ja-JP": "集中している時" })[locale]);
     expect(host.querySelectorAll("li")[0].textContent).not.toContain(less);
     expect(host.querySelectorAll("li")[1].textContent).toContain(less);
   } finally { await act(async () => { root.unmount(); setUiLocale("zh-CN"); }); vi.unstubAllGlobals(); }

@@ -169,6 +169,8 @@ export function importTaskSessions(database: ConversationDatabase): void {
 
 export function runTaskCommand(database: ConversationDatabase, method: string, args: any[]): unknown {
   const db = database.db;
+  // Eligibility checks need only identifiers, never task prompts, results or trace bodies.
+  if (method === "tasks.ids") return (db.prepare("SELECT id FROM task_sessions").all() as Array<{ id: string }>).map(row => row.id);
   if (method === "tasks.insert") {
     const session = args[0] as TaskSession;
     if (!isTaskSession(session)) throw new ConversationStoreError("CONVERSATION_STORE_INTEGRITY_ERROR", { source: "task_insert" });

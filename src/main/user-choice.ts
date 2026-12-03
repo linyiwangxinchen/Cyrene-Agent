@@ -83,6 +83,11 @@ interface PendingChoice {
 }
 
 const pendingChoices = new Map<string, PendingChoice>();
+
+/** Read-only status for the canonical run, without disclosing the choice payload. */
+export function hasPendingChoiceForRun(runId: string): boolean {
+  return !!runId && [...pendingChoices.values()].some(pending => pending.runId === runId && pending.status === "open");
+}
 let choiceCounter = 0;
 
 /** 注入的卡片回调：由 index.ts 启动时设置，把 ChoiceCardData 包成 CUSTOM 事件发给渲染端。 */

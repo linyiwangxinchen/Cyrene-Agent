@@ -2,6 +2,7 @@ import { MemoryCandidate, L0_FIELD_DESCRIPTIONS, MemoryJudgeTurn } from "./memor
 import { invokeMemoryStructuredOutput, getDefaultMaxOutputTokens } from "./memory-llm-client"
 import { loadMemoryModelConfig } from "./memory-llm-shared"
 import { parseMemoryJudgeResult, validateMemoryJudgeBusiness, MemoryJudgeResult } from "./memory-schemas"
+import { MEMORY_MENTION_KIND_GUIDANCE } from "./memory-mention-types"
 
 const ABSOLUTE_TERMS = ["只", "永远", "从不", "一定", "完全", "绝对", "以后都", "不再"]
 
@@ -59,6 +60,7 @@ export class MemoryJudge {
         "- 近况 (L1)：用户近期目标或阶段性偏好，只能写近期状态，不要写成长期偏好。",
         "  识别到近况信息时，必须在 field 字段指定写入哪个格子，可用值：recentGoals / recentPreferences / currentProject。",
         "- 片段 (L2)：具体事件、经历、局部偏好、情绪背景、待观察信息。",
+        `- L2同时提供可选mentionKind（fact/expression/unknown）。${MEMORY_MENTION_KIND_GUIDANCE}`,
         "",
         "判断原则：",
         "- 宁可漏记，不要误记",

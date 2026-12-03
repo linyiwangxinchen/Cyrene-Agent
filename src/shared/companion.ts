@@ -132,6 +132,8 @@ export const COMPANION_LEARNING_TOPICS = ["length", "questions", "nicknames", "f
 export type CompanionLearningTopic = typeof COMPANION_LEARNING_TOPICS[number];
 export const COMPANION_PREFERENCE_CONTEXTS = ["all", "work", "chat", "wechat", "qq"] as const;
 export type CompanionPreferenceScene = typeof COMPANION_PREFERENCE_CONTEXTS[number];
+export const COMPANION_PREFERENCE_SITUATIONS = ["venting", "focused", "celebrating"] as const;
+export type CompanionPreferenceSituation = typeof COMPANION_PREFERENCE_SITUATIONS[number];
 export interface CompanionPreferenceContext {
   mode?: "chat" | "work" | "learn" | "code";
   channel?: string;
@@ -148,6 +150,8 @@ export interface CompanionPreferenceChoice {
   direction?: "less" | "more";
   intensity?: "gentle" | "strong";
   context?: CompanionPreferenceScene;
+  /** An additional condition, independent of the mode/channel context. Missing means unrestricted. */
+  situation?: CompanionPreferenceSituation;
 }
 
 export interface CompanionLearnedPreference extends CompanionPreferenceChoice {
@@ -232,7 +236,7 @@ export type CompanionCommand = { expectedRevision: number } & (
   | { type: "repair"; note: string; conversationId?: string; followUpAt?: number }
   | { type: "repair_status"; id: string; status: RepairCaseStatus; resolutionNote?: string; followUpAt?: number }
   | { type: "delete_record"; id: string }
-  | { type: "forget_learned_preference"; conversationId: string; topic: CompanionLearningTopic; context?: CompanionPreferenceScene }
+  | { type: "forget_learned_preference"; conversationId: string; topic: CompanionLearningTopic; context?: CompanionPreferenceScene; situation?: CompanionPreferenceSituation | "all" }
   | { type: "forget_task_method"; workspaceKey: string; task: CompanionTaskKind; method: CompanionTaskMethod }
   | { type: "clear_history" }
   | { type: "reset_relationship" }

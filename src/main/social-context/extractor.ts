@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import { normalizeMemoryMentionKind, MEMORY_MENTION_KIND_GUIDANCE } from "../memory/memory-mention-types";
 import { extractJsonCandidates } from "../orchestrator/structured-output/json-candidates";
 import type {
   SocialAtom,
@@ -41,6 +42,7 @@ export const SOCIAL_EXTRACTION_SCHEMA = {
             enum: ["long_term", "short_term", "open_loop", null],
           },
           content: { type: ["string", "null"] },
+          mentionKind: { type: "string", enum: ["fact", "expression", "unknown"] },
           evidenceTurnId: { type: "string" },
           evidenceQuote: { type: "string" },
           supersedesAtomId: { type: ["string", "null"] },
@@ -208,6 +210,7 @@ export function parseAndValidateSocialExtraction(
       ...(input.memoryScope ? { memoryScope: input.memoryScope } : {}),
       type,
       content,
+      ...(record.mentionKind !== undefined ? { mentionKind: normalizeMemoryMentionKind(record.mentionKind) } : {}),
       evidenceTurnId: evidenceTurnId!,
       evidenceQuote,
       createdAt: input.now,
@@ -235,12 +238,13 @@ export function buildSocialExtractionPrompt(
     "你是保守的聊天连续性信息提取器。只记录本轮原文能直接支持、未来对自然聊天有帮助的信息。",
     "禁止推断情绪，禁止改写证据引文，禁止为了有输出而输出。没有合适内容时返回 {\"operations\":[] }。",
     "只返回一个 JSON 对象，operations 最多 3 条。每条都必须完整包含以下七个键：",
-    "\"operation\"、\"type\"、\"content\"、\"evidenceTurnId\"、\"evidenceQuote\"、\"supersedesAtomId\"、\"expiresAt\"。",
+    "\"operation\"、\"type\"、\"content\"、\"evidenceTurnId\"、\"evidenceQuote\"、\"supersedesAtomId\"、\"expiresAt\"，以及可选的\"mentionKind\"。",
     "禁止使用 op、atomId、targetAtomId 等别名。",
     "add 示例：{\"operation\":\"add\",\"type\":\"long_term\",\"content\":\"用户明确表达的事实\",\"evidenceTurnId\":\"user-id\",\"evidenceQuote\":\"严格原文子串\",\"supersedesAtomId\":null,\"expiresAt\":null}",
     "supersede 示例：{\"operation\":\"supersede\",\"type\":\"long_term\",\"content\":\"纠正后的事实\",\"evidenceTurnId\":\"user-id\",\"evidenceQuote\":\"严格原文子串\",\"supersedesAtomId\":\"旧原子ID\",\"expiresAt\":null}",
     "resolve 示例：{\"operation\":\"resolve\",\"type\":null,\"content\":null,\"evidenceTurnId\":\"user-id\",\"evidenceQuote\":\"严格原文子串\",\"supersedesAtomId\":\"open_loop原子ID\",\"expiresAt\":null}",
     "operation 只能是 add、supersede 或 resolve。",
+    `add/supersede可同时提供mentionKind。${MEMORY_MENTION_KIND_GUIDANCE}`,
     "type 只能是 long_term、short_term、open_loop。short_term 的 expiresAt 使用毫秒时间戳。",
     "long_term/short_term 的 evidenceTurnId 必须来自用户；open_loop 可来自用户或助手。",
     "evidenceQuote 必须是对应消息的严格原文子串。纠正和关闭只能引用下面给出的 supersedesAtomId。",

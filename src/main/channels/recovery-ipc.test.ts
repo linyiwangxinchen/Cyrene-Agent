@@ -26,6 +26,12 @@ function setup() {
   return { store, call };
 }
 describe("channel recovery UI boundary", () => {
+  it("cannot bypass a bridge notification's frozen recipient grants through generic retry", async () => {
+    const { store, call } = setup();
+    store.prepareOutbox({ channel: "wechat", targetId: "target", parts: [{ kind: "text", text: "工作结果" }] }, { operationId: "bridge:watch:test" });
+    await expect(call("retry", { id: "bridge:watch:test", confirmed: true })).rejects.toThrow("跨会话通知");
+    expect(mock.send).not.toHaveBeenCalled();
+  });
   it("requires explicit unknown-part confirmation before resuming and updates canonical receipts", async () => {
     const { store, call } = setup(); const receipt = vi.fn(async () => undefined); setChannelRecoveryReceiptWriter(receipt);
     await expect(call("retry", { id: "operation", confirmed: true })).rejects.toThrow("resolve_unknown_parts");

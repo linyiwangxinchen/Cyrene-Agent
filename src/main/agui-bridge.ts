@@ -8,8 +8,11 @@
 // Agent 的 Observable 是内存流、跨不过进程边界。
 // 因此主进程统一持有运行并仅把事件发送给 Renderer。
 import { app, IpcMainInvokeEvent, WebContents } from "electron";
+import { stageMemoryMentions, confirmDesktopMemoryMentions } from "./memory/memory-mention-policy";
+import { getMemoryModeVersion, isPersonalMemoryEnabled } from "./memory/memory-mode";
 import { tryAcquireConversationRun } from "./orchestrator/conversation-run-guard";
 import { randomUUID } from "node:crypto";
+import { setConversationBridgeDispatch } from "./conversation-bridge/dispatch";
 import { getConversationDatabase } from "./storage/conversation-database-client";
 import type { DispatchReceipt } from "./storage/conversation-run-repository";
 import { getHarnessRunStore } from "./orchestrator/harness/run-store";
@@ -90,6 +93,7 @@ function shellWorkspaceIdentity(binding?: { workspaceRoot: string; boundAt: numb
   return JSON.stringify([binding?.workspaceRoot ?? null, binding?.boundAt ?? null]);
 }
 export async function disposeShellCompletionDispatch(): Promise<void> {
+  setConversationBridgeDispatch(undefined);
   if (shellCompletions) retiringShellDispatchers.set(shellCompletions, undefined);
   const disposed = retryShellDisposals();
   shellCompletions = undefined;
@@ -1445,6 +1449,14 @@ export function registerAgUiIpc(
           if (agent.lastResult && isSuccessfulCompletion && !background) {
             const lastResult = agent.lastResult;
             const assistantEntryId = options.transcriptSink?.getLastAssistantEntryId?.();
+            if (assistantEntryId && options.memoryMentionScope === "owner" && isPersonalMemoryEnabled()
+              && options.memoryModeVersion === getMemoryModeVersion()) {
+              try {
+                await stageMemoryMentions(app.getPath("userData"), { conversationId: sessionId, assistantEntryId,
+                  recipientScope: "owner", facts: options.memoryMentionFacts ?? [] });
+                await confirmDesktopMemoryMentions(app.getPath("userData"), sessionId, assistantEntryId);
+              } catch { /* Derived mention state never blocks the visible reply. */ }
+            }
             if (speechScope === "owner" && assistantEntryId && lastResult.reply.trim() && openedHistorySources.size) {
               try {
                 const { filterCurrentHistorySourcePointers } = await import("./chats/history-source-references.js");
@@ -1613,6 +1625,22 @@ export function registerAgUiIpc(
   // 后台结束派发只能由主进程发起，渲染端输入不能指定这一标记。
   // 从收到 IPC 到返回 runId 之间，停止也必须精确指向这一轮。
   const starting = new Set<{ input: AguiRunInput; controller: AbortController }>();
+  setConversationBridgeDispatch(async (sessionId, messageId) => {
+    // Existing runs consume marked adjustments at their own safe request boundary.
+    // Do not interrupt a run, claim someone else's queued message, or bypass its locks.
+    if (sessionActiveRuns.has(sessionId) || [...starting].some(item => item.input.sessionId === sessionId)) return;
+    const claim = await sessionMigration.claimPendingMessage(sessionId, messageId);
+    if (!claim.ok || !claim.claimed) return;
+    const input: AguiRunInput = { sessionId, assistantTurnId: `${messageId}:reply`, currentUser: {
+      turnId: claim.userMessage.id, text: claim.modelText ?? claim.userMessage.content, visibleContent: claim.visibleContent,
+      at: claim.userMessage.at,
+    } };
+    const entry = { input, controller: new AbortController() };
+    starting.add(entry);
+    broadcastChatsChanged();
+    try { return await dispatchRun({}, input, false, undefined, entry.controller); }
+    finally { starting.delete(entry); }
+  });
   ipc.handle(IPC.AGUI_RUN, async (event: IpcMainInvokeEvent, input: AguiRunInput) => {
     const entry = { input, controller: new AbortController() };
     starting.add(entry);

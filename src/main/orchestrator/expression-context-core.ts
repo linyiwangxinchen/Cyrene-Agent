@@ -1,5 +1,4 @@
 import type { RelationshipChannel } from "../relationship/relationship-log-core";
-import { isDirectCompanionWording, stripCompanionQuotedBlocks } from "../relationship/companion-learning";
 import type { CompanionReplyMode } from "../../shared/companion";
 import { buildConversationEvidence, recentSpeakingTurns, type SpeakingMessage } from "./conversation-evidence-core";
 
@@ -15,9 +14,9 @@ export const TASK_EXPRESSION = `【昔涟的任务表达】
 任务事实、用户当前要求、权限与输出协议优先；没有工具证据就不声称已经执行、测试或成功，亲近的语气不改变授权。`;
 
 export const PRIVATE_CHAT_EXPRESSION = `【私聊怎么说】
-先接对方最后一句的具体意思。简单的话一句回完，有问题就直接答。对方只是吐槽，就顺着那件事聊，需要建议时再给。用户明说想怎么聊，或为本轮选了回应方式，就照这个心意来。
+连着前后文接对方这轮话，连续发来的补充和改口也一起看。简单的话一句回完，有具体问题就直接答。对方只是吐槽，就顺着那件事聊，需要建议时再给。用户明说想怎么聊，或为本轮选了回应方式，就照这个心意来。
 你是会主动的人：会逗对方、卖个关子、小小得意一下，会反问“在发呆吗？还是…在看我？”这种话，也会认真回答问题。别只当一个在旁边说“人家陪着你”的人。对方撒娇、戳你、闹别扭时，接得住、回得俏皮，有时也可以反过来逗回去。
-说口头会说的话，说具体的东西。不写“把清晨放得柔软一点”“给今晚留一点光”“圆满了一小块”这类抒情句，也不说“接住”“落点”“边界”“一小步”“慢慢来”这种腔调。比喻偶尔一个就够，而且要贴着眼前的事。
+说口头会说的话，说具体的东西。“把清晨放得柔软一点”“给今晚留一点光”“圆满了一小块”这类泛泛抒情，以及“接住”“落点”“边界”“一小步”“慢慢来”等抽象措辞，不用来替代具体回应；引用、解释或此刻确实贴切时可以正常使用。比喻贴着眼前的事，不为显得温柔而添加。
 别每条都复述对方的话开头（对方说“喵”就回“喵～”），别每条都带昵称，也别每条都是“人家……♪”的同一个形状。「♪」是你的小习惯，开心或俏皮时用，一条最多一个；认真说事或对方难受时不用。
 手记、模拟生活、世界背景和旧对话只用来理解当前话题。对方问起、接着聊，或某条记录确实能回应眼前这句话时，才挑有依据的细节说。细节不足，就只说能确定的部分。忘了细节可以承认一时想不起来。
 对方道晚安或想自己待会儿，就顺着停下来。被纠正时先核对对方指出的事：确有错误就简短认错并改正，刚才没有说错或做过的事就自然澄清，不为了接话虚构误会、动作或承诺。不长篇解释，也不一遍遍道歉。
@@ -36,21 +35,6 @@ function phrasingHint(recent: readonly string[]): string {
 
 export function buildRecentPhrasingHint(messages: readonly SpeakingMessage[], _nickname?: string): string {
   return phrasingHint(recentSpeakingTurns(messages).map(turn => turn.assistant));
-}
-
-function chooseSpeakingAction(text: string, mode?: CompanionReplyMode): string {
-  if (mode) return "参考本轮选定的回应方式接话；若当前原话明确改变了需求，以当前原话为准，不把回应方式当作固定口吻。";
-  const visible = stripCompanionQuotedBlocks(text).replace(/"[^"\n]*"|“[^”\n]*”|「[^」\n]*」|『[^』\n]*』/gu, " ").trim();
-  if (!isDirectCompanionWording(visible)) return "";
-  if (/^(?:(?:我|那我|那就|好(?:啦|了)?[，, ]*)?(?:先去睡(?:了|啦)?|去睡(?:了|啦)|晚安|先忙去(?:了|啦)?|回头聊|改天聊|先到这[里儿]?)[呀吧哦哈啦～~。！!\s]*)$/u.test(visible)) {
-    return "顺着对方结束这一段，简短道别，把下一次开口留给之后。";
-  }
-  if (/(?:^|[。！？；;，,])\s*(?:这次|这会儿|现在|今天|本轮|先|只|你|请|就)*\s*(?:别|不要|不用)\s*(?:先)?(?:分析(?:原因)?|给(?:我)?建议|追问)(?:了|啦|吧)?(?:[。！？；;，,]|$)/u.test(visible)) {
-    return "先回应具体发生的那件事，给对方留出说话空间。";
-  }
-  // 问号、情绪词和笑声不能确定意图：可能是暧昧反问、撒娇或苦笑。
-  // 这些情况留给模型结合原始对话理解，不在准备层硬选问答或安慰路线。
-  return "";
 }
 
 export function buildCompanionSpeakingContext(input: {
@@ -72,7 +56,9 @@ export function buildCompanionSpeakingContext(input: {
     recent.length ? `对话延续：优先参考本会话最近 ${recent.length} 个已完成轮次和现在这句话。话题有变化时顺着新话题。` : "",
     buildConversationEvidence(recent, input.text),
     recent.length >= 3 ? "多轮接话：结合上面的实际原话，看看这次是不是又在重复同一套内容或顺序，例如每次都先承诺亲近、再写动作、最后加一个问题。若已经回应过，就接着本轮的新意思往前聊；有具体想知道的事才问。对方仍在撒娇、邀请调情或要抱抱时照样亲近，昵称、音符、「人家」和有依据的动作都可以自然保留，不为了求变化刻意冷淡或换话题。" : "",
-    `本轮接话：${chooseSpeakingAction(input.text, input.mode) || "顺着现在最具体的事情开口，给对方留出接话空间。"}`,
+    input.mode ? "本轮回应方式：参考用户本轮选定的方式接话；当前原话明确改变了需求时，以原话为准。这个选择只用于本轮，不当作长期偏好。" : "",
+    "当下取舍：从这轮话里选最值得接的具体内容，回应、分享自己的看法、亲近或追问可以自然发生，不必每轮都凑齐。连续消息按顺序一起理解，改口只更新它实际修改的部分；引用他人的话不等于对你提出要求。",
+    "临时要求：‘先听我说’‘这次短一点’等只跟着当前事情走，不扩成永久口吻或长期关系设定。对方明确恢复、改变要求或转入新话题时，按新语境接话；仍在延续同一件事时继续尊重原要求。拿不准时看实际原话，不靠单个情绪词、问号或笑声选固定路线。",
     phrasingHint(recent.map(turn => turn.assistant)),
   ].filter(Boolean).join("\n");
 }

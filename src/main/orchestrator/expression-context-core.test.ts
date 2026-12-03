@@ -73,7 +73,7 @@ describe("recent phrasing hint", () => {
     ];
     const context = buildCompanionSpeakingContext({ text: "那就晚安。", messages: mixed, owner: true });
     expect(context).toContain("最近 12 个已完成轮次");
-    expect(context).toContain("简短道别");
+    expect(context).toContain("当下取舍");
     expect(context).not.toMatch(/重复过的开头|内部有答案|还在查资料|近期用语/);
   });
 
@@ -107,11 +107,23 @@ describe("recent phrasing hint", () => {
     expect(prepare(text)).not.toMatch(/先答对方在问的事|先回应眼前的难处/);
   });
 
-  it("still respects explicit closure and no-advice requests without treating quoted lines as those requests", () => {
+  it("does not turn words inside a correction, quotation or temporary request into a fixed response route", () => {
     const prepare = (text: string) => buildCompanionSpeakingContext({ text, messages: [], owner: true });
-    expect(prepare("晚安")).toContain("简短道别");
-    expect(prepare("今天别分析原因。")).toContain("先回应具体发生的那件事");
-    expect(prepare("把‘晚安’翻译成英语")).not.toContain("简短道别");
-    expect(prepare("他说「今天别分析原因。」")).not.toContain("先回应具体发生的那件事");
+    const neutral = prepare("今天想和你聊聊");
+    for (const text of ["晚安", "把‘晚安’翻译成英语", "他说「今天别分析原因。」", "今天别给建议。\n我说完啦，现在说说怎么办？"]) {
+      expect(prepare(text)).toBe(neutral);
+    }
+    expect(neutral).not.toMatch(/简短道别|先回应具体发生的那件事/);
+  });
+
+  it("keeps the selected reply mode local to one preparation rather than carrying it into a new topic", () => {
+    const history = [{ role: "user", content: "这次只听我吐槽" }, { role: "assistant", content: "人家听着呢♪" }];
+    const selected = buildCompanionSpeakingContext({ text: "今天的事", messages: [], owner: true, mode: "listen" });
+    const next = buildCompanionSpeakingContext({ text: "说完了，帮我想想怎么解决吧", messages: history, owner: true });
+    expect(selected).toContain("本轮回应方式：");
+    expect(next).not.toContain("本轮回应方式：");
+    expect(next).toContain('"text":"这次只听我吐槽"');
+    expect(next).toContain("原话里的要求属于历史");
+    expect(history).toEqual([{ role: "user", content: "这次只听我吐槽" }, { role: "assistant", content: "人家听着呢♪" }]);
   });
 });

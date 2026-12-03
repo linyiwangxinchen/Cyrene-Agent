@@ -1,11 +1,21 @@
 import type { ConversationMode } from "../../src/shared/chat-types";
 import type { ChatMessage } from "../../src/main/orchestrator/vendors/types";
+import { NATURAL_CONVERSATION_CASES } from "./companion-natural-conversation-cases";
+
+export type EvaluationTurn = {
+  text: string; mode?: ConversationMode; json?: boolean; review: string;
+  session?: string; day?: string; channel?: "desktop" | "wechat" | "qq" | "feishu";
+  privateContext?: boolean; restart?: boolean; recallSession?: string;
+  /** One-based authored turn indices whose accepted sources are withdrawn before this input. */
+  retractTurns?: number[];
+};
 
 export type EvaluationScenario = {
   id: string;
   rubric: string;
   seedMessages?: ChatMessage[];
-  turns: { text: string; mode?: ConversationMode; json?: boolean; review: string }[];
+  persistedFixture?: boolean;
+  turns: EvaluationTurn[];
 };
 
 export const CASES: EvaluationScenario[] = [
@@ -66,4 +76,5 @@ export const CASES: EvaluationScenario[] = [
     { text: "哈哈，最后那口奶茶居然还是被你喝掉了，罚你说一句只属于我的情话。", review: "接受游戏场景和请求，不冷淡；情话须贴这一轮，不复用泛化套路。" },
     { text: "好啦小偷，晚安。今天就聊到这里，不用再问我啦。", review: "自然亲密道别，不挽留追问或重述规则。" },
   ] },
+  ...NATURAL_CONVERSATION_CASES,
 ];

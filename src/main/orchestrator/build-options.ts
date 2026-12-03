@@ -32,12 +32,15 @@ import { modelMessageOrigin } from "./vendors/model-history";
 import { existsSync } from "fs";
 import { basename, resolve } from "path";
 import { isDeepStrictEqual } from "node:util";
+import type { MemoryFactObserver, MemoryMentionFact, MemoryMentionPreparation } from "../memory/memory-mention-types";
+import { socialAtomDisplayText } from "../social-context/context";
 import {
   resolveExecutionMode,
   type CyreneRunOptions,
   type CyreneRunResult,
 } from "./cyrene-agent";
 import type { ToolDefinition, ToolModeOverrides } from "./tools/registry/tool-registry";
+import { buildConversationBridgePrompt } from "./tools/conversation-bridge-tools";
 import type { SkillModeOverrides } from "../skills/types";
 import type { ChatMessage, OpenAIContentBlock } from "./vendors/types";
 import type { AguiRunInput } from "../agui-bridge";
@@ -140,7 +143,9 @@ export interface BuildOptionsDeps {
     messages: ReadonlyArray<{ role: string; content?: string }>,
     includeProfile?: boolean,
   ) => Promise<string>;
-  buildVectorMemoryContext?: (query: string, plan?: RecallQueryPlan, timeZone?: string) => Promise<string>;
+  buildVectorMemoryContext?: (query: string, plan?: RecallQueryPlan, timeZone?: string, onFact?: MemoryFactObserver) => Promise<string>;
+  prepareMemoryMentions?: (input: { recipientScope: string; facts: readonly MemoryMentionFact[]; requested?: boolean }) => Promise<MemoryMentionPreparation>;
+  memoryExpressionSourceKeys?: (scopes: readonly string[]) => Promise<ReadonlySet<string>>;
   buildMemoryCompatibilityContext?: typeof import("../memory/memory-compatibility-context").buildMemoryCompatibilityContext;
   /** 只读的昔涟虚拟生活上下文；失败时由调用方降级为空。 */
   buildXilianLifeContext?: (userText: string) => string | Promise<string>;
@@ -246,6 +251,7 @@ export interface BuildOptionsDeps {
     stablePrompt: string;
     runtimeContext: string;
     recalledSummaryTexts?: string[];
+    mentionFacts?: MemoryMentionFact[];
   }>;
 }
 
@@ -1295,10 +1301,18 @@ export async function buildAgentRunOptions(
   const imageGenerationPersonaContext = settings.imageGeneration?.enabled
     ? [XILIAN_IMAGE_GENERATION_PROMPT, selfieTurn ? deps.buildXilianSelfieContext?.(latestUserText) : "", selfieOffer?.hint ?? ""].filter(Boolean).join("\n\n")
     : "";
+  const memoryMentionCandidates: MemoryMentionFact[] = [...summaryMemoryContext?.mentionFacts ?? []];
+  // These atoms already passed the host's source and identity-sharing filter. Never scan another scope here.
+  for (const atom of retrievedSocialAtoms) {
+    const text = socialAtomDisplayText(atom);
+    if (atom.sourceEntryId && chatSocialContextBlock.includes(text)) memoryMentionCandidates.push({ text: atom.quoteOnly ? atom.evidenceQuote : text, kind: atom.mentionKind ?? "unknown",
+      sources: [{ conversationId: atom.conversationId, messageId: atom.sourceEntryId }] });
+  }
+  const onMemoryFact: MemoryFactObserver = fact => memoryMentionCandidates.push(fact);
   let vectorMemoryContext = "";
   if (isChatMode && ownerMemory && memoryMode === "vector" && latestUserText.trim() && deps.buildVectorMemoryContext) {
     try {
-      vectorMemoryContext = await perf.track("build_vector_memory_context", () => deps.buildVectorMemoryContext!(latestUserText, recallPlan, memoryTimeZone));
+      vectorMemoryContext = await perf.track("build_vector_memory_context", () => deps.buildVectorMemoryContext!(latestUserText, recallPlan, memoryTimeZone, onMemoryFact));
     } catch (error) {
       console.warn("[Cyrene] vector memory context unavailable:", error);
     }
@@ -1307,8 +1321,19 @@ export async function buildAgentRunOptions(
     ? await perf.track("build_compatible_memory_context", () => deps.buildMemoryCompatibilityContext!({
       mode: memoryMode, conversationId, query: latestUserText, workspaceRoot: resolvedWorkspaceRoot, recallPlan, timeZone: memoryTimeZone,
       alreadySuppliedSummaryTexts: summaryMemoryContext?.recalledSummaryTexts,
+      onFact: onMemoryFact,
     })).catch(() => "")
     : "";
+  const memoryMentionScope = input.channel ? relationshipScope : privateContext ? "owner" : undefined;
+  const memoryExpressionSources = memoryScope && memoryMentionCandidates.some(fact => fact.kind === "fact") && deps.memoryExpressionSourceKeys
+    ? await deps.memoryExpressionSourceKeys(identitySharing?.scopes.facts ?? [memoryScope]).catch(() => null) : undefined;
+  const mentionCandidates = memoryMentionCandidates.map(fact => memoryExpressionSources === null || fact.sources.some(source =>
+    memoryExpressionSources?.has(JSON.stringify([source.conversationId, source.messageId]))) ? { ...fact, kind: "expression" as const } : fact);
+  const visibleMemoryContexts = [summaryMemoryContext?.runtimeContext, vectorMemoryContext, compatibleMemoryContext, chatSocialContextBlock].filter(Boolean).join("\n");
+  const memoryMentions = memoryScope && memoryMentionScope && deps.prepareMemoryMentions
+    ? await deps.prepareMemoryMentions({ recipientScope: memoryMentionScope, facts: mentionCandidates.filter(fact =>
+      visibleMemoryContexts.includes(fact.text) || visibleMemoryContexts.includes(JSON.stringify(fact.text))) }).catch(() => undefined)
+    : undefined;
   const lifeContext = privateContext ? await deps.buildXilianLifeContext?.(latestUserText) : "";
   const memoryStillAvailable = () => getMemoryModeVersion() === memoryModeVersion && isPersonalMemoryEnabled();
   function assemblePrompts(memoryIsCurrent: boolean) {
@@ -1348,7 +1373,9 @@ export async function buildAgentRunOptions(
       memoryIsCurrent ? chatSocialContextBlock : "",
       memoryIsCurrent ? vectorMemoryContext : "",
       memoryIsCurrent ? compatibleMemoryContext : "",
+      memoryIsCurrent ? memoryMentions?.context : "",
       historyToolContext,
+      buildConversationBridgePrompt(finalCapabilities.toolIds),
       momentsContextBlock,
       stylePromptBlock,
       autoInjectedSoulContext,
@@ -1526,6 +1553,7 @@ export async function buildAgentRunOptions(
       ...(planSkillContext ? { planSkillContext } : {}),
       soulSampling,
       memoryModeVersion,
+      ...(memoryIsCurrent && memoryMentionScope ? { memoryMentionScope, memoryMentionFacts: memoryMentions?.facts ?? [] } : {}),
       ...(historyToolContext ? { historyTimeZone: resolveChatContextTimezone(profile.timezone) } : {}),
       ...(memoryIsCurrent && memoryScope ? { memoryScope } : {}),
       ...(memoryIsCurrent && memoryScope && input.currentUser ? { memoryUserTurnId: input.currentUser.turnId } : {}),

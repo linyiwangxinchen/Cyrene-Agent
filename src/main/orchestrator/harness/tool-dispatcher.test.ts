@@ -33,6 +33,28 @@ function call(id: string, args: Record<string, unknown> = { to: "a@example.com" 
 
 describe("dispatchToolCall truthful execution", () => {
   it.each([
+    ["send_conversation_message", "向会话传话", { state: "queued", message: "private report" }, {}, "向会话传话已返回结果"],
+    ["send_conversation_message", "向会话传话", { state: "unknown", message: "private report" }, {}, "向会话传话已返回结果"],
+    ["watch_conversation", "订阅会话通知", { success: false, error: "private detail" }, {}, "订阅会话通知未完成"],
+    ["search_chat_history", "查找聊天记录", { items: ["private history"] }, {}, "已查阅过往会话"],
+    ["read_chat_history", "读取聊天记录", { success: false, error: "private detail" }, {}, "查阅过往会话未完成"],
+    ["send_email", "发送邮件", { success: true, body: "private email" }, {}, "邮件操作已完成"],
+    ["gmail_read_message", "读取邮件", { success: false, error: "private detail" }, {}, "邮件操作未成功"],
+    ["email_create_draft", "create draft", { success: true, body: "private email" }, {}, "邮件草稿已准备"],
+    ["gmail_manage_drafts", "管理草稿", { success: true, body: "private email" }, { action: "draft" }, "邮件草稿已准备"],
+  ])("sensitive %s emits an accurate redacted activity label", async (id, name, output, args, label) => {
+    const events: Array<{ type: string; preview?: string }> = [];
+    const definition: ToolDefinition = { ...tool(async () => JSON.stringify(output)), id, name, sensitiveArgs: true, sensitiveOutput: true };
+    const result = await dispatchToolCall({ id: "sensitive-call", name: id, arguments: JSON.stringify(args) }, {
+      state: state(), tools: [definition], onEvent: event => events.push(event),
+    });
+    expect(result.activityPreview).toBe(label);
+    expect(events.find(event => event.type === "tool_end")?.preview).toBe(label);
+    expect(label).not.toContain("private");
+    expect(result.output).toBe("error" in output ? output.error : JSON.stringify(output));
+  });
+
+  it.each([
     [false, '工具 "send_email" 被权限系统拒绝'],
     [{ allowed: false, reason: "需要用户逐次审批" }, "需要用户逐次审批"],
     [{ allowed: true }, '工具 "send_email" 被权限系统拒绝'],

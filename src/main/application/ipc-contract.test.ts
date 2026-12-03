@@ -19,6 +19,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import { describe, expect, it } from "vitest";
 import {
   collectReachableFiles,
@@ -183,6 +184,20 @@ describe("IPC 契约：preload ↔ main 通道对账", () => {
 });
 
 describe("ipc-contract-scanner", () => {
+  it("follows emitted .js import paths to TS sources without treating an unrelated module as reachable", () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "cyrene-ipc-imports-"));
+    try {
+      fs.writeFileSync(path.join(directory, "entry.ts"), 'export const start = () => import("./bridge.js"); import "./explicit.ts";');
+      fs.writeFileSync(path.join(directory, "bridge.ts"), 'export { routing } from "./routing.js"; export { leaf } from "./leaf.js";');
+      fs.writeFileSync(path.join(directory, "routing.tsx"), 'export const routing = () => null;');
+      fs.writeFileSync(path.join(directory, "leaf.js"), 'export const leaf = true;');
+      fs.writeFileSync(path.join(directory, "explicit.ts"), 'export const explicit = true;');
+      fs.writeFileSync(path.join(directory, "unreachable.ts"), 'ipc.handle(IPC.UNREACHABLE, () => {});');
+      const files = [...collectReachableFiles(path.join(directory, "entry.ts"))].map(file => path.basename(file)).sort();
+      expect(files).toEqual(["bridge.ts", "entry.ts", "explicit.ts", "leaf.js", "routing.tsx"]);
+    } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+  });
+
   it("按方向归类调用，且忽略注释与字符串里的伪注册", () => {
     const source = [
       "ipcRenderer.invoke(IPC.A);",

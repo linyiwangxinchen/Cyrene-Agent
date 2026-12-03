@@ -8,6 +8,7 @@ import type { SummaryIndexCoverage } from "../storage/conversation-summary-index
 import { getConversationDatabase } from "../storage/conversation-database-client";
 import { resolveSummaryMemoryPaths } from "./summary-memory-paths";
 import type { ChatSessionRecord } from "../../shared/chat-types";
+import type { MemoryFactObserver, MemoryMentionFact } from "./memory-mention-types";
 
 /** Sources are checked after ranking. Only verified chapter bodies reach the model. */
 export async function recallSummaryChapters(input: {
@@ -20,6 +21,7 @@ export async function recallSummaryChapters(input: {
   limit?: number;
   excludeConversationId?: string;
   onCoverage?: (coverage: SummaryIndexCoverage) => void;
+  onFact?: MemoryFactObserver;
 }): Promise<string[]> {
   if (input.plan.kind === "recent" || (input.plan.ambiguousTime && !input.plan.scoped)) return [];
   const indexed = await querySummaryCandidates({ userDataRoot: input.userDataRoot, allowedRoot: input.allowedRoot,
@@ -29,7 +31,7 @@ export async function recallSummaryChapters(input: {
     conversationId: candidate.conversationId,
     item: { id: candidate.chapterId!, filePath: candidate.filePath, summaryPath: candidate.summaryPath,
       content: candidate.content, createdAt: candidate.updatedAt } }));
-  const results: Array<{ text: string; score: number; topics: number[] }> = [];
+  const results: Array<{ text: string; score: number; topics: number[]; fact: MemoryMentionFact }> = [];
   const seen = new Set(input.exclude?.map(text => text.trim()));
   if (ranked.length > 16) input.onCoverage?.("partial");
   // Expensive authoritative-source checks and final injection stay bounded even
@@ -48,7 +50,8 @@ export async function recallSummaryChapters(input: {
     if (!text || seen.has(text.trim()) || recallAlreadyVisible(input.plan, text)
       || input.exclude?.some(current => current.includes(text) || text.includes(current) && current.length > 20)) continue;
     seen.add(text.trim());
-    results.push({ text, score: row.score, topics: row.topics });
+    results.push({ text, score: row.score, topics: row.topics, fact: { text, kind: "unknown",
+      sources: file.sources.map(source => ({ conversationId: source.conversationId, messageId: source.userEntryId })) } });
   }
-  return selectRecallByTopic(results, input.limit ?? 2).map(item => item.text);
+  return selectRecallByTopic(results, input.limit ?? 2).map(item => { input.onFact?.(item.fact); return item.text; });
 }

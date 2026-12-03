@@ -40,6 +40,7 @@ const morePreferenceLabels: Record<CompanionLearnedPreference["topic"], string> 
   length: "回复详细一点", questions: "适当多问一句", nicknames: "多用亲近的称呼", flourishes: "多一点角色韵味", support: "倾诉时也给些建议",
 };
 const preferenceContextLabels = { all: "所有场景", work: "工作时", chat: "日常聊天", wechat: "微信", qq: "QQ" };
+const preferenceSituationLabels = { venting: "倾诉时", focused: "专心做事时", celebrating: "庆祝时" };
 const taskLabels: Record<CompanionTaskLesson["task"], string> = {
   "find-content": "找内容",
   "survey-directory": "查看目录",
@@ -205,22 +206,24 @@ export function CompanionSettingsPanel() {
           <section className="cy-companion__wide" aria-labelledby="cy-companion-learned-preferences">
             <h3 id="cy-companion-learned-preferences">已记住的聊天偏好</h3>
             <p>{t("companionLearning.scopeHelp")}</p>
+            <p>情境偏好只在你明确说正在倾诉、专心做事或庆祝时应用；不会改变你们选择的相处关系。临时要求只影响当轮。</p>
             {snapshot.learningSourceStatus && <Alert type="warning" title={t("companionLearning.sourceUnavailable")} />}
             {(snapshot.preferenceStates ?? snapshot.learnedPreferences)?.length ? (snapshot.preferenceStates ?? snapshot.learnedPreferences)!.map(item => {
               const session = sessionName(item.conversationId);
               const label = "preference" in item && item.preference === "default" ? t("companionLearning.restoreDefault") : (item.direction === "more" ? morePreferenceLabels : learnedPreferenceLabels)[item.topic];
-              return <article className="cy-companion__record" key={`${item.conversationId}:${item.topic}:${item.context ?? "all"}:${"status" in item ? item.status : "active"}`}>
-                <div><strong>{label}</strong>{"status" in item && <Tag>{t(`companionLearning.${item.status}`)}</Tag>}<p>{session} · {preferenceContextLabels[item.context ?? "all"]} · {item.intensity === "strong" ? "明确偏好" : "温和偏好"}</p><time>{new Date(item.updatedAt).toLocaleString()}</time></div>
+              return <article className="cy-companion__record" key={`${item.conversationId}:${item.topic}:${item.context ?? "all"}:${item.situation ?? "all"}:${"status" in item ? item.status : "active"}`}>
+                <div><strong>{label}</strong>{"status" in item && <Tag>{t(`companionLearning.${item.status}`)}</Tag>}<p>{session} · {preferenceContextLabels[item.context ?? "all"]}{item.situation ? ` · ${preferenceSituationLabels[item.situation]}` : ""} · {item.intensity === "strong" ? "明确偏好" : "温和偏好"}</p><time>{new Date(item.updatedAt).toLocaleString()}</time></div>
                 <div className="cy-companion__actions">
                 {conversationNavigation && <Button size="small" onClick={() => {
                   setError("");
                   void conversationNavigation(item.conversationId).catch(reason => setError(String(reason)));
                 }}>打开来源会话</Button>}
-                <Button size="small" danger disabled={busy} aria-label={`忘记${session}中的“${label}”偏好${item.context && item.context !== "all" ? `（${preferenceContextLabels[item.context]}）` : ""}`} onClick={() => setConfirm({
+                <Button size="small" danger disabled={busy} aria-label={`忘记${session}中的“${label}”偏好${item.context && item.context !== "all" ? `（${preferenceContextLabels[item.context]}）` : ""}${item.situation ? `（${preferenceSituationLabels[item.situation]}）` : ""}`} onClick={() => setConfirm({
                   type: "forget_learned_preference",
                   conversationId: item.conversationId,
                   topic: item.topic,
                   context: item.context ?? "all",
+                  ...(item.situation ? { situation: item.situation } : {}),
                 })}>忘记</Button>
                 </div>
               </article>;

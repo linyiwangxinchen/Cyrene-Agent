@@ -18,6 +18,13 @@ export class ConversationTranscriptStore {
     assertValidTranscriptDraft(input);
     return this.database.call('transcript.append', id, { ...input, at: input.at ?? this.now() });
   }
+  async appendAssistantWithPresentation(id: string, input: Extract<TranscriptAppendInput, { kind: 'assistant' }>, mutationKey: string, patch: TranscriptPresentationPatch): Promise<Extract<TranscriptEntry, { kind: 'assistant' }>> {
+    assertValidTranscriptDraft(input);
+    assertValidPresentationPatch(patch);
+    if (input.kind !== 'assistant' || !mutationKey || /[\u0000-\u001f\u007f]/.test(mutationKey))
+      throw new Error('TRANSCRIPT_INVALID_PRESENTATION_PATCH');
+    return this.database.call('transcript.appendWithPresentation', id, { ...input, at: input.at ?? this.now() }, mutationKey, patch);
+  }
   async appendCompactionCheckpoint(id: string, input: TranscriptAppendInput): Promise<Extract<TranscriptEntry, {
     kind: 'compaction_checkpoint';
   }>> {

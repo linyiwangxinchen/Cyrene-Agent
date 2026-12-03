@@ -5,6 +5,7 @@ import * as path from "path";
 import { app } from "electron";
 import { normalizeDurableCandidate, type ProactiveCommitIntent, type ProactiveState, type ProactiveDeliveryContext } from "./proactive-types";
 import type { GeneratedImageAttachment } from "../../shared/generated-image";
+import { isPreparedMemoryMentionFacts } from "../memory/memory-mention-types";
 
 export function defaultProactiveState(): ProactiveState {
   return {
@@ -51,6 +52,7 @@ function normalizePendingCommitIntent(value: unknown): ProactiveCommitIntent | u
       && context.expression.query.length <= 300 && typeof context.expression.evidenceKey === "string" && /^[a-f0-9]{64}$/.test(context.expression.evidenceKey)))
     && (context.memoryMode === undefined || (typeof context.memoryMode === "string" && ["off", "vector", "summary", "wiki"].includes(context.memoryMode)))
     ? { relationshipRevision: context.relationshipRevision as number,
+      ...(isPreparedMemoryMentionFacts(context.memoryMentionFacts) ? { memoryMentionFacts: context.memoryMentionFacts } : {}),
       ...(typeof context.memoryMode === "string" ? { memoryMode: context.memoryMode } : {}),
       ...(typeof context.recipientScope === "string" ? { recipientScope: context.recipientScope } : {}),
       ...(typeof context.bindingUpdatedAt === "number" ? { bindingUpdatedAt: context.bindingUpdatedAt } : {}),

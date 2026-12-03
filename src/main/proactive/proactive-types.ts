@@ -65,6 +65,7 @@ export interface ProactiveEvaluationStatus {
 
 /** Durable intent captured before delivery; retries must replay this exact payload. */
 export interface ProactiveDeliveryContext {
+  memoryMentionFacts?: import("../memory/memory-mention-types").PreparedMemoryMentionFact[];
   relationshipRevision: number;
   memoryMode?: string;
   composedAt?: number;

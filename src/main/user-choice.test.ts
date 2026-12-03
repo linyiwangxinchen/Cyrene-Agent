@@ -11,6 +11,7 @@ vi.mock("electron", () => ({
 
 import {
   cancelPendingChoicesForRun,
+  hasPendingChoiceForRun,
   registerChoiceIpc,
   requestUserClarification,
   setChoiceCardSender,
@@ -28,6 +29,7 @@ describe("requestUserClarification", () => {
 
   it("round-trips a structured multi-field answer through the existing choice IPC", async () => {
     let sent: AskCardPayload | undefined;
+    expect(hasPendingChoiceForRun("run-roundtrip")).toBe(false);
     setChoiceCardSender((card) => {
       if ("interactionId" in card) sent = card;
     });
@@ -44,7 +46,9 @@ describe("requestUserClarification", () => {
         freeTextPlaceholder: "例如：项目说明",
       }],
       deferredFields: [],
-    });
+    }, undefined, undefined, { runId: "run-roundtrip", revision: 1 });
+    expect(hasPendingChoiceForRun("run-roundtrip")).toBe(true);
+    expect(hasPendingChoiceForRun("other-run")).toBe(false);
     const answer: AskCardSubmission = {
       interactionId: sent!.interactionId,
       runId: sent!.runId,
@@ -56,6 +60,7 @@ describe("requestUserClarification", () => {
       payload: { id: string; answer: AskCardSubmission },
     ) => unknown;
     ipcHandler({}, { id: sent!.interactionId, answer });
+    expect(hasPendingChoiceForRun("run-roundtrip")).toBe(false);
 
     await expect(pending).resolves.toEqual({
       requestId: sent!.interactionId,

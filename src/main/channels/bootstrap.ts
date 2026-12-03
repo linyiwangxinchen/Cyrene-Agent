@@ -3,6 +3,8 @@ import { resolve as resolvePath } from "node:path";
 import type { CustomEvent, ToolCallArgsEvent, ToolCallStartEvent } from "@ag-ui/core";
 import type { GeneratedImageAttachment } from "../../shared/generated-image";
 import { app, type BrowserWindow } from "electron";
+import { stageMemoryMentions } from "../memory/memory-mention-policy";
+import { getMemoryModeVersion, isPersonalMemoryEnabled } from "../memory/memory-mode";
 import type { IpcScope } from "../application/ipc-scope";
 import { IPC } from "../../shared/ipc-channels";
 import type { PluginPromptMode, PluginTurnStatus } from "../../plugins/api";
@@ -347,6 +349,14 @@ export function createChannelsSubsystem(
       // Observable 在超时终态下也会正常 complete；只有成功终态才能进入记忆、表情等成功收尾。
       const terminalStatus = agent.lastResult?.terminal?.status;
       if (agent.lastResult && (terminalStatus === undefined || terminalStatus === "success") && channelInput.isCurrentReply?.() !== false) {
+        const mentionEntryId = options.transcriptSink?.getLastAssistantEntryId?.();
+        if (!channelInput.signal?.aborted && mentionEntryId && trustedRecipientScope && isPersonalMemoryEnabled()
+          && options.memoryModeVersion === getMemoryModeVersion()) {
+          try {
+            await stageMemoryMentions(app.getPath("userData"), { conversationId: channelInput.target.conversationId,
+              assistantEntryId: mentionEntryId, recipientScope: trustedRecipientScope, facts: options.memoryMentionFacts ?? [] });
+          } catch { /* A later delivered CTA receipt is the only confirmation. */ }
+        }
         // 显式附件发送（包括失败/未确认）由工具报告结果，不能在轮次结束后自动重发。
         for (const filePath of explicitImagePaths) generatedImages.delete(filePath);
         if (generatedImages.size > 0) channelResult.attachments = [...generatedImages.values()];

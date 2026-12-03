@@ -8,6 +8,7 @@ import { selectSummaryRecallText } from "./summary-memory-recall";
 import { recallSummaryChapters } from "./summary-chapter-recall";
 import { INCOMPLETE_SUMMARY_RECALL, mergeSummaryCoverage, releaseSummaryWorkspaceIndex } from "./summary-index-query";
 import type { SummaryIndexCoverage } from "../storage/conversation-summary-index-types";
+import type { MemoryMentionFact } from "./memory-mention-types";
 export { selectSummaryRecallText } from "./summary-memory-recall";
 
 export interface SummaryMemoryContext {
@@ -21,6 +22,7 @@ export interface SummaryMemoryContext {
   runtimeContext: string;
   /** Actual bodies, shared with compatibility recall for deduplication and its character budget. */
   recalledSummaryTexts: string[];
+  mentionFacts?: MemoryMentionFact[];
 }
 
 export async function loadSummaryMemoryContext(input: {
@@ -54,11 +56,17 @@ export async function loadSummaryMemoryContext(input: {
     paths.workspacePath ? readContextFile(paths.workspacePath, 1200) : undefined,
   ]);
   let coverage: SummaryIndexCoverage = "complete";
+  const mentionFacts: MemoryMentionFact[] = [];
+  for (const file of [sessionFile, workspaceFile]) {
+    if (file?.content && "sources" in file && file.sources?.length) mentionFacts.push({ text: file.content, kind: "unknown",
+      sources: file.sources.map(source => ({ conversationId: source.conversationId, messageId: source.userEntryId })) });
+  }
   const chapterCandidates = input.recallPlan ? await recallSummaryChapters({
     summaryPaths: [paths.sessionPath, ...(paths.workspacePath ? [paths.workspacePath] : [])], allowedRoot,
     userDataRoot: input.userDataRoot, plan: input.recallPlan, timeZone: input.timeZone,
     exclude: [sessionFile.content, workspaceFile?.content ?? ""].filter(Boolean),
     onCoverage: value => { coverage = mergeSummaryCoverage(coverage, value); },
+    onFact: fact => mentionFacts.push(fact),
   }) : [];
   let remaining = Math.max(0, 2000 - sessionFile.content.length - (workspaceFile?.content.length ?? 0));
   const chapters = chapterCandidates.filter(text => {
@@ -111,6 +119,7 @@ export async function loadSummaryMemoryContext(input: {
     workspaceTruncated: workspaceFile?.truncated ?? false,
     stablePrompt,
     recalledSummaryTexts: [sessionFile.content, workspaceFile?.content ?? "", ...chapters].filter(Boolean),
+    mentionFacts: mentionFacts.filter(fact => [sessionFile.content, workspaceFile?.content ?? "", ...chapters].includes(fact.text)),
     runtimeContext: input.recallPlan && sessionFile.omitted && (!workspaceFile || workspaceFile.omitted)
       && !sessionFile.hidden && !workspaceFile?.hidden && !chapters.length && coverage === "complete" ? "" : `[摘要记忆]\n${runtimeParts.join("\n")}`,
   };
@@ -119,7 +128,7 @@ export async function loadSummaryMemoryContext(input: {
     const currentPaths = resolveSummaryMemoryPaths({ conversationId: input.conversationId, userDataRoot: input.userDataRoot, session: latest });
     if (currentPaths.sessionPath !== paths.sessionPath || currentPaths.workspacePath !== paths.workspacePath) {
       await releaseSummaryWorkspaceIndex(input.userDataRoot, allowedRoot).catch(() => undefined);
-      return { ...result, sessionContent: "", workspaceContent: "", runtimeContext: "", recalledSummaryTexts: [] };
+      return { ...result, sessionContent: "", workspaceContent: "", runtimeContext: "", recalledSummaryTexts: [], mentionFacts: [] };
     }
   }
   return result;

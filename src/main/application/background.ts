@@ -229,7 +229,7 @@ export function startBackground(deps: BackgroundDependencies): BackgroundHandle 
   shutdown.register({
     id: "scheduler",
     phase: "stopProducers",
-    dispose: async () => { scheduler.stop(); },
+    dispose: async () => { await scheduler.stop(); },
   });
   shutdown.register({
     id: "update-check-timer",

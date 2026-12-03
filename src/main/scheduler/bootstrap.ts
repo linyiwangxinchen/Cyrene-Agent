@@ -38,7 +38,7 @@ export interface SchedulerSubsystem {
   engine: SchedulerEngine;
   initialize(): void;
   start(): void;
-  stop(): void;
+  stop(): Promise<void>;
 }
 
 /**
@@ -90,6 +90,7 @@ export function createSchedulerSubsystem(deps: SchedulerSubsystemDeps): Schedule
   const registerIpc = deps.registerIpc ?? registerSchedulerIpc;
 
   let initialized = false;
+  let bridge: Promise<ReturnType<typeof import("../conversation-bridge/runtime").getConversationBridge>> | undefined;
   return {
     store,
     engine,
@@ -103,10 +104,18 @@ export function createSchedulerSubsystem(deps: SchedulerSubsystemDeps): Schedule
     /** 只启动 engine 定时器（必须在 MCP 恢复之后调用）。 */
     start(): void {
       engine.start();
+      bridge ??= import("../conversation-bridge/runtime.js").then(async module => {
+        const service = module.getConversationBridge();
+        await service.start();
+        return service;
+      });
+      void bridge.catch(() => console.warn("[ConversationBridge] 通知服务暂未启动"));
     },
     /** 只停止 engine 定时器。 */
-    stop(): void {
+    async stop(): Promise<void> {
       engine.stop();
+      if (bridge) await (await bridge).stop();
+      bridge = undefined;
     },
   };
 }

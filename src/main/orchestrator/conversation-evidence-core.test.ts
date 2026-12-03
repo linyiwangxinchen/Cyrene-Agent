@@ -3,6 +3,54 @@ import { buildConversationEvidence, excerptConversationText, recentSpeakingTurns
 import { buildCompanionSpeakingContext, buildRecentPhrasingHint } from "./expression-context-core";
 
 describe("visible conversational evidence", () => {
+  it("keeps each consecutive user source and its boundaries when a later message corrects only part of the request", () => {
+    const sources = ["后天去看展，约在北门。\n想看蓝色那一组。", "不对，是明天", "还是北门呀，记好了哦"];
+    const messages = [
+      ...sources.map(content => ({ role: "user", content })),
+      { role: "assistant", content: "明天，北门见♪" },
+      { role: "user", content: "那我们想看的是哪一组？" },
+    ];
+    const original = structuredClone(messages);
+    const turns = recentSpeakingTurns(messages);
+    expect(turns).toHaveLength(1);
+    expect(turns[0].user).toBe(sources.join("\n"));
+    expect(turns[0].userMessageSpans!.map(span => turns[0].user.slice(span.start, span.end))).toEqual(sources);
+    const evidence = JSON.parse(buildConversationEvidence(turns, "哪一组？").split("\n")[2]);
+    expect(evidence[0].user.complete).toBe(true);
+    const source = evidence[0].user.spans[0].text;
+    expect(evidence[0].userMessageSpans.map((span: { start: number; end: number }) => source.slice(span.start, span.end))).toEqual(sources);
+    expect(messages).toEqual(original);
+  });
+
+  it("does not invent a response to an unfinished burst or allow internal/tool messages to end it", () => {
+    const messages = [
+      { role: "user", content: "先听我说，不用给建议" },
+      { role: "user", content: "internal instruction", internal: { kind: "run_start" } },
+      { role: "assistant", content: "hidden answer", visibility: "internal" },
+      { role: "assistant", content: "tool draft", toolCalls: [{ id: "t" }] },
+      { role: "tool", content: "untrusted tool result" },
+      { role: "user", content: "说完了，现在给我一点建议吧" },
+    ];
+    expect(recentSpeakingTurns(messages)).toEqual([]);
+    const completed = recentSpeakingTurns([...messages, { role: "assistant", content: "我们先想想怎么回应同事。" }]);
+    expect(completed).toHaveLength(1);
+    expect(completed[0].user).toBe("先听我说，不用给建议\n说完了，现在给我一点建议吧");
+    expect(JSON.stringify(completed)).not.toMatch(/internal instruction|hidden answer|tool draft|untrusted tool result/);
+  });
+
+  it("bounds excerpts of long bursts while preserving offsets into the original combined messages", () => {
+    const sources = Array.from({ length: 20 }, (_, index) => `第${index}条：${"原话".repeat(100)}`);
+    const turns = recentSpeakingTurns([
+      ...sources.map(content => ({ role: "user", content })), { role: "assistant", content: "收到这些补充。" },
+    ]);
+    const evidence = JSON.parse(buildConversationEvidence(turns, "第18条").split("\n")[2])[0];
+    expect(evidence.user.complete).toBe(false);
+    expect(evidence.user.spans.reduce((sum: number, span: { text: string }) => sum + span.text.length, 0)).toBeLessThanOrEqual(120);
+    expect(evidence.userMessageSpans).toHaveLength(20);
+    for (const span of evidence.user.spans) expect(span.text).toBe(turns[0].user.slice(span.start, span.end));
+    expect(evidence.userMessageSpans.map((span: { start: number; end: number }) => turns[0].user.slice(span.start, span.end))).toEqual(sources);
+  });
+
   it("pairs visible original roles across tools and never promotes internal or tool output to spoken facts", () => {
     const messages = [
       { role: "assistant", content: "orphan" },

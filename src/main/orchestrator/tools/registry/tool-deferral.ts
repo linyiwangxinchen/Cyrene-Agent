@@ -50,6 +50,11 @@ export const DEFAULT_ALWAYS_LOADED_TOOL_IDS: readonly string[] = [
   "invoke_skill",
   "read_skill_reference",
   "channel_send_file",
+  "list_conversations",
+  "read_conversation_status",
+  "send_conversation_message",
+  "watch_conversation",
+  "manage_conversation_watch",
   // 私聊里随时可能用到的显式记忆
   "memory_remember",
   "memory_recall",
