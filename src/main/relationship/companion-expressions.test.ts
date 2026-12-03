@@ -77,7 +77,8 @@ describe("private conversation expressions and partner state", () => {
     expect(prompt).toContain("少用问句收尾");
     expect(references.splice(0)).toEqual([
       { kind: "expression", quote: "月亮补给", conversationId: "source-chat", userTurnId: "phrase" },
-      { kind: "preference", topic: "questions", conversationId: "source-chat", userTurnId: "pref" },
+      { kind: "preference", topic: "questions", conversationId: "source-chat", userTurnId: "pref", userEntryId: "pref", userRevision: 1,
+        sources: [{ conversationId: "source-chat", userTurnId: "pref", userEntryId: "pref", userRevision: 1 }] },
     ]);
     await build("以后可以追问我。聊点别的吧。");
     await build("今天吃什么夜宵", "peer:different-account");

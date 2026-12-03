@@ -11,6 +11,8 @@ interface SocialAtomFile {
 
 export interface SocialAtomStore {
   listActive(conversationId: string, now?: number, memoryScope?: string): SocialAtom[];
+  /** Explicit identity consent is resolved by the caller; writes remain source-scoped. */
+  listActiveInScopes(scopes: readonly string[], now?: number): SocialAtom[];
   getById(id: string): SocialAtom | undefined;
   applyOperations(
     conversationId: string,
@@ -60,6 +62,11 @@ export function createSocialAtomStore(filePath?: string): SocialAtomStore {
   };
 
   return {
+    listActiveInScopes(scopes, now = Date.now()) {
+      load();
+      const allowed = new Set(scopes);
+      return atoms.filter(atom => !!atom.memoryScope && allowed.has(atom.memoryScope) && isActive(atom, now));
+    },
     listActive(conversationId, now = Date.now(), memoryScope) {
       load();
       return atoms.filter((atom) => atom.conversationId === conversationId && atom.memoryScope === memoryScope && isActive(atom, now));

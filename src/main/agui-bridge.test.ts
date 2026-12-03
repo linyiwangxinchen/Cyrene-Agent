@@ -50,6 +50,7 @@ vi.mock("./relationship/relationship-log", () => ({
     recordAcceptedCompanionFeedback: mocks.recordAcceptedCompanionFeedback,
     getTaskLearningRevision: mocks.taskLearningRevision,
     getTaskLessons: mocks.taskLessons,
+    getVerifiedTaskLessons: mocks.taskLessons,
     recordTaskObservation: mocks.recordTaskObservation,
     retainCompanionFeedbackTurns: mocks.retainCompanionFeedbackTurns,
   }),
@@ -2822,6 +2823,26 @@ describe("agui-bridge transcript dispatch", () => {
     expect(JSON.stringify(await database.call("transcript.audit", destination.id))).not.toContain(note);
   });
 
+  it.each(["preference", "task"] as const)("waits for verified %s sources before building desktop options", async kind => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cyrene-verified-learning-")); roots.push(root); mocks.userDataRoot = root;
+    const { runHandler, seenInputs, onFinished } = await setupBridge();
+    mocks.getSession.mockReturnValue({ id: "learning-check", mode: kind === "task" ? "work" : "chat", messages: [],
+      ...(kind === "task" ? { workspaceBinding: { workspaceRoot: root, boundAt: 1, displayName: "fixture" } } : {}) });
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const check = kind === "task" ? mocks.taskLessons : mocks.recordAcceptedCompanionFeedback;
+    check.mockImplementationOnce(async () => { await gate; return []; });
+    const run = runHandler({ sender: makeSender() }, { sessionId: "learning-check", assistantTurnId: "a1",
+      currentUser: { turnId: "u1", text: "原始输入", visibleContent: kind === "task" ? "读一下 notes.md" : "以后回复详细一点" } });
+    try {
+      await expect.poll(() => check.mock.calls.length).toBe(1);
+      expect(seenInputs).toEqual([]);
+    } finally { release(); }
+    await expect(run).resolves.toMatchObject({ success: true });
+    await expect.poll(() => onFinished.mock.calls.length).toBe(1);
+    expect(seenInputs).toHaveLength(1);
+  });
+
   it.each(["private", "cancelled", "rebound", "shared"] as const)("按真实前台轮次保存做事经验：%s", async scope => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "cyrene-bridge-task-"));
     roots.push(root);
@@ -2861,6 +2882,7 @@ describe("agui-bridge transcript dispatch", () => {
         expect(mocks.recordTaskObservation).toHaveBeenCalledExactlyOnceWith({
           workspaceKey: expect.stringMatching(/^[a-f0-9]{64}$/), task: "read-document",
           method: "read-direct", outcome: "worked", conversationId: "task-test", userTurnId: "u1", revision: 4,
+          userEntryId: expect.any(String), userRevision: 1,
         });
       } else {
         expect(mocks.recordTaskObservation).not.toHaveBeenCalled();

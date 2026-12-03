@@ -1,9 +1,9 @@
-import type { CompanionLearningTopic, CompanionReplyMode } from "../../shared/companion";
+import type { CompanionLearningTopic, CompanionReplyMode, CompanionPreferenceChoice, CompanionPreferenceScene } from "../../shared/companion";
 
 export type { CompanionLearningTopic } from "../../shared/companion";
 export type CompanionLearningPreference = "prefer" | "default";
 
-export interface CompanionFeedbackObservation {
+export interface CompanionFeedbackObservation extends CompanionPreferenceChoice {
   topic: CompanionLearningTopic;
   preference: CompanionLearningPreference;
   /** The user framed this as an ongoing preference, rather than an isolated reaction. */
@@ -118,6 +118,21 @@ const RULES: Record<CompanionLearningTopic, Record<CompanionLearningPreference, 
 
 const TRAILING_POLITENESS = /(?:(?:就好|就行|就够了|可以吗|好不好|行不行|好吗|行吗|吗|吧|呀|啊|呢|啦|呗|哈)[\s~～]*)+$/u;
 const TOPIC_RULES = Object.entries(RULES) as [CompanionLearningTopic, typeof RULES[CompanionLearningTopic]][];
+const MORE_RULES: ReadonlyArray<[CompanionLearningTopic, RegExp]> = [
+  ["length", /^(?:(?:说话|回答|回复|解释|讲解)(?:可以|尽量|再|得)?)?(?:(?:更|再)?(?:详细|具体)|多(?:说|讲))(?:一?[点些]|一点儿|展开一点)?$/u],
+  ["questions", /^(?:可以)?(?:多|多多|主动|更主动)(?:问我(?:问题)?|问问题|和我互动|跟我互动)(?:一?[点些])?$/u],
+  ["nicknames", /^(?:可以)?(?:多|多多|更常)(?:(?:用|喊|叫)(?:昵称|爱称|亲昵称呼)|(?:喊|叫)我(?:宝宝|宝贝|亲爱的|老婆|老公|<称呼>))(?:一?[点些])?$/u],
+  ["flourishes", /^(?:可以)?(?:多主动|多|多多|主动|更主动|更|再)(?:撒娇|卖萌|亲近(?:我)?|和我亲近|跟我亲近|调情|撩我|亲昵(?:一点)?|用(?:音符|语气词|♪))(?:一?[点些]|一点儿)?$/u],
+  ["support", /^(?:可以)?(?:多|多多|主动|更主动)(?:给我建议|帮我分析|和我商量|跟我商量)(?:一?[点些])?$/u],
+];
+
+function scenePrefix(clause: string): { clause: string; context?: CompanionPreferenceScene } {
+  const match = /^(?:在)?(工作(?:时|中)?|写代码时|学习时|微信(?:私聊|里|上|中)?|QQ(?:私聊|里|上|中)?|私聊时|聊天时|日常聊天(?:时)?)[：:]?/iu.exec(clause);
+  if (!match) return { clause };
+  const context = /微信/u.test(match[1]) ? "wechat" : /QQ/iu.test(match[1]) ? "qq"
+    : /工作|代码|学习/u.test(match[1]) ? "work" : "chat";
+  return { clause: clause.slice(match[0].length), context };
+}
 
 export function classifyCompanionFeedback(text: string): CompanionFeedbackObservation[] {
   const unquoted = stripCompanionQuotedBlocks(text)
@@ -125,12 +140,13 @@ export function classifyCompanionFeedback(text: string): CompanionFeedbackObserv
     .replace(/((?:叫|喊|称呼)我\s*)(?:["“‘「『][^"”’」』\r\n]+["”’」』])/gu, "$1<称呼>")
     .replace(/"[^"\n]*"|“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』/gu, " ");
   if (EDITING_OR_ROLEPLAY.test(unquoted) || NOT_A_REQUEST.test(unquoted)) return [];
-  const observations = new Map<CompanionLearningTopic, CompanionFeedbackObservation | null>();
+  const observations = new Map<string, CompanionFeedbackObservation | null>();
   for (const sentence of unquoted.split(/[。.!！?？；;\n]+/u)) {
     if (REPORTED_OR_HYPOTHETICAL.test(sentence.trim())) continue;
     let explicit: boolean = false;
     let hasPreferenceFrame: boolean = false;
     let temporary = false;
+    let context: CompanionPreferenceScene = "all";
     for (const part of sentence.split(/[，,、]+/u)) {
       let clause = part.replace(/\s+/gu, "").replace(TRAILING_POLITENESS, "");
       let durableHere = false;
@@ -140,6 +156,9 @@ export function classifyCompanionFeedback(text: string): CompanionFeedbackObserv
         preferenceFrameHere ||= Boolean(leading.groups?.relationship);
         clause = clause.slice(leading[0].length);
       }
+      const scene = scenePrefix(clause);
+      clause = scene.clause;
+      if (scene.context) context = scene.context;
       if (TEMPORARY.test(clause)) {
         temporary = true;
         explicit = false;
@@ -152,8 +171,10 @@ export function classifyCompanionFeedback(text: string): CompanionFeedbackObserv
       const framed: boolean = hasPreferenceFrame || preferenceFrameHere;
       let recognized = false;
       for (const [topic, rules] of TOPIC_RULES) {
-        const preference = rules.default.some(rule => rule.test(clause)) ? "default"
-          : rules.prefer.some(rule => rule.test(clause)) ? "prefer"
+        const positive = MORE_RULES.some(([candidate, rule]) => candidate === topic && rule.test(clause));
+        const scopedShort = topic === "length" && context !== "all" && /^(?:简短|简洁|短)(?:一?[点些])?$/u.test(clause);
+        const preference = positive ? "prefer" : rules.default.some(rule => rule.test(clause)) ? "default"
+          : scopedShort || rules.prefer.some(rule => rule.test(clause)) ? "prefer"
           : undefined;
         if (!preference) continue;
         // A bare "先听我说" is a cue for the current turn, without an ongoing preference frame.
@@ -162,10 +183,15 @@ export function classifyCompanionFeedback(text: string): CompanionFeedbackObserv
         if ((topic === "support" || topic === "questions") && preference === "default" && !durable && !framed
           && /^(?:也)?可以/u.test(clause) && !clause.endsWith("了")) continue;
         recognized = true;
-        const prior = observations.get(topic);
-        observations.set(topic, prior === null || (prior && prior.preference !== preference)
+        const choice: CompanionPreferenceChoice = {
+          ...(positive ? { direction: "more" as const, intensity: /多多|更主动/u.test(clause) ? "strong" as const : "gentle" as const } : {}),
+          ...(context !== "all" ? { context } : {}),
+        };
+        const key = `${topic}:${context}`;
+        const prior = observations.get(key);
+        observations.set(key, prior === null || (prior && (prior.preference !== preference || (prior.direction ?? "less") !== (choice.direction ?? "less")))
           ? null
-          : { topic, preference, explicit: durable || prior?.explicit === true });
+          : { topic, preference, explicit: durable || prior?.explicit === true, ...choice });
       }
       // A standalone prefix or another matching item can govern a following item in the same sentence.
       explicit = (!clause || recognized) && durable;

@@ -1,4 +1,5 @@
-import { COMPANION_LEARNING_TOPICS, type CompanionLearningTopic } from "./companion";
+import { COMPANION_LEARNING_TOPICS, COMPANION_PREFERENCE_CONTEXTS, type CompanionLearningTopic, type CompanionPreferenceChoice } from "./companion";
+import type { CompanionSourceRef } from "./companion-sources";
 
 type ReferenceSource = { conversationId: string; userTurnId?: string };
 
@@ -21,7 +22,7 @@ export type HistorySourceObserver = (
 export const MAX_HISTORY_SOURCE_POINTERS = 64;
 
 export type CompanionReference =
-  | (ReferenceSource & { kind: "preference"; topic: CompanionLearningTopic })
+  | (ReferenceSource & CompanionPreferenceChoice & { kind: "preference"; topic: CompanionLearningTopic; userEntryId?: string; userRevision?: number; sources?: CompanionSourceRef[] })
   | (ReferenceSource & { kind: "expression"; quote: string; appeared?: boolean })
   | (ReferenceSource & { kind: "conversation"; title: string })
   | (HistorySourcePointer & { kind: "chat-history" });
@@ -53,7 +54,17 @@ function isReference(value: unknown): value is CompanionReference {
   const fields = Object.keys(row);
   if (row.kind === "preference") {
     return COMPANION_LEARNING_TOPICS.includes(row.topic as CompanionLearningTopic)
-      && fields.every(key => ["kind", "topic", "conversationId", "userTurnId"].includes(key));
+      && (row.direction === undefined || row.direction === "more" || row.direction === "less")
+      && (row.intensity === undefined || row.intensity === "gentle" || row.intensity === "strong")
+      && (row.context === undefined || COMPANION_PREFERENCE_CONTEXTS.includes(row.context as any))
+      && (row.userEntryId === undefined || isReferenceId(row.userEntryId))
+      && (row.userRevision === undefined || Number.isSafeInteger(row.userRevision) && Number(row.userRevision) >= 1)
+      && (row.sources === undefined || Array.isArray(row.sources) && row.sources.length <= 3 && row.sources.every(source => source
+        && isReferenceId(source.conversationId) && isReferenceId(source.userTurnId)
+        && (source.userEntryId === undefined || isReferenceId(source.userEntryId))
+        && (source.userRevision === undefined || Number.isSafeInteger(source.userRevision) && source.userRevision >= 1)
+        && Object.keys(source).every(key => ["conversationId", "userTurnId", "userEntryId", "userRevision"].includes(key))))
+      && fields.every(key => ["kind", "topic", "conversationId", "userTurnId", "userEntryId", "userRevision", "sources", "direction", "intensity", "context"].includes(key));
   }
   if (row.kind === "conversation") {
     return typeof row.title === "string" && row.title.length > 0 && row.title.length <= 180

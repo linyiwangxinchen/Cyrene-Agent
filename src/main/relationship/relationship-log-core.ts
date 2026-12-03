@@ -3,9 +3,9 @@ import { createHash, randomUUID } from "node:crypto"
 import { RelationshipRepository } from "./relationship-repository"
 import { normalizeFollowups, resolveExplicitFollowupReply } from "./followup-state"
 import { classifyCompanionFeedback, isDirectCompanionWording, isTemporaryCompanionWording, stripCompanionQuotedBlocks, type CompanionFeedbackObservation, type CompanionLearningPreference } from "./companion-learning"
-import { COMPANION_LEARNING_TOPICS, type CompanionLearnedPreference, type CompanionLearningTopic, type CompanionFollowup, type CompanionCommitment, type CompanionCommitmentStatus } from "../../shared/companion"
-import { COMPANION_TASK_KINDS, COMPANION_TASK_METHODS, type CompanionTaskKind, type CompanionTaskLesson, type CompanionTaskMethod } from "../../shared/companion"
-import type { CompanionSnapshot, CompanionCommand, CompanionPermissions, CompanionRecord, RelationshipPreferences, RepairCase, RepairCaseStatus, RelationshipMode, SelfieFrequency } from "../../shared/companion"
+import { COMPANION_LEARNING_TOPICS, COMPANION_PREFERENCE_CONTEXTS, type CompanionIdentityReadScopes, type CompanionPreferenceChoice, type CompanionPreferenceContext, type CompanionLearnedPreference, type CompanionLearningTopic, type CompanionFollowup, type CompanionCommitment, type CompanionCommitmentStatus } from "../../shared/companion"
+import { COMPANION_TASK_KINDS, COMPANION_TASK_METHODS, type CompanionTaskConditions, type CompanionTaskEvidence, type CompanionTaskKind, type CompanionTaskLesson, type CompanionTaskMethod } from "../../shared/companion"
+import type { CompanionSnapshot, CompanionCommand, CompanionPermissions, CompanionRecord, CompanionPreferenceState, CompanionTaskLearningState, RelationshipPreferences, RepairCase, RepairCaseStatus, RelationshipMode, SelfieFrequency } from "../../shared/companion"
 import { isCompanionEvent, sanitizeCompanionEvent, type CompanionEvent } from "../../shared/companion-events"
 import { applyBondEvent, createDefaultBondProgress, normalizeBondProgress, type BondProgressState } from "../../shared/companion-progress"
 import { XILIAN_CHARACTER_PACK } from "../character-packs/xilian-pack"
@@ -46,6 +46,7 @@ import { collectPrivateExpressions, expressionCorrection, privateExpressionHint,
 import { addDesireSample, desireAvailable, desireContext } from "./partner-desire";
 import type { DesireSample } from "../../shared/companion";
 import type { CompanionReference } from "../../shared/companion-references";
+import { companionSourceKey, type CompanionSourceAuthority, type CompanionSourceRef, type CompanionSourceState } from "../../shared/companion-sources";
 
 export interface RelationshipTurnInput {
   companionTurnId?: string;
@@ -63,6 +64,8 @@ export interface RelationshipTurnInput {
 }
 
 export interface RelationshipLogEntry extends Omit<RelationshipTurnInput, "companionFeedback"> {
+  userEntryId?: string;
+  userRevision?: number;
   learnedExpressions?: boolean;
   id: string
   date: string
@@ -86,7 +89,7 @@ export interface SavedDailyRecap {
   attemptedAt: number;
   writtenAt?: number;
   text?: string;
-  turns: { id: string; conversationId: string; turnId: string }[];
+  turns: { id: string; conversationId: string; turnId: string; userEntryId?: string; userRevision?: number }[];
   expressionIds: string[];
   privateWords: string[];
   factHashes: string[];
@@ -94,7 +97,9 @@ export interface SavedDailyRecap {
 
 export type RelationshipPreferencesPatch = Partial<RelationshipPreferences>
 
-interface CompanionFeedbackRecord {
+interface CompanionFeedbackRecord extends CompanionPreferenceChoice {
+  /** Compacted pending evidence updates the pending choice without re-confirming an old decision. */
+  pendingOnly?: boolean;
   speechScope?: string;
   userEntryId?: string;
   userRevision?: number;
@@ -111,6 +116,8 @@ interface CompanionFeedbackRecord {
 type SourcedRepairCase = RepairCase & { userTurnId?: string; userEntryId?: string; userRevision?: number; speechScope?: string };
 
 interface TaskMethodObservation {
+  userEntryId?: string;
+  userRevision?: number;
   workspaceKey: string
   conversationId: string
   userTurnId: string
@@ -118,9 +125,45 @@ interface TaskMethodObservation {
   method: CompanionTaskMethod
   outcome: "worked" | "missed"
   at: number
+  conditions?: CompanionTaskConditions
+  evidence?: CompanionTaskEvidence
 }
 
 type TaskMethodObservationInput = Omit<TaskMethodObservation, "at"> & { revision: number };
+
+function learningSource(row: { conversationId?: string; userTurnId?: string; companionTurnId?: string; turnId?: string; userEntryId?: string; userRevision?: number }): CompanionSourceRef | undefined {
+  const userTurnId = row.userTurnId ?? row.companionTurnId ?? row.turnId;
+  return row.conversationId && userTurnId ? { conversationId: row.conversationId, userTurnId,
+    ...(row.userEntryId ? { userEntryId: row.userEntryId } : {}), ...(row.userRevision ? { userRevision: row.userRevision } : {}) } : undefined;
+}
+
+function learningSources(data: RelationshipLogData): CompanionSourceRef[] {
+  const rows = [...data.companionFeedback, ...data.companionPreferenceEvidence.local, ...data.companionPreferenceEvidence.shared,
+    ...data.speech, ...data.taskObservations, ...data.repairCases, ...data.entries,
+    ...(data.desireHistory ?? []), ...(data.dailyRecaps ?? []).flatMap(item => item.turns)];
+  const refs = rows.flatMap(row => { const ref = learningSource(row); return ref ? [ref] : []; });
+  return [...new Map(refs.map(ref => [companionSourceKey(ref), ref])).values()];
+}
+
+function hasUnsourcedLearning(data: RelationshipLogData): boolean {
+  return [...data.companionFeedback, ...data.companionPreferenceEvidence.local, ...data.companionPreferenceEvidence.shared,
+    ...data.speech, ...data.taskObservations, ...data.entries].some(row => !learningSource(row));
+}
+
+function filterLearningSources(data: RelationshipLogData, keep: (ref: CompanionSourceRef) => boolean, preserveUnknown = true): void {
+  const accepts = (row: Parameters<typeof learningSource>[0]) => { const ref = learningSource(row); return ref ? keep(ref) : preserveUnknown; };
+  // User-created repair agreements have no conversation turn and remain user-managed settings.
+  const acceptsRepair = (row: SourcedRepairCase) => !row.userTurnId || accepts(row);
+  filterCompanionFeedback(data, accepts);
+  data.speech = data.speech.filter(accepts);
+  data.taskObservations = data.taskObservations.filter(accepts);
+  const removedRepairs = new Set(data.repairCases.filter(item => !acceptsRepair(item)).map(item => item.id));
+  data.repairCases = data.repairCases.filter(acceptsRepair);
+  data.records = data.records.filter(item => !removedRepairs.has(item.id));
+  data.entries = data.entries.filter(accepts);
+  data.desireHistory = data.desireHistory?.filter(accepts);
+  data.dailyRecaps = data.dailyRecaps?.filter(item => item.turns.every(accepts));
+}
 
 interface RelationshipLogData {
   speech: SpeechObservation[];
@@ -141,6 +184,7 @@ interface RelationshipLogData {
   bondProgress: BondProgressState
   seenCompanionEventIds: string[]
   companionFeedback: CompanionFeedbackRecord[]
+  companionPreferenceEvidence: { local: CompanionFeedbackRecord[]; shared: CompanionFeedbackRecord[] }
   acceptedFeedbackKeys: string[]
   learningRevision: number
   taskObservations: TaskMethodObservation[]
@@ -162,6 +206,7 @@ const EMPTY_DATA: RelationshipLogData = {
   repairCases: [],
   commitments: [],
   companionFeedback: [],
+  companionPreferenceEvidence: { local: [], shared: [] },
   acceptedFeedbackKeys: [],
   learningRevision: 1,
   taskObservations: [],
@@ -173,6 +218,8 @@ const EMPTY_DATA: RelationshipLogData = {
 const MAX_ENTRIES = 500
 const MAX_DAILY_SUMMARIES = 90
 const MAX_COMPANION_FEEDBACK = 1000
+// Current decisions have a separate bounded source index; unrelated audit traffic cannot evict them.
+const MAX_PREFERENCE_GROUPS = 256
 const MAX_TASK_OBSERVATIONS = 1000
 
 const LEARNED_STYLE: Record<CompanionLearningTopic, string> = {
@@ -184,18 +231,91 @@ const LEARNED_STYLE: Record<CompanionLearningTopic, string> = {
 };
 
 function learnedPreferences(records: readonly CompanionFeedbackRecord[], share = false): CompanionLearnedPreference[] {
-  const states = new Map<string, { pending: CompanionLearningPreference; contextHash?: string; active?: CompanionLearnedPreference }>();
-  for (const { conversationId, topic, at, explicit, preference, speechScope, contextHash, userTurnId } of records) {
-    const key = JSON.stringify([share && speechScope ? speechScope : conversationId, topic]);
+  const states = new Map<string, { pending: string; contextHash?: string; source: CompanionSourceRef; active?: CompanionLearnedPreference }>();
+  for (const { conversationId, topic, at, explicit, preference, speechScope, contextHash, userTurnId, userEntryId, userRevision, direction, intensity, context, pendingOnly } of records) {
+    const key = JSON.stringify([share && speechScope ? speechScope : conversationId, topic, context ?? "all"]);
     const previous = states.get(key);
-    const confirmed = explicit || (previous?.pending === preference && (!contextHash || !previous.contextHash || contextHash !== previous.contextHash));
+    const pending = JSON.stringify([preference, direction ?? "less", intensity ?? "gentle"]);
+    const confirmed = !pendingOnly && (explicit || (previous?.pending === pending && (!contextHash || !previous.contextHash || contextHash !== previous.contextHash)));
+    const source = { conversationId, userTurnId, ...(userEntryId ? { userEntryId, userRevision } : {}) };
     states.set(key, {
-      pending: preference,
+      pending,
       contextHash,
-      active: confirmed ? (preference === "prefer" ? { conversationId, topic, updatedAt: at, userTurnId } : undefined) : previous?.active,
+      source,
+      active: confirmed ? (preference === "prefer" ? { conversationId, topic, updatedAt: at, userTurnId,
+        ...(direction ? { direction } : {}), ...(intensity ? { intensity } : {}), ...(context ? { context } : {}),
+        ...(userEntryId ? { userEntryId, userRevision } : {}),
+        sources: explicit || !previous ? [source] : [previous.source, source],
+      } : undefined) : previous?.active,
     });
   }
   return [...states.values()].flatMap(state => state.active ? [state.active] : []).sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+function preferenceStates(records: readonly CompanionFeedbackRecord[], share: boolean, enabled: boolean): CompanionPreferenceState[] {
+  const active: CompanionPreferenceState[] = learnedPreferences(records, share).map(item => ({ ...item, status: enabled ? "active" : "paused" }));
+  const pending: CompanionPreferenceState[] = records.filter(item => item.pendingOnly).map(item => ({
+    conversationId: item.conversationId, userTurnId: item.userTurnId, topic: item.topic, updatedAt: item.at,
+    direction: item.direction, intensity: item.intensity, context: item.context, preference: item.preference,
+    status: enabled ? "pending" : "paused", sources: [learningSource(item)!],
+  }));
+  return [...active, ...pending].sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+/** Retain only the evidence for the current decision and the latest unconfirmed choice. */
+function compactPreferenceEvidence(records: readonly CompanionFeedbackRecord[], share: boolean): CompanionFeedbackRecord[] {
+  const groups = new Map<string, { active: CompanionFeedbackRecord[]; pending: CompanionFeedbackRecord }>();
+  for (const record of records) {
+    const key = JSON.stringify([share && record.speechScope ? record.speechScope : record.conversationId, record.topic, record.context ?? "all"]);
+    const previous = groups.get(key);
+    const choice = (item: CompanionFeedbackRecord) => JSON.stringify([item.preference, item.direction ?? "less", item.intensity ?? "gentle"]);
+    const confirmed = !record.pendingOnly && (record.explicit || (previous && choice(previous.pending) === choice(record)
+      && (!record.contextHash || !previous.pending.contextHash || record.contextHash !== previous.pending.contextHash)));
+    const active = confirmed ? (record.explicit ? [record] : [previous!.pending, record]) : previous?.active ?? [];
+    // A default decision is evidence too: removing older history must not revive a superseded preference.
+    groups.delete(key); groups.set(key, { active, pending: record });
+    if (groups.size > MAX_PREFERENCE_GROUPS) groups.delete(groups.keys().next().value!);
+  }
+  const kept = new Map<CompanionFeedbackRecord, boolean>();
+  for (const { active, pending } of groups.values()) {
+    for (const record of active) kept.set(record, false);
+    if (!kept.has(pending)) kept.set(pending, true);
+  }
+  return records.filter(record => kept.has(record)).map(record => {
+    const { pendingOnly: _oldPending, ...source } = record;
+    return kept.get(record) ? { ...source, pendingOnly: true } : source;
+  });
+}
+
+function currentPreferenceEvidence(data: RelationshipLogData, share: boolean): CompanionFeedbackRecord[] {
+  return share ? data.companionPreferenceEvidence.shared : data.companionPreferenceEvidence.local;
+}
+
+function filterCompanionFeedback(data: RelationshipLogData, keep: (record: CompanionFeedbackRecord) => boolean): void {
+  data.companionFeedback = data.companionFeedback.filter(keep);
+  data.companionPreferenceEvidence = {
+    local: compactPreferenceEvidence(data.companionPreferenceEvidence.local.filter(keep), false),
+    shared: compactPreferenceEvidence(data.companionPreferenceEvidence.shared.filter(keep), true),
+  };
+}
+
+function preferenceApplies(choice: CompanionPreferenceChoice, current: CompanionPreferenceContext): boolean {
+  const scene = choice.context ?? "all";
+  return scene === "all" || scene === current.channel
+    || (scene === "work" && ["work", "code", "learn"].includes(current.mode ?? ""))
+    || (scene === "chat" && current.mode === "chat");
+}
+
+function learnedStyle(choice: CompanionLearnedPreference): string {
+  if (choice.direction !== "more") return LEARNED_STYLE[choice.topic];
+  const styles: Record<CompanionLearningTopic, string> = {
+    length: "对方喜欢解释充分一些，补上关键依据、步骤或例子，内容仍围绕本轮问题。",
+    questions: "对方喜欢有来有回，可以主动问一个贴着当前话题的问题，不机械在每句结尾反问。",
+    nicknames: "对方喜欢亲昵称呼，可以在合适的私聊中更自然地用已有爱称，不自行给对方另起称呼。",
+    flourishes: "对方喜欢你撒娇、俏皮和主动亲近，按已确认的关系自然表达；本轮说停、想安静或正式产物要求仍优先。",
+    support: "对方愿意一起商量解决办法，倾诉时也可以结合具体情况主动给合用的建议。",
+  };
+  return styles[choice.topic] + (choice.intensity === "strong" ? "这是对方明确偏爱的表达方向，可以主动一些，仍随当前情境调整。" : "");
 }
 
 function appendFeedback(
@@ -203,12 +323,18 @@ function appendFeedback(
   source: Omit<CompanionFeedbackRecord, keyof CompanionFeedbackObservation>,
   observations: readonly CompanionFeedbackObservation[],
 ): boolean {
-  const fresh = observations.filter(observation => !data.companionFeedback.some(item =>
+  const known = [...data.companionFeedback, ...data.companionPreferenceEvidence.local, ...data.companionPreferenceEvidence.shared];
+  const fresh = observations.filter(observation => !known.some(item =>
     item.conversationId === source.conversationId && item.userTurnId === source.userTurnId
     && item.userEntryId === source.userEntryId && item.userRevision === source.userRevision && item.speechScope === source.speechScope
-    && item.topic === observation.topic));
+    && item.topic === observation.topic && (item.context ?? "all") === (observation.context ?? "all")));
   if (!fresh.length) return false;
-  data.companionFeedback = [...data.companionFeedback, ...fresh.map(observation => ({ ...observation, ...source }))].slice(-MAX_COMPANION_FEEDBACK);
+  const additions = fresh.map(observation => ({ ...observation, ...source }));
+  data.companionFeedback = [...data.companionFeedback, ...additions].slice(-MAX_COMPANION_FEEDBACK);
+  data.companionPreferenceEvidence = {
+    local: compactPreferenceEvidence([...data.companionPreferenceEvidence.local, ...additions], false),
+    shared: compactPreferenceEvidence([...data.companionPreferenceEvidence.shared, ...additions], true),
+  };
   return true;
 }
 
@@ -221,6 +347,10 @@ function validCompanionFeedback(item: CompanionFeedbackRecord): boolean {
   return Boolean(item && typeof item.entryId === "string" && typeof item.conversationId === "string"
     && typeof item.userTurnId === "string" && Number.isFinite(item.at)
     && COMPANION_LEARNING_TOPICS.includes(item.topic) && (item.preference === "prefer" || item.preference === "default")
+    && (item.direction === undefined || item.direction === "less" || item.direction === "more")
+    && (item.intensity === undefined || item.intensity === "gentle" || item.intensity === "strong")
+    && (item.context === undefined || COMPANION_PREFERENCE_CONTEXTS.includes(item.context))
+    && (item.pendingOnly === undefined || typeof item.pendingOnly === "boolean")
     && typeof item.explicit === "boolean");
 }
 
@@ -232,20 +362,37 @@ function validTaskMethod(lesson: Pick<CompanionTaskLesson, "workspaceKey" | "tas
 function validTaskObservation(item: Omit<TaskMethodObservation, "at">): boolean {
   return Boolean(item && typeof item.conversationId === "string" && item.conversationId.trim() && item.conversationId.length <= 256
     && typeof item.userTurnId === "string" && item.userTurnId.trim() && item.userTurnId.length <= 256
-    && (item.outcome === "worked" || item.outcome === "missed") && validTaskMethod(item));
+    && (item.outcome === "worked" || item.outcome === "missed") && validTaskMethod(item)
+    && (item.conditions === undefined || (["vitest", "pytest", "json-parse"].includes(item.conditions.validator)
+      && /^[a-f0-9]{64}$/.test(item.conditions.environment) && /^\.[a-z0-9]{1,8}$/.test(item.conditions.targetExtension)))
+    && (item.evidence === undefined || [item.evidence.passed, item.evidence.failed, item.evidence.verifiedFiles].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 100000))
+    && (item.method !== "reproduce-edit-test" || item.task === "repair-verified")
+    && (item.method !== "write-validate" || item.task === "artifact-verified")
+    && (!["repair-verified", "artifact-verified"].includes(item.task) || (item.evidence && (item.outcome === "worked" ? item.evidence.passed > 0 && item.evidence.failed === 0 : item.evidence.failed > 0)))
+    && (item.task !== "repair-verified" || (item.method === "reproduce-edit-test" && item.conditions
+      && ["vitest", "pytest"].includes(item.conditions.validator) && item.evidence && item.evidence.verifiedFiles > 0))
+    && (item.task !== "artifact-verified" || (item.method === "write-validate" && item.conditions?.validator === "json-parse" && item.evidence && item.evidence.verifiedFiles > 0)));
+}
+
+function summarizeTaskLearningStates(observations: readonly TaskMethodObservation[], enabled = true): CompanionTaskLearningState[] {
+  const methods = new Map<string, { lesson: CompanionTaskLearningState; lastObservation: number; failed: boolean }>();
+  observations.forEach(({ workspaceKey, task, method, outcome, at, conditions, evidence }, index) => {
+    const key = JSON.stringify([workspaceKey, task, method, conditions?.validator, conditions?.environment, conditions?.targetExtension]);
+    // Old success cannot outweigh a new failure. Two new, distinct verified runs must restore the method.
+    const confirmations = outcome === "worked" ? (methods.get(key)?.lesson.confirmations ?? 0) + 1 : 0;
+    const failed = outcome === "missed" || Boolean(methods.get(key)?.failed);
+    const status = !enabled ? "paused" : confirmations >= 2 ? "active" : failed ? "paused" : "pending";
+    methods.set(key, { lesson: { workspaceKey, task, method, confirmations, updatedAt: at, status,
+      ...(!enabled ? { pauseReason: "disabled" as const } : status === "paused" ? { pauseReason: "recent_failure" as const } : {}),
+      ...(conditions ? { conditions } : {}), ...(evidence ? { evidence } : {}) }, lastObservation: index, failed });
+  });
+  return [...methods.values()]
+    .sort((a, b) => b.lesson.confirmations - a.lesson.confirmations || b.lastObservation - a.lastObservation)
+    .map(({ lesson }) => lesson);
 }
 
 function summarizeTaskLessons(observations: readonly TaskMethodObservation[]): CompanionTaskLesson[] {
-  const methods = new Map<string, { lesson: CompanionTaskLesson; lastObservation: number }>();
-  observations.forEach(({ workspaceKey, task, method, outcome, at }, index) => {
-    const key = JSON.stringify([workspaceKey, task, method]);
-    const confirmations = (methods.get(key)?.lesson.confirmations ?? 0) + (outcome === "worked" ? 1 : -1);
-    methods.set(key, { lesson: { workspaceKey, task, method, confirmations, updatedAt: at }, lastObservation: index });
-  });
-  return [...methods.values()]
-    .filter(({ lesson }) => lesson.confirmations >= 2)
-    .sort((a, b) => b.lesson.confirmations - a.lesson.confirmations || b.lastObservation - a.lastObservation)
-    .map(({ lesson }) => lesson);
+  return summarizeTaskLearningStates(observations).filter(item => item.status === "active").map(({ status: _status, pauseReason: _reason, ...lesson }) => lesson);
 }
 
 function taskLearningEnabled(state: RelationshipState): boolean {
@@ -401,6 +548,9 @@ function normalizeData(value: unknown): RelationshipLogData {
     || (raw.learningRevision !== undefined && (!Number.isSafeInteger(raw.learningRevision) || raw.learningRevision < 1))
     || (raw.speech !== undefined && (!Array.isArray(raw.speech) || !raw.speech.every(isSpeechObservation)))
     || (raw.companionFeedback !== undefined && (!Array.isArray(raw.companionFeedback) || !raw.companionFeedback.every(validCompanionFeedback)))
+    || (raw.companionPreferenceEvidence !== undefined && (!raw.companionPreferenceEvidence
+      || [raw.companionPreferenceEvidence.local, raw.companionPreferenceEvidence.shared]
+        .some(items => !Array.isArray(items) || !items.every(validCompanionFeedback))))
     || (raw.taskLearningRevision !== undefined && (!Number.isSafeInteger(raw.taskLearningRevision) || raw.taskLearningRevision < 1))
     || (raw.taskObservations !== undefined && (!Array.isArray(raw.taskObservations)
       || !raw.taskObservations.every(item => Number.isFinite(item?.at) && validTaskObservation(item))))
@@ -444,6 +594,10 @@ function normalizeData(value: unknown): RelationshipLogData {
     ...EMPTY_DATA, ...raw, relationshipState: relationship, affectState: affect, bondProgress,
     permissions,
     companionFeedback: raw.companionFeedback?.slice(-MAX_COMPANION_FEEDBACK) ?? [],
+    companionPreferenceEvidence: {
+      local: compactPreferenceEvidence(raw.companionPreferenceEvidence?.local ?? raw.companionFeedback ?? [], false),
+      shared: compactPreferenceEvidence(raw.companionPreferenceEvidence?.shared ?? raw.companionFeedback ?? [], true),
+    },
     acceptedFeedbackKeys: Array.isArray(raw.acceptedFeedbackKeys)
       ? raw.acceptedFeedbackKeys.filter(key => typeof key === "string" && /^[a-f0-9]{64}$/u.test(key)).slice(-10000)
       : [],
@@ -548,7 +702,47 @@ function applyCompanionEventToData(
 
 export class RelationshipLogStore {
   private readonly repository: RelationshipRepository<RelationshipLogData>;
-  constructor(filePath: string) { this.repository = new RelationshipRepository(filePath, normalizeData); }
+  constructor(filePath: string, private readonly options: { sourceAuthority?: CompanionSourceAuthority } = {}) {
+    this.repository = new RelationshipRepository(filePath, normalizeData);
+  }
+  private async sourceIsCurrent(source: CompanionSourceRef): Promise<CompanionSourceState> {
+    try { return (await this.options.sourceAuthority!.checkMany([source]))[0] ?? { state: "unknown" }; }
+    catch { return { state: "unknown" }; }
+  }
+  /** CTA stays authoritative. Failed physical cleanup is retried on the next read, including after restart. */
+  private async verifiedLearning(persistRetractions = true): Promise<{ data: RelationshipLogData; sourceStatus?: "unavailable" | "unknown" }> {
+    let data = this.repository.read();
+    if (!this.options.sourceAuthority) return { data };
+    const sources = learningSources(data);
+    if (!sources.length && !hasUnsourcedLearning(data)) return { data };
+    const states = new Map<string, CompanionSourceState>();
+    let unavailable = false;
+    try {
+      // Bound IPC payloads without one database call per learned item.
+      for (let start = 0; start < sources.length; start += 20000) {
+        const batch = sources.slice(start, start + 20000);
+        const result = await this.options.sourceAuthority.checkMany(batch);
+        if (result.length !== batch.length) throw new Error("COMPANION_SOURCE_CHECK_INCOMPLETE");
+        batch.forEach((source, index) => states.set(companionSourceKey(source), result[index]));
+      }
+    } catch { unavailable = true; states.clear(); }
+    const retracted = new Set([...states].filter(([, state]) => state.state === "retracted").map(([key]) => key));
+    // Re-read after awaiting the source check so another window's settings or accepted feedback is never overwritten.
+    data = this.repository.read();
+    if (retracted.size && persistRetractions) {
+      filterLearningSources(data, source => !retracted.has(companionSourceKey(source)));
+      data.learningRevision++; data.taskLearningRevision++; data.revision++;
+      data.dailySummaries = [];
+      try { this.repository.write(data); } catch {
+        // Keep the persisted revision usable by settings commands even when derived cleanup cannot commit.
+        data = this.repository.read();
+      }
+    }
+    const unknown = hasUnsourcedLearning(data) || learningSources(data).some(source => states.get(companionSourceKey(source))?.state !== "active");
+    // Unknown legacy records stay on disk. Only an untouched original turn may be compatibility-resolved by the adapter.
+    filterLearningSources(data, source => states.get(companionSourceKey(source))?.state === "active", false);
+    return { data, ...(unavailable ? { sourceStatus: "unavailable" as const } : unknown ? { sourceStatus: "unknown" as const } : {}) };
+  }
 
   getControls(): { revision: number; learningRevision: number; paused: boolean; permissions: CompanionPermissions } {
     const data = this.repository.read();
@@ -559,30 +753,46 @@ export class RelationshipLogStore {
     return taskLearningEnabled(data.relationshipState) ? data.taskLearningRevision : undefined;
   }
   getTaskLessons(workspaceKey: string, task: CompanionTaskKind): CompanionTaskLesson[] {
+    if (this.options.sourceAuthority) return []; // Production injection must use the verified asynchronous entry point.
     const data = this.repository.read();
     if (!taskLearningEnabled(data.relationshipState)) return [];
     return summarizeTaskLessons(data.taskObservations.filter(item => item.workspaceKey === workspaceKey && item.task === task));
   }
-  recordTaskObservation(input: TaskMethodObservationInput): void {
+  async getVerifiedTaskLessons(workspaceKey: string, task: CompanionTaskKind): Promise<CompanionTaskLesson[]> {
+    const { data } = await this.verifiedLearning();
+    return taskLearningEnabled(data.relationshipState)
+      ? summarizeTaskLessons(data.taskObservations.filter(item => item.workspaceKey === workspaceKey && item.task === task)) : [];
+  }
+  async recordTaskObservation(input: TaskMethodObservationInput): Promise<void> {
     if (!validTaskObservation(input)) return;
+    const source = this.options.sourceAuthority ? await this.sourceIsCurrent(input) : undefined;
+    if (source && source.state !== "active") return;
     const data = this.repository.read();
     if (!taskLearningEnabled(data.relationshipState) || input.revision !== data.taskLearningRevision) return;
-    const { workspaceKey, conversationId, userTurnId, task, method, outcome } = input;
+    const { workspaceKey, conversationId, userTurnId, task, method, outcome, conditions, evidence } = input;
     const duplicate = data.taskObservations.some(item => item.conversationId === conversationId && item.userTurnId === userTurnId
       && item.workspaceKey === workspaceKey && item.task === task && item.method === method);
     if (duplicate) return;
-    data.taskObservations.push({ workspaceKey, conversationId, userTurnId, task, method, outcome, at: Date.now() });
+    data.taskObservations.push({ workspaceKey, conversationId, userTurnId, task, method, outcome, at: Date.now(),
+      ...(source?.userEntryId ? { userEntryId: source.userEntryId, userRevision: source.userRevision } : {}),
+      ...(conditions ? { conditions: { validator: conditions.validator, environment: conditions.environment, targetExtension: conditions.targetExtension } } : {}),
+      ...(evidence ? { evidence: { passed: evidence.passed, failed: evidence.failed, verifiedFiles: evidence.verifiedFiles } } : {}),
+    });
     data.taskObservations = data.taskObservations.slice(-MAX_TASK_OBSERVATIONS);
     data.revision++;
     this.repository.write(data);
   }
 
   /** Record what the user explicitly committed, independently of whether a reply can be generated. */
-  recordAcceptedCompanionFeedback(input: AcceptedCompanionFeedback): void {
+  async recordAcceptedCompanionFeedback(input: AcceptedCompanionFeedback): Promise<void> {
     const { conversationId, userTurnId, userEntryId, userRevision, speechScope, channel, text } = input;
     if (!conversationId || !userTurnId || !userEntryId || !speechScope
       || !Number.isSafeInteger(userRevision) || userRevision < 1 || !text.trim()) return;
+    const startedRevision = this.repository.read().learningRevision;
+    const verified = this.options.sourceAuthority ? (await this.verifiedLearning(false)).data : undefined;
+    if (this.options.sourceAuthority && (await this.sourceIsCurrent(input)).state !== "active") return;
     const data = this.repository.read();
+    if (data.learningRevision !== startedRevision) return;
     const relationship = data.relationshipState;
     if (!relationship.recordHistory || relationship.paused) return;
     const at = Date.now();
@@ -592,9 +802,9 @@ export class RelationshipLogStore {
     let changed = relationship.learnConversationStyle !== false && appendFeedback(data,
       { conversationId, userTurnId, userEntryId, userRevision, speechScope, entryId, at },
       classifyCompanionFeedback(text).filter(observation => observation.explicit));
-    const known = data.entries.slice().reverse().find(item => item.conversationId === conversationId
+    const known = (verified ?? data).entries.slice().reverse().find(item => item.conversationId === conversationId
       && item.speechScope === speechScope && item.companionTurnId !== userTurnId);
-    const words = collectPrivateExpressions(data.speech.filter(row => row.scope === speechScope)).samples.map(item => item.quote);
+    const words = collectPrivateExpressions((verified ?? data).speech.filter(row => row.scope === speechScope)).samples.map(item => item.quote);
     const speech = speechObservations({
       id: entryId, conversationId, companionTurnId: userTurnId, speechScope, channel, createdAt: at, userText: text,
       learnedExpressions: relationship.learnPrivateExpressions === true,
@@ -624,9 +834,10 @@ export class RelationshipLogStore {
     return { relationshipState: data.relationshipState, affectState: decayAffectState(data.affectState) };
   }
   async snapshot(): Promise<CompanionSnapshot> {
-    const data = this.repository.read();
-    if (refreshCommitmentStatuses(data, Date.now())) { data.revision++; this.repository.write(data); }
-    return { ...(desireAvailable(data.relationshipState) && { desireHistory: data.desireHistory ?? [] }), revision: data.revision, relationship: data.relationshipState, affect: decayAffectState(data.affectState), bondProgress: data.bondProgress, permissions: data.permissions, records: data.records.slice(-100).reverse(), followups: data.followups, repairCases: data.repairCases.slice(-50).reverse(), commitments: data.commitments.slice(-100).reverse(), learnedPreferences: learnedPreferences(data.companionFeedback, data.relationshipState.learnPrivateExpressions), taskLessons: summarizeTaskLessons(data.taskObservations) };
+    const raw = this.repository.read();
+    if (refreshCommitmentStatuses(raw, Date.now())) { raw.revision++; this.repository.write(raw); }
+    const { data, sourceStatus } = await this.verifiedLearning();
+    return { ...(sourceStatus ? { learningSourceStatus: sourceStatus } : {}), ...(desireAvailable(data.relationshipState) && { desireHistory: data.desireHistory ?? [] }), revision: data.revision, relationship: data.relationshipState, affect: decayAffectState(data.affectState), bondProgress: data.bondProgress, permissions: data.permissions, records: data.records.slice(-100).reverse(), followups: data.followups, repairCases: data.repairCases.slice(-50).reverse(), commitments: data.commitments.slice(-100).reverse(), learnedPreferences: learnedPreferences(currentPreferenceEvidence(data, !!data.relationshipState.learnPrivateExpressions), data.relationshipState.learnPrivateExpressions), taskLessons: summarizeTaskLessons(data.taskObservations), preferenceStates: preferenceStates(currentPreferenceEvidence(data, !!data.relationshipState.learnPrivateExpressions), !!data.relationshipState.learnPrivateExpressions, !data.relationshipState.paused && data.relationshipState.recordHistory && data.relationshipState.learnConversationStyle !== false), taskLearningStates: summarizeTaskLearningStates(data.taskObservations, taskLearningEnabled(data.relationshipState)) };
   }
 
   /**
@@ -654,7 +865,7 @@ export class RelationshipLogStore {
     data.followups = data.followups.filter(item => item.conversationId !== conversationId);
     data.commitments = data.commitments.filter(item => item.conversationId !== conversationId);
     data.repairCases = data.repairCases.filter(item => item.conversationId !== conversationId);
-    data.companionFeedback = data.companionFeedback.filter(item => item.conversationId !== conversationId);
+    filterCompanionFeedback(data, item => item.conversationId !== conversationId);
     data.taskObservations = data.taskObservations.filter(item => item.conversationId !== conversationId);
     data.learningRevision++;
     data.taskLearningRevision++;
@@ -670,7 +881,7 @@ export class RelationshipLogStore {
     data.speech = data.speech.filter(item => item.conversationId !== conversationId || retainedUserTurnIds.has(item.turnId));
     data.entries = data.entries.filter(item => item.conversationId !== conversationId || !item.companionTurnId || retainedUserTurnIds.has(item.companionTurnId));
     data.desireHistory = data.desireHistory?.filter(item => item.conversationId !== conversationId || retainedUserTurnIds.has(item.turnId));
-    data.companionFeedback = data.companionFeedback.filter(item => item.conversationId !== conversationId || retainedUserTurnIds.has(item.userTurnId));
+    filterCompanionFeedback(data, item => item.conversationId !== conversationId || retainedUserTurnIds.has(item.userTurnId));
     const removedRepairs = new Set(data.repairCases.filter(item => item.conversationId === conversationId
       && item.userTurnId && !retainedUserTurnIds.has(item.userTurnId)).map(item => item.id));
     data.repairCases = data.repairCases.filter(item => !removedRepairs.has(item.id));
@@ -683,7 +894,13 @@ export class RelationshipLogStore {
     this.repository.write(data);
   }
   dailyRecapMaterial() {
-    const data = this.repository.read();
+    if (this.options.sourceAuthority) return { enabled: false, turns: [], expressions: [], saved: [] };
+    return this.dailyRecapMaterialFrom(this.repository.read());
+  }
+  async getVerifiedDailyRecapMaterial() {
+    return this.dailyRecapMaterialFrom((await this.verifiedLearning()).data);
+  }
+  private dailyRecapMaterialFrom(data: RelationshipLogData) {
     const enabled = data.relationshipState.recordHistory && !data.relationshipState.paused;
     return {
       enabled,
@@ -693,8 +910,17 @@ export class RelationshipLogStore {
       saved: data.dailyRecaps ?? [],
     };
   }
-  saveDailyRecap(entry: SavedDailyRecap) {
+  async saveDailyRecap(entry: SavedDailyRecap) {
+    const startedRevision = this.repository.read().learningRevision;
+    if (this.options.sourceAuthority && entry.turns.length) {
+      const sources = entry.turns.map(turn => learningSource(turn)!);
+      try {
+        const states = await this.options.sourceAuthority.checkMany(sources);
+        if (states.length !== sources.length || states.some(state => state.state !== "active")) return;
+      } catch { return; }
+    }
     const data = this.repository.read();
+    if (data.learningRevision !== startedRevision) return;
     data.dailyRecaps = [...(data.dailyRecaps ?? []).filter(row => row.date !== entry.date), entry]
       .sort((a, b) => a.date.localeCompare(b.date)).slice(-90);
     this.repository.write(data);
@@ -705,7 +931,14 @@ export class RelationshipLogStore {
     return data.entries.filter(e => e.companionTurnId && e.conversationId);
   }
   blockedExpressions(conversationId: string, current: string, scope = "owner") {
-    const data = this.repository.read();
+    if (this.options.sourceAuthority) return expressionCorrection(current); // Synchronous legacy callers cannot use unverified evidence.
+    return this.blockedExpressionsFrom(this.repository.read(), conversationId, current, scope);
+  }
+  async getVerifiedBlockedExpressions(conversationId: string, current: string, scope = "owner") {
+    const { data } = await this.verifiedLearning();
+    return this.blockedExpressionsFrom(data, conversationId, current, scope);
+  }
+  private blockedExpressionsFrom(data: RelationshipLogData, conversationId: string, current: string, scope: string) {
     const relevant = data.relationshipState.recordHistory && !data.relationshipState.paused ? data.speech.filter(row => row.scope === scope
       && (data.relationshipState.learnPrivateExpressions || row.conversationId === conversationId)) : [];
     const previous = data.entries.slice().reverse().find(item => item.conversationId === conversationId && item.speechScope === scope);
@@ -884,9 +1117,11 @@ export class RelationshipLogStore {
       data.records.push({ id: randomUUID(), kind: "repair", at: now, conversationId: item.conversationId, text: `修复事项「${item.note}」更新为 ${item.status}${item.resolutionNote ? `：${item.resolutionNote}` : ""}` });
     } else if (command.type === "forget_learned_preference") {
       if (typeof command.conversationId !== "string" || !command.conversationId.trim()
-        || !COMPANION_LEARNING_TOPICS.includes(command.topic)) throw new Error("聊天偏好无效");
-      const scope = data.relationshipState.learnPrivateExpressions && data.companionFeedback.slice().reverse().find(item => item.conversationId === command.conversationId && item.topic === command.topic)?.speechScope;
-      data.companionFeedback = data.companionFeedback.filter(item => item.topic !== command.topic || (scope ? item.speechScope !== scope : item.conversationId !== command.conversationId));
+        || !COMPANION_LEARNING_TOPICS.includes(command.topic)
+        || (command.context !== undefined && !COMPANION_PREFERENCE_CONTEXTS.includes(command.context))) throw new Error("聊天偏好无效");
+      const matchesScene = (item: CompanionFeedbackRecord) => command.context === undefined || (item.context ?? "all") === command.context;
+      const scope = data.relationshipState.learnPrivateExpressions && currentPreferenceEvidence(data, true).slice().reverse().find(item => item.conversationId === command.conversationId && item.topic === command.topic && matchesScene(item))?.speechScope;
+      filterCompanionFeedback(data, item => item.topic !== command.topic || !matchesScene(item) || (scope ? item.speechScope !== scope : item.conversationId !== command.conversationId));
       data.learningRevision++;
     } else if (command.type === "forget_task_method") {
       if (!validTaskMethod(command)) throw new Error("任务经验无效");
@@ -896,10 +1131,14 @@ export class RelationshipLogStore {
       if (typeof command.id !== "string") throw new Error("记录编号无效");
       data.speech = data.speech.filter(item => item.id !== command.id);
       const removed = data.entries.find(item => item.id === command.id);
+      if (removed?.companionTurnId) {
+        data.taskObservations = data.taskObservations.filter(item => item.conversationId !== removed.conversationId || item.userTurnId !== removed.companionTurnId);
+        data.taskLearningRevision++;
+      }
       if (removed?.companionTurnId) data.desireHistory = data.desireHistory?.filter(s => s.conversationId !== removed.conversationId || s.turnId !== removed.companionTurnId);
       data.records = data.records.filter(item => item.id !== command.id);
       data.entries = data.entries.filter(item => item.id !== command.id);
-      data.companionFeedback = data.companionFeedback.filter(item => item.entryId !== command.id);
+      filterCompanionFeedback(data, item => item.entryId !== command.id);
       data.repairCases = data.repairCases.filter(item => item.id !== command.id || !item.userTurnId);
       data.learningRevision++;
       // Derived summaries must not resurrect removed evidence.
@@ -917,6 +1156,7 @@ export class RelationshipLogStore {
       data.desireHistory = [];
       data.entries = []; data.dailySummaries = []; data.records = []; data.followups = []; data.repairCases = []; data.commitments = [];
       data.companionFeedback = [];
+      data.companionPreferenceEvidence = { local: [], shared: [] };
       data.taskObservations = [];
       data.learningRevision++;
       data.taskLearningRevision++;
@@ -936,8 +1176,16 @@ export class RelationshipLogStore {
     const assistantText = input.assistantText.trim()
     if (!userText && !assistantText) return null
 
+    const startedRevision = this.repository.read().learningRevision;
+    const verified = this.options.sourceAuthority ? (await this.verifiedLearning(false)).data : undefined;
+    const feedbackSource = input.conversationId && (input.companionFeedback?.userTurnId || input.companionTurnId)
+      ? { conversationId: input.conversationId, userTurnId: input.companionFeedback?.userTurnId ?? input.companionTurnId!, ...input.companionFeedback?.source } : undefined;
+    const checkedSource = this.options.sourceAuthority && feedbackSource ? await this.sourceIsCurrent(feedbackSource) : undefined;
+    if (checkedSource && checkedSource.state !== "active") return null;
+
     const ownerContext = !input.speechScope || input.speechScope === "owner";
     const data = this.repository.read()
+    if (data.learningRevision !== startedRevision) return null;
     if (ownerContext && input.privateContext !== false && input.conversationId) {
       let changed = false;
       for (const item of data.followups.filter(item => item.conversationId === input.conversationId && ["active", "awaiting_reply", "paused"].includes(item.status))) {
@@ -974,6 +1222,7 @@ export class RelationshipLogStore {
     const { companionFeedback, ...turn } = input;
     const entry: RelationshipLogEntry = {
       ...turn,
+      ...(checkedSource?.userEntryId ? { userEntryId: checkedSource.userEntryId, userRevision: checkedSource.userRevision } : companionFeedback?.source ?? {}),
       ...(input.companionTurnId && data.relationshipState.learnPrivateExpressions && { learnedExpressions: true }),
       userText: compact(userText, 500),
       assistantText: compact(assistantText, 500),
@@ -990,11 +1239,12 @@ export class RelationshipLogStore {
     if (entry.companionTurnId && revisionMatches) {
       const text = companionFeedback?.text ?? userText;
       const previous = /(?:这么|这样)(?:说|叫|开头|收尾)/u.test(text)
-        ? data.entries.slice().reverse().find(e => e.conversationId === entry.conversationId && e.speechScope === entry.speechScope && e.companionTurnId)
+        ? (verified ?? data).entries.slice().reverse().find(e => e.conversationId === entry.conversationId && e.speechScope === entry.speechScope && e.companionTurnId)
         : undefined;
-      const known = previous && { reply: previous.assistantText, words: collectPrivateExpressions(data.speech.filter(row => row.scope === (entry.speechScope ?? "owner"))).samples.map(s => s.quote) };
+      const known = previous && { reply: previous.assistantText, words: collectPrivateExpressions((verified ?? data).speech.filter(row => row.scope === (entry.speechScope ?? "owner"))).samples.map(s => s.quote) };
       const speech = speechObservations(entry, text, known, companionFeedback?.source ? "passive" : "all");
-      rememberSpeech(data.speech, companionFeedback?.source ? speech.map(row => ({ ...row, ...companionFeedback.source })) : speech);
+      const source = checkedSource?.userEntryId ? { userEntryId: checkedSource.userEntryId, userRevision: checkedSource.userRevision } : companionFeedback?.source;
+      rememberSpeech(data.speech, source ? speech.map(row => ({ ...row, ...source })) : speech);
     }
     data.entries.push(entry)
     data.entries = data.entries.slice(-MAX_ENTRIES)
@@ -1003,7 +1253,7 @@ export class RelationshipLogStore {
       const observations = classifyCompanionFeedback(companionFeedback.text).filter(observation => !companionFeedback.source || !observation.explicit);
       const changed = appendFeedback(data, {
         speechScope: entry.speechScope ?? (entry.learnedExpressions ? (entry.channel === "desktop" || entry.channel === "web" ? "owner" : "session:"+entry.conversationId) : undefined),
-        ...companionFeedback.source, entryId: entry.id, conversationId: input.conversationId, userTurnId: companionFeedback.userTurnId, at: now,
+        ...(checkedSource?.userEntryId ? { userEntryId: checkedSource.userEntryId, userRevision: checkedSource.userRevision } : companionFeedback.source), entryId: entry.id, conversationId: input.conversationId, userTurnId: companionFeedback.userTurnId, at: now,
         contextHash: feedbackContextHash(companionFeedback.text),
       }, observations);
       if (changed) data.revision++;
@@ -1075,14 +1325,17 @@ export class RelationshipLogStore {
   }
 
   async buildContext(conversationId?: string, privateContext = true, currentUserText?: string, useLearnedStyle = false, includeTaskLedger = true, speechScope = "owner",
-    onReference?: (reference: CompanionReference) => void): Promise<string> {
+    onReference?: (reference: CompanionReference) => void, preferenceContext: CompanionPreferenceContext = {}, identityScopes?: CompanionIdentityReadScopes): Promise<string> {
     if (!privateContext) return "";
-    const ownerContext = speechScope === "owner";
-    const data = this.repository.read();
-    if (ownerContext && refreshCommitmentStatuses(data, Date.now())) { data.revision++; this.repository.write(data); }
+    const ownerContext = identityScopes ? identityScopes.relationship.includes("owner") : speechScope === "owner";
+    const ownerAddressing = identityScopes ? identityScopes.addressing.includes("owner") : speechScope === "owner";
+    const expressionScopes = identityScopes?.expression ?? [speechScope];
+    const raw = this.repository.read();
+    if (ownerContext && refreshCommitmentStatuses(raw, Date.now())) { raw.revision++; this.repository.write(raw); }
+    const { data } = await this.verifiedLearning();
     const rel = data.relationshipState;
     const lines = ["【昔涟的相处偏好】", "这些偏好用于决定怎样开口。按对方此刻的意思应答，顺着对方提过的事聊。保留事实和权限边界，别向对方复述这些设置。"];
-    if (ownerContext && rel.userLabel) lines.push(`称呼对方时可以用 ${JSON.stringify(rel.userLabel)}。来回聊天时直接接话就好。`);
+    if (ownerAddressing && rel.userLabel) lines.push(`称呼对方时可以用 ${JSON.stringify(rel.userLabel)}。来回聊天时直接接话就好。`);
     if (ownerContext && rel.boundaries.length) lines.push(`相处边界：${JSON.stringify(rel.boundaries)}`);
     if (rel.tasteNotes.length) {
       lines.push("昔涟的兴趣与品味（由用户明确设定，仅用于形成稳定表达，不代表现实经历）：", JSON.stringify(rel.tasteNotes));
@@ -1109,7 +1362,7 @@ export class RelationshipLogStore {
     lines.push(ownerContext ? relationshipDescription : "根据这段对话里的称呼和熟悉程度接话。", styleDescription);
     if (conversationId && currentUserText && !includeTaskLedger) {
       if (rel.learnPrivateExpressions && rel.recordHistory && useLearnedStyle) {
-        const learned = collectPrivateExpressions(data.speech.filter(row => row.scope === speechScope));
+        const learned = collectPrivateExpressions(data.speech.filter(row => expressionScopes.includes(row.scope)));
         const expression = privateExpressionHint(learned.samples, currentUserText, sample => onReference?.({
           kind: "expression", quote: sample.quote, conversationId: sample.turn.conversationId, userTurnId: sample.turn.turnId,
         }));
@@ -1133,16 +1386,19 @@ export class RelationshipLogStore {
     const replyHint = currentUserText ? MOOD_REPLY_HINTS[detectUserMood(currentUserText)] : undefined;
     if (replyHint) lines.push("【本轮语气参考】", "这是从这一条消息自动识别的线索，可能误判。以对方原话、原话说的时间和明确要求为准。只调整接话方式，省去给对方贴标签。", replyHint);
     if (useLearnedStyle && conversationId && rel.recordHistory && rel.learnConversationStyle !== false) {
-      const currentTopics = new Set(classifyCompanionFeedback(currentUserText ?? "").map(item => item.topic));
-      const share = !!rel.learnPrivateExpressions && !includeTaskLedger;
-      const scopedFeedback = data.companionFeedback.filter(item => item.speechScope
-        ? item.speechScope === speechScope && (share || item.conversationId === conversationId)
-        : ownerContext && item.conversationId === conversationId);
-      const preferences = learnedPreferences(scopedFeedback, share).filter(item => !currentTopics.has(item.topic));
-      for (const { topic, conversationId, userTurnId } of preferences) {
-        onReference?.({ kind: "preference", topic, conversationId, userTurnId });
+      const currentTopics = new Set(classifyCompanionFeedback(preferenceContext.currentUserText ?? currentUserText ?? "").filter(item => preferenceApplies(item, preferenceContext)).map(item => item.topic));
+      const share = !!rel.learnPrivateExpressions || Boolean(identityScopes && expressionScopes.some(scope => scope !== speechScope));
+      const scopedFeedback = currentPreferenceEvidence(data, share).filter(item => item.speechScope
+        ? expressionScopes.includes(item.speechScope) && (share || item.conversationId === conversationId)
+        : speechScope === "owner" && expressionScopes.includes("owner") && item.conversationId === conversationId);
+      const applicable = learnedPreferences(scopedFeedback, share).filter(item => !currentTopics.has(item.topic) && preferenceApplies(item, preferenceContext));
+      const specificity = (item: CompanionLearnedPreference) => !item.context || item.context === "all" ? 0 : item.context === "wechat" || item.context === "qq" ? 2 : 1;
+      applicable.sort((a, b) => specificity(b) - specificity(a) || b.updatedAt - a.updatedAt);
+      const preferences = applicable.filter((item, index) => applicable.findIndex(other => other.topic === item.topic) === index);
+      for (const { updatedAt: _at, ...preference } of preferences) {
+        onReference?.({ kind: "preference", ...preference });
       }
-      const style = preferences.map(item => LEARNED_STYLE[item.topic]);
+      const style = preferences.map(learnedStyle);
       if (style.length) lines.push(share ? "【你们平常聊天的表达习惯】" : "【这段私聊的表达习惯】", "仅在合适时沿用。按对方这一轮明确的要求和相处边界接话。", ...style);
     }
     if (ownerContext && rel.sharedGoals.length) lines.push(`聊到相关事情时可以参考这些共同目标，进度按已知事实说：${JSON.stringify(rel.sharedGoals)}`);
@@ -1163,8 +1419,9 @@ export class RelationshipLogStore {
       if (!diary && data.lastDiaryDay !== today) {
         const index = Math.floor(Date.now() / 86_400_000) % XILIAN_CHARACTER_PACK.idleRoutines.length;
         diary = { id: `diary-${today}`, kind: "diary", at: Date.now(), text: XILIAN_CHARACTER_PACK.idleRoutines[index] };
-        data.lastDiaryDay = today;
-        data.records.push(diary); data.records = data.records.slice(-500); this.repository.write(data);
+        const current = this.repository.read();
+        current.lastDiaryDay = today;
+        current.records.push(diary); current.records = current.records.slice(-500); this.repository.write(current);
       }
     }
     return lines.join("\n");

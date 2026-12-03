@@ -52,6 +52,47 @@ it("shows a bound concrete followup and sends revisioned completion / rescheduli
   expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ type: "followup_save", id: "f1", topic: "论文答辩", conversationId: "chat-1", expectedRevision: 8, nextEligibleAt: expect.any(Number) }));
 });
 
+it("shows positive preferences and forgets only their selected context", async () => {
+  const snapshot: CompanionSnapshot = { revision: 9, relationship: createDefaultRelationshipState(), affect: createDefaultAffectState(),
+    permissions: { preset: "inherit", paused: false, deniedTools: [], confirmTools: [] }, records: [], learnedPreferences: [
+      { conversationId: "chat-1", topic: "nicknames", direction: "more", intensity: "strong", context: "wechat", updatedAt: 1 },
+      { conversationId: "chat-1", topic: "nicknames", direction: "less", intensity: "gentle", context: "work", updatedAt: 2 },
+    ] };
+  const update = vi.fn(async () => snapshot);
+  Object.assign(window, { companion: { get: async () => snapshot, update, export: async () => "{}" }, settings: { getToolCatalog: async () => [] }, chatStore: { list: async () => [{ id: "chat-1", title: "同一私聊" }] } });
+  const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  await act(async () => root!.render(createElement(CompanionSettingsPanel)));
+  expect(host.textContent).toContain("多用亲近的称呼"); expect(host.textContent).toContain("微信 · 明确偏好");
+  expect(host.textContent).toContain("少用昵称"); expect(host.textContent).toContain("工作时 · 温和偏好");
+  const forget = host.querySelector<HTMLButtonElement>('[aria-label="忘记同一私聊中的“多用亲近的称呼”偏好（微信）"]')!;
+  await act(async () => forget.click());
+  const confirm = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent?.replace(/\s/g, "") === "确认")!;
+  await act(async () => confirm.click());
+  expect(update).toHaveBeenCalledExactlyOnceWith({ type: "forget_learned_preference", conversationId: "chat-1", topic: "nicknames", context: "wechat", expectedRevision: 9 });
+});
+
+it("shows pending preferences and paused task experience without changing saved learning switches", async () => {
+  const snapshot: CompanionSnapshot = { revision: 3, relationship: { ...createDefaultRelationshipState(), learnPrivateExpressions: false },
+    affect: createDefaultAffectState(), permissions: { preset: "inherit", paused: false, deniedTools: [], confirmTools: [] }, records: [],
+    learningSourceStatus: "unknown", preferenceStates: [
+      { conversationId: "first", topic: "length", status: "active", direction: "more", updatedAt: 1 },
+      { conversationId: "first", topic: "length", status: "pending", preference: "default", updatedAt: 2 },
+    ], taskLearningStates: [{ workspaceKey: "project", task: "read-document", method: "read-direct", confirmations: 1,
+      status: "paused", pauseReason: "recent_failure", updatedAt: 3 }] };
+  const update = vi.fn();
+  Object.assign(window, { companion: { get: async () => snapshot, update, export: async () => "{}" }, settings: { getToolCatalog: async () => [] }, chatStore: { list: async () => [] } });
+  const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  await act(async () => root!.render(createElement(CompanionSettingsPanel)));
+  expect(host.textContent).toContain("使用中"); expect(host.textContent).toContain("待确认");
+  expect(host.textContent).toContain("恢复原有表达习惯"); expect(host.textContent).toContain("来源暂时无法核验");
+  expect(host.textContent).toContain("关闭跨对话学习不会撤销这项授权");
+  expect(host.querySelector('[aria-label="跨对话学习说话习惯"]')?.getAttribute("aria-checked")).toBe("false");
+  const permissionsTab = [...host.querySelectorAll<HTMLElement>("[role=tab]")].find(item => item.textContent === "能力与权限")!;
+  await act(async () => permissionsTab.click());
+  expect(host.textContent).toContain("近期验证失败，需两次新的成功验证");
+  expect(update).not.toHaveBeenCalled();
+});
+
 it("uses a visible mobile group selector to navigate all four panels", async () => {
   Object.assign(window, {
     matchMedia: mediaAt(390),
@@ -121,7 +162,7 @@ it("forgets only the selected chat preference and saves an opt-out at the latest
   const confirm = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
     .find(button => button.textContent?.replace(/\s/g, "") === "确认")!;
   await act(async () => confirm.click());
-  expect(update).toHaveBeenLastCalledWith({ type: "forget_learned_preference", conversationId: "chat-1", topic: "questions", expectedRevision: 5 });
+  expect(update).toHaveBeenLastCalledWith({ type: "forget_learned_preference", conversationId: "chat-1", topic: "questions", context: "all", expectedRevision: 5 });
   expect(host.contains(forgetFirst)).toBe(false);
   expect(host.querySelector('[aria-label="忘记桌面私聊中的“少用问句收尾”偏好"]')).not.toBeNull();
   expect(preferenceSwitch.getAttribute("aria-checked")).toBe("false");

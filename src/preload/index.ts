@@ -450,6 +450,9 @@ const settingsApi = {
   channelsContextBind: (payload: { sessionId: string; conversationId: string }) =>
     ipcRenderer.invoke(IPC.CHANNELS_CONTEXT_BIND, payload),
   channelsContextUnbind: (sessionId: string) => ipcRenderer.invoke(IPC.CHANNELS_CONTEXT_UNBIND, sessionId),
+  channelsIdentityList: (): ReturnType<import("../shared/channel-identity").ChannelIdentityApi["list"]> => ipcRenderer.invoke(IPC.CHANNELS_IDENTITY_LIST),
+  channelsIdentitySave: (input: Parameters<import("../shared/channel-identity").ChannelIdentityApi["save"]>[0]): ReturnType<import("../shared/channel-identity").ChannelIdentityApi["save"]> => ipcRenderer.invoke(IPC.CHANNELS_IDENTITY_SAVE, input),
+  channelsIdentityRevoke: (sessionId: string): ReturnType<import("../shared/channel-identity").ChannelIdentityApi["revoke"]> => ipcRenderer.invoke(IPC.CHANNELS_IDENTITY_REVOKE, sessionId),
   onChannelsInstallProgress: (callback: (p: { channel: string; phase: string; pct: number }) => void) => {
     const listener = (_e: unknown, progress: { channel: string; phase: string; pct: number }) => callback(progress);
     ipcRenderer.on(IPC.CHANNELS_INSTALL_PROGRESS, listener);
@@ -476,6 +479,10 @@ const settingsApi = {
   getPermissionLevel: () => ipcRenderer.invoke(IPC.PERMISSION_GET_LEVEL),
   setPermissionLevel: (level: string) => ipcRenderer.invoke(IPC.PERMISSION_SET_LEVEL, level),
   getSandboxStatus: () => ipcRenderer.invoke(IPC.SANDBOX_GET_STATUS),
+  getWorktreeSandboxStatus: (): Promise<import("../shared/sandbox-status").WorktreeSandboxStatus> => ipcRenderer.invoke(IPC.SANDBOX_WORKTREE_STATUS),
+  listSandboxRuntimeDirectories: (): Promise<import("../shared/sandbox-status").SandboxRuntimeDirectories> => ipcRenderer.invoke(IPC.SANDBOX_RUNTIME_LIST),
+  addSandboxRuntimeDirectory: (): Promise<import("../shared/sandbox-status").SandboxRuntimeDirectoryResult> => ipcRenderer.invoke(IPC.SANDBOX_RUNTIME_ADD),
+  removeSandboxRuntimeDirectory: (id: string): Promise<import("../shared/sandbox-status").SandboxRuntimeDirectoryResult> => ipcRenderer.invoke(IPC.SANDBOX_RUNTIME_REMOVE, id),
   repairSandbox: () => ipcRenderer.invoke(IPC.SANDBOX_REPAIR),
   // 计划模式开关（renderer → main）：显式设置 on/off
   setPlanMode: (payload: { conversationId: string; target: "on" | "off"; workspaceRoot?: string }) =>

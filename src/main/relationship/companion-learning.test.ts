@@ -7,6 +7,22 @@ import {
 } from "./companion-learning";
 
 describe("classifyCompanionFeedback", () => {
+  it.each(["以后多撒娇一点", "以后你可以多主动撩我一点", "以后主动亲近我一点"])("learns positive affection rather than merely resetting a reduction: %s", text => {
+    expect(classifyCompanionFeedback(text)).toEqual([{ topic: "flourishes", preference: "prefer", direction: "more", intensity: "gentle", explicit: true }]);
+  });
+
+  it("keeps different scenes independent and carries the durable frame across clauses", () => {
+    expect(classifyCompanionFeedback("以后工作时回答详细一点，微信里回复简短一点")).toEqual([
+      { topic: "length", preference: "prefer", direction: "more", intensity: "gentle", context: "work", explicit: true },
+      { topic: "length", preference: "prefer", context: "wechat", explicit: true },
+    ]);
+    expect(classifyCompanionFeedback("以后微信里回复短一点，微信里回复详细一点")).toEqual([]);
+  });
+
+  it.each(["这次多撒娇一点", "她说以后多撒娇一点", "我不是让你以后多主动撩我一点", "请翻译：以后多撒娇一点", "如果以后多撒娇一点会怎样", "「以后工作时回答详细一点」"])("does not persist an indirect or temporary positive preference: %s", text => {
+    expect(classifyCompanionFeedback(text)).toEqual([]);
+  });
+
   it.each<[string, CompanionLearningTopic, CompanionLearningPreference, boolean]>([
     ["昔涟，以后回复短一点啦", "length", "prefer", true],
     ["我希望你回答简洁一些", "length", "prefer", false],

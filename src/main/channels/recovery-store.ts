@@ -10,6 +10,10 @@ export interface ChannelInboxRecord {
   kind: "inbox"; id: string; channel: ChannelId; createdAt: number; updatedAt: number;
   message: Omit<IncomingMessage, "at" | "_raw"> & { at: string };
   context: DispatchContext; status: InboxStatus; error?: string;
+  receivedOrder?: number;
+  /** Leader is authoritative so a crash between follower writes cannot replay them. */
+  batchIds?: string[];
+  batchLeaderId?: string;
 }
 export interface ChannelOutboxRecord {
   kind: "outbox"; id: string; channel: ChannelId; createdAt: number; updatedAt: number;
@@ -34,6 +38,7 @@ export interface OutboxIdentity { operationId?: string; conversationId?: string;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 /** Operational receipts only. Conversation text/history continues to be owned by CTA. */
 export class ChannelRecoveryStore {
+  private inboxOrder: number | undefined;
   constructor(readonly directory: string) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
   }
@@ -116,6 +121,7 @@ export class ChannelRecoveryStore {
     const record: ChannelInboxRecord = {
       kind: "inbox", id, channel: message.channel, createdAt: now, updatedAt: now,
       message: { ...safe, messageId: safe.messageId || id, at: at.toISOString() }, context: { ...context }, status: "queued",
+      receivedOrder: this.inboxOrder = Math.max((this.inboxOrder ?? this.list().reduce((maximum, item) => item.kind === "inbox" ? Math.max(maximum, item.receivedOrder ?? 0) : maximum, 0)) + 1, now * 1000),
     };
     this.write(record);
     return { record, created: true };
@@ -124,6 +130,28 @@ export class ChannelRecoveryStore {
     const record = this.get(id);
     if (!record || record.kind !== "inbox") throw new Error("inbox_not_found");
     record.status = status; record.error = error; record.updatedAt = Math.max(Date.now(), record.updatedAt + 1); this.write(record); return record;
+  }
+  getBatchLeader(id: string): ChannelInboxRecord | undefined {
+    const record = this.get(id);
+    if (record?.kind !== "inbox") return;
+    if (record.batchLeaderId) {
+      const leader = this.get(record.batchLeaderId);
+      return leader?.kind === "inbox" ? leader : undefined;
+    }
+    return this.list().find((item): item is ChannelInboxRecord => item.kind === "inbox" && Boolean(item.batchIds?.includes(id)));
+  }
+  claimChatBatch(leaderId: string, ids: string[]): void {
+    const leader = this.get(leaderId);
+    if (leader?.kind !== "inbox") throw new Error("inbox_not_found");
+    const unique = [...new Set([leaderId, ...(leader.batchIds ?? []), ...ids])];
+    leader.batchIds = unique; leader.updatedAt = Math.max(Date.now(), leader.updatedAt + 1);
+    this.write(leader);
+    for (const id of unique) {
+      if (id === leaderId) continue;
+      const record = this.get(id);
+      if (record?.kind !== "inbox") throw new Error("batch_member_not_found");
+      record.batchLeaderId = leaderId; this.write(record);
+    }
   }
   prepareOutbox(message: OutgoingMessage, identity: OutboxIdentity = {}, qqAccountId?: string): ChannelOutboxRecord {
     const id = identity.operationId || `outbox:${randomUUID()}`;

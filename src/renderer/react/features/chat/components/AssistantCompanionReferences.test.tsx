@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { AssistantCompanionReferences } from "./AssistantCompanionReferences";
+import { setUiLocale } from "../../../i18n";
+import { isCompanionReferenceList } from "../../../../../shared/companion-references";
 
 it("keeps the card collapsed and navigates using the source saved with the reply", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -43,4 +45,30 @@ it("keeps the card collapsed and navigates using the source saved with the reply
     host.remove();
     vi.unstubAllGlobals();
   }
+});
+
+it.each([
+  ["zh-CN", "回复详细一点", "工作时", "明确偏好", "平时回复短一点"],
+  ["en", "More detailed replies", "While working", "Strong preference", "Shorter everyday replies"],
+  ["ja-JP", "詳しく返す", "作業中", "明確な好み", "普段は短めに返す"],
+])("shows positive and negative preferences with their actual context in %s", async (locale, more, scene, strong, less) => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const reference = { kind: "preference" as const, topic: "length" as const, conversationId: "source", userTurnId: "turn",
+    direction: "more" as const, intensity: "strong" as const, context: "work" as const, userEntryId: "entry", userRevision: 2,
+    sources: [{ conversationId: "source", userTurnId: "turn", userEntryId: "entry", userRevision: 2 }] };
+  try {
+    expect(isCompanionReferenceList([reference])).toBe(true);
+    expect(isCompanionReferenceList([{ ...reference, direction: "invented" }])).toBe(false);
+    expect(isCompanionReferenceList([{ ...reference, context: "invented" }])).toBe(false);
+    await act(async () => { setUiLocale(locale); root.render(<AssistantCompanionReferences references={[reference,
+      { kind: "preference", topic: "length", conversationId: "legacy-source" },
+    ]} />); });
+    expect(host.querySelectorAll("li")[0].textContent).toContain(more);
+    expect(host.querySelectorAll("li")[0].textContent).toContain(scene);
+    expect(host.querySelectorAll("li")[0].textContent).toContain(strong);
+    expect(host.querySelectorAll("li")[0].textContent).not.toContain(less);
+    expect(host.querySelectorAll("li")[1].textContent).toContain(less);
+  } finally { await act(async () => { root.unmount(); setUiLocale("zh-CN"); }); vi.unstubAllGlobals(); }
 });

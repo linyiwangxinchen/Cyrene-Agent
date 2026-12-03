@@ -68,6 +68,8 @@ export interface ToolContext {
   readOnly?: boolean;
   /** 隔离子任务（git worktree）的写入边界：任何档位下文件写入都不得越出该目录。 */
   writeRoot?: string;
+  /** 宿主创建/复用 worktree 时捕获的 Git 元数据只读目录；模型参数与运行中 .git 文件不能扩展它。 */
+  worktreeGitReadPaths?: string[];
   /** 仅供前台 run_shell 观察输出；异常不得影响命令执行。 */
   onShellOutput?: (update: ShellOutputUpdate) => void;
   /** 后台结束事件由主进程负责投递，不接受模型传入的回调。 */

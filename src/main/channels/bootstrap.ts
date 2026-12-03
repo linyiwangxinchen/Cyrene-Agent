@@ -127,6 +127,11 @@ export function createChannelsSubsystem(
         runId: randomUUID(),
       } as ChannelAgentInput
       : input as ChannelAgentInput;
+    const assertCurrentContext = () => {
+      channelInput.signal?.throwIfAborted();
+      if (channelInput.isContextCurrent?.() === false) throw new Error("channel_context_or_identity_sharing_changed");
+    };
+    assertCurrentContext();
     const channelResult: Awaited<ReturnType<DispatcherDeps["buildAndRunAgent"]>> = { text: "", sticker: null };
     const generatedImages = new Map<string, GeneratedImageAttachment>();
     const explicitImagePaths = new Set<string>();
@@ -147,6 +152,7 @@ export function createChannelsSubsystem(
       policy.permissionMode = "normal";
       policy.bypassCompanionApproval = false;
     }
+    if (policy.executionMode !== "chat" || policy.exposeTools) channelInput.onExecutionStarted?.();
     const allTools = toolRegistry.getEnabledTools();
     const exposedTools = policy.exposeTools ? allTools : [];
     console.log(
@@ -160,6 +166,7 @@ export function createChannelsSubsystem(
     const boundSession = isBound
       ? await getSessionRecord(channelInput.target.conversationId)
       : null;
+    assertCurrentContext();
     let companionFeedback: AgentRunFinishedContext["companionFeedback"];
     let memoryScope: string | undefined;
     let globalVectorMemoryScope: string | undefined;
@@ -179,12 +186,14 @@ export function createChannelsSubsystem(
             memoryScope = trustedRecipientScope;
             if (memoryScope && msg.text?.trim() && channelInput.userEntryId && channelInput.userRevision === 1) {
               const store = getRelationshipStore();
-              const source = { userEntryId: channelInput.userEntryId, userRevision: channelInput.userRevision };
-              store.recordAcceptedCompanionFeedback({
-                conversationId, userTurnId: channelInput.userTurnId, ...source,
-                speechScope: memoryScope, text: msg.text, channel: msg.channel,
+              // Keep feedback provenance on the actual source message, never a synthetic merged entry.
+              const sourceInputs = channelInput.sourceMessages ?? [{ message: msg, userEntryId: channelInput.userEntryId, userTurnId: channelInput.userTurnId, userRevision: channelInput.userRevision }];
+              for (const item of sourceInputs) if (item.userRevision === 1) await store.recordAcceptedCompanionFeedback({
+                conversationId, userTurnId: item.userTurnId, userEntryId: item.userEntryId, userRevision: item.userRevision,
+                speechScope: memoryScope, text: item.message.text, channel: msg.channel,
               });
-              companionFeedback = { text: msg.text, userTurnId: channelInput.userTurnId, revision: store.getControls().learningRevision, source };
+              const source = { userEntryId: channelInput.userEntryId, userRevision: channelInput.userRevision };
+              companionFeedback = { text: sourceInputs[sourceInputs.length - 1].message.text, userTurnId: channelInput.userTurnId, revision: store.getControls().learningRevision, source };
             }
           }
         }
@@ -206,12 +215,15 @@ export function createChannelsSubsystem(
       },
     });
     const agentUserText = formatChannelUserText(msg);
+    assertCurrentContext();
     const { options } = await deps.agentRuntime.buildOptions({
       ...(channelInput.signal ? { signal: channelInput.signal } : {}),
       modelContext: channelInput.modelContext,
       currentUser: {
         turnId: channelInput.userTurnId,
-        text: agentUserText,
+        // Canonical/compaction identity stays on the actual last source; the full
+        // burst is already present as consecutive user entries in modelContext.
+        text: channelInput.sourceMessages?.length ? formatChannelUserText(channelInput.sourceMessages.at(-1)!.message) : agentUserText,
         visibleContent: msg.text,
       },
       sessionModelSettings: channelModelSettings,
@@ -233,6 +245,7 @@ export function createChannelsSubsystem(
         memoryTurnIds: { userTurnId: channelInput.userTurnId, assistantTurnId: channelInput.assistantTurnId },
       } : {}),
     });
+    assertCurrentContext();
     if (channelInput.transcriptSink) options.transcriptSink = channelInput.transcriptSink;
     if (channelInput.signal) options.signal = channelInput.signal;
     options.channelContext = {
@@ -278,6 +291,7 @@ export function createChannelsSubsystem(
             // Harness 的 tool_start 在权限检查与派发记账后产生；结果摘要不会
             // 保存工具实参，必须消费真实执行事件，不能依赖 lastResult.toolResults。
             if (event.runId === runId && event.type === "TOOL_CALL_START") {
+              channelInput.onExecutionStarted?.();
               const started = event as ToolCallStartEvent;
               channelInput.onProgress?.(`正在使用工具：${started.toolCallName}`);
               if (started.toolCallName === "channel_send_file") fileSendArguments.set(started.toolCallId, "");
@@ -332,7 +346,7 @@ export function createChannelsSubsystem(
       channelResult.text = channelInput.signal?.aborted ? "任务已停止。" : reply;
       // Observable 在超时终态下也会正常 complete；只有成功终态才能进入记忆、表情等成功收尾。
       const terminalStatus = agent.lastResult?.terminal?.status;
-      if (agent.lastResult && (terminalStatus === undefined || terminalStatus === "success")) {
+      if (agent.lastResult && (terminalStatus === undefined || terminalStatus === "success") && channelInput.isCurrentReply?.() !== false) {
         // 显式附件发送（包括失败/未确认）由工具报告结果，不能在轮次结束后自动重发。
         for (const filePath of explicitImagePaths) generatedImages.delete(filePath);
         if (generatedImages.size > 0) channelResult.attachments = [...generatedImages.values()];
@@ -411,7 +425,7 @@ export function createChannelsSubsystem(
       perChannel: Number.MAX_SAFE_INTEGER,
     },
   });
-  const dispatcher = new ChannelDispatcher({
+  const dispatcher: ChannelDispatcher = new ChannelDispatcher({
     queue: createKeyedQueue({ maxPendingPerKey: 20 }),
     limiter,
     context,
@@ -433,11 +447,18 @@ export function createChannelsSubsystem(
     // 渠道默认不发送“已收到，开始执行任务”的额外回执；用户需要时可用
     // /status 查看当前阶段，用 /stop 请求取消。
     sendProgressUpdates: false,
+    cancelPending: (msg, includeRunning): number => durableInbox.cancelPending(msg, includeRunning),
   });
-  const durableInbox = new DurableChannelInbox({
+  const durableInbox: DurableChannelInbox = new DurableChannelInbox({
     captureContext: msg => dispatcher.captureDispatchContext(msg),
-    process: (msg, context, onFailure, canContinue) => runChannelConversationWork(() => dispatcher.handleIncoming(msg, { context, onFailure, canContinue })),
+    process: (msg, context, onFailure, canContinue, batch) => runChannelConversationWork(() => dispatcher.handleIncoming(msg, { context, onFailure, canContinue, batch })),
     isEnabled: channel => loadChannelsSettings()[channel]?.enabled === true,
+    isPureChat: msg => {
+      const settings = loadChannelsSettings();
+      if (!isChannelToolAuthorized(settings, msg.channel, msg.senderId, msg.chatId)) return true;
+      const policy = resolveChannelAgentPolicy(resolveChannelToolSandbox(settings, msg.channel), { channel: msg.channel, chatType: msg.chatType });
+      return policy.executionMode === "chat" && !policy.exposeTools;
+    },
   });
   setDurableChannelInbox(durableInbox);
   setChannelRecoveryReceiptWriter(async record => {

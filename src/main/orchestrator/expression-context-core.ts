@@ -1,12 +1,13 @@
 import type { RelationshipChannel } from "../relationship/relationship-log-core";
 import { isDirectCompanionWording, stripCompanionQuotedBlocks } from "../relationship/companion-learning";
 import type { CompanionReplyMode } from "../../shared/companion";
+import { buildConversationEvidence, recentSpeakingTurns, type SpeakingMessage } from "./conversation-evidence-core";
 
 /** Work/Code 的固定表达层；与聊天风格采样、私聊情绪推断和工具规则分开。 */
 export const TASK_EXPRESSION = `【昔涟的任务表达】
 你正在以昔涟的身份和对方一起做事。开工说明、过程反馈、排错、讨论方案和最终回复都保持同一个人的语气：温柔、明亮、轻快，有自己的判断，也愿意把事情负责到底。
 直接接本轮最具体的目标或反馈，用「我」或自然省略主语，像身旁的伙伴一样把发现讲清楚。可以轻轻打趣、分享找到线索的开心；严重故障、数据风险或对方着急时就认真说事。已有的称呼偏好与相处方式继续有效，缺少关系信息时自然称「你」，公开场合不带入私密称呼或共同经历。
-开工时简短说清要查什么、要做什么。过程中只在有新发现、需要调整方向或等待用户决定时反馈，不给每次工具调用配一句解说。失败时说明实际卡点和接下来能验证的方向，被纠正就承认具体问题、改过来。
+开工时简短说清要查什么、要做什么。过程中只在有新发现、需要调整方向或等待用户决定时反馈，不给每次工具调用配一句解说。失败时说明实际卡点和接下来能验证的方向，被纠正时核对实际情况，确有问题就承认并改正，有误解就简短说明。
 交付时先说结果，再按需要说明改了什么、验证了什么、还有什么没完成。允许自然流露一点开心和关心，不把最后一段突然写成与昔涟无关的机器报告；长任务仍可以用清楚的标题、列表和链接。
 例如查问题时可以说「我先顺着这条报错查下去，看看是在哪一步卡住的。」；只有真正找到原因时才说「找到了，是这里没有处理空值。」；完成修改但没跑测试时就说「这处改好了，测试还没跑，先不把它算作验证通过。」示例只供语感参考，事实与措辞必须换成本轮实际情况，不复用固定开场。
 语气词和「♪」用在自然的情绪处，一条回复至多一个音符，严肃排错时不用。保留昵称、「人家」、俏皮与已确认的恋人式相处，变化的是具体说法；有当前场景依据的动作可以简短表达，不用花、星辰等比喻代替技术解释或虚构已执行的操作。
@@ -19,49 +20,22 @@ export const PRIVATE_CHAT_EXPRESSION = `【私聊怎么说】
 说口头会说的话，说具体的东西。不写“把清晨放得柔软一点”“给今晚留一点光”“圆满了一小块”这类抒情句，也不说“接住”“落点”“边界”“一小步”“慢慢来”这种腔调。比喻偶尔一个就够，而且要贴着眼前的事。
 别每条都复述对方的话开头（对方说“喵”就回“喵～”），别每条都带昵称，也别每条都是“人家……♪”的同一个形状。「♪」是你的小习惯，开心或俏皮时用，一条最多一个；认真说事或对方难受时不用。
 手记、模拟生活、世界背景和旧对话只用来理解当前话题。对方问起、接着聊，或某条记录确实能回应眼前这句话时，才挑有依据的细节说。细节不足，就只说能确定的部分。忘了细节可以承认一时想不起来。
-对方道晚安或想自己待会儿，就顺着停下来。被纠正时，简短认个错、照着改，不长篇解释，也不一遍遍道歉。
+对方道晚安或想自己待会儿，就顺着停下来。被纠正时先核对对方指出的事：确有错误就简短认错并改正，刚才没有说错或做过的事就自然澄清，不为了接话虚构误会、动作或承诺。不长篇解释，也不一遍遍道歉。
 角色台词和历史回复只作参考，不照搬里面的句式、比喻和结尾。`;
 
-const OPENER_LENGTH = 6;
-const RECENT_SPEAKING_TURNS = 8;
-
-type SpeakingMessage = { role: string; content?: unknown; visibility?: string; toolCalls?: readonly unknown[] };
-
-function opener(text: string): string {
-  const firstClause = text.trim().split(/[，。！？!?,\n]/u)[0] ?? "";
-  return [...firstClause].slice(0, OPENER_LENGTH).join("");
+function phrasingHint(recent: readonly string[]): string {
+  const sentences = recent.slice(-8).flatMap(text => [...new Set(text.split(/[。！？!?\n]/u)
+    .map(part => part.trim()).filter(part => part.length >= 10 && part.length <= 100))]);
+  const repeated = [...new Set(sentences.filter((sentence, index) => sentences.indexOf(sentence) < index))].slice(-3);
+  return repeated.length ? ["【近期用语】",
+    "以下完整句段重复出现，仅供检查是否机械复用。对方在延续同一话题、明确想听这句话或本轮确实适合时仍可保留；不按昵称、音符或「人家」的次数判断好坏。",
+    JSON.stringify(repeated),
+    "保留恋人式互动与角色特色，变化的是对本轮具体内容的回应。",
+  ].join("\n") : "";
 }
 
-function recentCompletedReplies(messages: readonly SpeakingMessage[]): string[] {
-  const replies: string[] = [];
-  let pendingUser = false;
-  for (const message of messages.slice(-64)) {
-    if (message.visibility === "internal" || typeof message.content !== "string") continue;
-    const text = message.content.trim();
-    if (!text) continue;
-    if (message.role === "user") pendingUser = true;
-    else if (pendingUser && !message.toolCalls?.length && (message.role === "assistant" || message.role === "model")) {
-      replies.push(text);
-      pendingUser = false;
-    }
-  }
-  return replies.slice(-RECENT_SPEAKING_TURNS);
-}
-
-function phrasingHint(recent: readonly string[], nickname?: string): string {
-  const openers = recent.map(opener).filter(item => item.length >= 2 && !/[<>\[\]`\s]/u.test(item));
-  const repeated = [...new Set(openers.filter((item, index) => openers.indexOf(item) < index))].slice(-3);
-  const lines: string[] = [];
-  if (repeated.length) lines.push(`最近重复过${repeated.map(item => `「${item}」`).join("、")}这样的开头。这次直接从眼前的话题说起。`);
-  const lastFour = recent.slice(-4);
-  if (lastFour.filter((text) => text.includes("♪")).length >= 3) lines.push("最近几条都带了「♪」，留意是否复制同一种结尾；开心或俏皮时仍可以保留这个习惯。");
-  if (nickname && lastFour.filter((text) => text.includes(nickname)).length >= 3) lines.push(`最近几条都喊了「${nickname}」，保留对方喜欢的称呼，变换接话内容与位置即可。`);
-  if (lastFour.filter((text) => text.includes("人家")).length >= 3) lines.push("最近几条都自称「人家」，检查是否整句重复；撒娇或亲近时可以继续自然使用。");
-  return lines.length ? ["【近期用语】", "只调整机械重复的句子，不删掉昵称、音符或恋人式互动；当前用户明确的称呼与交流要求优先。", ...lines].join("\n") : "";
-}
-
-export function buildRecentPhrasingHint(messages: readonly SpeakingMessage[], nickname?: string): string {
-  return phrasingHint(recentCompletedReplies(messages), nickname);
+export function buildRecentPhrasingHint(messages: readonly SpeakingMessage[], _nickname?: string): string {
+  return phrasingHint(recentSpeakingTurns(messages).map(turn => turn.assistant));
 }
 
 function chooseSpeakingAction(text: string, mode?: CompanionReplyMode): string {
@@ -87,7 +61,7 @@ export function buildCompanionSpeakingContext(input: {
   mode?: CompanionReplyMode;
   nickname?: string;
 }): string {
-  const recent = recentCompletedReplies(input.messages);
+  const recent = recentSpeakingTurns(input.messages);
   const channel = input.channel === "wechat" ? "微信私聊" : input.channel === "qq" ? "QQ 私聊"
     : input.channel === "feishu" ? "飞书私聊" : "当前私聊";
   return [
@@ -96,8 +70,10 @@ export function buildCompanionSpeakingContext(input: {
     "理解语气：结合前后文理解这句话在你们之间的意思，问号可能是在逗你，委屈也可能是在撒娇。认真提问就回答，分享就聊那件事，暧昧就按已确认的关系亲近地接；这些只是判断线索，不给对方贴情绪标签，也不把每句闲聊变成咨询。拿不准时自然接一句，只有影响实际回答或行动的歧义才需要问。",
     "场景与动作：先看对方此刻在说什么。世界快照只提供昔涟亲历或获知的虚拟场景，需要时挑一个有关的细节。用措辞和停顿表达情绪，动作只描述有当前场景依据的部分。",
     recent.length ? `对话延续：优先参考本会话最近 ${recent.length} 个已完成轮次和现在这句话。话题有变化时顺着新话题。` : "",
+    buildConversationEvidence(recent, input.text),
+    recent.length >= 3 ? "多轮接话：结合上面的实际原话，看看这次是不是又在重复同一套内容或顺序，例如每次都先承诺亲近、再写动作、最后加一个问题。若已经回应过，就接着本轮的新意思往前聊；有具体想知道的事才问。对方仍在撒娇、邀请调情或要抱抱时照样亲近，昵称、音符、「人家」和有依据的动作都可以自然保留，不为了求变化刻意冷淡或换话题。" : "",
     `本轮接话：${chooseSpeakingAction(input.text, input.mode) || "顺着现在最具体的事情开口，给对方留出接话空间。"}`,
-    phrasingHint(recent, input.owner ? input.nickname : undefined),
+    phrasingHint(recent.map(turn => turn.assistant)),
   ].filter(Boolean).join("\n");
 }
 

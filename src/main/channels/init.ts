@@ -40,6 +40,7 @@ import { logger, LogTag } from "../logger";
 import { ChannelRecoveryStore, getChannelRecoveryStore, setChannelRecoveryStore } from "./recovery-store";
 import { getDurableChannelInbox } from "./durable-inbox";
 import { registerChannelRecoveryIpc } from "./recovery-ipc";
+import { getOwnerIdentityApi } from "./owner-identity-links";
 
 const LOG = "[ChannelsInit]";
 
@@ -174,6 +175,9 @@ function registerChannelsIpc(
 ): void {
   const ipc = ipcOption ?? createIpcScope();
   registerChannelRecoveryIpc(ipc);
+  ipc.handle(IPC.CHANNELS_IDENTITY_LIST, () => getOwnerIdentityApi().list());
+  ipc.handle(IPC.CHANNELS_IDENTITY_SAVE, (_event, input: unknown) => getOwnerIdentityApi().save(input));
+  ipc.handle(IPC.CHANNELS_IDENTITY_REVOKE, (_event, sessionId: unknown) => getOwnerIdentityApi().revoke(sessionId));
   ipc.handle(IPC.CHANNELS_GET_CONFIG, () => getPublicChannelsSettings());
 
   const configLifecycle = createChannelConfigLifecycle({

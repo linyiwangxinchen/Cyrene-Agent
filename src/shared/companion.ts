@@ -130,18 +130,55 @@ export interface CompanionCommitment {
 }
 export const COMPANION_LEARNING_TOPICS = ["length", "questions", "nicknames", "flourishes", "support"] as const;
 export type CompanionLearningTopic = typeof COMPANION_LEARNING_TOPICS[number];
+export const COMPANION_PREFERENCE_CONTEXTS = ["all", "work", "chat", "wechat", "qq"] as const;
+export type CompanionPreferenceScene = typeof COMPANION_PREFERENCE_CONTEXTS[number];
+export interface CompanionPreferenceContext {
+  mode?: "chat" | "work" | "learn" | "code";
+  channel?: string;
+  currentUserText?: string;
+}
+/** Read scopes resolved by an explicit, revocable identity link; never changes a write scope. */
+export interface CompanionIdentityReadScopes {
+  relationship: string[];
+  addressing: string[];
+  expression: string[];
+}
+export interface CompanionPreferenceChoice {
+  /** Missing fields preserve the historical, gentle reduction preference. */
+  direction?: "less" | "more";
+  intensity?: "gentle" | "strong";
+  context?: CompanionPreferenceScene;
+}
 
-export interface CompanionLearnedPreference {
+export interface CompanionLearnedPreference extends CompanionPreferenceChoice {
   conversationId: string;
   topic: CompanionLearningTopic;
   updatedAt: number;
   userTurnId?: string;
+  userEntryId?: string;
+  userRevision?: number;
+  sources?: import("./companion-sources").CompanionSourceRef[];
+}
+export interface CompanionPreferenceState extends CompanionLearnedPreference {
+  status: "active" | "pending" | "paused";
+  preference?: "prefer" | "default";
 }
 
-export const COMPANION_TASK_KINDS = ["find-content", "survey-directory", "read-document"] as const;
+export const COMPANION_TASK_KINDS = ["find-content", "survey-directory", "read-document", "repair-verified", "artifact-verified"] as const;
 export type CompanionTaskKind = typeof COMPANION_TASK_KINDS[number];
-export const COMPANION_TASK_METHODS = ["search-then-read", "list-then-read", "read-direct", "list-directory"] as const;
+export const COMPANION_TASK_METHODS = ["search-then-read", "list-then-read", "read-direct", "list-directory", "reproduce-edit-test", "write-validate"] as const;
 export type CompanionTaskMethod = typeof COMPANION_TASK_METHODS[number];
+export interface CompanionTaskConditions {
+  validator: "vitest" | "pytest" | "json-parse";
+  /** Hash of local project/toolchain configuration; never stores paths, commands or secrets. */
+  environment: string;
+  targetExtension: string;
+}
+export interface CompanionTaskEvidence {
+  passed: number;
+  failed: number;
+  verifiedFiles: number;
+}
 
 export interface CompanionTaskLesson {
   workspaceKey: string;
@@ -149,6 +186,12 @@ export interface CompanionTaskLesson {
   method: CompanionTaskMethod;
   confirmations: number;
   updatedAt: number;
+  conditions?: CompanionTaskConditions;
+  evidence?: CompanionTaskEvidence;
+}
+export interface CompanionTaskLearningState extends CompanionTaskLesson {
+  status: "active" | "pending" | "paused";
+  pauseReason?: "recent_failure" | "disabled";
 }
 
 export function desireValue(last: DesireSample | undefined, now: number): number {
@@ -176,7 +219,10 @@ export interface CompanionSnapshot {
   repairCases?: RepairCase[];
   commitments?: CompanionCommitment[];
   learnedPreferences?: CompanionLearnedPreference[];
+  preferenceStates?: CompanionPreferenceState[];
   taskLessons?: CompanionTaskLesson[];
+  taskLearningStates?: CompanionTaskLearningState[];
+  learningSourceStatus?: "unavailable" | "unknown";
 }
 export type RelationshipPreferences = Pick<RelationshipState,
   "userLabel" | "sharedGoals" | "milestones" | "boundaries" | "tasteNotes" | "closeness" | "paused" | "recordHistory" | "learnConversationStyle" | "learnPrivateExpressions" | "learnTaskMethods" | "style" | "affection" | "desireEnabled" | "desireInitiative" | "innerLifeEnabled" | "proactiveLifeEnabled" | "relationshipMode" | "selfieFrequency">;
@@ -186,7 +232,7 @@ export type CompanionCommand = { expectedRevision: number } & (
   | { type: "repair"; note: string; conversationId?: string; followUpAt?: number }
   | { type: "repair_status"; id: string; status: RepairCaseStatus; resolutionNote?: string; followUpAt?: number }
   | { type: "delete_record"; id: string }
-  | { type: "forget_learned_preference"; conversationId: string; topic: CompanionLearningTopic }
+  | { type: "forget_learned_preference"; conversationId: string; topic: CompanionLearningTopic; context?: CompanionPreferenceScene }
   | { type: "forget_task_method"; workspaceKey: string; task: CompanionTaskKind; method: CompanionTaskMethod }
   | { type: "clear_history" }
   | { type: "reset_relationship" }

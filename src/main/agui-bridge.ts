@@ -912,7 +912,7 @@ export function registerAgUiIpc(
     if (ordinaryPrivateChat && acceptedUserSource && currentUser && feedbackText?.trim()) {
       try {
         const store = getRelationshipStore();
-        store.recordAcceptedCompanionFeedback({
+        await store.recordAcceptedCompanionFeedback({
           conversationId: sessionId,
           userTurnId: currentUser.turnId,
           ...acceptedUserSource,
@@ -932,6 +932,15 @@ export function registerAgUiIpc(
     const taskKind = ordinaryPrivateRun && session.workspaceBinding && !input.transcriptRewind
       && !currentUserAttachments?.length && !input.attachments?.length && !input.imageAttachments?.length
       ? classifyTaskMethodRequest(taskText) : undefined;
+    let verifiedTaskLessons: import("../shared/companion").CompanionTaskLesson[] = [];
+    if (taskKind && session.workspaceBinding) {
+      try {
+        const store = getRelationshipStore();
+        const key = workspaceTaskKey(session.workspaceBinding.workspaceRoot);
+        if (key) verifiedTaskLessons = await store.getVerifiedTaskLessons(key, taskKind);
+        taskLearningRevision = store.getTaskLearningRevision();
+      } catch { /* Unverified experience is omitted; the requested task can still run. */ }
+    }
     built = await perf.track("build_options", () => buildOptionsFn!({
       ...safeInput,
       speechScope,
@@ -944,10 +953,9 @@ export function registerAgUiIpc(
         try {
           if (workspaceRoot !== session.workspaceBinding?.workspaceRoot) return;
           const store = getRelationshipStore();
-          taskLearningRevision = store.getTaskLearningRevision();
-          if (taskLearningRevision === undefined) return;
+          if (taskLearningRevision === undefined || taskLearningRevision !== store.getTaskLearningRevision()) return;
           return createTaskMethodRun(taskKind, taskText, workspaceRoot, toolIds,
-            (key, kind) => store.getTaskLessons(key, kind));
+            () => verifiedTaskLessons);
         } catch {
           // 学习读取失败时，正常任务照常执行。
           return undefined;
@@ -1478,9 +1486,10 @@ export function registerAgUiIpc(
                   && workspaceTaskKey(binding.workspaceRoot) === taskRun.workspaceKey && !isGroupBoundConversation(sessionId)) {
                   const store = getRelationshipStore();
                   for (const observation of observations) {
-                    store.recordTaskObservation({
+                    await store.recordTaskObservation({
                       ...observation, workspaceKey: taskRun.workspaceKey, task: taskRun.task,
                       conversationId: sessionId, userTurnId: currentUser.turnId, revision: taskLearningRevision,
+                      ...(acceptedUserSource ?? {}),
                     });
                   }
                 }

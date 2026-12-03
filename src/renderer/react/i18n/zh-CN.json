@@ -2098,15 +2098,35 @@
         "full": "完全"
       },
       "permissionDescription": {
-        "project-read-only": "仅可读取当前工作区文件，不允许写入。Windows 沙箱可用时，可执行受同样只读范围限制的命令。",
-        "read-only": "可读取本地文件，不允许修改文件或安装工具。Windows 沙箱可用时，可执行受只读限制的命令。",
-        "scoped": "可在 Windows 沙箱内运行程序和脚本，文件改动仅限当前工作区；需要绑定工作区且沙箱可用。",
+        "project-read-only": "文件工具仅可读取当前工作区，不允许写入。Shell 使用 Windows 隔离账号，其既有权限限制见下方沙箱说明。",
+        "read-only": "文件工具可读取本地文件，不允许修改文件或安装工具。Shell 使用 Windows 隔离账号，其既有权限限制见下方沙箱说明。",
+        "scoped": "文件工具只修改当前工作区。绑定工作区且 Windows 沙箱可用时可运行程序和脚本，但 Shell 可能仍有系统既有的工作区外写权限。",
         "per-action": "文件读写、安装工具和执行命令需逐次确认；执行命令仍要求 Windows 沙箱可用。",
         "full": "可执行本地命令，存在不可恢复的数据损失风险。请先备份重要文件，并优先使用较低权限。"
       },
       "sandbox": {
-        "title": "Windows Shell 沙箱",
-        "description": "受限权限下的命令执行目前仅支持 Windows，且需要可用的沙箱。首次安装或修复可能弹出 Windows 管理员确认（UAC）；文件访问权限保持当前设置。",
+        "runtime": {
+          "title": "额外运行时目录（只读 / 执行）",
+          "description": "Node、Python、Git 等常见安装会自动识别，额外目录用于读取和执行。worktree 子任务通过独立容器使用这些目录；普通命令通过隔离账号追加授权，其系统既有权限仍保留。增删目录需等待命令结束；撤销后不再自动重新授权。",
+          "add": "选择目录",
+          "remove": "撤销",
+          "empty": "未添加额外目录",
+          "unavailable": "目录不可用",
+          "errors": {
+            "load_failed": "无法读取运行时目录，请重新打开设置。",
+            "invalid_directory": "请选择本机现有的具体运行时目录，不支持网络目录。",
+            "broad_directory": "不能授权磁盘、用户资料或系统目录，请选择具体的运行时安装目录。",
+            "overlapping_directory": "该目录与已添加目录相互包含。请先撤销原目录授权，再选择需要的目录。",
+            "busy": "仍有命令运行，请等待结束或停止后再修改目录授权。",
+            "cleanup_failed": "旧沙箱授权清理未完成，目录列表未修改。请检查沙箱状态并修复。",
+            "save_failed": "目录授权未能保存，请检查应用设置目录后重试。",
+            "not_found": "该目录授权已不存在，请重新打开设置。",
+            "unsupported_platform": "额外运行时目录仅支持 Windows 沙箱。",
+            "settings_unreadable": "运行时目录配置无法读取。已保留原文件并停用额外目录，请修复配置后重新打开设置；当前不能增删目录。"
+          }
+        },
+        "title": "普通 Shell 沙箱（SRT）",
+        "description": "普通命令使用独立 Windows 账号；安装或修复可能弹出 Windows 管理员确认（UAC），并沿用该账号既有文件权限。worktree 子任务使用独立的 Windows 原生容器，要求系统支持；可执行本地程序，额外运行时仅可读取和执行，网络默认关闭。",
         "check": "重新检测",
         "repair": "安装 / 修复",
         "checking": "正在检测沙箱状态…",
@@ -2124,6 +2144,9 @@
           "cancelled": "已取消沙箱安装或修复"
         },
         "diagnostics": {
+          "worktree_read_only": "当前只读权限不允许 worktree 子任务运行可写 Shell，请使用只读文件工具。",
+          "worktree_shell_unsupported": "当前 worktree 容器不支持 Git Bash 的 MSYS 运行库。请将命令改写为 CMD 或原生 Node 命令；重新安装沙箱不能解决此兼容性限制。",
+          "write_boundary_unverified": "worktree 容器未能准备成功，子任务 Shell 未执行。请检查工作目录、执行组件和 Windows 原生容器支持；更新系统或应用后重试。提升主任务权限不会绕过容器要求。",
           "module_unavailable": "无法加载沙箱组件，请修复或重新安装昔涟。",
           "binary_missing": "缺少沙箱可执行文件，请检查安全软件的隔离记录，并修复或重新安装昔涟。",
           "not_provisioned": "尚未创建沙箱专用账户，请点击「安装 / 修复」。",
@@ -2141,6 +2164,26 @@
           "busy": "仍有 Shell 命令在运行，请等待其结束或停止任务后再修复。",
           "environment_disabled": "环境变量 CYRENE_SRT 显式停用了沙箱。请修改启动环境并重启昔涟后重新检测；此按钮不会覆盖环境设置。",
           "unsupported_platform": "此沙箱仅支持 Windows。"
+        },
+        "worktree": {
+          "title": "Worktree 子任务容器（MXC）",
+          "description": "与普通 Shell 沙箱独立。只检测 Windows 原生容器能力，不安装组件、不弹 UAC、不修改文件权限。仅支持 CMD 和原生程序；默认禁止联网。",
+          "check": "检测 worktree 容器",
+          "checking": "正在检测原生容器能力…",
+          "states": {
+            "available": "原生容器能力检查通过",
+            "unsupported": "当前系统不支持所需容器能力",
+            "failed": "Worktree 容器检测失败"
+          },
+          "availableDetail": "具体命令、工作目录和依赖仍在执行时验证；此结果不代表任务已经运行。",
+          "diagnostics": {
+            "unsupported_platform": "Worktree Shell 当前仅支持 Windows；仍可使用专用文件工具。",
+            "helper_missing": "随应用提供的 MXC 程序缺失，请修复或更新应用；源码运行请先执行 prepare:mxc。",
+            "helper_unreadable": "MXC 程序不可读取，请检查应用安装文件或系统安全软件。",
+            "probe_failed": "MXC 能力检测未完成，请重新检测；持续失败时请更新 Windows 与应用。",
+            "probe_invalid": "MXC 返回了无法识别的检测结果，请修复或更新应用。",
+            "unsupported_policy": "当前 Windows 缺少所需的原生容器或界面隔离能力。更新 Windows 后重试；安装普通 Shell 沙箱不能代替这些能力。"
+          }
         }
       },
       "fullAccessTitle": "启用完全访问？",
@@ -3198,5 +3241,14 @@
     "clearConfirm": "清空全部搜索历史？",
     "clearDescription": "此操作将删除所有已保存的搜索记录，无法恢复。",
     "cancel": "取消"
+  },
+  "companionLearning": {
+    "active": "使用中",
+    "pending": "待确认",
+    "paused": "已暂停",
+    "restoreDefault": "恢复原有表达习惯",
+    "reverification": "近期验证失败，需两次新的成功验证后恢复使用。",
+    "sourceUnavailable": "部分学习来源暂时无法核验，已暂停使用；原记录保留，之后会重新核验。",
+    "scopeHelp": "明确说“以后都这样”可保存偏好；隐含反馈需不同消息相互确认，“这次”只影响本轮。“记住聊天偏好”控制偏好的学习和使用；“跨对话学习说话习惯”允许同一身份的新私聊沿用偏好和共同说法。本人关联中的“表达偏好”另行控制关联身份间的偏好共享，关闭跨对话学习不会撤销这项授权。关闭记录或暂停关系会停用学习；保存设置后生效。"
   }
 }

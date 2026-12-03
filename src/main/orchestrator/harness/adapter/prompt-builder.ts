@@ -46,6 +46,7 @@ export function materializeHarnessStartTranscript(input: {
 
 export function buildHarnessPromptLayers(
   options: CyreneRunOptions,
+  load: (filename: string) => string = loadPromptFile,
 ): PromptLayers & { usageParts?: { personaContent: string; toolLayerContent: string; skillLayerContent?: string } } {
   const personaParts: string[] = [];
   if (options.soulSystemBaseContent) {
@@ -54,7 +55,7 @@ export function buildHarnessPromptLayers(
 
   const harnessPersona = options.conversationMode === "chat"
     ? ""
-    : loadPromptFile("cyrene_harness.md");
+    : load("cyrene_harness.md");
   if (harnessPersona) {
     personaParts.push(harnessPersona);
   }
@@ -66,7 +67,7 @@ export function buildHarnessPromptLayers(
     toolParts.push(options.toolSystemContent);
   }
   if (options.conversationMode !== "chat") {
-    const toolUsagePolicy = loadPromptFile("tool_usage.md");
+    const toolUsagePolicy = load("tool_usage.md");
     if (toolUsagePolicy) {
       toolParts.push(toolUsagePolicy);
     }

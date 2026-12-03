@@ -56,7 +56,8 @@ import {
   disposeVectorMemory,
 } from "../rag";
 import { isMemoryEnabled, isPersonalMemoryEnabled, isSummaryMemoryEnabled, setMemoryMode, type MemoryMode } from "../memory/memory-mode";
-import { initializeSummaryMemoryScheduler, enableSummaryMemoryScheduler, flushAllSummaryMemory, scheduleSummaryTurn } from "../memory/summary-memory-scheduler";
+import { initializeSummaryMemoryScheduler, enableSummaryMemoryScheduler, disposeSummaryMemoryScheduler, scheduleSummaryTurn } from "../memory/summary-memory-scheduler";
+import { setSummaryRetrievalIndexEnabled, disposeSummaryRetrievalIndex } from "../memory/summary-index-query";
 import { createConversationSessionMigration } from "../orchestrator/conversation-session-migration";
 import { createWikiChatSourceReader } from "../memory/wiki-source";
 import { initializeWikiMemoryScheduler, enableWikiMemoryScheduler, scheduleWikiTurn } from "../memory/wiki-memory-scheduler";
@@ -177,7 +178,9 @@ async function reconcileUserMemoryIndex(signal?: AbortSignal) {
 async function switchMemoryMode(mode: MemoryMode, discardPending: () => Promise<void>): Promise<void> {
   if (mode !== "off" && !isPersonalMemoryEnabled()) await discardPending();
   if (mode !== "vector") {
+    memoryScheduler.dispose();
     setMemoryMode(mode);
+    setSummaryRetrievalIndexEnabled(app.getPath("userData"), mode !== "off");
     if (mode === "off") await discardPending();
     enableSummaryMemoryScheduler(mode === "summary");
     await enableWikiMemoryScheduler(mode === "wiki");
@@ -188,6 +191,7 @@ async function switchMemoryMode(mode: MemoryMode, discardPending: () => Promise<
 
   enableSummaryMemoryScheduler(false);
   setMemoryMode("vector");
+  setSummaryRetrievalIndexEnabled(app.getPath("userData"), true);
   await enableWikiMemoryScheduler(false);
   try {
     const modelSettings = loadModelSettings();
@@ -196,7 +200,9 @@ async function switchMemoryMode(mode: MemoryMode, discardPending: () => Promise<
     await reconcileUserMemoryIndex();
     void memoryScheduler.resumePending().catch(error => logger.warn(LogTag.RAG, "vector memory recovery failed:", formatMemoryLlmError(error)));
   } catch (error) {
+    memoryScheduler.dispose();
     setMemoryMode("off");
+    setSummaryRetrievalIndexEnabled(app.getPath("userData"), false);
     resetReranker();
     await disposeVectorMemory().catch(() => undefined);
     throw error;
@@ -291,6 +297,7 @@ export async function createRuntimeDependencies(
       onError: (conversationId, error) => logger.warn(LogTag.RAG, "summary memory update failed:", conversationId, error),
     });
     enableSummaryMemoryScheduler(isSummaryMemoryEnabled());
+    setSummaryRetrievalIndexEnabled(app.getPath("userData"), isPersonalMemoryEnabled());
     const wikiMigration = createConversationSessionMigration(app.getPath("userData"));
     initializeWikiMemoryScheduler({
       userDataRoot: app.getPath("userData"),
@@ -310,9 +317,14 @@ export async function createRuntimeDependencies(
     });
     shutdown.registerEmergencyFlush("rag-store", () => flushRAGStoreSync());
     shutdown.register({
-      id: "summary-memory",
-      phase: "flushPersistence",
-      dispose: async () => { await flushAllSummaryMemory(); },
+      id: "memory-consolidation",
+      phase: "quiesce",
+      // Pending turns are already durable. Stop generation on exit; the next
+      // startup resumes short batches without waiting for a fresh message.
+      dispose: async () => {
+        memoryScheduler.dispose(); await disposeSummaryMemoryScheduler();
+        await disposeSummaryRetrievalIndex(app.getPath("userData"));
+      },
     });
     shutdown.register({
       id: "wiki-memory",
@@ -606,7 +618,7 @@ export async function createRuntimeDependencies(
           scheduleSummaryTurn: (input) => scheduleSummaryTurn(input),
           scheduleWikiTurn: (input) => scheduleWikiTurn(input),
           socialAtomStore: services.social.store,
-          buildPluginPromptContext: (input, scope) => pluginPromptRegistry.build(input, input.privateCompanion && input.conversationId ? getRelationshipStore().blockedExpressions(input.conversationId, input.userText, scope) : undefined, loadGeneralSettings().conversationExpressionSources),
+          buildPluginPromptContext: async (input, scope) => pluginPromptRegistry.build(input, input.privateCompanion && input.conversationId ? await getRelationshipStore().getVerifiedBlockedExpressions(input.conversationId, input.userText, scope) : undefined, loadGeneralSettings().conversationExpressionSources),
           publishPluginHostEvent: (event, payload) => pluginManager
             ? pluginManager.publishHostEvent(event, payload)
             : Promise.resolve(),

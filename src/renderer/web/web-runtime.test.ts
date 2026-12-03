@@ -33,6 +33,7 @@ it("does not expose desktop sandbox installation through the Web bridge", async 
   vi.stubGlobal("fetch", fetchMock);
   const api = await runtime();
   expect(api.settings.getSandboxStatus).toBeUndefined();
+  expect(api.settings.getWorktreeSandboxStatus).toBeUndefined();
   expect(api.settings.repairSandbox).toBeUndefined();
   expect(fetchMock).not.toHaveBeenCalled();
 });

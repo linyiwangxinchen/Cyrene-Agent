@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { classifyTaskMethodRequest, createTaskMethodRun } from "./task-method-learning";
 import { RelationshipLogStore } from "../relationship/relationship-log-core";
+import type { ToolCallResult } from "./types";
 
 describe("工作区做事经验", () => {
   let root: string;
@@ -173,5 +174,132 @@ describe("工作区做事经验", () => {
     survey.observe({ toolId: "Glob", args: { pattern: "**/*" }, status: "succeeded",
       output: JSON.stringify({ numFiles: 1, filenames: ["minutes.md"], truncated: true }) }, 1);
     expect(survey.observations()).toEqual([]);
+  });
+});
+
+describe("客观验收后的工作区经验", () => {
+  let root: string;
+  let source: string;
+  let test: string;
+  const tools = new Set(["Read", "Edit", "write_file", "run_shell"]);
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "cyrene-verified-lesson-"));
+    source = path.join(root, "sum.ts");
+    test = path.join(root, "sum.test.ts");
+    fs.writeFileSync(source, "export const sum = (a,b) => a-b;");
+    fs.writeFileSync(test, "expect(sum(2,1)).toBe(3)");
+    fs.writeFileSync(path.join(root, "package.json"), '{"devDependencies":{"vitest":"5.0.5"}}');
+  });
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+  const run = () => createTaskMethodRun("repair-verified", "修复求和错误", root, tools, () => [])!;
+  function testRun(passed: number, failed: number, extra: Record<string, unknown> = {}, command = "node node_modules/vitest/vitest.mjs run sum.test.ts"): ToolCallResult {
+    return { toolId: "run_shell", args: { command, cwd: root }, status: "succeeded",
+      output: JSON.stringify({ command, cwd: root, exitCode: failed ? 1 : 0, timedOut: false, captureTruncated: false,
+        stdout: `\n Tests ${passed} passed${failed ? ` | ${failed} failed` : ""} (${passed + failed})\n`, ...extra }) };
+  }
+  function edit(filename = source): ToolCallResult {
+    fs.writeFileSync(filename, "export const sum = (a,b) => a+b;");
+    return { toolId: "Edit", args: { file_path: filename }, status: "succeeded", output: JSON.stringify({ success: true }) };
+  }
+
+  it("requires an unchanged failing test, real mutation, and the same passing verification", () => {
+    expect(classifyTaskMethodRequest("修复求和错误")).toBe("repair-verified");
+    const work = run();
+    work.observe(testRun(1, 1), 1);
+    expect(work.observations()).toEqual([]);
+    work.observe(edit(), 2);
+    work.observe(testRun(2, 0), 3);
+    expect(work.observations()).toMatchObject([{ method: "reproduce-edit-test", outcome: "worked",
+      conditions: { validator: "vitest", targetExtension: ".ts" }, evidence: { passed: 2, failed: 0, verifiedFiles: 1 } }]);
+    expect(JSON.stringify(work.observations())).not.toContain(root);
+    work.observe(testRun(1, 1), 4);
+    expect(work.observations()).toMatchObject([{ outcome: "missed", evidence: { failed: 1 } }]);
+  });
+
+  it.each([
+    { stdout: "我已经修好了", exitCode: 0 },
+    { captureTruncated: true },
+    { timedOut: true },
+    { stdout: " Tests 1 passed | 1 skipped (2)" },
+    { stdout: " Tests 2 passed (2)", exitCode: 1 },
+  ])("rejects a zero exit/self-evaluation or incomplete test evidence: %j", extra => {
+    const work = run();
+    work.observe(testRun(1, 1), 1);
+    work.observe(edit(), 2);
+    work.observe(testRun(2, 0, extra), 3);
+    expect(work.observations()).toEqual([]);
+  });
+
+  it("does not learn from an initially passing test, changed acceptance tests, or a changed command", () => {
+    const noFailure = run();
+    noFailure.observe(testRun(2, 0), 1);
+    noFailure.observe(edit(), 2);
+    noFailure.observe(testRun(2, 0), 3);
+    expect(noFailure.observations()).toEqual([]);
+    const changedTests = run();
+    changedTests.observe(testRun(1, 1), 1);
+    changedTests.observe(edit(test), 2);
+    changedTests.observe(testRun(2, 0), 3);
+    expect(changedTests.observations()).toEqual([]);
+    const command = run();
+    command.observe(testRun(1, 1), 1);
+    command.observe(edit(), 2);
+    command.observe(testRun(2, 0, {}, "echo Tests 2 passed"), 3);
+    expect(command.observations()).toEqual([]);
+  });
+
+  it("uses the actual runner's final summary and invalidates evidence if acceptance tests change after verification", () => {
+    const work = run();
+    work.observe(testRun(1, 1, { stdout: " Tests 2 passed (2)\n Tests 1 passed | 1 failed (2)" }), 1);
+    work.observe(edit(), 2);
+    work.observe(testRun(2, 0), 3);
+    expect(work.observations()).toMatchObject([{ outcome: "worked" }]);
+    fs.writeFileSync(test, "expect(true).toBe(true)");
+    expect(work.observations()).toEqual([]);
+  });
+
+  it("does not reuse verified lessons after project configuration changes or when tools are unavailable", () => {
+    const work = run();
+    work.observe(testRun(1, 1), 1);
+    work.observe(edit(), 2);
+    work.observe(testRun(2, 0), 3);
+    const lesson = { ...work.observations()[0]!, task: work.task, workspaceKey: work.workspaceKey, confirmations: 2, updatedAt: 1 };
+    expect(createTaskMethodRun(work.task, "修复求和错误", root, tools, () => [lesson])!.prompt).toContain("同一测试核验");
+    fs.writeFileSync(path.join(root, "package.json"), '{"devDependencies":{"vitest":"6.0.0"}}');
+    expect(work.observations()).toEqual([]);
+    expect(createTaskMethodRun(work.task, "修复求和错误", root, tools, () => [lesson])!.prompt).toBe("");
+    expect(createTaskMethodRun(work.task, "修复求和错误", root, new Set(["Read"]), () => [lesson])).toBeUndefined();
+  });
+
+  it("verifies the actual requested JSON artifact after writing and reading it, including negative evidence", () => {
+    const filename = path.join(root, "result.json");
+    const ask = "生成 result.json";
+    expect(classifyTaskMethodRequest(ask)).toBe("artifact-verified");
+    const work = createTaskMethodRun("artifact-verified", ask, root, tools, () => [])!;
+    const write = () => ({ toolId: "write_file", args: { path: filename }, status: "succeeded" as const, output: '{"success":true}' });
+    const read = () => ({ toolId: "Read", args: { file_path: filename }, status: "succeeded" as const, output: '1 | {"ok":true}' });
+    fs.writeFileSync(filename, "{invalid}");
+    work.observe(write(), 1);
+    expect(work.observations()).toEqual([]);
+    work.observe(read(), 2);
+    expect(work.observations()).toMatchObject([{ outcome: "missed", conditions: { validator: "json-parse" } }]);
+    fs.writeFileSync(filename, '{"count":3}');
+    work.observe(write(), 3);
+    work.observe(read(), 4);
+    expect(work.observations()).toMatchObject([{ method: "write-validate", outcome: "worked", evidence: { passed: 1, verifiedFiles: 1 } }]);
+    fs.writeFileSync(filename, "oops");
+    expect(work.observations()).toEqual([]);
+  });
+
+  it("rejects unchanged artifacts, ambiguous targets and same-name files outside the workspace", () => {
+    const filename = path.join(root, "result.json");
+    fs.writeFileSync(filename, '{}');
+    const work = createTaskMethodRun("artifact-verified", "生成 result.json", root, tools, () => [])!;
+    work.observe({ toolId: "write_file", args: { path: filename }, status: "succeeded", output: '{}' }, 1);
+    work.observe({ toolId: "Read", args: { file_path: filename }, status: "succeeded", output: "1 | {}" }, 2);
+    expect(work.observations()).toEqual([]);
+    expect(createTaskMethodRun("artifact-verified", "生成 a.json 和 b.json", root, tools, () => [])).toBeUndefined();
+    expect(createTaskMethodRun("artifact-verified", '生成 "a.json" 和 b.json', root, tools, () => [])).toBeUndefined();
+    expect(createTaskMethodRun("artifact-verified", '生成 ../result.json', root, tools, () => [])).toBeUndefined();
   });
 });

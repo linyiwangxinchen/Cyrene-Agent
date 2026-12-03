@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Alert, Button, Input, Modal, Select, Slider, Spin, Switch, Tabs, Tag } from "antd";
 import type { CompanionCommand, CompanionPermissions, CompanionSnapshot, RelationshipPreferences, CompanionFollowup, RepairCase, CompanionCommitment, CompanionLearnedPreference, CompanionTaskLesson } from "../../../../shared/companion";
 import "./companion-settings.css";
+import { useTranslation } from "../../i18n";
 
 import { desireValue, type DesireSample } from "../../../../shared/companion";
 
@@ -35,16 +36,24 @@ const learnedPreferenceLabels: Record<CompanionLearnedPreference["topic"], strin
   flourishes: "说话自然一点",
   support: "倾诉时先听我说",
 };
+const morePreferenceLabels: Record<CompanionLearnedPreference["topic"], string> = {
+  length: "回复详细一点", questions: "适当多问一句", nicknames: "多用亲近的称呼", flourishes: "多一点角色韵味", support: "倾诉时也给些建议",
+};
+const preferenceContextLabels = { all: "所有场景", work: "工作时", chat: "日常聊天", wechat: "微信", qq: "QQ" };
 const taskLabels: Record<CompanionTaskLesson["task"], string> = {
   "find-content": "找内容",
   "survey-directory": "查看目录",
   "read-document": "读文件",
+  "repair-verified": "修复问题并验证",
+  "artifact-verified": "生成产物并验证",
 };
 const taskMethodLabels: Record<CompanionTaskLesson["method"], string> = {
   "search-then-read": "搜关键词，再读命中的文件",
   "list-then-read": "先看目录，再读相关文件",
   "read-direct": "直接读取指定文件",
   "list-directory": "列出目录中的文件和子目录",
+  "reproduce-edit-test": "复现问题、修改后运行验证",
+  "write-validate": "写出产物并检查格式",
 };
 const localTime = (at: number) => new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 type Command = CompanionCommand extends infer T ? T extends CompanionCommand ? Omit<T, "expectedRevision"> : never : never;
@@ -61,6 +70,7 @@ type Tool = { id: string; name: string; risk?: string; effectKind?: string };
 const lines = (text: string) => text.split("\n").map(line => line.trim()).filter(Boolean);
 
 export function CompanionSettingsPanel() {
+  const { t } = useTranslation();
   const [isNarrowScreen, setIsNarrowScreen] = useState(false);
   const [activeTab, setActiveTab] = useState("relationship");
   const [snapshot, setSnapshot] = useState<CompanionSnapshot>();
@@ -194,21 +204,23 @@ export function CompanionSettingsPanel() {
           <div className="cy-companion__actions cy-companion__wide"><Button type="primary" loading={busy} onClick={() => void command({ type: "preferences", patch: { ...draft, sharedGoals: lines(draft.sharedGoals.join("\n")), milestones: lines(draft.milestones.join("\n")), boundaries: lines(draft.boundaries.join("\n")), tasteNotes: lines(draft.tasteNotes.join("\n")) } })}>保存相处偏好</Button><Button danger disabled={busy} onClick={() => setConfirm({ type: "reset_relationship" })}>重置关系</Button></div>
           <section className="cy-companion__wide" aria-labelledby="cy-companion-learned-preferences">
             <h3 id="cy-companion-learned-preferences">已记住的聊天偏好</h3>
-            <p>明确说“以后都这样”可保存为偏好，“这次先听我说”只影响本轮。开启跨对话学习后，你的新私聊可沿用已学的共同说法和偏好。关闭相应开关并保存后，会停止学习和使用该类记录。</p>
-            {snapshot.learnedPreferences?.length ? snapshot.learnedPreferences.map(item => {
+            <p>{t("companionLearning.scopeHelp")}</p>
+            {snapshot.learningSourceStatus && <Alert type="warning" title={t("companionLearning.sourceUnavailable")} />}
+            {(snapshot.preferenceStates ?? snapshot.learnedPreferences)?.length ? (snapshot.preferenceStates ?? snapshot.learnedPreferences)!.map(item => {
               const session = sessionName(item.conversationId);
-              const label = learnedPreferenceLabels[item.topic];
-              return <article className="cy-companion__record" key={`${item.conversationId}:${item.topic}`}>
-                <div><strong>{label}</strong><p>{session}</p><time>{new Date(item.updatedAt).toLocaleString()}</time></div>
+              const label = "preference" in item && item.preference === "default" ? t("companionLearning.restoreDefault") : (item.direction === "more" ? morePreferenceLabels : learnedPreferenceLabels)[item.topic];
+              return <article className="cy-companion__record" key={`${item.conversationId}:${item.topic}:${item.context ?? "all"}:${"status" in item ? item.status : "active"}`}>
+                <div><strong>{label}</strong>{"status" in item && <Tag>{t(`companionLearning.${item.status}`)}</Tag>}<p>{session} · {preferenceContextLabels[item.context ?? "all"]} · {item.intensity === "strong" ? "明确偏好" : "温和偏好"}</p><time>{new Date(item.updatedAt).toLocaleString()}</time></div>
                 <div className="cy-companion__actions">
                 {conversationNavigation && <Button size="small" onClick={() => {
                   setError("");
                   void conversationNavigation(item.conversationId).catch(reason => setError(String(reason)));
                 }}>打开来源会话</Button>}
-                <Button size="small" danger disabled={busy} aria-label={`忘记${session}中的“${label}”偏好`} onClick={() => setConfirm({
+                <Button size="small" danger disabled={busy} aria-label={`忘记${session}中的“${label}”偏好${item.context && item.context !== "all" ? `（${preferenceContextLabels[item.context]}）` : ""}`} onClick={() => setConfirm({
                   type: "forget_learned_preference",
                   conversationId: item.conversationId,
                   topic: item.topic,
+                  context: item.context ?? "all",
                 })}>忘记</Button>
                 </div>
               </article>;
@@ -238,18 +250,18 @@ export function CompanionSettingsPanel() {
           <div className="cy-companion__wide"><Button type="primary" loading={busy} onClick={() => void command({ type: "permissions", patch: permissions })}>保存能力限制</Button></div>
           <section className="cy-companion__wide" aria-labelledby="companion-task-learning-heading">
             <h3 id="companion-task-learning-heading">做事经验</h3>
-            <p>昔涟会记住在工作区反复有效的查找和阅读方法，遇到同类任务时用上。</p>
+            <p>昔涟会记住在工作区验证有效的查找、阅读、修复和产物检查方法，遇到符合条件的同类任务时用上。</p>
             <div className="cy-companion__actions">
               <label className="cy-companion__switch">从办事结果学习<Switch aria-label="从办事结果学习" checked={taskLearningDraft ?? taskLearningEnabled} disabled={busy} onChange={value => setTaskLearningDraft(value === taskLearningEnabled ? undefined : value)} /></label>
               <Button disabled={busy || taskLearningDraft === undefined} onClick={() => void saveTaskLearning()}>保存学习设置</Button>
             </div>
             {taskLearningEnabled && (snapshot.relationship.paused || !snapshot.relationship.recordHistory) && <p>相处与形象设置已暂停记录，做事经验暂时停用。</p>}
-            {snapshot.taskLessons?.length ? snapshot.taskLessons.map(item => {
+            {(snapshot.taskLearningStates ?? snapshot.taskLessons)?.length ? (snapshot.taskLearningStates ?? snapshot.taskLessons)!.map(item => {
               const workspace = `工作区 ${item.workspaceKey.slice(0, 8)}`;
               const task = taskLabels[item.task];
               const method = taskMethodLabels[item.method];
-              return <article className="cy-companion__record" key={`${item.workspaceKey}:${item.task}:${item.method}`}>
-                <div><strong>{method}</strong><p>{task} · {workspace} · 已验证 {item.confirmations} 次</p><time>{new Date(item.updatedAt).toLocaleString()}</time></div>
+              return <article className="cy-companion__record" key={`${item.workspaceKey}:${item.task}:${item.method}:${JSON.stringify(item.conditions ?? null)}`}>
+                <div><strong>{method}</strong>{"status" in item && <Tag>{t(`companionLearning.${item.status}`)}</Tag>}{"pauseReason" in item && item.pauseReason === "recent_failure" && <p>{t("companionLearning.reverification")}</p>}<p>{task} · {workspace} · 已验证 {item.confirmations} 次</p><time>{new Date(item.updatedAt).toLocaleString()}</time></div>
                 <Button size="small" danger disabled={busy} aria-label={`忘记${workspace}中${task}的方法“${method}”`} onClick={() => setConfirm({
                   type: "forget_task_method",
                   workspaceKey: item.workspaceKey,

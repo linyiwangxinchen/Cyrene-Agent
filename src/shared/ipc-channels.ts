@@ -443,6 +443,10 @@ export const IPC = {
   PERMISSION_GET_LEVEL: "permission:get-level",
   PERMISSION_SET_LEVEL: "permission:set-level",
   SANDBOX_GET_STATUS: "sandbox:get-status",
+  SANDBOX_RUNTIME_LIST: "sandbox:runtime-list",
+  SANDBOX_WORKTREE_STATUS: "sandbox:worktree-status",
+  SANDBOX_RUNTIME_ADD: "sandbox:runtime-add",
+  SANDBOX_RUNTIME_REMOVE: "sandbox:runtime-remove",
   SANDBOX_REPAIR: "sandbox:repair",
   // main → renderer：要求审批
   PERMISSION_APPROVAL_REQUEST: "permission:approval-request",
@@ -546,6 +550,9 @@ export const IPC = {
   CHANNELS_CONTEXT_BINDINGS_GET: "channels:context-bindings:get",
   CHANNELS_CONTEXT_BIND: "channels:context-bindings:bind",
   CHANNELS_CONTEXT_UNBIND: "channels:context-bindings:unbind",
+  CHANNELS_IDENTITY_LIST: "channels:identity:list",
+  CHANNELS_IDENTITY_SAVE: "channels:identity:save",
+  CHANNELS_IDENTITY_REVOKE: "channels:identity:revoke",
 
   // Music
   MUSIC_GET_STATUS: "music:get-status",

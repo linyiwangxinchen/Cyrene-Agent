@@ -84,6 +84,10 @@ interface SettingsWindowApi extends Pick<import("./settings/shared/types").Setti
   getPermissionLevel: () => Promise<{ level: string }>;
   setPermissionLevel: (level: string) => Promise<{ ok: boolean; level?: string; error?: string }>;
   getSandboxStatus?: () => Promise<import("../shared/sandbox-status").SandboxStatus>;
+  getWorktreeSandboxStatus?: () => Promise<import("../shared/sandbox-status").WorktreeSandboxStatus>;
+  listSandboxRuntimeDirectories?: () => Promise<import("../shared/sandbox-status").SandboxRuntimeDirectories>;
+  addSandboxRuntimeDirectory?: () => Promise<import("../shared/sandbox-status").SandboxRuntimeDirectoryResult>;
+  removeSandboxRuntimeDirectory?: (id: string) => Promise<import("../shared/sandbox-status").SandboxRuntimeDirectoryResult>;
   repairSandbox?: () => Promise<import("../shared/sandbox-status").SandboxStatus>;
   openChromeGpu: () => void;
   openCustomStylePrompt: () => Promise<unknown>;

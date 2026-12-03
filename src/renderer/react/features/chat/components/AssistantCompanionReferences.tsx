@@ -11,6 +11,9 @@ const copy = {
     open: "打开来源会话",
     unavailable: "无法打开来源会话。",
     topics: { length: "平时回复短一点", questions: "少用问句收尾", nicknames: "少用昵称", flourishes: "说话自然一点", support: "倾诉时先听我说" },
+    moreTopics: { length: "回复详细一点", questions: "适当多问一句", nicknames: "多用亲近的称呼", flourishes: "多一点角色韵味", support: "倾诉时也给些建议" },
+    contexts: { all: "所有场景", chat: "日常聊天", work: "工作时", wechat: "微信", qq: "QQ" },
+    strong: "明确偏好",
   },
   en: {
     title: "References for this reply",
@@ -20,6 +23,9 @@ const copy = {
     open: "Open source chat",
     unavailable: "The source chat could not be opened.",
     topics: { length: "Shorter everyday replies", questions: "Fewer questions at the end", nicknames: "Fewer nicknames", flourishes: "More natural wording", support: "Listen first when I vent" },
+    moreTopics: { length: "More detailed replies", questions: "More relevant follow-up questions", nicknames: "More affectionate names", flourishes: "More playful character expression", support: "Offer advice when I vent" },
+    contexts: { all: "All contexts", chat: "Everyday chat", work: "While working", wechat: "WeChat", qq: "QQ" },
+    strong: "Strong preference",
   },
   "ja-JP": {
     title: "この返答の参考情報",
@@ -29,6 +35,9 @@ const copy = {
     open: "元の会話を開く",
     unavailable: "元の会話を開けませんでした。",
     topics: { length: "普段は短めに返す", questions: "質問で終える回数を減らす", nicknames: "愛称を控える", flourishes: "自然な言い方をする", support: "まず話を聞く" },
+    moreTopics: { length: "詳しく返す", questions: "話題に合う質問を増やす", nicknames: "親しい呼び方を増やす", flourishes: "キャラクターらしい表現を増やす", support: "悩みには助言もする" },
+    contexts: { all: "すべての場面", chat: "日常会話", work: "作業中", wechat: "WeChat", qq: "QQ" },
+    strong: "明確な好み",
   },
 };
 
@@ -54,10 +63,11 @@ export function AssistantCompanionReferences({ references }: { references?: read
     <summary>{labels.title}</summary>
     <p>{labels.provided}</p>
     <ul>{references.map(item => {
-      const label = item.kind === "preference" ? labels.topics[item.topic]
+      const label = item.kind === "preference" ? (item.direction === "more" ? labels.moreTopics : labels.topics)[item.topic]
         : item.kind === "conversation" ? item.title : item.kind === "chat-history" ? labels.history : item.quote;
       return <li key={JSON.stringify([item.kind, item.conversationId, item.userTurnId, label])}>
         <span>{label}</span>
+        {item.kind === "preference" && <small> · {labels.contexts[item.context ?? "all"]}{item.intensity === "strong" ? ` · ${labels.strong}` : ""}</small>}
         {item.kind === "expression" && item.appeared && <small> · {labels.appeared}</small>}
         {store?.openInReactChatWindow && <button type="button" onClick={() => void openSource(item.conversationId)}>{labels.open}</button>}
       </li>;

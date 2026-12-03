@@ -130,7 +130,11 @@ export async function installSharedBridge(): Promise<void> {
   // Windows 的本机安装会弹 UAC，只由桌面设置入口提供。
   if (window.settings) {
     delete window.settings.getSandboxStatus;
+    delete window.settings.getWorktreeSandboxStatus;
     delete window.settings.repairSandbox;
+    delete window.settings.listSandboxRuntimeDirectories;
+    delete window.settings.addSandboxRuntimeDirectory;
+    delete window.settings.removeSandboxRuntimeDirectory;
   }
   const moments = (window as any).moments;
   const createPost = moments.createPost;

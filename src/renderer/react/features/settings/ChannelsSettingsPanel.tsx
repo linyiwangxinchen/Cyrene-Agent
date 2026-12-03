@@ -10,6 +10,8 @@ import { useTranslation } from "../../i18n";
 import "./ChannelsSettingsPanel.css";
 import { Card } from "../../components/ui/Card";
 import { ChannelRecoveryPanel, type ChannelRecoveryApi } from "./ChannelRecoveryPanel";
+import { ChannelIdentityPanel } from "./ChannelIdentityPanel";
+import type { ChannelIdentityApi } from "../../../../shared/channel-identity";
 import { QqModuleInstallationCard } from "./QqModuleInstallationCard";
 
 type ChannelId = "wechat" | "feishu" | "qq" | "qqbot";
@@ -78,6 +80,9 @@ function splitChannelUserIds(value: string): string[] {
 export function ChannelsSettingsPanel() {
   const { t } = useTranslation();
   const api = window.settings as unknown as SettingsApi | undefined;
+  const identityApi = useMemo<ChannelIdentityApi | null>(() => api?.channelsIdentityList ? {
+    list: () => api.channelsIdentityList(), save: input => api.channelsIdentitySave(input), revoke: sessionId => api.channelsIdentityRevoke(sessionId),
+  } : null, [api]);
   const recoveryApi = useMemo<ChannelRecoveryApi | null>(() => api?.channelsRecoveryList ? {
     list: () => api.channelsRecoveryList(), retry: input => api.channelsRecoveryRetry(input),
     resolve: input => api.channelsRecoveryResolve(input), cancel: input => api.channelsRecoveryCancel(input),
@@ -371,6 +376,7 @@ export function ChannelsSettingsPanel() {
         </Card>}
       </section>
     </>}
+    {!loading && identityApi && <section className="cy-settings-section"><ChannelIdentityPanel api={identityApi} /></section>}
     {!loading && recoveryApi && <section className="cy-settings-section"><ChannelRecoveryPanel api={recoveryApi} /></section>}
     {channelRows.map(({ id }) => renderChannelDialog(id))}
   </>;

@@ -23,6 +23,19 @@ function atom(
 }
 
 describe("social atom store", () => {
+  it("reads explicitly linked fact scopes without copying or changing ordinary session isolation", () => {
+    const store = createSocialAtomStore();
+    store.replaceForTest([
+      atom("owner", "蓝色杯子", { memoryScope: "owner" }),
+      atom("self", "周末散步", { conversationId: "wechat", memoryScope: "peer:self" }),
+      atom("other", "他人的事", { conversationId: "other", memoryScope: "peer:other" }),
+      atom("expired", "过期的事", { memoryScope: "owner", expiresAt: 10 }),
+    ]);
+    expect(store.listActiveInScopes(["owner", "peer:self"], 20).map(item => item.id)).toEqual(["owner", "self"]);
+    expect(store.listActiveInScopes(["peer:self"], 20).map(item => item.id)).toEqual(["self"]);
+    expect(store.listActive("wechat", 20, "peer:self").map(item => item.id)).toEqual(["self"]);
+    expect(store.getById("owner")?.memoryScope).toBe("owner");
+  });
   it("isolates conversations and filters expired or inactive atoms", () => {
     const store = createSocialAtomStore();
     store.replaceForTest([

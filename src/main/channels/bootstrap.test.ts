@@ -378,6 +378,27 @@ describe("createChannelsSubsystem lifecycle", () => {
     void shutdownChannels;
   });
 
+  it("waits for authoritative accepted-feedback checks before building the channel prompt", async () => {
+    const agentRuntime = makeAgentRuntime();
+    createChannelsSubsystem({ ...makeChannelsDeps(), agentRuntime });
+    channelMocks.getMemoryAccountId.mockReturnValue("fixture-account");
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    channelMocks.recordAcceptedCompanionFeedback.mockImplementationOnce(() => gate);
+    const run = channelMocks.buildAndRunAgent!({ channel: "wechat", chatType: "private", senderId: "user-1", chatId: "user-1",
+      accountId: "fixture-account", text: "以后回复详细一点", at: new Date() }, {
+      sessionId: "channel-session", target: { conversationId: "channel-session" },
+      modelContext: { messages: [], uncertainEffects: [], throughSeq: 0 }, userTurnId: "channel-user", userEntryId: "user-entry", userRevision: 1,
+      assistantTurnId: "channel-assistant", runId: "channel-run", transcriptSink: { getLastAssistantEntryId: () => "reply-entry" },
+    });
+    try {
+      await expect.poll(() => channelMocks.recordAcceptedCompanionFeedback.mock.calls.length).toBe(1);
+      expect(agentRuntime.buildOptions).not.toHaveBeenCalled();
+    } finally { release(); }
+    await run;
+    expect(agentRuntime.buildOptions).toHaveBeenCalledOnce();
+  });
+
   it.each([
     { scenario: "确认账号的私聊", startPrivate: true, finishPrivate: true, accepted: true, feedback: true },
     { scenario: "群聊", chatType: "group" },

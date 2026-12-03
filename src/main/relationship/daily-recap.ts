@@ -16,13 +16,13 @@ interface Fact {
 }
 
 interface Dependencies {
-  material: () => ReturnType<RelationshipLogStore["dailyRecapMaterial"]>;
+  material: () => ReturnType<RelationshipLogStore["dailyRecapMaterial"]> | ReturnType<RelationshipLogStore["getVerifiedDailyRecapMaterial"]>;
   worldDiary: () => readonly XilianDiaryEntry[];
   expressions: () => readonly ExpressionSample[];
   timezone: () => string;
   configured: () => boolean;
   write: (date: string, sources: DailyRecap["sources"], signal: AbortSignal) => Promise<string>;
-  save: (entry: SavedDailyRecap) => void;
+  save: (entry: SavedDailyRecap) => void | Promise<void>;
   now?: () => number;
 }
 
@@ -35,11 +35,11 @@ export function createDailyRecaps(deps: Dependencies) {
   let timer: ReturnType<typeof setInterval> | undefined;
   let controller: AbortController | undefined;
 
-  function collect() {
+  async function collect() {
     const at = now();
     const zone = deps.timezone();
     const clock = worldClock(at, zone);
-    const material = deps.material();
+    const material = await deps.material();
     const days = new Map<string, Fact[]>();
     function add(fact: Fact) {
       if (!fact.text || !Number.isFinite(fact.at) || fact.at > at || fact.date > clock.date) return;
@@ -49,11 +49,11 @@ export function createDailyRecaps(deps: Dependencies) {
     }
     for (const e of material.turns) {
       if (!Number.isFinite(e.createdAt)) continue;
-      add({ date: worldClock(e.createdAt, zone).date, at: e.createdAt, kind: "chat", turn: { id: e.id, conversationId: e.conversationId!, turnId: e.companionTurnId! },
+      add({ date: worldClock(e.createdAt, zone).date, at: e.createdAt, kind: "chat", turn: { id: e.id, conversationId: e.conversationId!, turnId: e.companionTurnId!, ...(e.userEntryId ? { userEntryId: e.userEntryId, userRevision: e.userRevision } : {}) },
         text: "你说：" + clip(e.userText, 160) + "　我回：" + clip(e.assistantText, 120) });
     }
     for (const { turn, quote, scene } of material.expressions) {
-      add({ date: worldClock(turn.at, zone).date, at: turn.at, kind: "expression", turn: { id: turn.id, conversationId: turn.conversationId, turnId: turn.turnId }, privateWord: quote,
+      add({ date: worldClock(turn.at, zone).date, at: turn.at, kind: "expression", turn: { id: turn.id, conversationId: turn.conversationId, turnId: turn.turnId, ...(turn.userEntryId ? { userEntryId: turn.userEntryId, userRevision: turn.userRevision } : {}) }, privateWord: quote,
         text: "私聊里学到「" + quote + "」：" + clip(scene, 110) });
     }
     const samples = deps.expressions();
@@ -113,16 +113,18 @@ export function createDailyRecaps(deps: Dependencies) {
     if (controller) return;
     const request = controller = new AbortController();
     try {
-      const day = collect().find(row => row.due);
+      const day = (await collect()).find(row => row.due);
       if (!day) return;
+      if (request.signal.aborted) return;
       const { date, sources } = day.view;
       const record: SavedDailyRecap = { date, digest: day.digest, turns: day.turns, expressionIds: day.expressionIds, privateWords: day.privateWords, factHashes: day.factHashes, attemptedAt: now() };
       try {
         const text = (await deps.write(date, sources, request.signal)).trim();
         if (text && text.length <= 2400) { record.text = text; record.writtenAt = record.attemptedAt; }
       } catch { /* Keep the evidence visible and retry after the cooldown. */ }
-      if (!request.signal.aborted && collect().find(row => row.view.date === date)?.digest === day.digest) {
-        deps.save(!record.text && day.previous ? { ...day.previous, attemptedAt: record.attemptedAt } : record);
+      const current = await collect();
+      if (!request.signal.aborted && current.find(row => row.view.date === date)?.digest === day.digest) {
+        await deps.save(!record.text && day.previous ? { ...day.previous, attemptedAt: record.attemptedAt } : record);
       }
     } finally {
       if (controller === request) controller = undefined;
@@ -130,7 +132,7 @@ export function createDailyRecaps(deps: Dependencies) {
   }
   const run = () => { void tick().catch(error => console.warn("[DailyRecap] 无法更新每日回顾", error instanceof Error ? error.name : "error")); };
   return {
-    list: () => collect().map(row => row.view),
+    list: async () => (await collect()).map(row => row.view),
     tick,
     start() {
       if (timer) return;

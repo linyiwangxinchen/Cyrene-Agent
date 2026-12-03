@@ -1,4 +1,5 @@
 import { affectPresentation } from "../character-packs/xilian-pack";
+import { resolveIdentitySharing, isIdentitySharingCurrent } from "../channels/owner-identity-links";
 import { app } from "electron";
 import path from "node:path";
 import { InitiativeOpportunityStore } from "../proactive/initiative-opportunities";
@@ -111,7 +112,8 @@ export interface AgentRuntimeDeps {
   citaService: CitaService;
   socialContextScheduler: { schedule: (input: SocialExtractionInput) => void | Promise<void> };
   chatsStore: { getWorkspaceBinding: (conversationId: string) => ({ workspaceRoot: string; displayName: string; boundAt: number } | undefined) | Promise<{ workspaceRoot: string; displayName: string; boundAt: number } | undefined> };
-  socialAtomStore: { listActive: (conversationId: string, now: number, memoryScope?: string) => SocialAtom[] };
+  socialAtomStore: { listActive: (conversationId: string, now: number, memoryScope?: string) => SocialAtom[];
+    listActiveInScopes?: (scopes: readonly string[], now?: number) => SocialAtom[] };
   buildSummaryMemoryContext?: BuildOptionsDeps["buildSummaryMemoryContext"];
   scheduleSummaryTurn?: (input: Parameters<typeof scheduleSummaryTurn>[0]) => void;
   scheduleWikiTurn?: (input: Parameters<typeof scheduleWikiTurn>[0]) => void;
@@ -296,6 +298,8 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
       buildAlwaysOnContext: ((userText, messages, includeProfile) =>
         buildAlwaysOnContext(userText, messages as any, includeProfile, true)) as BuildOptionsDeps["buildAlwaysOnContext"],
       buildVectorMemoryContext,
+      resolveIdentitySharing,
+      isIdentitySharingCurrent,
       buildMemoryCompatibilityContext,
       buildXilianLifeContext: async (userText) => {
         if (!scope) return "";
@@ -394,9 +398,12 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
         return captionImageSafe(filePath, IMAGE_CAPTION_PROMPT, vision.config);
       },
       prepareCitaTurn: (input) => rawDeps.citaService.prepareTurn(input),
-      buildChatSocialContext: async ({ conversationId, memoryScope, query, timezone }) => {
+      buildChatSocialContext: async ({ conversationId, memoryScope, readScopes, query, timezone }) => {
         const now = Date.now();
-        const active = await filterActiveSocialAtoms(rawDeps.socialAtomStore.listActive(conversationId, now, memoryScope));
+        const candidates = readScopes && readScopes.length > 1 && rawDeps.socialAtomStore.listActiveInScopes
+          ? rawDeps.socialAtomStore.listActiveInScopes(readScopes, now)
+          : rawDeps.socialAtomStore.listActive(conversationId, now, memoryScope);
+        const active = await filterActiveSocialAtoms(candidates);
         return buildPersonMemoryContext(active, query, { now, timezone: timezone ?? "Asia/Shanghai" });
       },
       buildMomentsContext: (query, conversationId) => {

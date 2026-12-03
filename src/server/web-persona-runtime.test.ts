@@ -12,6 +12,9 @@ import { WebStore } from "./web-store";
 import { WebFeatureStore } from "./web-feature-store";
 import { modelConfig } from "./web-model-service";
 import { WebPersonaRuntime, cleanWebHistory, isLegacyWebAssistantReply, resolveWebStyle, shippedPromptRoot } from "./web-persona-runtime";
+import { RelationshipLogStore } from "../main/relationship/relationship-log-core";
+import { createCompanionSourceAuthority } from "../main/relationship/companion-source-authority";
+import { getConversationDatabase } from "../main/storage/conversation-database-client";
 
 const directories: string[] = [];
 afterEach(async () => { for (const dir of directories.splice(0)) await rm(dir, { recursive: true, force: true }); });
@@ -29,6 +32,22 @@ async function fixture(mode: ConversationMode = "chat") {
 }
 
 describe("Web persona parity and continuity", () => {
+  it("uses the shared CTA source barrier for cross-chat preferences in the server prompt", async () => {
+    const f = await fixture();
+    const database = getConversationDatabase(f.dataDir);
+    try {
+      const source = await database.call<{ id: string }>("chats.createSession", { mode: "chat" });
+      await database.call("transcript.append", source.id, { id: "preference-source", kind: "user", turnId: "u-style", revision: 1, at: 1, payload: { text: "以后回复详细一点" } });
+      const learned = new RelationshipLogStore(path.join(f.dataDir, "relationship-log.json"), { sourceAuthority: createCompanionSourceAuthority(f.dataDir) });
+      await learned.updatePreferences({ learnPrivateExpressions: true });
+      await learned.recordAcceptedCompanionFeedback({ conversationId: source.id, userTurnId: "u-style", userEntryId: "preference-source", userRevision: 1,
+        text: "以后回复详细一点", speechScope: "owner", channel: "web" });
+      expect(JSON.stringify((await f.build({ currentUserText: "继续聊天" })).messages)).toContain("解释充分一些");
+      // Simulate derived cleanup being skipped: only the authoritative conversation is deleted.
+      await database.call("chats.deleteSession", source.id);
+      expect(JSON.stringify((await f.build({ currentUserText: "继续聊天" })).messages)).not.toContain("解释充分一些");
+    } finally { await database.close(); }
+  });
   it.each(["chat", "work", "code", "learn"] as const)("loads the exact original %s files, with mode isolation", async mode => {
     const f = await fixture(mode);
     const built = await f.build();

@@ -91,6 +91,55 @@ async function buildAgentRunOptions(
 }
 
 describe("build-options", () => {
+  it("uses explicitly shared dimensions independently and keeps peer writes scoped", async () => {
+    const deps = createBuildDeps();
+    const scope = "peer:wechat-linked";
+    deps.loadGeneralSettings = () => ({ chatSocialContextEnabled: true });
+    deps.loadUserProfile = () => ({ nickname: "私密昵称", defaultCity: "仅事实城市" });
+    deps.buildEnvironmentContext = () => "ENV";
+    deps.buildRelationshipContext = vi.fn(async () => "REL");
+    deps.buildChatSocialContext = vi.fn(async () => ({ contextBlock: "SHARED_FACT", retrievedAtoms: [] }));
+    const shared = { revision: 1, sourceScope: scope, scopes: {
+      facts: [scope, "owner"], relationship: [scope], addressing: [scope], expression: [scope, "owner"],
+    } };
+    deps.resolveIdentitySharing = vi.fn(() => shared);
+    deps.isIdentitySharingCurrent = () => true;
+    const input = { executionMode: "chat", mode: "chat", channel: "wechat", memoryScope: scope, sessionId: "linked",
+      currentUser: { turnId: "u", text: "你记得吗" }, modelContext: { messages: [{ role: "user", content: "你记得吗" }], uncertainEffects: [], throughSeq: 0 } };
+    const result = await buildAgentRunOptions(input, deps);
+    expect(result.options.memoryScope).toBe(scope);
+    expect(deps.buildChatSocialContext).toHaveBeenCalledWith(expect.objectContaining({ memoryScope: scope, readScopes: [scope, "owner"] }));
+    expect(vi.mocked(deps.buildRelationshipContext).mock.calls[0][8]).toEqual(shared.scopes);
+    expect(result.options.soulRuntimeContext).toContain("仅事实城市");
+    expect(result.options.soulRuntimeContext).not.toContain("私密昵称");
+    expect(result.options.soulSystemBaseContent).toContain("【昔涟原作语感参考】");
+    deps.isIdentitySharingCurrent = () => false;
+    await expect(buildAgentRunOptions(input, deps)).rejects.toThrow("IDENTITY_SHARING_CHANGED");
+    deps.isIdentitySharingCurrent = () => true;
+    await buildAgentRunOptions({ ...input, privateRelationshipContext: false }, deps);
+    expect(deps.resolveIdentitySharing).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps original voice references stable across private turns without changing output data", async () => {
+    const deps = createBuildDeps();
+    const run = (text: string) => buildAgentRunOptions({ mode: "chat", executionMode: "chat", sessionId: "voice",
+      currentUser: { turnId: "u", text }, modelContext: { messages: [{ role: "user", content: text }], uncertainEffects: [], throughSeq: 0 } }, deps);
+    const first = await run("去掉它");
+    const second = await run('只输出 JSON {"ok":true}');
+    expect(first.options.soulSystemBaseContent).toBe(second.options.soulSystemBaseContent);
+    expect(second.options.messages.at(-1)?.content).toContain('只输出 JSON {"ok":true}');
+  });
+
+  it("keeps an own-scope-only fallback usable when stored identity consent is unreadable", async () => {
+    const deps = createBuildDeps();
+    deps.resolveIdentitySharing = sourceScope => ({ revision: -1, sourceScope,
+      scopes: { facts: [sourceScope], relationship: [sourceScope], addressing: [sourceScope], expression: [sourceScope] } });
+    deps.isIdentitySharingCurrent = () => false;
+    const result = await buildAgentRunOptions({ mode: "chat", executionMode: "chat", sessionId: "fallback", channel: "wechat", memoryScope: "peer:fallback123",
+      currentUser: { turnId: "u", text: "嗨" }, modelContext: { messages: [{ role: "user", content: "嗨" }], uncertainEffects: [], throughSeq: 0 } }, deps);
+    expect(result.options.soulRuntimeContext).not.toContain("【本人明确关联的资料】");
+    expect(result.options.memoryScope).toBe("peer:fallback123");
+  });
   it.each(["work", "code"] as const)("%s 在工具循环和最终回复共用的稳定前缀加入昔涟表达，不改任务数据或采样", async mode => {
     const deps = createBuildDeps();
     deps.buildModePrompt = vi.fn(() => "MODE_PERSONA");
@@ -401,7 +450,7 @@ describe("build-options", () => {
     expect(next.options.messages.at(-1)?.content).toContain(nextText);
   });
 
-  it("普通私聊从可见的最近轮次准备本轮动作，不重复注入对话正文", async () => {
+  it("普通私聊从可见的最近轮次准备本轮动作并提供有界原话核对", async () => {
     const deps = createBuildDeps();
     const text = "论文又被退了，今天先别分析原因。";
     const currentUser = { turnId: "u-now", text, visibleContent: text };
@@ -414,9 +463,11 @@ describe("build-options", () => {
       modelContext: { messages: [...messages, { role: "user" as const, content: text }], uncertainEffects: [], throughSeq: 19 },
     };
     const { options } = await buildAgentRunOptions(input, deps);
-    expect(options.soulRuntimeContext).toContain("最近 8 个已完成轮次");
+    expect(options.soulRuntimeContext).toContain("最近 9 个已完成轮次");
     expect(options.soulRuntimeContext).toContain("场景与动作");
-    expect(options.soulRuntimeContext).not.toContain("上一次的正文");
+    expect(options.soulRuntimeContext).toContain("前文核对·只读对话证据");
+    expect(options.soulRuntimeContext).toContain("上一次的正文 8");
+    expect(options.messages.filter(message => message.role === "user")).toHaveLength(10);
     expect(options.companionReplyContext).toContain("省去建议、分析和追问");
     expect(options.messages.at(-1)?.content).toContain(text);
     expect(options.soulSystemBaseContent).not.toContain("说话前的准备");
@@ -454,17 +505,20 @@ describe("build-options", () => {
     ]) {
       await buildAgentRunOptions({ ...input, ...suppressed }, deps);
     }
-    expect(vi.mocked(deps.buildRelationshipContext).mock.calls).toEqual([
-      ["mood", true, "我的杯子到了", true, false, "owner", expect.any(Function)],
+    const calls = vi.mocked(deps.buildRelationshipContext).mock.calls;
+    expect(calls.map(call => call.slice(0, 6))).toEqual([
+      ["mood", true, "我的杯子到了", true, false, "owner"],
       ["mood", true, "我的杯子到了", true, false, "peer:wechat-123"],
-      ["mood", true, "我的杯子到了", true, false, "owner", expect.any(Function)],
-      ["mood", false, undefined, false, false],
-      ["mood", false, undefined, false, false],
-      ["mood", true, undefined, false, false],
-      ["mood", true, undefined, false, false],
-      ["mood", true, undefined, false, false],
-      ["mood", true, undefined, false, false],
+      ["mood", true, "我的杯子到了", true, false, "owner"],
+      ["mood", false, undefined, false, false, undefined],
+      ["mood", false, undefined, false, false, undefined],
+      ["mood", true, undefined, true, false, "owner"],
+      ["mood", true, undefined, false, false, "owner"],
+      ["mood", true, undefined, false, false, "owner"],
+      ["mood", true, undefined, false, false, "owner"],
     ]);
+    expect(calls[5][7]).toMatchObject({ mode: "work", currentUserText: "我的杯子到了" });
+    expect(calls[1][7]).toMatchObject({ mode: "chat", channel: "wechat", currentUserText: "我的杯子到了" });
   });
 
   it("在共享会话的模型请求里隔离私聊资料、相处习惯和朋友圈上下文", async () => {
@@ -1076,7 +1130,7 @@ describe("build-options", () => {
     expect(wechat.options.socialContext).toMatchObject({ enabled: true, userTurnId: "u1", assistantTurnId: "a1" })
     // The tool run keeps its own transcript identity.
     expect(wechat.options.assistantTurnId).toBeUndefined()
-    expect(vi.mocked(deps.buildRelationshipContext).mock.calls[0]).toEqual(["bound-chat", true, "戳～", true, false, "peer:wechat-123"])
+    expect(vi.mocked(deps.buildRelationshipContext).mock.calls[0].slice(0, 6)).toEqual(["bound-chat", true, "戳～", true, false, "peer:wechat-123"])
     expect(deps.prepareCitaTurn).not.toHaveBeenCalled()
 
     const group = await buildAgentRunOptions({ ...base, channel: "wechat", privateRelationshipContext: false }, deps)

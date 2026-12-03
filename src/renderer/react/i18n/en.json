@@ -2098,15 +2098,35 @@
         "full": "Full access"
       },
       "permissionDescription": {
-        "project-read-only": "Read files only within the current workspace, without writes. Commands can run under the same read-only scope when the Windows sandbox is available.",
-        "read-only": "Read local files without modifying them or installing tools. Commands can run with read-only access when the Windows sandbox is available.",
-        "scoped": "Run programs and scripts in the Windows sandbox, with file changes limited to the current workspace. Requires a bound workspace and an available sandbox.",
+        "project-read-only": "File tools can only read the current workspace. Shell uses a separate Windows account; its existing access permissions are described below.",
+        "read-only": "File tools can read local files without modifying them or installing tools. Shell uses a separate Windows account; its existing access permissions are described below.",
+        "scoped": "File tools can modify only the current workspace. Programs and scripts require a bound workspace and an available Windows sandbox, but Shell may retain existing write access outside it.",
         "per-action": "File reads, writes, tool installation and commands require individual approval. Commands still require an available Windows sandbox.",
         "full": "Can run local commands, with a risk of irreversible data loss. Back up important files first and prefer lower permissions."
       },
       "sandbox": {
-        "title": "Windows Shell sandbox",
-        "description": "Commands under restricted permissions currently require Windows and an available sandbox. Installation or repair may show a Windows administrator prompt (UAC). Your file access permissions stay as configured.",
+        "runtime": {
+          "title": "Additional runtime directories (read / execute)",
+          "description": "Common Node, Python and Git installations are detected automatically. Additional directories provide read/execute access. Worktree subtasks use them through an independent container; ordinary commands use sandbox-account grants and retain existing Windows permissions. Wait for commands to finish before editing. Revoked directories are no longer granted automatically.",
+          "add": "Choose directory",
+          "remove": "Revoke",
+          "empty": "No additional directories",
+          "unavailable": "Directory unavailable",
+          "errors": {
+            "load_failed": "Could not load runtime directories. Reopen settings.",
+            "invalid_directory": "Choose an existing local runtime directory. Network directories are not supported.",
+            "broad_directory": "Drive, profile and system directories cannot be granted. Choose a specific runtime installation.",
+            "overlapping_directory": "This directory overlaps an existing grant. Revoke the existing directory before choosing a different scope.",
+            "busy": "Commands are still running. Wait or stop them before changing access.",
+            "cleanup_failed": "Previous sandbox access could not be fully removed. The list is unchanged. Check and repair the sandbox.",
+            "save_failed": "Could not save runtime access. Check the application settings directory and try again.",
+            "not_found": "This directory is no longer listed. Reopen settings.",
+            "unsupported_platform": "Additional runtime directories require the Windows sandbox.",
+            "settings_unreadable": "Runtime directory settings cannot be read. The original file is preserved and extra directories are disabled. Repair the settings and reopen this page; changes are blocked."
+          }
+        },
+        "title": "Regular Shell sandbox (SRT)",
+        "description": "Ordinary commands use a separate Windows account and retain its existing file permissions. Installation or repair may show a Windows administrator prompt (UAC). Worktree subtasks use an independent native Windows container on supported systems. Local programs can run, extra runtimes have read/execute access, and networking is disabled by default.",
         "check": "Check again",
         "repair": "Install / repair",
         "checking": "Checking sandbox status…",
@@ -2124,6 +2144,9 @@
           "cancelled": "Sandbox installation or repair was cancelled"
         },
         "diagnostics": {
+          "worktree_read_only": "Read-only permissions do not allow a writable Shell for worktree subtasks. Use read-only file tools.",
+          "worktree_shell_unsupported": "The current worktree container does not support the Git Bash MSYS runtime. Rewrite the command for CMD or native Node. Reinstalling the sandbox does not resolve this compatibility limitation.",
+          "write_boundary_unverified": "The worktree container could not be prepared, so the subtask Shell did not run. Check the working directory, executor and native Windows container support; update Windows or the app and retry. Raising the parent task's permissions does not bypass the container requirement.",
           "module_unavailable": "The sandbox component could not be loaded. Repair or reinstall Cyrene.",
           "binary_missing": "The sandbox executable is missing. Check your security software's quarantine, then repair or reinstall Cyrene.",
           "not_provisioned": "The sandbox account has not been created. Select Install / repair.",
@@ -2141,6 +2164,26 @@
           "busy": "Shell commands are still running. Wait for them to finish or stop them before repairing.",
           "environment_disabled": "CYRENE_SRT explicitly disables the sandbox. Update the launch environment and restart Cyrene before checking again; this button does not override that setting.",
           "unsupported_platform": "This sandbox supports Windows only."
+        },
+        "worktree": {
+          "title": "Worktree task container (MXC)",
+          "description": "Independent of the regular Shell sandbox. Checks native Windows capabilities without installing components, requesting UAC, or changing file permissions. CMD and native programs only; network access is denied by default.",
+          "check": "Check worktree container",
+          "checking": "Checking native container capabilities…",
+          "states": {
+            "available": "Native container capability check passed",
+            "unsupported": "Required container capabilities are unsupported",
+            "failed": "Worktree container check failed"
+          },
+          "availableDetail": "Commands, working directories, and dependencies are verified at execution time. This check does not run a task.",
+          "diagnostics": {
+            "unsupported_platform": "Worktree Shell currently supports Windows only. Dedicated file tools remain available.",
+            "helper_missing": "The bundled MXC executable is missing. Repair or update the application; source checkouts must run prepare:mxc first.",
+            "helper_unreadable": "The MXC executable cannot be read. Check application files or security software.",
+            "probe_failed": "The MXC capability check did not complete. Retry, then update Windows and the application if it persists.",
+            "probe_invalid": "MXC returned an unrecognized result. Repair or update the application.",
+            "unsupported_policy": "This Windows version lacks required native container or UI isolation capabilities. Update Windows and retry. Installing the regular Shell sandbox cannot provide these capabilities."
+          }
         }
       },
       "fullAccessTitle": "Enable full access?",
@@ -3198,5 +3241,14 @@
     "clearConfirm": "Clear all search history?",
     "clearDescription": "All saved searches will be permanently deleted.",
     "cancel": "Cancel"
+  },
+  "companionLearning": {
+    "active": "In use",
+    "pending": "Awaiting confirmation",
+    "paused": "Paused",
+    "restoreDefault": "Restore original expression style",
+    "reverification": "A recent check failed. Two new successful checks are required before reuse.",
+    "sourceUnavailable": "Some learning sources cannot currently be verified and are excluded from use. The records are retained for a later check.",
+    "scopeHelp": "An explicit lasting request can save a preference; implicit feedback needs confirmation from distinct messages. A request for this turn affects only this turn. Remember chat preferences controls learning and using preferences. Cross-chat expression learning allows new private chats with the same identity to reuse preferences and shared wording. Expression sharing in an identity link separately controls preference sharing between linked identities; disabling cross-chat learning does not revoke that permission. Pausing the relationship or disabling recording suspends learning. Changes apply after saving."
   }
 }

@@ -341,6 +341,9 @@ export interface SettingsApi {
   reconnectMcpServer?: (id: string) => Promise<{ ok: boolean; error?: string; toolIds?: string[] }>;
   listMcpServerConfigs?: () => Promise<McpServerConfigView[]>;
   getPermissionLevel?: () => Promise<{ level: "read-only" | "scoped" | "per-action" | "full" }>;
+  listSandboxRuntimeDirectories?: () => Promise<import("../../../shared/sandbox-status").SandboxRuntimeDirectories>;
+  addSandboxRuntimeDirectory?: () => Promise<import("../../../shared/sandbox-status").SandboxRuntimeDirectoryResult>;
+  removeSandboxRuntimeDirectory?: (id: string) => Promise<import("../../../shared/sandbox-status").SandboxRuntimeDirectoryResult>;
   setPermissionLevel?: (level: string) => Promise<{ ok: boolean; level?: string; error?: string }>;
   // 计划模式开关（renderer → main）：显式设置 on/off
   setPlanMode?: (payload: { conversationId: string; target: "on" | "off"; workspaceRoot?: string }) => Promise<{ ok: boolean; state?: string; reason?: string }>;
@@ -387,6 +390,9 @@ export interface SettingsApi {
   }>;
   channelsContextBind: (payload: { sessionId: string; conversationId: string }) => Promise<{ ok: boolean; error?: string }>;
   channelsContextUnbind: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
+  channelsIdentityList: import("../../../shared/channel-identity").ChannelIdentityApi["list"];
+  channelsIdentitySave: import("../../../shared/channel-identity").ChannelIdentityApi["save"];
+  channelsIdentityRevoke: import("../../../shared/channel-identity").ChannelIdentityApi["revoke"];
   onChannelsInstallProgress: (callback: (progress: { channel: string; phase: string; pct: number }) => void) => (() => void) | void;
   onChannelsWechatQrcode: (callback: (dataUrl: string) => void) => (() => void) | void;
   onChannelsWechatLoginDone: (callback: (payload: { ok: boolean; botId?: string; error?: string }) => void) => (() => void) | void;

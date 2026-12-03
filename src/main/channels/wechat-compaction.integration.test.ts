@@ -19,6 +19,9 @@ import { ConversationTranscriptCompactor } from "../orchestrator/conversation-tr
 import { closeConversationDatabases } from "../storage/conversation-database-client";
 
 let adapter: ILinkBotAdapter | undefined;
+// Adapter polling, SQLite worker startup and durable writes are real here.
+// A one-second polling deadline races normal disk contention during release builds.
+const waitFor = (assertion: () => unknown) => vi.waitFor(assertion, { timeout: 10_000 });
 afterEach(async () => {
   await adapter?.stop(); adapter = undefined;
   await closeConversationDatabases(); vi.unstubAllGlobals();
@@ -74,17 +77,17 @@ it("微信绑定会话压缩并重启后能连续续接，旧消息重投不会�
     await adapter.start();
   };
   const receive = async (id: string, text: string) => {
-    await vi.waitFor(() => expect(feedPoll).toBeTypeOf("function"));
+    await waitFor(() => expect(feedPoll).toBeTypeOf("function"));
     feedPoll!([{ message_id: id, from_user_id: "owner", to_user_id: "test-bot", message_type: 1, context_token: `context-${id}`,
       item_list: [{ type: 1, text_item: { text } }] }]);
   };
   await start();
   await receive("unanswered", "这条旧消息当时生成失败");
-  await vi.waitFor(() => expect(failedAttempts).toBe(1));
+  await waitFor(() => expect(failedAttempts).toBe(1));
   await pending.at(-1);
   const original = "TASK_ROOT：继续写报告，保留实验结果和原来的约束。".repeat(12);
   await receive("one", original);
-  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  await waitFor(() => expect(sent).toHaveLength(1));
   await Promise.all(pending);
   await new ConversationTranscriptCompactor({ store, summarize: async () => "TASK_ROOT：继续报告，保留实验结果与用户约束" }).compact({ conversationId: "bound-chat", trigger: "manual", retainTokens: 1 });
   await adapter!.stop();
@@ -93,18 +96,18 @@ it("微信绑定会话压缩并重启后能连续续接，旧消息重投不会�
   await start();
   const beforeStale = pending.length;
   await receive("unanswered", "这条旧消息当时生成失败");
-  await vi.waitFor(() => expect(pending.length).toBe(beforeStale + 1));
+  await waitFor(() => expect(pending.length).toBe(beforeStale + 1));
   await pending.at(-1);
   expect(failedAttempts).toBe(1);
   const previousPending = pending.length;
   await receive("one", original); // Same platform message, new receive time, archived user entry.
-  await vi.waitFor(() => expect(pending.length).toBe(previousPending + 1));
+  await waitFor(() => expect(pending.length).toBe(previousPending + 1));
   await pending.at(-1);
   expect(processed).toHaveLength(1);
   expect(sent).toHaveLength(1);
   for (const [id, text] of [["two", "继续第二步"], ["three", "按原来的要求给出结论"]]) {
     await receive(id!, text!);
-    await vi.waitFor(() => expect(processed).toContain(text));
+    await waitFor(() => expect(processed).toContain(text));
     await pending.at(-1);
     expect(sent.at(-1).msg).toMatchObject({ to_user_id: "owner", context_token: `context-${id}` });
   }

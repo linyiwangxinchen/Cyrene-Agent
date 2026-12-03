@@ -52,7 +52,8 @@ import { initializeKnowledgeBase } from "../../main/knowledge-base/knowledge-bas
 import { registerKnowledgeBaseIpc } from "../../main/knowledge-base/knowledge-base-ipc";
 import { registerMemoryUserToolIpc } from "../../main/memory/memory-user-ipc";
 import { registerWikiMemoryIpc } from "../../main/memory/wiki-memory-ipc";
-import { initializeSummaryMemoryScheduler, enableSummaryMemoryScheduler, scheduleSummaryTurn, flushAllSummaryMemory } from "../../main/memory/summary-memory-scheduler";
+import { initializeSummaryMemoryScheduler, enableSummaryMemoryScheduler, scheduleSummaryTurn, disposeSummaryMemoryScheduler } from "../../main/memory/summary-memory-scheduler";
+import { setSummaryRetrievalIndexEnabled, disposeSummaryRetrievalIndex } from "../../main/memory/summary-index-query";
 import { initializeWikiMemoryScheduler, enableWikiMemoryScheduler, scheduleWikiTurn } from "../../main/memory/wiki-memory-scheduler";
 import { formatMemoryLlmError } from "../../main/memory/memory-llm-errors";
 import { createWikiChatSourceReader } from "../../main/memory/wiki-source";
@@ -166,13 +167,16 @@ export async function startHeadlessCore() {
   await social.scheduler.resumePending().catch(error => console.warn("[SocialMemory] recovery failed", formatMemoryLlmError(error)));
   initializeSummaryMemoryScheduler({ userDataRoot: root, sessions: chatsStore, onError: (conversationId, error) => console.error("[SummaryMemory]", conversationId, formatMemoryLlmError(error)) });
   enableSummaryMemoryScheduler(isSummaryMemoryEnabled());
+  setSummaryRetrievalIndexEnabled(root, isPersonalMemoryEnabled());
   const migration = createConversationSessionMigration(root);
   initializeWikiMemoryScheduler({ userDataRoot: root, sourceReader: createWikiChatSourceReader({ transcriptStore: getConversationTranscriptStore(root), listSessions: chatsStore.listSessions, ensureConversationMigrated: id => migration.ensureConversationMigrated(id) }), onError: (conversationId, error) => console.error("[WikiMemory]", conversationId, formatMemoryLlmError(error)) });
   await enableWikiMemoryScheduler(loadModelSettings().memoryMode === "wiki");
   await initWorldbook();
   async function switchMemoryMode(mode: any) {
     if (mode !== "off" && !isPersonalMemoryEnabled()) await social.scheduler.discardPending();
+    if (mode !== "vector") memoryScheduler.dispose();
     setMemoryMode(mode);
+    setSummaryRetrievalIndexEnabled(root, mode !== "off");
     if (mode === "off") await social.scheduler.discardPending();
     enableSummaryMemoryScheduler(mode === "summary");
     await enableWikiMemoryScheduler(mode === "wiki");
@@ -206,7 +210,7 @@ export async function startHeadlessCore() {
       conversationId: id, userDataRoot: root, getSessionRecord: chatsStore.getSessionRecord, recallPlan, timeZone,
     }),
     scheduleSummaryTurn, scheduleWikiTurn, socialAtomStore: social.store,
-    buildPluginPromptContext: (input, scope) => pluginPromptRegistry.build(input, input.privateCompanion && input.conversationId ? getRelationshipStore().blockedExpressions(input.conversationId, input.userText, scope) : undefined, loadGeneralSettings().conversationExpressionSources),
+    buildPluginPromptContext: async (input, scope) => pluginPromptRegistry.build(input, input.privateCompanion && input.conversationId ? await getRelationshipStore().getVerifiedBlockedExpressions(input.conversationId, input.userText, scope) : undefined, loadGeneralSettings().conversationExpressionSources),
     publishPluginHostEvent: (event, payload) => plugins ? plugins.publishHostEvent(event, payload) : Promise.resolve(),
     publishToolFinished: event => lifecycle.publishToolFinished(event), transcriptCompactor,
   });
@@ -368,6 +372,8 @@ export async function startHeadlessCore() {
       return closing ??= (async () => {
         try {
           app.emit("before-quit");
+          memoryScheduler.dispose(); await disposeSummaryMemoryScheduler();
+          await disposeSummaryRetrievalIndex(root);
           await disposeShellCompletionDispatch();
           voice.close(); ttsSession.cancelAll();
           mcpAbort.abort(); await restoreMcp;
@@ -375,7 +381,7 @@ export async function startHeadlessCore() {
           toast.dispose();
           scheduler.stop(); proactive.stopWorld(); proactive.stopProactiveTrigger(); momentsService.stopReactionScanner(); await browser.close(); await music.shutdown();
           await channels.shutdown(); await plugins?.stop();
-          await flushAllSummaryMemory(); await enableWikiMemoryScheduler(false); await flushRAGStore(); await flushUsage();
+          await enableWikiMemoryScheduler(false); await flushRAGStore(); await flushUsage();
           await disposeVectorMemory();
           await lsp.disposeAll(); await git.dispose(); await knowledge.close(); ipc.dispose();
         } finally {

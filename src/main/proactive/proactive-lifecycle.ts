@@ -75,7 +75,7 @@ export interface ProactiveLifecycle {
   initializeProactiveChatService: () => void;
   initializeProactiveTrigger: () => void;
   stopProactiveTrigger: () => void;
-  getDailyRecaps: () => DailyRecap[];
+  getDailyRecaps: () => Promise<DailyRecap[]>;
   startWorld: () => void;
   stopWorld: () => void;
   getProactiveChatService: () => ProactiveChatService | null;
@@ -105,7 +105,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
   const amphoreus = createAmphoreusRuntime(worldStore);
   const recapSettings = () => resolveSessionModelSettings(loadModelSettings(), {});
   const recaps = createDailyRecaps({
-    material: () => getRelationshipStore().dailyRecapMaterial(),
+    material: () => getRelationshipStore().getVerifiedDailyRecapMaterial(),
     worldDiary: () => worldStore.readDataSnapshot().diary,
     expressions: () => pluginPromptRegistry.listExpressions(),
     timezone: () => resolveChatContextTimezone(loadUserProfile().timezone),
@@ -344,12 +344,12 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
 
   const memorySettingsChanged = () => generationMemoryVersion !== undefined && generationMemoryVersion !== getMemoryModeVersion();
 
-  function selectProactiveExpression(query: string, context: ProactiveDeliveryContext, target: ProactiveDeliveryTarget) {
+  async function selectProactiveExpression(query: string, context: ProactiveDeliveryContext, target: ProactiveDeliveryTarget) {
     const allowedOwners = options.loadGeneralSettings().proactiveExpressionSources;
     if (!allowedOwners?.length) return Promise.resolve(undefined);
     const scope = target === "local" ? "owner" : context.recipientScope;
     const blockedExpressions = scope && context.conversationId
-      ? getRelationshipStore().blockedExpressions(context.conversationId, "", scope) : undefined;
+      ? await getRelationshipStore().getVerifiedBlockedExpressions(context.conversationId, "", scope) : undefined;
     return pluginPromptRegistry.selectExpressionContext({ use: "proactive", userText: query, allowedOwners, blockedExpressions });
   }
 

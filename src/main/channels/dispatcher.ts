@@ -29,6 +29,8 @@ import type { ChannelRateLimiter } from "./rate-limiter";
 import type { KeyedQueue } from "./keyed-queue";
 import type { ChannelDeliveryService } from "./delivery-service";
 import type { OutgoingComposer } from "./outgoing-composer";
+import { combineChatMessages, type ChannelChatBatch } from "./chat-message-batch";
+import { isIdentitySharingCurrent, requiresIdentityRecipientIsolation, resolveIdentitySharing, watchIdentitySharing } from "./owner-identity-links";
 import {
   makeSessionId,
   formatChannelUserText,
@@ -68,6 +70,7 @@ export interface ChannelConversationJournal {
   }): Promise<{ id: string; revision?: number }>;
   appendPresentation(conversationId: string, messageId: string, patchRevision: number, patch: Record<string, unknown>): Promise<unknown>;
   appendPresentationNext?(conversationId: string, messageId: string, mutationKey: string, patch: Record<string, unknown>): Promise<unknown>;
+  appendRewind?(conversationId: string, input: { anchorUserTurnId: string; disposition: "keep_user"; runId: string }): Promise<unknown>;
   buildModelContext(conversationId: string, recipient?: ChannelRecipientContext): Promise<MaterializedTranscript>;
   getChannelTurnState?(conversationId: string, input: {
     userTurnId: string;
@@ -104,6 +107,11 @@ export interface ChannelAgentInput {
   signal?: AbortSignal;
   /** Harness/Agent 阶段更新，供 /status 查询。 */
   onProgress?: (stage: string) => void;
+  /** Only uncommitted pure Chat drafts may be revised by a following message. */
+  isCurrentReply?: () => boolean;
+  isContextCurrent?: () => boolean;
+  onExecutionStarted?: () => void;
+  sourceMessages?: Array<{ message: IncomingMessage; userEntryId: string; userTurnId: string; userRevision?: number }>;
 }
 
 /** Dispatcher 配置（依赖注入）。 */
@@ -152,6 +160,7 @@ export interface DispatcherDeps {
   readonly sendProgressUpdates?: boolean;
   /** 软确认延迟；测试可缩短，生产默认 2500ms。 */
   readonly progressDelayMs?: number;
+  readonly cancelPending?: (msg: IncomingMessage, includeRunning?: boolean) => number;
 }
 
 interface ActiveChannelRun {
@@ -203,7 +212,7 @@ export class ChannelDispatcher {
     return Promise.resolve(this.deps.context.resolveDispatchContext(makeSessionId(msg.channel, msg.chatId)));
   }
 
-  async handleIncoming(msg: IncomingMessage, options: { context?: DispatchContext; onFailure?: (error: string) => void; canContinue?: () => boolean } = {}): Promise<OutgoingMessage | null> {
+  async handleIncoming(msg: IncomingMessage, options: { context?: DispatchContext; onFailure?: (error: string) => void; canContinue?: () => boolean; batch?: ChannelChatBatch } = {}): Promise<OutgoingMessage | null> {
     const sessionId = makeSessionId(msg.channel, msg.chatId);
     // 读取设置会同步刷新限速器，必须发生在本轮额度消费之前。
     void this.settings;
@@ -238,7 +247,7 @@ export class ChannelDispatcher {
       const execute = async () => {
         if (options.canContinue && !options.canContinue()) return null;
         await this.deps.context.validateDispatchContext?.(context);
-        return this.processIncoming(msg, context, options.onFailure, options.canContinue);
+        return this.processIncomingCanonical(msg, context, options.onFailure, options.canContinue, options.batch);
       };
       return withConversationRun(resolveChannelConversationTarget(context).conversationId, execute);
     });
@@ -262,8 +271,12 @@ export class ChannelDispatcher {
     context: DispatchContext,
     onFailure?: (error: string) => void,
     canContinue?: () => boolean,
+    batch?: ChannelChatBatch,
+    seenSources = new Set<string>(),
   ): Promise<OutgoingMessage | null> {
     const journal = this.deps.journal!;
+    const sources = batch?.messages() ?? [msg];
+    msg = combineChatMessages(sources);
     const target = resolveChannelConversationTarget(context);
     const turnId = makeChannelTurnId(msg, "user");
     const assistantTurnId = makeChannelTurnId(msg, "assistant");
@@ -271,13 +284,14 @@ export class ChannelDispatcher {
     this.deps.context.recordIncomingSession(msg, context);
     rememberProactiveChannelRecipient(msg, context.sessionId);
 
-    const userEntry = await journal.appendUser(target.conversationId, {
-      id: `channel:${turnId}`,
-      turnId,
-      text: formatChannelUserText(msg),
-      at: msg.at.getTime(),
-      attachments: toJournalAttachments(msg),
-    });
+    const sourceEntries = [];
+    for (const message of sources) {
+      const sourceTurn = makeChannelTurnId(message, "user");
+      const entry = await journal.appendUser(target.conversationId, { id: `channel:${sourceTurn}`, turnId: sourceTurn,
+        text: formatChannelUserText(message), at: message.at.getTime(), attachments: toJournalAttachments(message) });
+      sourceEntries.push({ message, userEntryId: entry.id, userTurnId: sourceTurn, userRevision: entry.revision });
+    }
+    const userEntry = { id: sourceEntries[sourceEntries.length - 1].userEntryId, revision: sourceEntries[sourceEntries.length - 1].userRevision };
     const existingTurn = await journal.getChannelTurnState?.(target.conversationId, {
       userTurnId: turnId,
       assistantTurnId,
@@ -306,11 +320,20 @@ export class ChannelDispatcher {
       }
       return null;
     }
-    this.broadcastIncoming(msg);
-    this.appendIncomingAuditLog(msg);
     const recipientScope = this.deps.resolveTrustedRecipientScope?.(msg);
-    const userPresentation = {
-      content: msg.text,
+    const identity = recipientScope ? resolveIdentitySharing(recipientScope) : undefined;
+    const sharesIdentity = identity && Object.values(identity.scopes).some(scopes => scopes.length > 1);
+    const identityRecipientIsolation = Boolean(recipientScope && requiresIdentityRecipientIsolation(recipientScope));
+    let identityCancelled = false;
+    const canSend = () => !identityCancelled && (!canContinue || canContinue()) && (!sharesIdentity || isIdentitySharingCurrent(identity!));
+    if (!canSend()) { onFailure?.("channel_context_or_identity_sharing_changed"); return null; }
+    for (const source of sourceEntries) {
+      if (seenSources.has(source.userEntryId)) continue;
+      seenSources.add(source.userEntryId);
+      this.broadcastIncoming(source.message);
+      this.appendIncomingAuditLog(source.message);
+      const userPresentation = {
+      content: source.message.text,
       channelSource: {
         channel: msg.channel,
         chatType: msg.chatType ?? "private",
@@ -319,16 +342,18 @@ export class ChannelDispatcher {
       },
     } as const;
     try {
-      if (journal.appendPresentationNext) await journal.appendPresentationNext(target.conversationId, userEntry.id, "channel:user:delivery", userPresentation);
-      else await journal.appendPresentation(target.conversationId, userEntry.id, 1, userPresentation);
+      if (journal.appendPresentationNext) await journal.appendPresentationNext(target.conversationId, source.userEntryId, "channel:user:delivery", userPresentation);
+      else await journal.appendPresentation(target.conversationId, source.userEntryId, 1, userPresentation);
     } catch (error) { console.warn(LOG, "渠道用户展示更新失败:", error); }
+    }
     const modelContext = this.deps.resolveTrustedRecipientScope
       ? await journal.buildModelContext(target.conversationId, {
         currentUserEntryId: userEntry.id,
         recipientScope,
-        otherBinding: Boolean(this.deps.hasOtherBinding?.(target.conversationId, context.sessionId)),
+        otherBinding: identityRecipientIsolation || Boolean(this.deps.hasOtherBinding?.(target.conversationId, context.sessionId)),
       })
       : await journal.buildModelContext(target.conversationId);
+    if (identityRecipientIsolation) modelContext.messages.unshift({ role: "system", content: "本人关联只按已选择的维度共享信息，不合并原始聊天。此渠道历史已隔离未投递的回复和工具细节；未投递不等于未执行。继续先前任务前应核对原执行记录，不得因为这里看不到结果而自动重跑任何操作。" });
     const transcriptSink = journal.createRunSink({
       conversationId: target.conversationId,
       runId,
@@ -351,6 +376,13 @@ export class ChannelDispatcher {
       lastProgressAt: 0,
     };
     this.activeRuns.set(activeKey, activeRun);
+    const stopWatchingIdentity = identity ? watchIdentitySharing(identity, () => {
+      identityCancelled = true;
+      activeRun.cancelRequested = true;
+      activeRun.stage = "本人共享范围已更改，正在停止";
+      controller.abort("identity_sharing_changed");
+    }) : undefined;
+    let executionStarted = false;
     let progressTimer: ReturnType<typeof setTimeout> | undefined;
     const sendProgress = (text: string, operation: string): void => {
       activeRun.progressSent = true;
@@ -399,12 +431,31 @@ export class ChannelDispatcher {
         runId,
         signal: controller.signal,
         onProgress: updateProgress,
+        isCurrentReply: () => !batch?.hasPending() && canSend(),
+        isContextCurrent: canSend,
+        onExecutionStarted: () => { executionStarted = true; batch?.disableRevision(); },
+        ...(batch ? { sourceMessages: sourceEntries } : {}),
       });
     } catch (err) {
       this.logAgentFailure(msg, err);
       onFailure?.(err instanceof Error ? err.message : String(err));
       return null;
     }
+
+    const abandonUnsent = async () => {
+      if (!executionStarted && journal.appendRewind) await journal.appendRewind(target.conversationId, { anchorUserTurnId: turnId, disposition: "keep_user", runId: randomUUID() });
+      onFailure?.("channel_context_or_identity_sharing_changed");
+    };
+    if (!canSend()) { await abandonUnsent(); return null; }
+    const reviseDraft = async (): Promise<boolean> => {
+      if (!batch?.hasPending() || activeRun.cancelRequested || !journal.appendRewind || !canSend()) return false;
+      // CTA retains every original user entry and archives only the unsent draft.
+      await journal.appendRewind(target.conversationId, { anchorUserTurnId: turnId, disposition: "keep_user", runId: randomUUID() });
+      if (activeRun.cancelRequested || !canSend()) return false;
+      batch.refresh();
+      return true;
+    };
+    if (await reviseDraft()) return await this.processIncomingCanonical(msg, context, onFailure, () => (!canContinue || canContinue()) && !activeRun.cancelRequested, batch, seenSources);
 
     const prepared = await this.deps.composer.compose({
       incoming: msg,
@@ -418,6 +469,8 @@ export class ChannelDispatcher {
       mobileMessageSegmentation: this.deps.loadGeneralSettings().mobileMessageSegmentation,
     });
     try {
+      if (await reviseDraft()) return await this.processIncomingCanonical(msg, context, onFailure, () => (!canContinue || canContinue()) && !activeRun.cancelRequested, batch, seenSources);
+      if (!canSend()) { await abandonUnsent(); return null; }
       // 先落盘保守状态：若进程在远端发送窗口崩溃，下一轮只能看到
       // 未确认，不得把 assistant 的持久化误当成已送达并盲重发。
       try {
@@ -437,12 +490,16 @@ export class ChannelDispatcher {
 
       let deliveryResult: Awaited<ReturnType<ChannelDeliveryService["send"]>>;
       try {
+        if (batch && !batch.seal()) {
+          if (await reviseDraft()) return await this.processIncomingCanonical(msg, context, onFailure, () => (!canContinue || canContinue()) && !activeRun.cancelRequested, batch, seenSources);
+          onFailure?.("chat_draft_superseded"); return null;
+        }
         deliveryResult = await this.deps.delivery.send(prepared.message, {
           operationId: `channel:${assistantTurnId}:delivery`,
           conversationId: target.conversationId,
           assistantTurnId,
           runId,
-          canContinue,
+          canContinue: canSend,
         });
       } catch (error) {
         deliveryResult = {
@@ -508,6 +565,7 @@ export class ChannelDispatcher {
       }
     }
     } finally {
+      stopWatchingIdentity?.();
       if (progressTimer !== undefined) clearTimeout(progressTimer);
       if (this.activeRuns.get(activeKey) === activeRun) this.activeRuns.delete(activeKey);
     }
@@ -529,8 +587,9 @@ export class ChannelDispatcher {
         : "当前没有正在执行的渠道任务。";
       return this.sendControlReply(msg, text, `control:status:${msg.channel}:${msg.chatId}:${msg.messageId ?? Date.now()}`);
     }
+    const cancelledPending = this.deps.cancelPending?.(msg, !active) ?? 0;
     if (!active) {
-      return this.sendControlReply(msg, "当前没有正在执行的渠道任务。", `control:stop-empty:${msg.channel}:${msg.chatId}:${msg.messageId ?? Date.now()}`);
+      return this.sendControlReply(msg, cancelledPending ? `已取消 ${cancelledPending} 条等待处理的消息。` : "当前没有正在执行的渠道任务。", `control:stop-empty:${msg.channel}:${msg.chatId}:${msg.messageId ?? Date.now()}`);
     }
     if (!active.cancelRequested) {
       active.cancelRequested = true;

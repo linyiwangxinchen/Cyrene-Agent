@@ -57,7 +57,26 @@ describe("workspace task experience", () => {
     observe("miss", { method: "list-then-read", outcome: "missed" });
     expect(lessons().map(lesson => lesson.method)).toEqual([method]);
     observe("retry", { method: "list-then-read" });
+    expect(lessons().map(lesson => lesson.method)).toEqual([method]);
+    observe("reverified", { method: "list-then-read" });
     expect(lessons().map(lesson => lesson.method)).toEqual(["list-then-read", method]);
+  });
+
+  it("displays pending, failure-paused and reverified experience without injecting paused methods", async () => {
+    observe("first");
+    expect((await store.snapshot()).taskLearningStates).toMatchObject([{ status: "pending", confirmations: 1 }]);
+    observe("second");
+    expect((await store.snapshot()).taskLearningStates).toMatchObject([{ status: "active", confirmations: 2 }]);
+    observe("failed", { outcome: "missed" });
+    store = new RelationshipLogStore(file);
+    expect((await store.snapshot()).taskLearningStates).toMatchObject([{ status: "paused", pauseReason: "recent_failure", confirmations: 0 }]);
+    observe("retry-one");
+    expect((await store.snapshot()).taskLearningStates).toMatchObject([{ status: "paused", confirmations: 1 }]);
+    expect(lessons()).toEqual([]);
+    observe("retry-two");
+    expect((await store.snapshot()).taskLearningStates).toMatchObject([{ status: "active", confirmations: 2 }]);
+    await store.updatePreferences({ learnTaskMethods: false });
+    expect((await store.snapshot()).taskLearningStates).toMatchObject([{ status: "paused", pauseReason: "disabled" }]);
   });
 
   it("does not record or use experience while disabled and rejects stale runs after settings changes", async () => {
@@ -110,5 +129,68 @@ describe("workspace task experience", () => {
     await store.command({ type: "clear_history", expectedRevision: revision });
     observe("after-clear");
     expect(lessons()).toEqual([]);
+  });
+
+  it("persists verified-task conditions, separates incompatible environments and withdraws source evidence", async () => {
+    const conditions = { validator: "vitest" as const, environment: "a".repeat(64), targetExtension: ".ts" };
+    const evidence = { passed: 2, failed: 0, verifiedFiles: 1 };
+    const record = (turn: string, environment = conditions.environment, failed = 0) => observe(turn, {
+      task: "repair-verified", method: "reproduce-edit-test", outcome: failed ? "missed" : "worked",
+      conditions: { ...conditions, environment }, evidence: { ...evidence, failed },
+    });
+    record("a");
+    record("a");
+    record("b", "b".repeat(64));
+    expect(store.getTaskLessons(workspace, "repair-verified")).toEqual([]);
+    record("c");
+    store = new RelationshipLogStore(file);
+    expect(store.getTaskLessons(workspace, "repair-verified")).toMatchObject([{ confirmations: 2, conditions, evidence }]);
+    record("failure", conditions.environment, 1);
+    expect(store.getTaskLessons(workspace, "repair-verified")).toEqual([]);
+    store.retainCompanionFeedbackTurns("first-chat", new Set(["a", "b", "c"]));
+    expect(store.getTaskLessons(workspace, "repair-verified")).toHaveLength(1);
+    await store.forgetConversation("first-chat");
+    expect(store.getTaskLessons(workspace, "repair-verified")).toEqual([]);
+  });
+
+  it("does not accept a verified method without objective bounded evidence", () => {
+    for (const turn of ["a", "b"]) observe(turn, { task: "repair-verified", method: "reproduce-edit-test" });
+    expect(store.getTaskLessons(workspace, "repair-verified")).toEqual([]);
+  });
+
+  it("suspends a long-successful method immediately and requires two fresh successes after each failure", () => {
+    for (let i = 0; i < 20; i++) observe(`old-success-${i}`);
+    expect(lessons()).toMatchObject([{ confirmations: 20 }]);
+    observe("latest-failure", { outcome: "missed" });
+    store = new RelationshipLogStore(file);
+    expect(lessons()).toEqual([]);
+    observe("retry-one");
+    observe("retry-one");
+    expect(lessons()).toEqual([]);
+    observe("retry-failure", { outcome: "missed" });
+    observe("second-retry-one");
+    expect(lessons()).toEqual([]);
+    observe("second-retry-two");
+    store = new RelationshipLogStore(file);
+    expect(lessons()).toMatchObject([{ confirmations: 2 }]);
+  });
+
+  it("keeps failure and revalidation separate by environment, extension and workspace", () => {
+    const conditions = { validator: "vitest" as const, environment: "a".repeat(64), targetExtension: ".ts" };
+    const base = { task: "repair-verified" as const, method: "reproduce-edit-test" as const, conditions,
+      evidence: { passed: 2, failed: 0, verifiedFiles: 1 } };
+    for (const i of [1, 2, 3]) {
+      observe(`env-a-${i}`, base);
+      observe(`env-b-${i}`, { ...base, conditions: { ...conditions, environment: "b".repeat(64) } });
+      observe(`other-workspace-${i}`, { ...base, workspaceKey: "workspace-b" });
+    }
+    observe("failed-a", { ...base, outcome: "missed", evidence: { passed: 0, failed: 1, verifiedFiles: 1 } });
+    expect(store.getTaskLessons(workspace, "repair-verified")).toMatchObject([{ conditions: { environment: "b".repeat(64) } }]);
+    expect(store.getTaskLessons("workspace-b", "repair-verified")).toHaveLength(1);
+    observe("retry-a-1", base);
+    observe("other-extension", { ...base, conditions: { ...conditions, targetExtension: ".js" } });
+    expect(store.getTaskLessons(workspace, "repair-verified")).toHaveLength(1);
+    observe("retry-a-2", base);
+    expect(store.getTaskLessons(workspace, "repair-verified")).toHaveLength(2);
   });
 });

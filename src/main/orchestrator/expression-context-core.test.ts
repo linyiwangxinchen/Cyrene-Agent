@@ -2,6 +2,20 @@ import { describe, expect, it } from "vitest";
 import { buildChannelSystem, buildCompanionSpeakingContext, buildRecentPhrasingHint } from "./expression-context-core";
 
 describe("recent phrasing hint", () => {
+  it("grounds explicit corrections in the last completed visible reply, without treating tools or quotes as a new intent", () => {
+    const messages = [
+      { role: "user", content: "海报改好了" }, { role: "assistant", content: "这张海报的字更清楚啦。" },
+      { role: "assistant", content: "内部记录", visibility: "internal" },
+      { role: "assistant", content: "工具草稿", toolCalls: [{ id: "t" }] },
+    ];
+    const build = (text: string) => buildCompanionSpeakingContext({ text, messages, owner: true });
+    expect(build("我说的是海报，没让你走呀")).toContain('"text":"这张海报的字更清楚啦。"');
+    expect(build("我说的是海报，没让你走呀")).not.toContain("内部记录");
+    expect(build("我说的是海报，没让你走呀")).not.toContain("工具草稿");
+    expect(build("晚上吃面吧")).toContain("前文核对");
+    expect(buildCompanionSpeakingContext({ text: "你刚才怎么说", owner: true,
+      messages: [{ role: "user", content: "解释" }, { role: "assistant", content: "长".repeat(601) }] })).toContain('"complete":false');
+  });
   it("varies repeated phrases while retaining nicknames and character marks", () => {
     const history = [
       { role: "user", content: "喵～" }, { role: "assistant", content: "喵～人家在呢，雯雯♪" },
@@ -10,10 +24,9 @@ describe("recent phrasing hint", () => {
       { role: "user", content: "喵" }, { role: "assistant", content: "喵～人家在呢，雯雯♪" },
     ];
     const hint = buildRecentPhrasingHint(history, "雯雯");
-    expect(hint).toContain("「喵～人家在呢」");
-    expect(hint).toContain("仍可以保留这个习惯");
-    expect(hint).toContain("保留对方喜欢的称呼");
-    expect(hint).toContain("自称「人家」");
+    expect(hint).toContain("喵～人家在呢，雯雯♪");
+    expect(hint).toContain("不按昵称、音符或「人家」的次数判断好坏");
+    expect(hint).toContain("保留恋人式互动与角色特色");
     expect(hint).not.toMatch(/这次不带|这次不用喊/);
   });
 
@@ -48,9 +61,9 @@ describe("recent phrasing hint", () => {
     expect(channel).toContain("回一句记住了就行，不列清单");
   });
 
-  it("uses the last eight completed turns, ignoring earlier repetitions, tools and internal replies", () => {
+  it("uses at most twelve completed turns, ignoring earlier repetitions, tools and internal replies", () => {
     const mixed = [
-      ...Array.from({ length: 11 }, (_, index) => [
+      ...Array.from({ length: 15 }, (_, index) => [
         { role: "user", content: `一起聊第 ${index} 件事` },
         { role: "assistant", content: index < 3 ? "重复过的开头" : `第${index}种回复` },
       ]).flat(),
@@ -59,7 +72,7 @@ describe("recent phrasing hint", () => {
       { role: "assistant", content: "还在查资料", toolCalls: [{ id: "call" }] },
     ];
     const context = buildCompanionSpeakingContext({ text: "那就晚安。", messages: mixed, owner: true });
-    expect(context).toContain("最近 8 个已完成轮次");
+    expect(context).toContain("最近 12 个已完成轮次");
     expect(context).toContain("简短道别");
     expect(context).not.toMatch(/重复过的开头|内部有答案|还在查资料|近期用语/);
   });
@@ -69,8 +82,8 @@ describe("recent phrasing hint", () => {
       [{ role: "user", content: "嗯" }, { role: "assistant", content }],
     );
     expect(buildRecentPhrasingHint(messages)).toBe("");
-    expect(buildCompanionSpeakingContext({ text: "朋友说「晚安」。", messages, owner: false, nickname: "昵称" }))
-      .not.toMatch(/简短道别|昵称/);
+    expect(buildCompanionSpeakingContext({ text: "朋友说「晚安」。", messages, owner: false, nickname: "私有昵称样本" }))
+      .not.toMatch(/简短道别|私有昵称样本/);
   });
 
   it.each([

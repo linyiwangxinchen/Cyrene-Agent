@@ -41,7 +41,7 @@ it("writes one grounded entry at local night, includes learned sources, and inva
     mood: "平静", source: "life_event", locationId: "okhema", visibility: "shareable" });
   await f.service.tick();
   expect(f.write).not.toHaveBeenCalled();
-  const [draft] = f.service.list();
+  const [draft] = (await f.service.list());
   expect(draft.status).toBe("collecting");
   expect(draft.sources.map(row => row.kind)).toEqual(["chat", "expression", "expression", "expression", "world"]);
   expect(JSON.stringify(draft)).not.toContain("不属于主人的对话");
@@ -49,12 +49,12 @@ it("writes one grounded entry at local night, includes learned sources, and inva
   await Promise.all([f.service.tick(), f.service.tick()]);
   await createDailyRecaps(f.deps).tick();
   expect(f.write).toHaveBeenCalledTimes(1);
-  expect(f.service.list()[0].status).toBe("written");
+  expect((await f.service.list())[0].status).toBe("written");
   vi.advanceTimersByTime(1000);
   await f.chat("owner", "later", "后来我又翻了一页");
-  expect(f.service.list()[0]).toMatchObject({ status: "pending", text: "今天聊到了排练，也记下了新说法。" });
+  expect((await f.service.list())[0]).toMatchObject({ status: "pending", text: "今天聊到了排练，也记下了新说法。" });
   await f.store.forgetConversation("private");
-  expect(f.service.list()[0].text).toBeUndefined();
+  expect((await f.service.list())[0].text).toBeUndefined();
   expect(f.store.dailyRecapMaterial().saved).toEqual([]);
 });
 
@@ -66,15 +66,16 @@ it("backs off after failure and discards a result whose source was removed in fl
   await f.service.tick();
   await f.service.tick();
   expect(f.write).toHaveBeenCalledTimes(1);
-  expect(f.service.list()[0].status).toBe("retry");
+  expect((await f.service.list())[0].status).toBe("retry");
   vi.advanceTimersByTime(3_600_000);
   let resolve!: (text: string) => void;
   f.write.mockImplementationOnce(() => new Promise<string>(r => { resolve = r; }));
   const pending = f.service.tick();
+  await vi.waitFor(() => expect(resolve).toBeTypeOf("function"));
   await f.store.forgetConversation("private");
   resolve("已经删除的素材");
   await pending;
-  expect(f.service.list()).toEqual([]);
+  expect((await f.service.list())).toEqual([]);
   expect(f.store.dailyRecapMaterial().saved).toEqual([]);
 });
 
@@ -84,9 +85,9 @@ it("catches up a previous day after restart and withdraws an archived entry on r
   vi.advanceTimersByTime(24 * 3_600_000);
   await f.service.tick();
   const archived = createDailyRecaps({ ...f.deps, material: () => ({ ...f.deps.material(), turns: [] }) });
-  expect(archived.list()[0]).toMatchObject({ date: "2026-11-24", status: "written" });
+  expect((await archived.list())[0]).toMatchObject({ date: "2026-11-24", status: "written" });
   f.store.retainCompanionFeedbackTurns("private", new Set());
-  expect(archived.list()).toEqual([]);
+  expect((await archived.list())).toEqual([]);
 });
 
 it("leaves a completed conversation-only invitation out of the global preview and model request", async () => {
@@ -102,7 +103,7 @@ it("leaves a completed conversation-only invitation out of the global preview an
   expect(world.readDataSnapshot().diary.find(entry => entry.eventId === action!.id)).toMatchObject({ title, visibility: "private" });
   const service = createDailyRecaps({ ...f.deps, timezone: () => "UTC", worldDiary: () => world.readDataSnapshot().diary });
   vi.setSystemTime(new Date("2026-11-24T21:30:00Z"));
-  expect(JSON.stringify(service.list())).not.toContain(title);
+  expect(JSON.stringify(await service.list())).not.toContain(title);
   await service.tick();
   expect(f.write).toHaveBeenCalledTimes(1);
   expect(JSON.stringify(f.write.mock.calls)).not.toContain(title);
@@ -116,9 +117,9 @@ it("withdraws an already archived recap derived from a now private world entry",
   vi.advanceTimersByTime(120_000);
   await f.service.tick();
   vi.advanceTimersByTime(24 * 3_600_000);
-  expect(createDailyRecaps(f.deps).list()[0]?.status).toBe("written");
+  expect((await createDailyRecaps(f.deps).list())[0]?.status).toBe("written");
   entry.visibility = "private";
-  expect(createDailyRecaps(f.deps).list()).toEqual([]);
+  expect((await createDailyRecaps(f.deps).list())).toEqual([]);
 });
 
 it("discards an in-flight result if all of its world material becomes private", async () => {
@@ -130,10 +131,11 @@ it("discards an in-flight result if all of its world material becomes private", 
   let resolve!: (text: string) => void;
   f.write.mockImplementationOnce(() => new Promise<string>(accept => { resolve = accept; }));
   const pending = f.service.tick();
+  await vi.waitFor(() => expect(resolve).toBeTypeOf("function"));
   expect(f.write).toHaveBeenCalledTimes(1);
   entry.visibility = "private";
   resolve("包含现在私有的素材");
   await pending;
-  expect(f.service.list()).toEqual([]);
+  expect((await f.service.list())).toEqual([]);
   expect(f.store.dailyRecapMaterial().saved).toEqual([]);
 });
