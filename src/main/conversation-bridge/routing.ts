@@ -10,7 +10,6 @@ import { channelManager, type ChannelManager } from "../channels/manager";
 import { getChannelRecoveryStore, type ChannelRecoveryStore } from "../channels/recovery-store";
 import { resumeChannelDelivery } from "../channels/delivery-service";
 import { buildCapabilityTextParts } from "../channels/capability-text";
-import { resolveChannelMemoryScope } from "../channels/memory-scope";
 import type { ChannelId } from "../channels/types";
 import { ConversationJournalService } from "../orchestrator/conversation-journal-service";
 import { getConversationTranscriptStore } from "../orchestrator/conversation-transcript-store";
@@ -18,7 +17,7 @@ import type { ToolContext } from "../orchestrator/tools/registry/tool-context";
 import { getTaskSessionStore } from "../tasks/task-session-store";
 import { getConversationDatabase } from "../storage/conversation-database-client";
 import { loadGeneralSettings } from "../settings/settings-facade";
-import type { BridgeTarget } from "./types";
+import { BRIDGE_CHANNELS, type BridgeTarget } from "./types";
 
 type Session = Pick<ChatSessionMeta, "id" | "title" | "purpose"> & { mode?: ChatSessionMeta["mode"] };
 export interface BridgeRoutingDependencies {
@@ -40,22 +39,23 @@ export interface BridgeDeliveryGuard {
   canContinue?: () => boolean | Promise<boolean>;
 }
 
-const CHANNELS: readonly string[] = ["wechat", "feishu", "qq", "qqbot"];
+const CHANNELS: readonly string[] = BRIDGE_CHANNELS;
 const MODES: readonly string[] = ["chat", "work", "code", "learn"];
 const frozenFields = ["id", "kind", "conversationId", "channel", "sessionId", "targetId", "accountId", "recipientScope", "identityUpdatedAt", "bindingUpdatedAt"] as const;
 const matches = (left: BridgeTarget, right: BridgeTarget) => frozenFields.every(key => left[key] === right[key]);
 
 /** Only host-issued targets cross this boundary. A conversation binding is not owner consent. */
 export function createBridgeRouting(deps: BridgeRoutingDependencies) {
-  function channelTargets(): BridgeTarget[] {
-    const snapshot = deps.bindings();
+  function channelTargets(snapshot = deps.bindings()): BridgeTarget[] {
     const links = deps.identities().filter(link => {
       if (!CHANNELS.includes(link.channel) || !link.sharing.facts || !link.accountId) return false;
       const chat = snapshot.externalChats.find(item => item.sessionId === link.sessionId);
-      const scope = resolveChannelMemoryScope({ channel: link.channel as ChannelId, accountId: link.accountId, senderId: link.chatId, chatType: "private" });
+      const activeAccount = deps.manager.getAdapter(link.channel as ChannelId)?.getMemoryAccountId?.();
+      // The observed scope authenticates the sender. Some providers use a separate chat ID for delivery.
+      // An unavailable connection does not revoke the stored grant. Delivery still requires the active account.
       return chat?.chatType === "private" && chat.channel === link.channel && chat.chatId === link.chatId
-        && chat.accountId === link.accountId && chat.recipientScope === link.peerScope && scope === link.peerScope
-        && deps.manager.getAdapter(link.channel as ChannelId)?.getMemoryAccountId?.() === link.accountId;
+        && chat.accountId === link.accountId && chat.recipientScope === link.peerScope
+        && (activeAccount === undefined || activeAccount === link.accountId);
     });
     return links.flatMap(link => {
       const binding = snapshot.bindings.find(item => item.sessionId === link.sessionId);
@@ -69,10 +69,13 @@ export function createBridgeRouting(deps: BridgeRoutingDependencies) {
     });
   }
 
-  function isOrdinary(session: Session, snapshot = deps.bindings()): boolean {
+  function isLocalSession(session: Session, snapshot: ChannelConversationBindingSnapshot): boolean {
     return !session.purpose && MODES.includes(session.mode ?? "work") && !session.id.startsWith("channel:")
-      && !snapshot.externalChats.some(chat => chat.sessionId === session.id)
-      && !snapshot.bindings.some(binding => binding.conversationId === session.id);
+      && !snapshot.externalChats.some(chat => chat.sessionId === session.id);
+  }
+
+  function isOrdinary(session: Session, snapshot = deps.bindings()): boolean {
+    return isLocalSession(session, snapshot) && !snapshot.bindings.some(binding => binding.conversationId === session.id);
   }
 
   async function validConversation(id: string): Promise<boolean> {
@@ -99,7 +102,16 @@ export function createBridgeRouting(deps: BridgeRoutingDependencies) {
   async function isBridgeContextOwner(ctx: ToolContext): Promise<boolean> {
     try {
       if (!ctx.conversationId) return false;
-      if (!ctx.channelContext) return (!ctx.memoryScope || ctx.memoryScope === "owner") && await validConversation(ctx.conversationId);
+      if (!ctx.channelContext) {
+        if (ctx.memoryScope && ctx.memoryScope !== "owner") return false;
+        const session = await deps.getSession(ctx.conversationId);
+        if (!session || await deps.isTaskSession(session.id)) return false;
+        const snapshot = deps.bindings();
+        if (!isLocalSession(session, snapshot)) return false;
+        // A Work session shared only with the verified owner can request delivery.
+        // It is still addressed through its channel routes.
+        return isOrdinary(session, snapshot) || channelTargets(snapshot).some(target => target.conversationId === session.id);
+      }
       const source = ctx.channelContext;
       if (source.chatType !== "private") return false;
       const target = channelTargets().find(item => item.channel === source.channel && item.sessionId === source.sessionId
@@ -190,22 +202,30 @@ export function createBridgeRouting(deps: BridgeRoutingDependencies) {
       });
       await check();
       if (target.kind === "conversation") { deps.broadcast(); return "delivered"; }
-      const adapter = deps.manager.getAdapter(target.channel!);
+      const channel = target.channel!;
+      const adapter = deps.manager.getAdapter(channel);
+      if (!adapter && !existing) return "pending";
       // The canonical append rejects changed text; retry the persisted parts even after settings change.
-      recovery!.prepareOutbox(existing?.message ?? { channel: target.channel!, chatType: "private", targetId: target.targetId!,
+      recovery!.prepareOutbox(existing?.message ?? { channel, chatType: "private", targetId: target.targetId!,
         parts: buildCapabilityTextParts(text, adapter?.capability.maxTextLength, deps.segmentation()) },
-      { operationId, conversationId: target.conversationId, assistantTurnId, runId }, target.channel === "qq" ? target.accountId : undefined);
-      const guardedManager: Pick<ChannelManager, "getAdapter"> = { getAdapter(channel) {
-        const actual = deps.manager.getAdapter(channel);
+      { operationId, conversationId: target.conversationId, assistantTurnId, runId }, channel === "qq" ? target.accountId : undefined);
+      const guardedManager: Pick<ChannelManager, "getAdapter"> = { getAdapter(channelId) {
+        const actual = deps.manager.getAdapter(channelId);
         if (!actual) return undefined;
+        const accountReady = () => deps.manager.getAdapter(channelId) === actual && actual.getMemoryAccountId?.() === target.accountId;
         // The channel contract's canContinue is synchronous. Await the source authority
         // at the last boundary before each real transport call without weakening that contract.
-        return { getStatus: () => actual.getStatus(), getMemoryAccountId: () => actual.getMemoryAccountId?.(),
+        return {
+          getStatus: () => accountReady() ? actual.getStatus() : { enabled: true, phase: "offline", message: "等待原渠道账号连接" },
+          getMemoryAccountId: () => actual.getMemoryAccountId?.(),
           send: async (message, options) => {
             try { await check(); } catch {
               return { ok: false, error: "bridge_authorization_changed", deliveryState: "failed" };
             }
-            return actual.send(message, options);
+            if (!accountReady() || actual.getStatus().phase !== "running") {
+              return { ok: false, error: "channel_offline", deliveryState: "failed" };
+            }
+            return actual.send(message, { ...options, canContinue: () => current() && accountReady() });
           },
         } as typeof actual;
       } };

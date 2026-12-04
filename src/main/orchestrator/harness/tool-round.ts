@@ -37,6 +37,8 @@ import { isToolBreakerTripped, nextToolFailureStreak, toolBreakerMessage } from 
 import { isCancellationError, raceWithSignal } from "../../abort-utils";
 import type { HarnessRun } from "./cyrene-harness";
 import { CHAT_HISTORY_TOOL_IDS } from "../../memory/memory-scope";
+import { BRIDGE_CHANNELS, type BridgeChannel } from "../../conversation-bridge/types";
+import { CONVERSATION_BRIDGE_TOOL_IDS } from "../tools/conversation-bridge-tools";
 import { removeDuplicateToolOutput } from "./tool-output/model-observation";
 
 /** 工具轮结果：completed = 结果已全部写回，继续下一轮；cancelled = 用户取消。 */
@@ -417,8 +419,29 @@ async function commitToolResult(
   return result.category === "fatal" ? "halt" : "continue";
 }
 
+const BRIDGE_RECEIPT_STATES = new Set(["queued", "already_recorded", "watching", "pending", "sending", "written", "delivered", "cancelled", "unknown"]);
+
+function bridgeReceipt(output: string | undefined): Record<string, unknown> {
+  if (!output) return {};
+  try {
+    const receipt = JSON.parse(output) as { state?: unknown; target?: { kind?: unknown; channel?: unknown } };
+    if (typeof receipt?.state !== "string" || !BRIDGE_RECEIPT_STATES.has(receipt.state)) return {};
+    if (receipt.target?.kind === "conversation") {
+      return { state: receipt.state === "delivered" ? "written" : receipt.state, target: { kind: "conversation" } };
+    }
+    const channel = receipt.target?.channel as BridgeChannel;
+    if (receipt.target?.kind === "channel" && BRIDGE_CHANNELS.includes(channel)) {
+      return { state: receipt.state, target: { kind: "channel", channel } };
+    }
+    return { state: receipt.state };
+  } catch { return {}; }
+}
+
 function sensitiveTranscriptToolResult(call: ToolCall, result: ToolDispatchResult): ChatMessage {
-  const message = CHAT_HISTORY_TOOL_IDS.has(call.name)
+  const isBridge = CONVERSATION_BRIDGE_TOOL_IDS.some(id => id === call.name);
+  const message = isBridge
+    ? result.outcome === "success" ? "会话协作工具已返回结果。" : "会话协作未完成，请核对目标或订阅状态。"
+    : CHAT_HISTORY_TOOL_IDS.has(call.name)
     ? result.outcome === "success" ? "已查阅过往会话，历史正文仅供该轮使用。" : "查阅过往会话未完成。"
     : result.outcome === "success"
     ? "邮件工具已运行；邮件内容未写入会话轨迹。"
@@ -429,7 +452,9 @@ function sensitiveTranscriptToolResult(call: ToolCall, result: ToolDispatchResul
     role: "tool",
     toolCallId: call.id,
     name: call.name,
-    content: JSON.stringify({ outcome: result.outcome, tool: call.name, message }),
+    content: JSON.stringify({ outcome: result.outcome, tool: call.name, message,
+      ...(isBridge && result.outcome === "success" ? bridgeReceipt(result.output) : {}),
+    }),
   };
 }
 

@@ -33,7 +33,7 @@ describe("conversation bridge tool boundary", () => {
   it("keeps fresh read queries uncached and passes only supported arguments with trusted context", async () => {
     const { bridge, ctx, tools, call } = fixture();
     expect(JSON.parse(await call("list_conversations", { query: " 发布 ", mode: "work", limit: 3, permissionMode: "allow_all", channel: "wechat" }))).toMatchObject({ success: true });
-    expect(bridge.list).toHaveBeenCalledWith(ctx, { query: "发布", mode: "work", limit: 3 });
+    expect(bridge.list).toHaveBeenCalledWith(ctx, { query: "发布", mode: "work", limit: 3, channel: "wechat" });
     await call("read_conversation_status", { conversationId: "work-one", includeThinking: true });
     expect(bridge.read).toHaveBeenCalledWith(ctx, { conversationId: "work-one" });
     expect(tools.filter(tool => tool.effectKind === "read").every(tool => tool.ledgerPolicy === "bypass")).toBe(true);
@@ -60,11 +60,13 @@ describe("conversation bridge tool boundary", () => {
 
   it.each([
     ["send_conversation_message", { conversationId: "a", targetId: "b", message: "hi", kind: "report" }],
+    ["send_conversation_message", { conversationId: "a", channel: "feishu", message: "hi", kind: "report" }],
     ["send_conversation_message", { targetId: "b", message: "do it", kind: "instruction" }],
     ["send_conversation_message", { conversationId: "a", message: "", kind: "report" }],
     ["send_conversation_message", { conversationId: "a", message: "do it" }],
     ["watch_conversation", { targetId: "b", events: ["start_any_command"] }],
     ["watch_conversation", { targetId: "b", events: [] }],
+    ["watch_conversation", { channel: "unknown", events: ["completed"] }],
     ["manage_conversation_watch", { action: "cancel" }],
     ["manage_conversation_watch", { action: "list", watchId: "ignored" }],
     ["list_conversations", { mode: "admin", limit: 9999 }],

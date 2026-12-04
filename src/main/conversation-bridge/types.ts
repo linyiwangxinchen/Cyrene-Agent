@@ -2,6 +2,15 @@ import type { ConversationMode } from "../../shared/chat-types";
 import type { ChannelId } from "../channels/types";
 
 export type BridgeStatus = "idle" | "running" | "waiting_user" | "completed" | "failed" | "cancelled" | "interrupted";
+export const BRIDGE_CHANNELS = ["wechat", "feishu", "qq", "qqbot"] as const;
+export type BridgeChannel = typeof BRIDGE_CHANNELS[number];
+
+export class BridgeTargetError extends Error {
+  constructor(readonly code: "channel_not_linked" | "channel_target_ambiguous" | "channel_target_mismatch", message: string) {
+    super(message);
+  }
+}
+
 export interface BridgeSnapshot {
   conversationId: string;
   title: string;

@@ -32,7 +32,7 @@ export function ChannelIdentityPanel({ api }: { api: ChannelIdentityApi }) {
   };
   return <section className="cy-settings-card" aria-label="跨端本人关联">
     <h3>跨端本人关联</h3>
-    <p>明确告诉昔涟哪个私聊是你本人，再分别选择与桌面共享的内容。事实项包含资料与有来源的聊天事实。其他联系人仍独立；这不会合并聊天记录或授予工具权限。</p>
+    <p>明确告诉昔涟哪个私聊是你本人，再分别选择与桌面共享的内容。事实项包含资料与有来源的聊天事实。开启事实记忆后，该私聊也可以接收 Work 的通知。其他联系人仍独立；这不会合并聊天记录或授予工具权限。</p>
     {error && <Alert type="error" showIcon title={error} />}
     <label>本人使用的私聊
       <select aria-label="本人使用的私聊" value={sessionId} disabled={busy} onChange={event => select(event.target.value)} style={{ width: "100%", padding: 8, margin: "8px 0" }}>

@@ -1746,6 +1746,29 @@ function sendEmailCall(id = "call-1"): ToolCall {
 }
 
 describe("CyreneHarness transcript sink", () => {
+  it.each([
+    { kind: "conversation" },
+    { kind: "channel", channel: "feishu" },
+  ])("preserves the bridge delivery location for $kind without writing the target's details to history", async target => {
+    const name = "send_conversation_message";
+    const { fn: modelFetch } = fakeFetchSequencer([
+      assistantResponse({ toolCalls: [{ id: "call-report", name, arguments: "{}" }] }),
+      assistantResponse({ text: "已处理" }),
+    ]);
+    vi.stubGlobal("fetch", modelFetch);
+    const output = JSON.stringify({ state: "delivered", target: { ...target, targetId: "private-id", label: "private-title" }, report: "private-report" });
+    mockStartedDispatch({ outcome: "success", tool: name, message: output, output, truncated: false, preview: output });
+    const sink = fakeSink();
+    await runCyreneHarness({
+      ...harnessInput({ tool: { ...sendEmailTool(), id: name, name, sensitiveOutput: true } }),
+      transcriptSink: sink,
+    });
+    expect(sink.appendToolResult).toHaveBeenCalledOnce();
+    const contents = vi.mocked(sink.appendToolResult).mock.calls[0][0].message.content;
+    expect(JSON.parse(contents)).toMatchObject({ state: target.kind === "conversation" ? "written" : "delivered", target });
+    expect(contents).not.toMatch(/邮件|private-/);
+  });
+
   beforeEach(() => {
     mockedDispatch.mockReset();
     fakeStreamChatWithSdk.mockClear();

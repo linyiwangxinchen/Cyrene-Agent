@@ -8,17 +8,24 @@ import { OwnerIdentityStore } from "../channels/owner-identity-store";
 import { ChannelRecoveryStore } from "../channels/recovery-store";
 import { resolveChannelMemoryScope } from "../channels/memory-scope";
 import type { ChannelAdapter } from "../channels/adapters/base";
-import type { OutgoingMessage } from "../channels/types";
+import type { ChannelId, OutgoingMessage } from "../channels/types";
 import { ConversationJournalService } from "../orchestrator/conversation-journal-service";
 import { getConversationTranscriptStore } from "../orchestrator/conversation-transcript-store";
 import { getConversationDatabase } from "../storage/conversation-database-client";
 import { TaskSessionStore } from "../tasks/task-session-store";
 import type { ToolContext } from "../orchestrator/tools/registry/tool-context";
-import type { BridgeTarget } from "./types";
+import type { BridgeSnapshot, BridgeTarget } from "./types";
 import { createBridgeRouting, type BridgeRoutingDependencies } from "./routing";
+import { createConversationBridge } from "./runtime";
+import { BridgeWatchStore } from "./watch-store";
 
 const fixture = vi.hoisted(() => ({ root: "" }));
 vi.mock("electron", () => ({ app: { getPath: () => fixture.root }, BrowserWindow: { getAllWindows: () => [] } }));
+vi.mock("../chats/chats-ipc", () => ({ broadcastChatsChanged: vi.fn() }));
+vi.mock("./dispatch", () => ({}));
+vi.mock("../permission", () => ({ hasPendingApprovalForRun: () => false }));
+vi.mock("../user-choice", () => ({ hasPendingChoiceForRun: () => false }));
+vi.mock("../orchestrator/pop-quiz", () => ({ hasPendingQuizForRun: () => false }));
 
 let bindings: ChannelConversationBindingStore;
 let identities: OwnerIdentityStore;
@@ -28,7 +35,7 @@ let tasks: TaskSessionStore;
 let deps: BridgeRoutingDependencies;
 let routing: ReturnType<typeof createBridgeRouting>;
 let localId: string;
-let account: string;
+let account: string | undefined;
 let online: boolean;
 let send: ReturnType<typeof vi.fn<ChannelAdapter["send"]>>;
 let broadcast: ReturnType<typeof vi.fn>;
@@ -64,11 +71,11 @@ afterEach(async () => {
   await fs.rm(fixture.root, { recursive: true, force: true });
 });
 
-function addContact(id = "self", owner = true) {
-  const sessionId = `channel:wechat:${id}`;
-  const peerScope = resolveChannelMemoryScope({ channel: "wechat", accountId: account, senderId: id, chatType: "private" })!;
-  bindings.observe({ sessionId, channel: "wechat", chatId: id, chatType: "private", recipientScope: peerScope, accountId: account, lastAt: 1 });
-  if (owner) identities.save({ sessionId, channel: "wechat", chatId: id, peerScope, accountId: account, label: id,
+function addContact(id = "self", owner = true, channel: ChannelId = "wechat", senderId = id) {
+  const sessionId = `channel:${channel}:${id}`;
+  const peerScope = resolveChannelMemoryScope({ channel, accountId: account, senderId, chatType: "private" })!;
+  bindings.observe({ sessionId, channel, chatId: id, chatType: "private", recipientScope: peerScope, accountId: account, lastAt: 1 });
+  if (owner) identities.save({ sessionId, channel, chatId: id, peerScope, accountId: account, label: id,
     sharing: { facts: true, relationship: true, addressing: true, expression: true }, updatedAt: 100 });
   return { sessionId, peerScope, id };
 }
@@ -173,11 +180,79 @@ describe("explicit conversation bridge routes", () => {
     const destination = await chats.createSession({ mode: "work" });
     bindings.bind(self.sessionId, destination.id, 10);
     const target = await channelTarget();
+    const work = { ...ownerContext(), conversationId: destination.id };
+    expect(await routing.isBridgeContextOwner(work)).toBe(true);
+    expect(await routing.listBridgeTargets(work)).toContainEqual(target);
+    expect(await routing.validateBridgeTarget({ id: `conversation:${destination.id}`, kind: "conversation",
+      conversationId: destination.id, label: "Work" })).toBe(false);
     const third = addContact("third", false);
     bindings.bind(third.sessionId, destination.id, 20);
+    expect(await routing.isBridgeContextOwner(work)).toBe(false);
     expect(await routing.validateBridgeTarget(target)).toBe(false);
     await expect(routing.deliverBridgeNotification(target, "私有完成结果", "bridge:unsafe")).rejects.toThrow("bridge_target_changed");
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each(["same account", "different account"])("recovers Feishu reports and watches from bound Work with %s", async resumedAccount => {
+    const originalAccount = account;
+    const { sessionId, id: chatId, peerScope } = addContact("oc_fixture", true, "feishu", "ou_fixture");
+    const work = await chats.createSession({ mode: "work", title: "项目" });
+    bindings.bind(sessionId, work.id, 10);
+    const ctx: ToolContext = { conversationId: work.id, runId: "work-run", mode: "work", memoryScope: "owner",
+      userQuery: "把结果发到飞书，完成后也在飞书通知我" };
+    const snapshot: BridgeSnapshot = { conversationId: work.id, mode: "work", title: work.title, runId: ctx.runId,
+      status: "running", updatedAt: 1, summary: "完成一项检查" };
+    function openBridge() {
+      const current = createBridgeRouting(deps);
+      const store = new BridgeWatchStore(path.join(fixture.root, "watches.json"));
+      const bridge = createConversationBridge({
+        store, isOwner: current.isBridgeContextOwner, requesterContext: current.resolveBridgeRequesterContext,
+        targets: current.listBridgeTargets, validateTarget: current.validateBridgeTarget,
+        snapshot: async () => snapshot, deliver: current.deliverBridgeNotification,
+        enqueue: vi.fn(), instructionExists: vi.fn(), adjust: vi.fn(), kick: vi.fn(), changed: vi.fn(),
+      });
+      return { bridge, store };
+    }
+    const first = openBridge();
+    expect(await first.bridge.list(ctx, { channel: "feishu" })).toMatchObject({
+      targets: [{ kind: "channel", channel: "feishu", conversationId: work.id }],
+    });
+    expect(await routing.resolveBridgeRequesterContext(work.id, peerScope)).toMatchObject({ channelContext: { targetId: chatId } });
+    const delivered = await first.bridge.send(ctx, { channel: "feishu", kind: "report", message: "已检查" });
+    expect(delivered.state).toBe("delivered");
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ targetId: chatId, channel: "feishu",
+      parts: [{ kind: "text", text: "已检查" }] }), expect.anything());
+    const watch = await first.bridge.watch(ctx, { channel: "feishu", events: ["completed"] });
+    account = undefined;
+    online = false;
+    snapshot.status = "completed";
+    const pending = await first.bridge.send(ctx, { channel: "feishu", kind: "report", message: "另一结果" });
+    expect(pending).toMatchObject({ state: "pending" });
+    expect(await first.store.get(watch.watchId)).toMatchObject({ state: "pending" });
+    expect(send).toHaveBeenCalledOnce();
+
+    recovery = new ChannelRecoveryStore(path.join(fixture.root, "recovery"));
+    const next = openBridge();
+    online = true;
+    await next.bridge.pump();
+    expect(await next.store.get(watch.watchId)).toMatchObject({ state: "pending" });
+    expect(send).toHaveBeenCalledOnce();
+    account = resumedAccount === "same account" ? originalAccount : "new-account";
+    await next.bridge.pump();
+    const state = resumedAccount === "same account" ? "delivered" : "cancelled";
+    expect(await next.store.list()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: watch.watchId, state }),
+      expect.objectContaining({ report: "另一结果", state }),
+    ]));
+    const sent = send.mock.calls;
+    expect(sent.every(([message]) => message.targetId === chatId)).toBe(true);
+    const sentText = (watchId: string) => sent.filter(([, options]) => options?.operationId === `bridge:watch:${watchId}`)
+      .flatMap(([message]) => message.parts.map(part => part.kind === "text" ? part.text : "")).join("");
+    expect(sentText(watch.watchId)).toBe(resumedAccount === "same account" ? "「项目」这轮已经做完啦♪\n完成一项检查" : "");
+    expect(sent.slice(1).filter(([, options]) => options?.operationId !== `bridge:watch:${watch.watchId}`)
+      .flatMap(([message]) => message.parts)).toEqual(resumedAccount === "same account" ? [{ kind: "text", text: "另一结果" }] : []);
+    await next.bridge.pump();
+    expect(send).toHaveBeenCalledTimes(sent.length);
   });
 
   it("persists one desktop reply across concurrent retry and restart, then broadcasts without starting a model", async () => {

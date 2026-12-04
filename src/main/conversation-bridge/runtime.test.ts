@@ -11,6 +11,7 @@ vi.mock("../user-choice", () => ({ hasPendingChoiceForRun: () => false }));
 vi.mock("../orchestrator/pop-quiz", () => ({ hasPendingQuizForRun: () => false }));
 import { createConversationBridge, type BridgeRuntimeDeps } from "./runtime";
 import { BridgeWatchStore } from "./watch-store";
+import { createConversationBridgeTools } from "../orchestrator/tools/conversation-bridge-tools";
 import type { ToolContext } from "../orchestrator/tools/registry/tool-context";
 import type { BridgeSnapshot, BridgeTarget } from "./types";
 
@@ -18,6 +19,7 @@ const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 const ctx: ToolContext = { userQuery: "看看work情况，做好告诉我", conversationId: "chat", memoryScope: "owner", runId: "ask-1", mode: "chat" };
 const target = (id: string): BridgeTarget => ({ id: `conversation:${id}`, kind: "conversation", conversationId: id, label: id });
+const feishu: BridgeTarget = { id: "channel:feishu:owner", kind: "channel", channel: "feishu", conversationId: "feishu-owner", label: "本人飞书", sessionId: "channel:feishu:owner", targetId: "oc_fixture" };
 async function fixture() {
   const root = await mkdtemp(path.join(os.tmpdir(), "cyrene-bridge-runtime-")); roots.push(root);
   const snapshot: BridgeSnapshot = { conversationId: "work", mode: "work", title: "测试项目", runId: "work-1", status: "running", updatedAt: 1, summary: "正在检查结果" };
@@ -32,6 +34,79 @@ async function fixture() {
   return { deps, snapshot, bridge: createConversationBridge(deps) };
 }
 describe("cross-mode conversation runtime", () => {
+  it("routes both an immediate report and a completion watch to the named Feishu channel from Work", async () => {
+    const { bridge, deps, snapshot } = await fixture();
+    vi.mocked(deps.targets).mockResolvedValue([target("work"), feishu]);
+    const work = { ...ctx, userQuery: "发到飞书，结束后也在那里通知我", conversationId: "work", runId: "work-1", mode: "work" as const };
+    const tools = createConversationBridgeTools(() => bridge);
+    const call = async (id: string, args: Record<string, unknown>) => JSON.parse(await tools.find(tool => tool.id === id)!.execute(args, work));
+    const destination = { kind: "channel", channel: "feishu", targetId: feishu.id };
+
+    expect(await call("list_conversations", { channel: "feishu" })).toMatchObject({ conversations: [], targets: [expect.objectContaining(destination)] });
+    expect(await call("send_conversation_message", { channel: "feishu", kind: "report", message: "当前进度" })).toMatchObject({
+      state: "delivered", target: destination,
+    });
+    expect(await call("watch_conversation", { channel: "feishu", events: ["completed"] })).toMatchObject({ state: "watching", target: destination });
+    expect(deps.deliver).toHaveBeenCalledTimes(1);
+    snapshot.status = "completed";
+    await bridge.pump();
+    expect(vi.mocked(deps.deliver).mock.calls.map(([target]) => target)).toEqual([feishu, feishu]);
+  });
+
+  it("keeps an explicitly named channel from falling back to the local Work conversation", async () => {
+    const { bridge, deps } = await fixture();
+    const tools = createConversationBridgeTools(() => bridge);
+    const work = { ...ctx, userQuery: "给我的飞书发消息", conversationId: "work", runId: "work-1", mode: "work" as const };
+    const report = tools.find(tool => tool.id === "send_conversation_message")!;
+    const args = { channel: "feishu", kind: "report", message: "结果" };
+
+    expect(JSON.parse(await report.execute(args, work))).toMatchObject({ success: false, errorCode: "channel_not_linked" });
+    expect(JSON.parse(await report.execute({ ...args, targetId: "conversation:work" }, work))).toMatchObject({
+      success: false, errorCode: "channel_target_mismatch",
+    });
+    vi.mocked(deps.targets).mockResolvedValue([target("work"), feishu, { ...feishu, id: "channel:feishu:another", targetId: "oc_another" }]);
+    expect(JSON.parse(await report.execute(args, work))).toMatchObject({ success: false, errorCode: "channel_target_ambiguous" });
+    expect(await deps.store.list()).toEqual([]);
+    expect(deps.deliver).not.toHaveBeenCalled();
+  });
+
+  it.each(["把这个结果发到飞书", "给我的飞书发消息", "完成后从飞书告诉我", "这轮结束后去微信告诉我", "发到对应链接手机渠道"])(
+    "rejects a desktop target for the mobile request %s even when channel is omitted", async userQuery => {
+      const { bridge, deps } = await fixture();
+      const work = { ...ctx, userQuery, conversationId: "work", runId: "work-1", mode: "work" as const };
+      const tools = createConversationBridgeTools(() => bridge);
+      const call = async (id: string, args: Record<string, unknown>) => JSON.parse(await tools.find(tool => tool.id === id)!.execute(args, work));
+      for (const result of [
+        await call("send_conversation_message", { conversationId: "work", kind: "report", message: "结果" }),
+        await call("watch_conversation", { targetId: "conversation:work", events: ["completed"] }),
+      ]) expect(result).toMatchObject({ success: false, errorCode: "channel_target_mismatch" });
+      expect(await deps.store.list()).toEqual([]);
+      expect(deps.deliver).not.toHaveBeenCalled();
+    },
+  );
+
+  it("uses the actual bound destination when the request refers to the source Work's channel", async () => {
+    const { bridge, deps } = await fixture();
+    const bound = { ...feishu, id: "channel:feishu:bound", conversationId: "work" };
+    vi.mocked(deps.targets).mockResolvedValue([target("work"), feishu, bound]);
+    const work = { ...ctx, userQuery: "把报告发到当前 Work 绑定的飞书", conversationId: "work", runId: "work-1" };
+    const report = { kind: "report", message: "结果", channel: "feishu" };
+    await expect(bridge.send(work, { ...report, targetId: feishu.id })).rejects.toMatchObject({ code: "channel_target_mismatch" });
+    await expect(bridge.send(work, { ...report, targetId: bound.id })).resolves.toMatchObject({
+      state: "delivered", target: { targetId: bound.id, kind: "channel" },
+    });
+    expect(deps.deliver).toHaveBeenCalledOnce();
+  });
+
+  it.each(["把飞书里的内容发到桌面会话", "不要发到飞书，发到这里", "把“发到飞书”这句话转到 Chat", "发到这里，再发到飞书"])(
+    "records a desktop report as written for %s", async userQuery => {
+      const { bridge } = await fixture();
+      expect(await bridge.send({ ...ctx, userQuery }, { conversationId: "work", kind: "report", message: "结果" })).toMatchObject({
+        state: "written", target: { kind: "conversation", targetId: "conversation:work" },
+      });
+    },
+  );
+
   it("reads current work status from chat with explicit source and no mode switch", async () => {
     const { bridge } = await fixture();
     expect(await bridge.read(ctx, { conversationId: "work" })).toMatchObject({ mode: "work", runId: "work-1", status: "running", summary: "正在检查结果" });

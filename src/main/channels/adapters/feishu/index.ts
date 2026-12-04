@@ -181,7 +181,7 @@ export async function normalizeLarkMessage(
 
 /** 把我们 OutgoingMessage.parts 翻译成飞书 SendInput。飞书 send() 一次只发一个 payload，
  *  所以多 parts 时循环调用 send。 */
-export async function sendLark(channel: LarkChannel, targetId: string, part: OutgoingPart): Promise<{ messageId: string } | null> {
+export async function sendLark(channel: LarkChannel, targetId: string, part: OutgoingPart): Promise<{ messageId: string }> {
   let result: { messageId: string } | null = null;
   switch (part.kind) {
     case "text": {
@@ -251,6 +251,9 @@ export async function sendLark(channel: LarkChannel, targetId: string, part: Out
       } as SendInput)) ?? null;
       break;
     }
+  }
+  if (typeof result?.messageId !== "string" || !result.messageId.trim()) {
+    throw new Error("飞书未返回消息 ID，发送结果待确认");
   }
   return result;
 }
@@ -475,7 +478,7 @@ export class FeishuAdapter implements ChannelAdapter {
       if (!this.status.enabled || options?.signal?.aborted || (options?.canContinue && !options.canContinue())) return { ok: false, error: "channel_delivery_cancelled" };
       try {
         const r = await sendLark(this.channel, msg.targetId, part);
-        console.log(LOG, `send ok: messageId=${r?.messageId ?? "?"}`);
+        console.log(LOG, `send ok: messageId=${r.messageId}`);
         anyOk = true;
       } catch (err) {
         lastErr = err instanceof Error ? err.message : String(err);

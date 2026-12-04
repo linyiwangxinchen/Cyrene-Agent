@@ -188,6 +188,18 @@ describe("FeishuAdapter connection lifecycle", () => {
 });
 
 describe("FeishuAdapter outgoing media", () => {
+  it("does not report delivery when the SDK resolves without a platform message ID", async () => {
+    const send = vi.fn(async () => ({ messageId: "" }));
+    const adapter = new FeishuAdapter();
+    (adapter as any).channel = { send };
+    (adapter as any).status = { enabled: true, phase: "running" };
+
+    expect(await adapter.send({ channel: "feishu", targetId: "oc_chat", parts: [{ kind: "text", text: "任务完成" }] })).toEqual({
+      ok: false, error: "飞书未返回消息 ID，发送结果待确认",
+    });
+    expect(send).toHaveBeenCalledExactlyOnceWith("oc_chat", { text: "任务完成" });
+  });
+
   it("uploads a local sticker through the SDK image input", async () => {
     const send = vi.fn(async () => ({ messageId: "om_1" }));
     const adapter = new FeishuAdapter();
