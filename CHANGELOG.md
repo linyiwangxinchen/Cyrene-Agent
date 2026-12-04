@@ -5,6 +5,12 @@ Cyrene-Agent 的版本变更记录。格式参考 [Keep a Changelog](https://kee
 
 > 本文件由 `pnpm run release` 生成，请勿手工编辑；需要调整措辞请改写对应的提交信息。
 
+## [1.3.7-13](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7-12...v1.3.7-13) (2026-12-04)
+
+### 修复
+
+* **上下文:** 修复 DeepSeek Messages 压缩响应解析 ([683c7a9](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/683c7a96f00ff9ed09a576f9e417797b9bd40a36))
+
 ## [1.3.7-12](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7-11...v1.3.7-12) (2026-12-04)
 
 ### 新增
