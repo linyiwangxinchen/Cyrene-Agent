@@ -5,6 +5,13 @@ Cyrene-Agent 的版本变更记录。格式参考 [Keep a Changelog](https://kee
 
 > 本文件由 `pnpm run release` 生成，请勿手工编辑；需要调整措辞请改写对应的提交信息。
 
+## [1.3.7-14](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7-13...v1.3.7-14) (2026-12-04)
+
+### 修复
+
+* **跨会话通知:** 修复手机渠道投递与重连回执 ([85ca5fc](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/85ca5fce7c1a9b415ed03cbfab6350eadfbb7bfe))
+* **QQ机器人:** 修复凭证保存与官方网关测试 ([cb811c1](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/cb811c129c0a58a3d1c55139514a25408da61485))
+
 ## [1.3.7-13](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7-12...v1.3.7-13) (2026-12-04)
 
 ### 修复
