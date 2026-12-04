@@ -9,7 +9,8 @@ describe("tone rules composition", () => {
     expect(prompt).toContain("输出协议和权限规则始终优先");
     expect(prompt).toContain("【发出前的语气检查】");
     expect(prompt).toContain("微信日常私聊用短句短消息");
-    expect(prompt).toContain("不删掉角色特色或改变事实");
+    expect(prompt).toContain("不改变事实");
+    expect(prompt).toContain("昵称、俏皮、撒娇、黏人和有依据的动作照常保留");
   });
 
   it("strips YAML metadata and preserves the selected custom body without adding the default", () => {

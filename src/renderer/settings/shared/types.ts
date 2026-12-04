@@ -123,6 +123,7 @@ export interface GeneralSettings {
   citaEnabled: boolean;
   citaSemanticEngine: "remote" | "local";
   chatSocialContextEnabled: boolean;
+  chatToneReviewEnabled: boolean;
   momentsEnabled: boolean;
   chatMomentsContextEnabled: boolean;
   cyreneMomentsPostingEnabled: boolean;

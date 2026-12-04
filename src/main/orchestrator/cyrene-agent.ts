@@ -109,6 +109,8 @@ export type AgentExecutionMode = "work" | "chat";
 /** CyreneAgent.run() 需要的输入——桥层构造好后塞进 input.state 或 forwardedProps。 */
 export interface CyreneRunOptions {
   settings: AgentLoopSettings;
+  /** Chat 最终正文先独立检查，必要时重写；关闭时保持即时流式输出。 */
+  chatToneReviewEnabled?: boolean;
   /** 本 Run 快照的 Harness 安全工具并发上限。 */
   maxParallelToolCalls?: number;
   /**
@@ -607,6 +609,7 @@ export class CyreneAgent extends AbstractAgent {
               loopOptions.hookContext ? `[HOOK_CONTEXT]\n${loopOptions.hookContext}` : undefined].filter(Boolean).join("\n\n---\n\n");
             result = await perf.track("chat_loop", () => runChatLoop({
               settings: options.settings,
+              toneReviewEnabled: options.chatToneReviewEnabled,
               adapter,
               messages: options.messages,
               soulSystemBaseContent: options.soulSystemBaseContent,

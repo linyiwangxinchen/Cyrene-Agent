@@ -249,6 +249,11 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
   const [unreadSessionIds, setUnreadSessionIds] = useState<ReadonlySet<string>>(() => new Set());
   const prevSidebarSessionsRef = useRef<ChatSessionMeta[] | null>(null);
   const [sidebarOrganization, setSidebarOrganization] = useState<SidebarOrganizationSnapshot | null>(null);
+  const acceptSidebarOrganization = useCallback((next: SidebarOrganizationSnapshot | null) => {
+    // A slow list/read or save reply may finish after a newly registered project.
+    // Keep the authoritative revision monotonic across every snapshot source.
+    setSidebarOrganization(current => next && (!current || next.revision >= current.revision) ? next : current);
+  }, []);
   const [activeSessionIds, setActiveSessionIds] = useState<Partial<Record<ConversationMode, string>>>({});
 
   const [modelBusyByMode, setModelBusyByMode] = useState<Partial<Record<ConversationMode, boolean>>>({});
@@ -986,7 +991,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
       ]);
       const workAndCode = listed.filter((session) => session.mode === "work" || session.mode === "code");
       setSidebarSessions((current) => sessionMetaListEqual(current, workAndCode) ? current : workAndCode);
-      setSidebarOrganization(organization);
+      acceptSidebarOrganization(organization);
     } catch (error) {
       console.error("[ChatPage] Failed to refresh sidebar organization:", error);
     }
@@ -1007,7 +1012,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
         groupMembers: draft.groupMembers,
       };
       const result = await store.applySidebarOrganization(base.revision, cleanDraft);
-      setSidebarOrganization(result.snapshot);
+      acceptSidebarOrganization(result.snapshot);
       if (!result.ok) {
         if (result.reason === "conflict") void refreshSidebarData();
         feedback.notice({ tone: "error", message: t("sidebar.organizationSaveFailed") });
@@ -1019,7 +1024,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
       feedback.notice({ tone: "error", message: t("sidebar.organizationSaveFailed") });
       return false;
     }
-  }, [sidebarOrganization, feedback, t]);
+  }, [sidebarOrganization, feedback, t, acceptSidebarOrganization]);
 
   // 渲染期间同步安装真实实现，保证 mount effect 不会先观察到默认 no-op。
   refreshSessionsRef.current = refreshSessions;
@@ -1359,6 +1364,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
       });
       return;
     }
+    workspace = { ...workspace, path: validated.path ?? workspace.path };
 
     const activeId = activeSessionIdsRef.current[targetMode];
     // 引用可能已过期（例如会话已在侧边栏被删除），绑定前先确认存在；
@@ -1397,6 +1403,19 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
       }
       await refreshSessions(targetMode, false);
     } else {
+      // 项目与任务分开保存：选择目录就显示项目，首条消息才创建任务。
+      if (targetMode === "work" || targetMode === "code") {
+        const registered = await store.registerProject(workspace.path).catch((error: unknown) => ({
+          ok: false as const, error: error instanceof Error ? error.message : String(error),
+        }));
+        if (!registered.ok) {
+          await feedback.alert({ tone: "error", title: t("chatPage.setWorkspaceFailedTitle"),
+            message: t("chatPage.setWorkspaceFailed", { error: registered.error }) });
+          return;
+        }
+        workspace = { ...workspace, path: registered.path };
+        acceptSidebarOrganization(registered.snapshot);
+      }
       // 还没有发送第一条消息、未创建 session，先暂存工作区，发消息时一起绑定。
       setWorkspaceNames((current) => ({ ...current, [targetMode]: workspace.displayName }));
       setPendingWorkspaceByMode((current) => ({ ...current, [targetMode]: workspace }));
@@ -1644,6 +1663,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
           delete next[targetMode];
           return next;
         });
+        await refreshSessions(targetMode, false);
       } else {
         // 绑定失败（典型：最近项目/继承的目录已被移动或删除）：必须停下提示重选。
         // 静默继续会被主进程派发守卫拒绝，用户只看到"未绑定工作区"却不知道原因。

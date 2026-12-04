@@ -2880,6 +2880,8 @@
       "context": "Context features",
       "contextDescription": "Choose which conversation context capabilities Cyrene can use.",
       "chatSocialContext": "Chat context enhancement",
+      "chatToneReview": "Review tone before sending",
+      "chatToneReviewDescription": "Independently review Chat replies and rewrite when needed, preserving Cyrene's personality and affection. Adds model calls and delays display slightly. Turn off for direct output.",
       "chatSocialContextDescription": "In Chat mode, use relevant past information and open topics for more natural continuity. Adds at most one asynchronous model call per turn.",
       "cita": "CITA context awareness",
       "citaDescription": "Helps Cyrene understand cross-turn state, references, and omitted information.",

@@ -109,9 +109,11 @@ describe("统一模型客户端的 SDK 集成", () => {
   it.each(transports)("%s 非流式返回正文、推理和结束原因", async transport => {
     installFetch(() => transport === "responses" ? sseResponse(streamEvents(transport, { reasoning: true }))
       : jsonResponse(responseBody(transport, { reasoning: true })));
-    const result = await createLlmClient().chatNonStream(settings(transport), messages, undefined, 2000, "非流式测试");
+    const onStreamActivity = vi.fn();
+    const result = await createLlmClient().chatNonStream(settings(transport), messages, undefined, 2000, "非流式测试", undefined, { onStreamActivity });
     expect(result).toMatchObject({ text: "answer", thinking: "reason", finishReason: "stop" });
     expect(result.refusal).toBeUndefined();
+    expect(onStreamActivity).toHaveBeenCalled();
     expect(recordRequest).toHaveBeenCalledExactlyOnceWith("model-test");
     expect(recordUsage).toHaveBeenCalledTimes(1);
     // SDK 的输入总量包含普通输入、缓存读取和缓存写入。
@@ -162,6 +164,13 @@ describe("统一模型客户端的 SDK 集成", () => {
     await createLlmClient().chatNonStream(config, messages, undefined, 2000, "推理覆盖", { mode: "off" });
     expect(requestBody(network).thinking).toEqual({ type: "disabled" });
     expect(config).toEqual(before);
+  });
+
+  it.each([true, false])("辅助调用保留所选档案的 Responses native 开关：%s", async responsesNative => {
+    const config = settings("responses", { responsesNative });
+    const network = installFetch(() => sseResponse(streamEvents("responses", { text: "已读完" })));
+    await createLlmClient().chatNonStream(config, messages, undefined, 2000, "档案选项");
+    expect(requestBody(network).include).toEqual(responsesNative ? ["reasoning.encrypted_content"] : undefined);
   });
 
   it.each(["compatible", "official", "responses"])("%s 非流式保留厂商明确的拒答标记", async mode => {

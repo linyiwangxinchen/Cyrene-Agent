@@ -259,6 +259,7 @@ export const IPC = {
   CHATS_RECENT_PROJECTS: "chats:recent-projects",
   // renderer → main：验证工作区目录当前是否可用（存在且为目录）
   CHATS_VALIDATE_WORKSPACE: "chats:validate-workspace",
+  CHATS_REGISTER_PROJECT: "chats:register-project",
   // renderer → main：为 Learn 模式初始化工作区结构（只创建缺失文件）
   CHATS_INIT_LEARN_WORKSPACE: "chats:init-learn-workspace",
   // main → 所有窗口：工作区绑定变更广播

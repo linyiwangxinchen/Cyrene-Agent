@@ -208,10 +208,31 @@ export interface DesireSample {
   at: number;
   value: number;
   reason: "warm" | "rest" | "stop" | "interest";
+  userEntryId?: string;
+  userRevision?: number;
+  /** Numeric contributions belong to an automatic epoch, never to a manual lock. */
+  epoch?: number;
+  numeric?: boolean;
+  /** Independent time baseline and limit at this event, used to replay a corrected history. */
+  baseValueAtEvent?: number;
+  ceilingAtEvent?: number;
+}
+
+export interface CompanionDesireState {
+  version: 1;
+  mode: "auto" | "locked";
+  value: number;
+  growthPerHour: number;
+  ceiling: number;
+  frozen: boolean;
+  frozenReason?: "disabled" | "paused" | "relationship" | "affection";
+  updatedAt: number;
 }
 
 export interface CompanionSnapshot {
   desireHistory?: readonly DesireSample[];
+  /** Owner state; optional only for compatibility with older clients. */
+  desireState?: CompanionDesireState;
   revision: number;
   relationship: RelationshipState;
   affect: AffectState;
@@ -232,6 +253,9 @@ export type RelationshipPreferences = Pick<RelationshipState,
   "userLabel" | "sharedGoals" | "milestones" | "boundaries" | "tasteNotes" | "closeness" | "paused" | "recordHistory" | "learnConversationStyle" | "learnPrivateExpressions" | "learnTaskMethods" | "style" | "affection" | "desireEnabled" | "desireInitiative" | "innerLifeEnabled" | "proactiveLifeEnabled" | "relationshipMode" | "selfieFrequency">;
 export type CompanionCommand = { expectedRevision: number } & (
   | { type: "preferences"; patch: Partial<RelationshipPreferences> }
+  | { type: "desire_set_value"; value: number }
+  | { type: "desire_unlock" }
+  | { type: "desire_configure"; growthPerHour: number; ceiling: number }
   | { type: "permissions"; patch: Partial<CompanionPermissions> }
   | { type: "repair"; note: string; conversationId?: string; followUpAt?: number }
   | { type: "repair_status"; id: string; status: RepairCaseStatus; resolutionNote?: string; followUpAt?: number }

@@ -126,6 +126,7 @@ export function installFakeBridges(options: FakeBridgeOptions): FakeBridgeRuntim
     // perf 环境没有任务会话，桩返回 null 即可
     getTaskSession: async () => null,
     getSidebarOrganization: async () => sidebarOrganization,
+    registerProject: async (workspaceRoot) => ({ ok: true, path: workspaceRoot, snapshot: sidebarOrganization }),
     applySidebarOrganization: async (_expectedRevision: number, draft: SidebarOrganizationDraft) => {
       sidebarOrganization = { version: 1, revision: sidebarOrganization.revision + 1, ...draft };
       return { ok: true, snapshot: sidebarOrganization };

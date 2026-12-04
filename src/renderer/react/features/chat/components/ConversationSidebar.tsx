@@ -14,6 +14,7 @@ import { SettingsSegmented } from "../../../components/ui/SettingsControls";
 import { reportChatPerfRender } from "./chat-perf-probe";
 import type { ChatSessionMeta, ConversationMode } from "../../../../../shared/chat-types";
 import type { SidebarOrganizationDraft, SidebarOrganizationSnapshot } from "../../../../../shared/sidebar-organization";
+import { sidebarWorkspaceKey } from "../../../../../shared/sidebar-organization";
 
 interface ConversationSidebarProps {
   mode: ConversationMode;
@@ -503,7 +504,7 @@ export const ConversationSidebar = memo(function ConversationSidebar({
     const sessionsByRoot = new Map<string, ChatSessionMeta[]>();
     for (const session of sidebarSessions) {
       if (!session.workspaceRoot || session.pinned) continue;
-      const rootKey = session.workspaceRoot.replace(/[\\/]+$/, "").toLocaleLowerCase("en-US");
+      const rootKey = sidebarWorkspaceKey(session.workspaceRoot);
       const entries = sessionsByRoot.get(rootKey) ?? [];
       entries.push(session);
       sessionsByRoot.set(rootKey, entries);
@@ -513,11 +514,11 @@ export const ConversationSidebar = memo(function ConversationSidebar({
     for (const project of registered) if (!ids.includes(project.id)) ids.push(project.id);
     const result = ids.map((id) => {
       const project = byId.get(id)!;
-      const rootKey = project.workspaceRoot.replace(/[\\/]+$/, "").toLocaleLowerCase("en-US");
+      const rootKey = sidebarWorkspaceKey(project.workspaceRoot);
       return {
         id,
         root: project.workspaceRoot,
-        title: sidebarSessions.find((session) => session.workspaceRoot && session.workspaceRoot.replace(/[\\/]+$/, "").toLocaleLowerCase("en-US") === rootKey)?.workspaceDisplayName
+        title: sidebarSessions.find((session) => session.workspaceRoot && sidebarWorkspaceKey(session.workspaceRoot) === rootKey)?.workspaceDisplayName
           ?? project.workspaceRoot.split(/[\\/]/).filter(Boolean).at(-1)
           ?? project.workspaceRoot,
         sessions: (sessionsByRoot.get(rootKey) ?? []).sort((a, b) => b.updatedAt - a.updatedAt),

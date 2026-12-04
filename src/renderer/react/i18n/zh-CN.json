@@ -2880,6 +2880,8 @@
       "context": "上下文能力",
       "contextDescription": "控制昔涟可使用的对话上下文增强能力。",
       "chatSocialContext": "聊天上下文增强",
+      "chatToneReview": "发送前语气检查",
+      "chatToneReviewDescription": "Chat 回复发送前单独检查语气，需要时重写，保留昔涟的性格与亲密表达。开启会增加模型调用，回复会稍晚显示；关闭后直接输出。",
       "chatSocialContextDescription": "仅在 Chat 模式下参考过去信息和未接话题，让连续交流更自然；每轮最多增加一次异步模型调用。",
       "cita": "CITA 上下文认知",
       "citaDescription": "辅助昔涟理解跨轮状态、指代和省略表达。",

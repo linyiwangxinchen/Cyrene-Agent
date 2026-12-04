@@ -3,6 +3,7 @@ import { Alert, Button, InputNumber, Modal, Radio, Spin } from "antd";
 import { FileText, SlidersHorizontal } from "lucide-react";
 import {
   normalizeChatSocialContextEnabled,
+  normalizeChatToneReviewEnabled,
   normalizeMobileMessageSegmentationMode,
   normalizeProactiveChatMode,
   normalizeProactiveDensity,
@@ -56,6 +57,7 @@ interface PreferencesValues {
   momentsCharacterReactionsEnabled: boolean;
   momentsLiveliness: Liveliness;
   chatSocialContextEnabled: boolean;
+  chatToneReviewEnabled: boolean;
   citaEnabled: boolean;
 }
 
@@ -93,6 +95,7 @@ const defaults: PreferencesValues = {
   momentsCharacterReactionsEnabled: true,
   momentsLiveliness: "quiet",
   chatSocialContextEnabled: false,
+  chatToneReviewEnabled: true,
   citaEnabled: false,
 };
 
@@ -122,6 +125,7 @@ function readPreferences(value: unknown): PreferencesValues {
     momentsCharacterReactionsEnabled: typeof input.momentsCharacterReactionsEnabled === "boolean" ? input.momentsCharacterReactionsEnabled : defaults.momentsCharacterReactionsEnabled,
     momentsLiveliness: liveliness === "natural" || liveliness === "lively" ? liveliness : "quiet",
     chatSocialContextEnabled: normalizeChatSocialContextEnabled(input.chatSocialContextEnabled),
+    chatToneReviewEnabled: normalizeChatToneReviewEnabled(input.chatToneReviewEnabled),
     citaEnabled: input.citaEnabled === true,
   };
 }
@@ -222,6 +226,7 @@ export function PreferencesSettingsPanel() {
       const {
         citaEnabled,
         chatSocialContextEnabled,
+        chatToneReviewEnabled,
         momentsEnabled,
         cyreneMomentsPostingEnabled,
         cyreneMomentsReactionsEnabled,
@@ -242,6 +247,7 @@ export function PreferencesSettingsPanel() {
       await window.settings.saveGeneral({
         citaEnabled,
         chatSocialContextEnabled,
+        chatToneReviewEnabled,
         momentsEnabled,
         cyreneMomentsPostingEnabled,
         cyreneMomentsReactionsEnabled,
@@ -322,6 +328,10 @@ export function PreferencesSettingsPanel() {
           <section className="cy-settings-section">
             <div className="cy-settings-section__heading"><h2 data-settings-search-id="settingsPage.preferences.messaging"><SlidersHorizontal size={18} />{t("settingsPage.preferences.messaging")}</h2><p>{t("settingsPage.preferences.messagingDescription")}</p></div>
             <Card>
+              <div className="cy-settings-row">
+                <div className="cy-settings-row__copy"><strong data-settings-search-id="settingsPage.preferences.chatToneReview">{t("settingsPage.preferences.chatToneReview")}</strong><span>{t("settingsPage.preferences.chatToneReviewDescription")}</span></div>
+                <SettingsSwitch ariaLabel={t("settingsPage.preferences.chatToneReview")} checked={values.chatToneReviewEnabled} disabled={saving} onChange={(checked) => update("chatToneReviewEnabled", checked)} />
+              </div>
               <div className="cy-settings-row">
                 <div className="cy-settings-row__copy"><strong data-settings-search-id="settingsPage.preferences.mobileSegmentation">{t("settingsPage.preferences.mobileSegmentation")}</strong><span>{t("settingsPage.preferences.mobileSegmentationDescription")}</span></div>
                 <SettingsSegmented value={values.mobileMessageSegmentation} options={[{ label: t("settingsPage.preferences.off"), value: "off" }, { label: t("settingsPage.preferences.on"), value: "on" }, { label: t("settingsPage.preferences.natural"), value: "natural" }]} onChange={(value) => update("mobileMessageSegmentation", value as MobileMessageSegmentationMode)} />

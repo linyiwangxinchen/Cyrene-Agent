@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ChatSession } from "../../../../../shared/chat-types";
 import type { ChatStoreApi } from "./chat-page-bridge";
+import type { SidebarOrganizationDraft, SidebarOrganizationSnapshot } from "../../../../../shared/sidebar-organization";
 import { LAST_MODE_STORAGE_KEY } from "./chat-page-normalizers";
 import { ChatPage } from "./ChatPage";
 
@@ -11,7 +12,12 @@ const { alert, notice } = vi.hoisted(() => ({ alert: vi.fn(async () => {}), noti
 vi.mock("../../../components/feedback/FeedbackProvider", () => ({
   useFeedback: () => ({ alert, notice }),
 }));
-vi.mock("../components/ChatPageNavigation", () => ({ ChatPageNavigation: () => null }));
+vi.mock("../components/ChatPageNavigation", () => ({ ChatPageNavigation: (props: { onNewTask: () => void; sidebarOrganization: SidebarOrganizationSnapshot | null; onSaveSidebarOrganization: (draft: SidebarOrganizationDraft) => Promise<boolean> }) => <>
+  <button onClick={props.onNewTask}>New task</button>
+  <button onClick={() => props.sidebarOrganization && void props.onSaveSidebarOrganization(props.sidebarOrganization)}>Save organization</button>
+  <output data-testid="projects">{props.sidebarOrganization?.projects.length ?? 0}</output>
+  <output data-testid="revision">{props.sidebarOrganization?.revision ?? -1}</output>
+</> }));
 vi.mock("../components/ChatPagePanelHost", () => ({ ChatPagePanelHost: () => null }));
 vi.mock("../components/ChatMessageList", () => ({ ChatMessageList: () => null }));
 vi.mock("../components/ChatComposer", async (importOriginal) => {
@@ -24,6 +30,7 @@ vi.mock("../components/ChatComposer", async (importOriginal) => {
         <button onClick={() => props.onQueueMessage?.("A")}>Queue A</button>
         <button onClick={() => props.onQueueMessage?.("B")}>Queue B</button>
         <button onClick={() => props.onSelectSessionModel?.("new-model")}>Switch model</button>
+        <button onClick={props.onChooseWorkspace}>Pick folder</button>
         {props.recentProjects?.map((project) => (
           <button key={project} onClick={() => props.onSelectRecentProject?.(project)}>{project}</button>
         ))}
@@ -66,9 +73,13 @@ async function render(activeSession: ChatSession | null) {
     list: vi.fn(async () => activeSession ? [{ ...activeSession, messageCount: 0 }] : []),
     get: vi.fn(async () => activeSession),
     create: vi.fn<ChatStoreApi["create"]>(),
-    getSidebarOrganization: vi.fn(async () => null),
-    onChanged: unsubscribe,
-    onSidebarOrganizationChanged: unsubscribe,
+    getSidebarOrganization: vi.fn<() => Promise<SidebarOrganizationSnapshot | null>>().mockResolvedValue(null),
+    applySidebarOrganization: vi.fn<ChatStoreApi["applySidebarOrganization"]>(),
+    registerProject: vi.fn<ChatStoreApi["registerProject"]>().mockImplementation(async path => ({ ok: true, path,
+      snapshot: { version: 1, revision: 1, projects: [{ id: "selected", workspaceRoot: path, hidden: false }], projectOrder: ["selected"],
+        projectCategories: [], projectCategoryMembers: {}, groups: [], groupMembers: {}, topLevelOrder: [] } })),
+    onChanged: vi.fn<ChatStoreApi["onChanged"]>(unsubscribe),
+    onSidebarOrganizationChanged: vi.fn<ChatStoreApi["onSidebarOrganizationChanged"]>(unsubscribe),
     onReactSwitchSession: unsubscribe,
     setActiveSession: vi.fn(),
     pendingList: vi.fn(async () => []),
@@ -77,6 +88,7 @@ async function render(activeSession: ChatSession | null) {
     setSessionModel: vi.fn<ChatStoreApi["setSessionModel"]>(),
     listRecentProjects: vi.fn<ChatStoreApi["listRecentProjects"]>().mockResolvedValue([recentPath]),
     validateWorkspacePath: vi.fn<ChatStoreApi["validateWorkspacePath"]>(),
+    pickWorkspaceFolder: vi.fn<ChatStoreApi["pickWorkspaceFolder"]>(),
     setWorkspace: vi.fn<ChatStoreApi["setWorkspace"]>(),
   };
   vi.stubGlobal("chatStore", store);
@@ -131,6 +143,100 @@ it("最近项目失效时提示重选，并保持工作区未选中", async () =
   expect(alert).toHaveBeenCalledWith(expect.objectContaining({ tone: "error" }));
   expect(container.querySelector('[data-testid="workspace"]')?.textContent).toBe("");
   expect(store.setWorkspace).not.toHaveBeenCalled();
+  expect(store.registerProject).not.toHaveBeenCalled();
+});
+
+it("项目 A 新建任务选择 B 就显示第二项目，首条消息绑定 B 而不改 A", async () => {
+  localStorage.setItem(LAST_MODE_STORAGE_KEY, "work");
+  const projectA = { ...session, mode: "work" as const,
+    workspaceBinding: { workspaceRoot: "C:/projects/a", displayName: "a", boundAt: 1 } };
+  const store = await render(projectA);
+  await click("New task");
+  const snapshot = { version: 1 as const, revision: 2, projects: [
+    { id: "a", workspaceRoot: "C:/projects/a", hidden: false },
+    { id: "b", workspaceRoot: "C:/projects/b", hidden: false },
+  ], projectOrder: ["a", "b"], projectCategories: [], projectCategoryMembers: {}, groups: [], groupMembers: {}, topLevelOrder: [] };
+  store.pickWorkspaceFolder.mockResolvedValue({ ok: true, path: "C:/projects/b", displayName: "b" });
+  store.validateWorkspacePath.mockResolvedValue({ ok: true, path: "C:/projects/b" });
+  store.registerProject.mockResolvedValue({ ok: true, path: "C:/projects/b", snapshot });
+  await click("Pick folder");
+  expect(container.querySelector('[data-testid="projects"]')?.textContent).toBe("2");
+  expect(store.create).not.toHaveBeenCalled();
+  expect(store.setWorkspace).not.toHaveBeenCalled();
+  const created = { ...session, id: "new-task-b", mode: "work" as const };
+  store.create.mockResolvedValue(created);
+  store.get.mockResolvedValue(created);
+  store.setWorkspace.mockResolvedValue({ ok: true });
+  await click("Send A");
+  expect(store.setWorkspace).toHaveBeenCalledExactlyOnceWith(created.id, "C:/projects/b");
+  expect(store.pendingEnqueue).toHaveBeenCalledWith(created.id, expect.anything());
+});
+
+it("取消选目录或注册项目失败不会创建项目和任务", async () => {
+  localStorage.setItem(LAST_MODE_STORAGE_KEY, "work");
+  const store = await render(null);
+  store.pickWorkspaceFolder.mockResolvedValue({ ok: false });
+  await click("Pick folder");
+  expect(store.registerProject).not.toHaveBeenCalled();
+  store.pickWorkspaceFolder.mockResolvedValue({ ok: true, path: "C:/bad", displayName: "bad" });
+  store.validateWorkspacePath.mockResolvedValue({ ok: true });
+  store.registerProject.mockResolvedValue({ ok: false, error: "disk failed" });
+  await click("Pick folder");
+  expect(store.create).not.toHaveBeenCalled();
+  expect(container.querySelector('[data-testid="projects"]')?.textContent).toBe("0");
+  expect(container.querySelector('[data-testid="workspace"]')?.textContent).toBe("");
+  expect(alert).toHaveBeenCalledWith(expect.objectContaining({ tone: "error" }));
+});
+
+function projectSnapshot(revision: number, roots: string[]): SidebarOrganizationSnapshot {
+  return { version: 1, revision, projects: roots.map((workspaceRoot, i) => ({ id: `project-${i}`, workspaceRoot, hidden: false })),
+    projectOrder: roots.map((_, i) => `project-${i}`), projectCategories: [], projectCategoryMembers: {}, groups: [], groupMembers: {}, topLevelOrder: [] };
+}
+
+it("旧侧栏刷新等待列表时选中新项目，迟到的旧 revision 不覆盖新项目", async () => {
+  localStorage.setItem(LAST_MODE_STORAGE_KEY, "work");
+  const store = await render(null);
+  const oldSnapshot = projectSnapshot(1, ["C:/projects/a"]);
+  const nextSnapshot = projectSnapshot(2, ["C:/projects/a", "C:/projects/b"]);
+  const oldList = Promise.withResolvers<Awaited<ReturnType<typeof store.list>>>();
+  store.getSidebarOrganization.mockResolvedValue(oldSnapshot);
+  store.list.mockReturnValueOnce(oldList.promise);
+  await act(async () => { store.onSidebarOrganizationChanged.mock.calls[0][0](); });
+  store.pickWorkspaceFolder.mockResolvedValue({ ok: true, path: "C:/projects/b", displayName: "b" });
+  store.validateWorkspacePath.mockResolvedValue({ ok: true, path: "C:/projects/b" });
+  store.registerProject.mockResolvedValue({ ok: true, path: "C:/projects/b", snapshot: nextSnapshot });
+  try {
+    await click("Pick folder");
+    expect(container.querySelector('[data-testid="projects"]')?.textContent).toBe("2");
+    await act(async () => { oldList.resolve([]); });
+    expect(container.querySelector('[data-testid="projects"]')?.textContent).toBe("2");
+    expect(container.querySelector('[data-testid="revision"]')?.textContent).toBe("2");
+  } finally {
+    await act(async () => { oldList.resolve([]); });
+  }
+});
+
+it("迟到的组织保存结果也不覆盖注册项目后的更新版本", async () => {
+  localStorage.setItem(LAST_MODE_STORAGE_KEY, "work");
+  const store = await render(null);
+  const oldSnapshot = projectSnapshot(1, ["C:/projects/a"]);
+  store.getSidebarOrganization.mockResolvedValue(oldSnapshot);
+  await act(async () => { store.onSidebarOrganizationChanged.mock.calls[0][0](); });
+  const saved = Promise.withResolvers<Awaited<ReturnType<ChatStoreApi["applySidebarOrganization"]>>>();
+  store.applySidebarOrganization.mockReturnValue(saved.promise);
+  await click("Save organization");
+  expect(store.applySidebarOrganization).toHaveBeenCalledWith(1, expect.anything());
+  store.pickWorkspaceFolder.mockResolvedValue({ ok: true, path: "C:/projects/b", displayName: "b" });
+  store.validateWorkspacePath.mockResolvedValue({ ok: true, path: "C:/projects/b" });
+  store.registerProject.mockResolvedValue({ ok: true, path: "C:/projects/b", snapshot: projectSnapshot(3, ["C:/projects/a", "C:/projects/b"]) });
+  try {
+    await click("Pick folder");
+    await act(async () => { saved.resolve({ ok: true, snapshot: { ...oldSnapshot, revision: 2 } }); });
+    expect(container.querySelector('[data-testid="projects"]')?.textContent).toBe("2");
+    expect(container.querySelector('[data-testid="revision"]')?.textContent).toBe("3");
+  } finally {
+    await act(async () => { saved.resolve({ ok: true, snapshot: { ...oldSnapshot, revision: 2 } }); });
+  }
 });
 
 it("首条消息绑定工作区失败时清除失效选择并阻止入队", async () => {

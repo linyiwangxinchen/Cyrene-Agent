@@ -1756,6 +1756,86 @@ describe("CyreneHarness transcript sink", () => {
     vi.unstubAllGlobals();
   });
 
+  it("persists only the tone-reviewed reply and reuses it without draft replay data on the next turn", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cyrene-tone-review-"));
+    try {
+      const store = new ConversationTranscriptStore(root);
+      const journal = new ConversationJournalService(store);
+      await journal.appendUser("tone-chat", { id: "user-first", turnId: "user-first", text: "我回来啦" });
+      const draft = assistantResponse({ text: "想说话我就听，想安静我就陪你。" });
+      draft.thinking = "PRIVATE_DRAFT_REASONING";
+      draft.assistantMessage.thinking = draft.thinking;
+      draft.assistantMessage.rawAssistant = { text: "RAW_OLD_DRAFT" };
+      draft.assistantMessage.providerReplay = {
+        version: 1, origin: modelMessageOrigin(fakeAdapter as never, vendorConfig),
+        content: [{ type: "text", text: draft.text }, { type: "reasoning", text: draft.thinking }],
+      };
+      const finalText = "回来啦，小橘。想你了♪";
+      const events: HarnessEvent[] = [];
+      const replies = [draft,
+        assistantResponse({ text: '{"needsRewrite":true,"reason":"陪伴菜单不符合当前日常交流。"}' }),
+        assistantResponse({ text: finalText }),
+        assistantResponse({ text: "嗯，蛋糕留给你了♪" }),
+        assistantResponse({ text: '{"needsRewrite":false}' }),
+      ];
+      for (const reply of replies) {
+        fakeStreamChatWithSdk.mockImplementationOnce(async input => {
+          const onDelta = (input as unknown as { onDelta?: (delta: { type: string; delta: string }) => void }).onDelta;
+          onDelta?.({ type: "reasoning_delta", delta: "PRIVATE_STAGE_REASONING" });
+          onDelta?.({ type: "text_delta", delta: reply.text });
+          return reply;
+        });
+      }
+      const common = {
+        systemPrompt: "昔涟与使用者的日常恋人聊天。",
+        promptLayers: { stablePrefix: "昔涟与使用者的日常恋人聊天。", runtimeContext: "保留当前关系和自然表达。", mode: "chat" },
+        vendorConfig, tools: [], includeInteractiveTools: false,
+        config: { chatToneReviewEnabled: true }, conversationId: "tone-chat",
+      };
+      const first = await runCyreneHarness({ ...common, runId: "tone-first",
+        messages: (await journal.buildModelContext("tone-chat")).messages,
+        transcriptSink: journal.createRunSink({ conversationId: "tone-chat", runId: "tone-first" }),
+        onEvent: event => events.push(event),
+      });
+      expect(first.finalAnswer).toBe(finalText);
+      expect(events.filter(event => event.type === "final_answer")).toEqual([
+        expect.objectContaining({ type: "final_answer", content: finalText }),
+      ]);
+      const serializedEvents = JSON.stringify(events);
+      expect(serializedEvents).not.toContain(draft.text);
+      expect(serializedEvents).not.toContain("needsRewrite");
+      expect(serializedEvents).not.toContain("PRIVATE_STAGE_REASONING");
+      const stored = await store.read("tone-chat");
+      const assistantEntries = stored.entries.filter(entry => entry.kind === "assistant");
+      expect(assistantEntries).toHaveLength(1);
+      expect(assistantEntries[0]?.payload).toMatchObject({ role: "assistant", content: finalText });
+      expect(JSON.stringify(stored.entries)).not.toMatch(/PRIVATE_DRAFT_REASONING|RAW_OLD_DRAFT|needsRewrite/);
+      expect(JSON.stringify(stored.entries)).not.toContain(draft.text);
+
+      await closeConversationDatabases();
+      const reopened = new ConversationJournalService(new ConversationTranscriptStore(root));
+      await reopened.appendUser("tone-chat", { id: "user-next", turnId: "user-next", text: "我也想你" });
+      const nextContext = (await reopened.buildModelContext("tone-chat")).messages;
+      const previousReply = nextContext.find(message => message.role === "assistant");
+      expect(previousReply?.content).toBe(finalText);
+      expect(previousReply?.rawAssistant).toBeUndefined();
+      expect(previousReply?.providerReplay).toBeUndefined();
+      expect(previousReply?.thinking).toBeUndefined();
+      const next = await runCyreneHarness({ ...common, runId: "tone-next", messages: nextContext,
+        transcriptSink: reopened.createRunSink({ conversationId: "tone-chat", runId: "tone-next" }),
+      });
+      expect(next.finalAnswer).toBe("嗯，蛋糕留给你了♪");
+      expect(fakeStreamChatWithSdk).toHaveBeenCalledTimes(5);
+      const nextRequest = fakeStreamChatWithSdk.mock.calls[3][0].request as { messages: ChatMessage[] };
+      expect(nextRequest.messages).toContainEqual(expect.objectContaining({ role: "assistant", content: finalText }));
+      expect(JSON.stringify(nextRequest)).not.toMatch(/PRIVATE_DRAFT_REASONING|RAW_OLD_DRAFT|needsRewrite/);
+      expect(JSON.stringify(nextRequest)).not.toContain(draft.text);
+    } finally {
+      await closeConversationDatabases();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("persists a pure generated image before publishing the assistant attachment event", async () => {
     const attachment = {
       id: "image-1", kind: "image" as const, name: "generated-image.png", filePath: "managed/generated-image.png",

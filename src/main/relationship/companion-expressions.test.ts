@@ -201,7 +201,7 @@ describe("private conversation expressions and partner state", () => {
     await store.forgetConversation("one");
     expect(await context("fresh", "今天吃什么晚饭")).not.toContain("猫猫补给");
   });
-  it("keeps desire scoped to the session, and honors refusal before increases or repeated runs", async () => {
+  it("shares owner desire across private sessions and keeps refusal independent from scores", async () => {
     await store.updatePreferences({
       relationshipMode: "partner",
       affection: true,
@@ -211,16 +211,17 @@ describe("private conversation expressions and partner state", () => {
     await turn("a", "想亲你");
     expect((await store.snapshot()).desireHistory).toHaveLength(1);
     expect(await context("one", "周末好")).toContain("性致");
-    expect(await context("two", "周末好")).not.toContain("性致");
+    expect(await context("two", "周末好")).toContain("性致");
     expect(await context("one", "我不想亲你")).toContain("收住");
     await turn("b", "我不想亲你");
-    expect((await store.snapshot()).desireHistory?.at(-1)?.value).toBe(0);
+    expect((await store.snapshot()).desireState?.value).toBe(51);
     expect(await context("one", "周末好")).toContain("收住");
     await store.forgetConversation("one");
     expect((await store.snapshot()).desireHistory).toEqual([]);
     await turn("c", "想亲你");
     await store.updatePreferences({ desireEnabled: false });
-    expect(await store.exportData()).not.toContain('"reason": "warm"');
+    expect(await store.exportData()).toContain('"reason": "warm"');
+    expect((await store.snapshot()).desireState?.frozen).toBe(true);
     const history: DesireSample[] = [];
     addDesireSample(history, "one", "id", "想亲你", 0);
     addDesireSample(history, "one", "id", "想亲你", 1);

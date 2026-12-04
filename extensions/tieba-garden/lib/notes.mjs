@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { TIEBA } from "./public-pages.mjs";
 import { recognizedStyle } from "./speaking-style.mjs";
+import { cancellableModelText, parseModelJson } from "./model-json.mjs";
 
 const cues = new Set(["庆祝", "惊讶", "接梗", "鼓励"]);
 const evidenceCues = { 庆祝: "celebrate", 惊讶: "surprise", 接梗: "joke", 鼓励: "encourage" };
@@ -41,7 +42,7 @@ function quoteFromFloors(value, floors, tid, maxLength) {
 }
 
 export async function writeReadingNote(llm, reading, learn, signal, now) {
-  const answer = await llm.generateText([
+  const messages = [
     {
       role: "system",
       content: [
@@ -54,25 +55,49 @@ export async function writeReadingNote(llm, reading, learn, signal, now) {
       ].join("\n"),
     },
     { role: "user", content: JSON.stringify({ title: reading.title, bar: reading.bar, floors: reading.floors }) },
-  ], { signal, purpose: "forum-expressions", maxTokens: 850, timeoutMs: 30_000 });
-  signal.throwIfAborted();
+  ];
+  let correction = "";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    signal.throwIfAborted();
+    try {
+      const answer = await cancellableModelText(llm, correction ? [
+        { ...messages[0], content: messages[0].content + "\n上次输出未通过校验：" + correction
+          + "。请根据同一份楼层重新生成一个完整 JSON 对象，逐字引用已给出的原话；不补全残缺旧答案、不输出解释或代码围栏。" },
+        messages[1],
+      ] : messages, { signal, purpose: "forum-expressions", responseFormat: "json" });
+      signal.throwIfAborted();
+      return parseReadingNote(answer, reading, learn, now);
+    } catch (error) {
+      signal.throwIfAborted();
+      if (attempt || !["TIEBA_NOTE_INVALID", "PLUGIN_LLM_EMPTY", "PLUGIN_LLM_TRUNCATED"].includes(error?.code)) throw error;
+      correction = error.code === "TIEBA_NOTE_INVALID" ? error.message
+        : error.code === "PLUGIN_LLM_TRUNCATED" ? "输出达到长度限制，JSON 未完整生成" : "没有生成可用正文";
+    }
+  }
+}
+
+function invalidNote(message) {
+  return Object.assign(new Error(message), { code: "TIEBA_NOTE_INVALID" });
+}
+
+function parseReadingNote(answer, reading, learn, now) {
   let value;
   try {
-    value = JSON.parse(answer.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, ""));
+    value = parseModelJson(answer);
   } catch {
-    throw new Error("模型返回的手记格式无效");
+    throw invalidNote("模型返回的手记格式无效");
   }
   const legacy = Array.isArray(value);
   if (!legacy && (typeof value?.summary !== "string" || !Array.isArray(value.expressions)
       || (value.evidence !== undefined && !Array.isArray(value.evidence)))) {
-    throw new Error("模型返回的手记缺少正文、依据或表达字段");
+    throw invalidNote("模型返回的手记缺少正文、依据或表达字段");
   }
   const evidenceQuotes = legacy ? [] : value.evidence ?? value.expressions.map(row => row?.quote);
   const evidence = evidenceQuotes.slice(0, 2)
     .map(quote => quoteFromFloors(quote, reading.floors, reading.tid, 160)).filter(Boolean);
   const summary = legacy ? "" : value.summary.trim().slice(0, 240);
-  if (!legacy && !summary) throw new Error("模型未写出手记正文");
-  if (summary && !evidence.length) throw new Error("手记没有可与楼层核对的原句");
+  if (!legacy && !summary) throw invalidNote("模型未写出手记正文");
+  if (summary && !evidence.length) throw invalidNote("手记没有可与楼层核对的原句");
   const samples = [];
   for (const row of (learn ? (legacy ? value : value.expressions).slice(0, 2) : [])) {
     const matched = quoteFromFloors(row?.quote, reading.floors, reading.tid, 64);

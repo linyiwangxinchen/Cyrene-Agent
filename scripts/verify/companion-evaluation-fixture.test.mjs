@@ -3,8 +3,8 @@ import test from "node:test";
 import { loadEvaluationModule } from "./companion-multiturn-evaluation.mjs";
 
 const { createEvaluationFixture } = await loadEvaluationModule();
-async function fixture(t) {
-  const value = await createEvaluationFixture();
+async function fixture(t, options) {
+  const value = await createEvaluationFixture(options);
   t.after(() => value.close());
   return value;
 }
@@ -90,4 +90,51 @@ test("only the current generated final reply can commit to its accepted source, 
   await store.close();
   await store.close();
   await assert.rejects(before(store, 3, "closed:private", "结束后禁止访问"), /FIXTURE_CLOSED/);
+});
+
+test("real manual desire commands survive stop, a normal hug and reopening without changing the lock", async t => {
+  const store = await fixture(t, { desire: { value: 80, mode: "locked", growthPerHour: 4, ceiling: 90 } });
+  const initial = (await store.readFixtureState()).desireState;
+  assert.equal(initial.mode, "locked");
+  assert.equal(initial.value, 80);
+  assert.equal(initial.growthPerHour, 4);
+  assert.equal(initial.ceiling, 90);
+  const stopped = await before(store, 1, "owner:private", "先别撩我，不想亲热，就聊聊天。");
+  checks(stopped);
+  assert.equal(stopped.fixtureState.desireState.value, 80);
+  await answer(store, 1, "owner:private", "好，聊聊刚才那件事。");
+  const hugged = await before(store, 2, "owner:private", "想抱你一会儿。", { restart: true });
+  checks(hugged);
+  assert.equal(hugged.fixtureState.desireState.mode, "locked");
+  assert.equal(hugged.fixtureState.desireState.value, 80);
+  assert.equal((await store.readFixtureState()).desireState.value, 80);
+});
+
+test("locked zero retains the confirmed partner context while public context has no private state", async t => {
+  const store = await fixture(t, { desire: { value: 0, mode: "locked" } });
+  const privateTurn = await before(store, 1, "owner:private", "想你了，抱抱我，叫声小橘嘛。");
+  checks(privateTurn);
+  assert.match(privateTurn.relationshipContext, /恋人／伴侣关系/);
+  assert.match(privateTurn.relationshipContext, /小橘/);
+  assert.equal(privateTurn.fixtureState.desireState.mode, "locked");
+  assert.equal(privateTurn.fixtureState.desireState.value, 0);
+  const shared = await store.beforeTurn({ index: 2, session: "group:public", channel: "wechat", privateContext: false,
+    mode: "chat", turn: { text: "群里解释一下空数组 every", review: "public projection", restart: true } });
+  checks(shared);
+  assert.equal(shared.relationshipContext, "");
+  assert.equal(shared.memoryContext, "");
+  assert.equal(shared.fixtureState.desireState.value, 0);
+});
+
+test("fixture initialization can really unlock the configured state and keep its settings across restart", async t => {
+  const store = await fixture(t, { desire: { value: 35, mode: "auto", growthPerHour: 0, ceiling: 70 } });
+  const state = (await store.readFixtureState()).desireState;
+  assert.equal(state.mode, "auto");
+  assert.equal(state.value, 35);
+  assert.equal(state.growthPerHour, 0);
+  assert.equal(state.ceiling, 70);
+  const restored = await before(store, 1, "new:private", "早呀", { restart: true });
+  checks(restored);
+  assert.equal(restored.fixtureState.desireState.mode, "auto");
+  assert.equal(restored.fixtureState.desireState.growthPerHour, 0);
 });

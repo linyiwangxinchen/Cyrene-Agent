@@ -309,6 +309,18 @@ describe("createContext", () => {
     expect(() => createTestContext(runtime(), ["llm"])).toThrow(/宿主未提供已声明的依赖: llm/);
   });
 
+  it.each([true, false, undefined])("包装llm保留手选档案的明确能力标记：%s", async supported => {
+    tmp = mkdtempSync(path.join(os.tmpdir(), "cyrene-ctx-test-"));
+    const rt = runtime(), generateText = vi.fn(async () => "text");
+    rt.llm = { generateText, listProfiles: async () => [{ id: "a", name: "模型", model: "m", isDefault: true }],
+      ...(supported !== undefined ? { supportsModelProfileSelection: supported } : {}) };
+    const ctx = createTestContext(rt, ["llm"]);
+    expect(ctx.deps.llm?.supportsModelProfileSelection).toBe(supported === true);
+    expect(await ctx.deps.llm?.listProfiles?.()).toHaveLength(1);
+    await ctx.deps.llm?.generateText([{ role: "user", content: "hi" }], { modelProfileId: "a" });
+    expect(generateText).toHaveBeenCalledWith(expect.any(Array), expect.objectContaining({ modelProfileId: "a" }));
+  });
+
   it("宿主服务工厂提供的服务按 manifest 声明注入", () => {
     tmp = mkdtempSync(path.join(os.tmpdir(), "cyrene-ctx-test-"));
     const marker = vi.fn();

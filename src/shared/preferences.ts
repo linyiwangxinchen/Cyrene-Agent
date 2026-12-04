@@ -16,6 +16,18 @@ export function normalizeChatSocialContextEnabled(value: unknown): boolean {
   return value === true;
 }
 
+/** Older settings enable the independent review; an explicit false survives reload. */
+export function normalizeChatToneReviewEnabled(value: unknown): boolean {
+  return typeof value === "boolean" ? value : true;
+}
+
+export function assertChatToneReviewPatch(patch: { chatToneReviewEnabled?: unknown }): void {
+  if (Object.prototype.hasOwnProperty.call(patch, "chatToneReviewEnabled")
+    && typeof patch.chatToneReviewEnabled !== "boolean") {
+    throw new Error("发送前语气检查必须为布尔值");
+  }
+}
+
 export function normalizeDefaultChatMode(value: unknown): DefaultChatMode {
   // 兼容旧版磁盘值：talk -> chat，collab -> work。
   if (value === "chat" || value === "talk") return "chat";

@@ -869,6 +869,25 @@ describe("chats IPC mode filtering", () => {
     expect(await validate(event, "")).toEqual({ ok: false, error: "missing workspaceRoot" });
   });
 
+  it("registers a selected empty project without creating a task and rejects invalid directories", async () => {
+    const { registerChatsIpc } = await import("./chats-ipc");
+    await registerChatsIpc();
+    const register = mocks.handlers.get(IPC.CHATS_REGISTER_PROJECT)!;
+    const list = mocks.handlers.get(IPC.CHATS_LIST)!;
+    const getSidebar = mocks.handlers.get(IPC.CHATS_SIDEBAR_ORGANIZATION_GET)!;
+    const event = { sender: {} };
+    const directory = path.join(mocks.userDataDir, "chosen-project");
+    fs.mkdirSync(directory);
+    const before = await list(event);
+    const selected = await register(event, directory) as { ok: boolean; path: string; snapshot: { projects: unknown[] } };
+    expect(selected).toMatchObject({ ok: true, path: fs.realpathSync(directory) });
+    expect(selected.snapshot.projects).toHaveLength(1);
+    expect(await list(event)).toEqual(before);
+    expect(await register(event, directory + path.sep)).toEqual(selected);
+    expect(await register(event, path.join(directory, "missing"))).toMatchObject({ ok: false });
+    expect(await getSidebar(event)).toEqual(selected.snapshot);
+  });
+
   it("CHATS_SHELL_FILE：打开/定位工作区内文件；未绑定、非法参数、越界、缺失文件各自拒绝", async () => {
     const { registerChatsIpc } = await import("./chats-ipc");
     (await registerChatsIpc());

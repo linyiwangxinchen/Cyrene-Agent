@@ -342,6 +342,7 @@ export interface ModelSettingsLite {
 }
 
 export interface StyleSettingsLite {
+  chatToneReviewEnabled?: boolean;
   /** Harness 安全工具并发设置；旧测试/旧配置可省略。 */
   maxParallelToolCalls?: unknown;
   currentStyleId?: unknown;
@@ -1484,6 +1485,7 @@ export async function buildAgentRunOptions(
       maxParallelToolCalls: typeof generalSettings.maxParallelToolCalls === "number"
         ? Math.max(1, Math.min(MAX_PARALLEL_TOOL_CALLS, Math.trunc(generalSettings.maxParallelToolCalls)))
         : 4,
+      chatToneReviewEnabled: isChatMode && generalSettings.chatToneReviewEnabled === true,
       messages: fcMessages,
       cleanMessages: cleanFcMessages,
       recipientIsolated: transcriptContext?.recipientIsolated,
@@ -1690,7 +1692,11 @@ export async function onAgentRunFinished(
   });
 
   await perf.track("record_relationship_turn", async () => {
+    const finishedMode = finishedContext?.mode;
+    const relationshipMode = finishedMode === "chat" || finishedMode === "work" || finishedMode === "code" || finishedMode === "learn"
+      ? finishedMode : result.executionMode ?? "chat";
     await deps.recordRelationshipTurn({
+      mode: relationshipMode,
       ...(finishedContext?.companionTurnId && { companionTurnId: finishedContext.companionTurnId }),
       ...(personalScope && channel && { speechScope: personalScope }),
       ...(!channel && finishedContext?.speechScope && { speechScope: finishedContext.speechScope }),

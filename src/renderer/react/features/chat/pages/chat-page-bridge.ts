@@ -61,6 +61,7 @@ export interface ChatStoreApi {
   checkConversationReference?: (sourceId: string, destinationId?: string) => Promise<boolean>;
   openInReactChatWindow?: (id: string) => Promise<unknown>;
   getSidebarOrganization: () => Promise<SidebarOrganizationSnapshot>;
+  registerProject: (workspaceRoot: string) => Promise<import("../../../../../shared/sidebar-organization").SidebarProjectRegistrationResult>;
   applySidebarOrganization: (expectedRevision: number, draft: SidebarOrganizationDraft) => Promise<SidebarOrganizationResult>;
   onSidebarOrganizationChanged: (callback: () => void) => () => void;
   get: (id: string) => Promise<ChatSession | null>;

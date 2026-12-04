@@ -1,23 +1,21 @@
 import { useEffect, useState } from "react";
-import { Alert, Button, Input, Modal, Select, Slider, Spin, Switch, Tabs, Tag } from "antd";
-import type { CompanionCommand, CompanionPermissions, CompanionSnapshot, RelationshipPreferences, CompanionFollowup, RepairCase, CompanionCommitment, CompanionLearnedPreference, CompanionTaskLesson } from "../../../../shared/companion";
+import { Alert, Button, ConfigProvider, Input, Modal, Select, Slider, Spin, Switch, Tabs, Tag } from "antd";
+import type { CompanionCommand, CompanionFollowup, RepairCase, CompanionCommitment, CompanionLearnedPreference, CompanionTaskLesson } from "../../../../shared/companion";
 import "./companion-settings.css";
 import { useTranslation } from "../../i18n";
+import { useCompanionSettings } from "./use-companion-settings";
+import { CompanionDesireControls } from "./CompanionDesireControls";
 
-import { desireValue, type DesireSample } from "../../../../shared/companion";
+import type { DesireSample } from "../../../../shared/companion";
 
-function DesireHistory({ samples }: { samples: readonly DesireSample[] }) {
+function DesireHistory({ samples, sessionName }: { samples: readonly DesireSample[]; sessionName(id: string): string }) {
   const [selected, setSelected] = useState<string>();
-  const ids = [...new Set(samples.map(s => s.conversationId))].reverse();
+  const ids = [...new Set([...samples].reverse().map(s => s.conversationId))];
   const id = selected && ids.includes(selected) ? selected : ids[0];
   const recent = samples.filter(s => s.conversationId === id).slice(-12);
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 60000); return () => clearInterval(timer); }, []);
-  const value = desireValue(recent.at(-1), now);
-  return <details><summary>近期亲密状态</summary>
-    {ids.length > 0 && <Select aria-label="查看会话的亲密状态" value={id} onChange={setSelected} options={ids.map(value => ({ value, label:value }))}/>}
-    <p>当前性致 <meter value={value} min={0} max={100}/> {value}/100</p>
-    {recent.slice().reverse().map(s => <p key={s.turnId}>{new Date(s.at).toLocaleString()} · {({warm:"亲密互动",rest:"休息",stop:"收住话题",interest:"表达想念"})[s.reason]} <meter min={0} max={100} value={s.value}/> {s.value}/100</p>)}
+  return <details className="cy-companion__wide"><summary>亲密互动历史（按来源会话）</summary>
+    {ids.length > 0 && <Select aria-label="查看会话的亲密状态" value={id} onChange={setSelected} options={ids.map(value => ({ value, label:sessionName(value) }))}/>}
+    {recent.slice().reverse().map(s => <p key={s.turnId}>{new Date(s.at).toLocaleString()} · {({warm:"亲密互动",rest:"休息",stop:"收住话题",interest:"表达想念"})[s.reason]} · {s.numeric === false ? "锁定时记录值" : s.numeric === true ? "按有效记录重算" : "旧版记录（非当前值）"} <meter min={0} max={100} value={s.value}/> {s.value}/100</p>)}
     {!recent.length && <p>尚无亲密互动记录</p>}
   </details>;
 }
@@ -59,9 +57,9 @@ const taskMethodLabels: Record<CompanionTaskLesson["method"], string> = {
 const localTime = (at: number) => new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 type Command = CompanionCommand extends infer T ? T extends CompanionCommand ? Omit<T, "expectedRevision"> : never : never;
 const confirmationCopy = {
-  reset_relationship: { title: "重置关系设置与记录", detail: "称呼、目标、边界、修复记录和模拟情绪将恢复默认。工具授权不变。" },
+  reset_relationship: { title: "重置关系设置与记录", detail: "称呼、目标、边界、修复记录和模拟情绪将恢复默认，手动性欲值与锁定状态也会重置。工具授权不变。" },
   reset_bond_progress: { title: "重置羁绊进度", detail: "羁绊章节、进度和奖励记录会恢复到序章；关系偏好、工具授权和聊天记录不变。" },
-  clear_history: { title: "删除关系记录", detail: "删除所选关系记录及其派生线索。原始聊天与其他记忆仍保留。" },
+  clear_history: { title: "删除关系记录", detail: "删除所选关系记录及其派生线索，保留手动性欲值与锁定状态。原始聊天与其他记忆仍保留。" },
   delete_record: { title: "删除关系记录", detail: "删除所选关系记录及其派生线索。原始聊天与其他记忆仍保留。" },
   forget_learned_preference: { title: "忘记聊天偏好", detail: "昔涟会移除这项已记住的聊天偏好。" },
   forget_task_method: { title: "忘记做事经验", detail: "昔涟会清除这项方法在对应工作区积累的经验。" },
@@ -74,30 +72,15 @@ export function CompanionSettingsPanel() {
   const { t } = useTranslation();
   const [isNarrowScreen, setIsNarrowScreen] = useState(false);
   const [activeTab, setActiveTab] = useState("relationship");
-  const [snapshot, setSnapshot] = useState<CompanionSnapshot>();
-  const [draft, setDraft] = useState<RelationshipPreferences>();
-  const [permissions, setPermissions] = useState<CompanionPermissions>();
-  const [taskLearningDraft, setTaskLearningDraft] = useState<boolean>();
+  const { snapshot, draft, permissions, taskLearningDraft, busy, error, notice, setBusy, setError, setNotice,
+    field, setPermissions, setTaskLearningDraft, reload, command: runCommand, conflictGroups, resolveConflicts } = useCompanionSettings();
   const [tools, setTools] = useState<Tool[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
   const [repair, setRepair] = useState("");
   const [confirm, setConfirm] = useState<ConfirmCommand>();
   const [sessions, setSessions] = useState<Array<{ id: string; title: string }>>([]);
   const [followup, setFollowup] = useState<{ id?: string; topic: string; conversationId: string; time: string }>({ topic: "", conversationId: "", time: localTime(Date.now() + 3_600_000) });
-  function accept(value: CompanionSnapshot, drafts: "all" | "relationship" | "permissions" | "none" = "all") {
-    setSnapshot(value);
-    const r = value.relationship;
-    if (drafts === "all" || drafts === "relationship") {
-      setDraft({ userLabel: r.userLabel ?? "", closeness: r.closeness, sharedGoals: [...r.sharedGoals], milestones: [...r.milestones], boundaries: [...r.boundaries], tasteNotes: [...r.tasteNotes], paused: r.paused, recordHistory: r.recordHistory, style: r.style, affection: r.affection, desireEnabled: r.desireEnabled ?? false, desireInitiative: r.desireInitiative ?? false, innerLifeEnabled: r.innerLifeEnabled, proactiveLifeEnabled: r.proactiveLifeEnabled, relationshipMode: r.relationshipMode ?? "companion", learnConversationStyle: r.learnConversationStyle ?? true, learnPrivateExpressions: !!r.learnPrivateExpressions, selfieFrequency: r.selfieFrequency ?? "normal" });
-    }
-    if (drafts === "all" || drafts === "permissions") setPermissions({ ...value.permissions });
-  }
   useEffect(() => {
     let active = true;
-    if (!window.companion) { setError("关系管理接口不可用，请更新并重启服务。"); return; }
-    void window.companion.get().then(value => { if (active) accept(value); }).catch(reason => { if (active) setError(String(reason.message ?? reason)); });
     void window.settings?.getToolCatalog?.().then(value => { if (active && Array.isArray(value)) setTools(value); }).catch(() => {});
     const chatStore = (window as typeof window & { chatStore?: { list(): Promise<Array<{ id: string; title: string }>> } }).chatStore;
     void chatStore?.list().then(value => { if (active && Array.isArray(value)) setSessions(value); }).catch(() => {});
@@ -114,31 +97,13 @@ export function CompanionSettingsPanel() {
       media?.removeEventListener?.("change", update);
     };
   }, []);
-  async function reload() {
-    setBusy(true); setError(""); setNotice("");
-    try {
-      accept(await window.companion.get());
-      setTaskLearningDraft(undefined);
-    } catch (reason) { setError(String(reason)); }
-    finally { setBusy(false); }
-  }
   async function command(value: Command, preserveDraftNotice?: string) {
-    if (!snapshot) return false;
-    setBusy(true); setError(""); setNotice("");
-    try {
-      const updated = await window.companion.update({ ...value, expectedRevision: snapshot.revision } as CompanionCommand);
-      const savedNotice = value.type === "forget_learned_preference" ? "已忘记这项聊天偏好。"
-        : value.type === "forget_task_method" ? "已忘记这项做事经验。"
-          : preserveDraftNotice;
-      const relationshipChanged = !preserveDraftNotice && (value.type === "preferences" || value.type === "reset_relationship");
-      accept(updated, relationshipChanged ? "relationship" : value.type === "permissions" ? "permissions" : "none");
-      setNotice(savedNotice ?? (relationshipChanged ? "已保存，下次回应会使用当前设置。" : "已保存。"));
+    const updated = await runCommand(value, preserveDraftNotice);
+    if (updated) {
       setConfirm(undefined);
       if (value.type === "repair") setRepair("");
-      if (value.type === "reset_relationship") setTaskLearningDraft(undefined);
-      return true;
-    } catch (reason) { setError(String(reason)); return false; }
-    finally { setBusy(false); }
+    }
+    return updated;
   }
   async function saveTaskLearning() {
     if (taskLearningDraft === undefined) return;
@@ -156,7 +121,6 @@ export function CompanionSettingsPanel() {
     } catch (reason) { setError(String(reason)); }
     finally { setBusy(false); }
   }
-  const field = <K extends keyof RelationshipPreferences>(key: K, value: RelationshipPreferences[K]) => setDraft(current => current ? { ...current, [key]: value } : current);
   const taskLearningEnabled = snapshot?.relationship.learnTaskMethods ?? true;
   const sessionName = (conversationId: string) => sessions.find(session => session.id === conversationId)?.title || conversationId;
   const conversationNavigation = (window as typeof window & {
@@ -168,10 +132,12 @@ export function CompanionSettingsPanel() {
       setFollowup({ topic: "", conversationId: followup.conversationId, time: localTime(Date.now() + 3_600_000) });
     }
   }
-  return <section className="cy-settings-section cy-companion" aria-label="同一个昔涟">
+  return <ConfigProvider componentDisabled={busy}><section className="cy-settings-section cy-companion" aria-label="同一个昔涟">
     <div className="cy-settings-section__heading"><h2>同一个昔涟</h2><p>陪你聊天、一起工作、写代码或学习，都是昔涟。相处偏好跨模式共享，工具授权独立控制。</p></div>
     {error && <Alert type="error" showIcon title={error} action={<Button onClick={() => void reload()} disabled={busy}>重新加载</Button>} />}
     {notice && <Alert type="success" title={notice} closable onClose={() => setNotice("")} />}
+    {conflictGroups.length > 0 && <Alert type="warning" showIcon title={`其他窗口也修改了${conflictGroups.join("、")}，你的草稿已保留。`}
+      action={<div className="cy-companion__actions"><Button onClick={() => resolveConflicts(false)}>采用其他窗口的修改</Button><Button onClick={() => resolveConflicts(true)}>保留我的修改</Button></div>} />}
     {!snapshot || !draft || !permissions ? (!error && <Spin />) : <>
       <div className="cy-companion__status"><Tag>{stages[snapshot.relationship.stage]}</Tag><Tag>模拟情绪 · {snapshot.affect.renderedFeeling}</Tag>{snapshot.bondProgress && <Tag color="pink">羁绊 · {bondChapters[snapshot.bondProgress.chapter]} · {snapshot.bondProgress.score}</Tag>}{snapshot.relationship.paused && <Tag>关系模拟已暂停</Tag>}<Button size="small" disabled={busy} onClick={() => void reload()}>刷新状态</Button></div>
       <Tabs activeKey={activeTab} onChange={setActiveTab} renderTabBar={isNarrowScreen ? () => <label className="cy-companion__mobile-tabs">设置分组<Select aria-label="昔涟设置分组" value={activeTab} onChange={setActiveTab} options={[
@@ -186,10 +152,14 @@ export function CompanionSettingsPanel() {
           <label className="cy-companion__wide">相处程度 · {Math.round(draft.closeness * 100)} / 100<Slider aria-label="相处程度" min={0} max={100} value={Math.round(draft.closeness * 100)} onChange={value => field("closeness", value / 100)} /><span>由你选择，不因聊天次数或离开时间自动增减；不自动授予工具权限。</span></label>
           {snapshot.bondProgress && <div className="cy-companion__wide cy-companion__bond-progress"><strong>羁绊进度 · {bondChapters[snapshot.bondProgress.chapter]}</strong><span>{snapshot.bondProgress.score} 点；只会因明确的共同经历增加，不会因为沉默下降。</span><div role="progressbar" aria-label="羁绊进度" aria-valuemin={0} aria-valuemax={600} aria-valuenow={Math.min(600, snapshot.bondProgress.score)} style={{ height: 8, borderRadius: 999, background: "var(--rb-border-subtle, #ece8ec)", overflow: "hidden" }}><span style={{ display: "block", height: "100%", width: `${Math.min(100, snapshot.bondProgress.score / 6)}%`, background: "var(--rb-accent, #ff5b8a)" }} /></div><span>已解锁：{snapshot.bondProgress.unlockedMilestones.map(item => bondMilestones[item as keyof typeof bondMilestones] ?? item).join("、")}</span>{snapshot.bondProgress.recentAwards.length > 0 && <span>最近奖励：{snapshot.bondProgress.recentAwards.slice(-3).reverse().map(award => `+${award.delta} ${award.summary}`).join("；")}</span>}<Button size="small" danger disabled={busy} onClick={() => setConfirm({ type: "reset_bond_progress" })}>重置羁绊进度</Button></div>}
           {draft.relationshipMode === "partner" && <div>
-            <label className="cy-companion__switch">伴侣性欲状态<Switch aria-label="伴侣性欲状态" disabled={!draft.affection} checked={!!draft.desireEnabled} onChange={v=>field("desireEnabled",v)} /></label>
+            <label className="cy-companion__switch">伴侣性欲状态<Switch aria-label="伴侣性欲状态" disabled={busy || !draft.affection} checked={!!draft.desireEnabled} onChange={v=>field("desireEnabled",v)} /></label>
             {draft.affection && draft.desireEnabled && <><label className="cy-companion__switch">允许在私聊时主动调情<Switch aria-label="主动调情" checked={!!draft.desireInitiative} onChange={v=>field("desireInitiative",v)} /></label>
-            <DesireHistory samples={snapshot?.desireHistory ?? []} /></>}
+            </>}
           </div>}
+          {snapshot.desireState ? <CompanionDesireControls state={snapshot.desireState} busy={busy} command={command} />
+            : <p className="cy-companion__wide">当前服务尚未提供统一性欲状态，请更新并重启服务后使用数值设置。</p>}
+          {snapshot.desireState?.frozen ? <p className="cy-companion__wide">暂停时隐藏亲密互动历史；恢复后可继续查看已有记录。</p>
+            : <DesireHistory samples={snapshot.desireHistory ?? []} sessionName={sessionName} />}
           <label className="cy-companion__switch">自然的亲昵表达<Switch aria-label="自然的亲昵表达" checked={draft.affection} onChange={value => field("affection", value)} /></label>
           <label className="cy-companion__switch">暂停关系模拟及主动关怀<Switch aria-label="暂停关系模拟及主动关怀" checked={draft.paused} onChange={value => field("paused", value)} /></label>
           <label className="cy-companion__switch">记录本轮关系线索<Switch aria-label="记录本轮关系线索" checked={draft.recordHistory} onChange={value => field("recordHistory", value)} /></label>
@@ -288,5 +258,5 @@ export function CompanionSettingsPanel() {
       ]} />
     </>}
     <Modal open={Boolean(confirm)} title={confirm && confirmationCopy[confirm.type].title} onCancel={() => setConfirm(undefined)} onOk={() => confirm && void command(confirm)} okText="确认" cancelText="取消" confirmLoading={busy} okButtonProps={{ danger: true }}><p>{confirm && confirmationCopy[confirm.type].detail}</p></Modal>
-  </section>;
+  </section></ConfigProvider>;
 }

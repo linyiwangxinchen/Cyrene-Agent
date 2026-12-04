@@ -24,6 +24,7 @@ import { isWindowsNetworkOrDevicePath } from "../../shared/chat-file-path";
 import { createIpcScope, type IpcScope } from "../application/ipc-scope";
 import type { ChatMessage, ChatSession, ChatsSetSessionModelResult, ConversationMode, ConversationWorkspaceBinding } from "../../shared/chat-types";
 import * as chatsStore from "./chats-store";
+import { registerProject } from "./sidebar-organization-store";
 import { resolveSessionWorkspaceFile } from "./workspace-files-ipc";
 import { openUserDataFolder } from "../storage/user-data-folder";
 import * as fs from "fs";
@@ -754,6 +755,21 @@ export async function registerChatsIpc(
       return { ok: true, path: resolved };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipc.handle(IPC.CHATS_REGISTER_PROJECT, async (event, workspaceRoot: unknown) => {
+    if (typeof workspaceRoot !== "string" || !workspaceRoot.trim()) return { ok: false, error: "missing workspaceRoot" };
+    try {
+      const resolved = validateAndNormalizeWorkspace(workspaceRoot);
+      const snapshot = await registerProject(resolved);
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (win.isDestroyed() || win.webContents === event.sender) continue;
+        try { win.webContents.send(IPC.CHATS_SIDEBAR_ORGANIZATION_CHANGED); } catch { /* window may be closing */ }
+      }
+      return { ok: true, path: resolved, snapshot };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
   });
 

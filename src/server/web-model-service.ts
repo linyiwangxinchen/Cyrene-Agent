@@ -24,6 +24,7 @@ import type { WebMediaStore } from "./web-media-store";
 import type { GeneratedImageAttachment } from "../shared/generated-image";
 import { isXilianSelfieRequest } from "../main/xilian-world/life-context";
 import type { RelationshipChannel } from "../main/relationship/relationship-log-core";
+import { reviewToneResponse } from "../main/orchestrator/tone-review-runtime";
 
 const personaRuntimes = new WeakMap<WebStore, WebPersonaRuntime>();
 function personaForStore(store: WebStore): WebPersonaRuntime {
@@ -127,6 +128,7 @@ export async function requestSessionModel(store: WebStore, sessionId: string, pr
   const built = await persona.build({ session, settings, config, prompt: modelPrompt, currentUserText: options.currentUserText, styleId: options.styleId, legacyStyle: options.legacyStyle, channel: options.channel });
   const messages = addWebImageAttachments(built.messages, options.imageAttachments);
   const timeoutMs = Number(settings.timeout.chatRequestTimeout ?? settings.timeout.requestTimeout) || 300_000;
+  const reviewEnabled = built.mode === "chat" && settings.general.chatToneReviewEnabled === true;
   const request = { model: config.model, messages, promptLayers: built.metadata, ...built.sampling, stream: Boolean(options.onDelta),
     ...(config.imageGeneration?.enabled ? { imageGeneration: config.imageGeneration } : {}) };
   try {
@@ -159,12 +161,13 @@ export async function requestSessionModel(store: WebStore, sessionId: string, pr
       }
     }
     const modelInput = { adapter, config, request: outgoing, timeoutMs, signal: options.signal };
+    const draftStartedAt = Date.now();
     let result: ChatResponse;
     let receivedDelta = false;
     try {
       result = options.onDelta ? await streamChatWithAiSdk({ ...modelInput, onDelta(delta) {
         receivedDelta = true;
-        options.onDelta?.(delta);
+        if (!reviewEnabled) options.onDelta?.(delta);
       } }) : await generateChatWithAiSdk(modelInput);
     } catch (error) {
       if (receivedDelta || options.signal?.aborted) throw error;
@@ -172,14 +175,24 @@ export async function requestSessionModel(store: WebStore, sessionId: string, pr
         if (!isExplicitStreamUnsupported(error, { requireHttpStatus: true })) throw error;
         result = await generateChatWithAiSdk({ ...modelInput, request: { ...outgoing, stream: false } });
         // 浏览器实时展示只接收增量事件，完整回复还会由调用方单独持久化。
-        if (result.thinking) options.onDelta({ type: "reasoning_delta", delta: result.thinking });
-        if (result.text) options.onDelta({ type: "text_delta", delta: result.text });
+        if (!reviewEnabled && result.thinking) options.onDelta({ type: "reasoning_delta", delta: result.thinking });
+        if (!reviewEnabled && result.text) options.onDelta({ type: "text_delta", delta: result.text });
       } else {
         if (!isExplicitStreamRequired(error)) throw error;
         result = await streamChatWithAiSdk({ ...modelInput, request: { ...outgoing, stream: true } });
       }
     }
     if (!result.text.trim() && !result.generatedImages?.length) throw new Error("模型返回了空回复，请检查推理模式与输出 Token 限制");
+    if (reviewEnabled) {
+      const remaining = timeoutMs - (Date.now() - draftStartedAt);
+      if (remaining > 0) result = await reviewToneResponse({
+        request: outgoing, response: result, adapter, config, signal: options.signal,
+        currentUserText: options.currentUserText ?? prompt,
+        timeoutMs: Math.min(60_000, remaining),
+      });
+      options.signal?.throwIfAborted();
+      if (result.text) options.onDelta?.({ type: "text_delta", delta: result.text });
+    }
     const generatedAttachments: GeneratedImageAttachment[] = [];
     for (const image of result.generatedImages ?? []) {
       try {
@@ -208,7 +221,7 @@ export async function requestSessionModel(store: WebStore, sessionId: string, pr
     }
     if (!options.signal?.aborted && result.text.trim() && settings.config.memoryMode !== "off") {
       // A persistence failure must not turn a successfully generated reply into a runtime error.
-      try { await persona.recordTurn(prompt, result.text, options.channel); }
+      try { await persona.recordTurn(prompt, result.text, options.channel, built.mode); }
       catch { console.warn("[WebPersona] 无法保存关系线索，请检查数据目录写入权限"); }
     }
     return {

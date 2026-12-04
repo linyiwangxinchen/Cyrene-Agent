@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promis
 import path from "node:path";
 import { alignPresetApiBase } from "../shared/api-endpoint";
 import { isValidContextWindowTokens } from "../shared/vision-model";
+import { assertChatToneReviewPatch, normalizeChatToneReviewEnabled } from "../shared/preferences";
 import { applyPresentationCheckpointToMessage } from "../main/orchestrator/conversation-transcript-projection";
 import { assertValidPresentationPatch } from "../main/orchestrator/conversation-transcript-types";
 import type {
@@ -50,6 +51,7 @@ const DEFAULT_GENERAL: Record<string, unknown> = {
   language: "zh-CN",
   uiTheme: "pearl-white",
   currentStyleId: "default",
+  chatToneReviewEnabled: true,
   petVisible: true,
   petAlwaysOnTop: false,
   petZoom: 1,
@@ -173,7 +175,8 @@ export class WebStore {
         settings: {
           ...defaultSettings(),
           ...(parsed.settings ?? {}),
-          general: { ...DEFAULT_GENERAL, ...(parsed.settings?.general ?? {}) },
+          general: { ...DEFAULT_GENERAL, ...(parsed.settings?.general ?? {}),
+            chatToneReviewEnabled: normalizeChatToneReviewEnabled(parsed.settings?.general?.chatToneReviewEnabled) },
           config: { ...DEFAULT_CONFIG, ...(parsed.settings?.config ?? {}) },
           timeout: { testTimeout: 30_000, requestTimeout: 120_000, ...(parsed.settings?.timeout ?? {}) },
           modelProfiles: (parsed.settings?.modelProfiles ?? []).map(normalizeWebProfile),
@@ -343,6 +346,7 @@ export class WebStore {
   async getPublicSettings(): Promise<WebSettings> { await this.load(); return publicSettings(this.data.settings); }
   async getPublicModelProfiles(): Promise<Array<Record<string, unknown>>> { await this.load(); return this.data.settings.modelProfiles.map(publicModelProfile); }
   async patchSettings(section: "general" | "config" | "timeout", patch: Record<string, unknown>): Promise<WebSettings> {
+    if (section === "general") assertChatToneReviewPatch(patch);
     await this.load();
     const safePatch = structuredClone(patch);
     if (section === "config" && safePatch.vision && typeof safePatch.vision === "object" && !Array.isArray(safePatch.vision)) {

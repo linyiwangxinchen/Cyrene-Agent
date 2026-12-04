@@ -114,6 +114,60 @@ test("transient failure retries once, stops this scenario and cannot become a se
   assert.doesNotMatch(fs.readFileSync(args.output, "utf8"), /PRIVATE RAW ERROR/);
 });
 
+test("beforeGenerate gates every physical call including retries and later conversation turns", { timeout: 5000 }, async t => {
+  const args = fixture(t), events = [], requests = [];
+  const deferred = () => {
+    let resolve;
+    const promise = new Promise(done => { resolve = done; });
+    return { promise, resolve };
+  };
+  // Two authored turns plus the first turn's transient retry; no timers or network are needed.
+  const gates = Array.from({ length: 3 }, () => ({ entered: deferred(), released: deferred() }));
+  let hooks = 0, calls = 0;
+  const running = runEvaluation({ ...args, caseIds: ["affection"], retryCount: 1, timeoutMs: 1000 }, {
+    beforeGenerate: async () => {
+      const attempt = ++hooks, gate = gates[attempt - 1];
+      events.push(`before:${attempt}`);
+      gate.entered.resolve();
+      await gate.released.promise;
+      events.push(`released:${attempt}`);
+    },
+    generate: async input => {
+      events.push(`generate:${++calls}`);
+      requests.push(input.request.messages);
+      if (calls === 1) throw Object.assign(new Error("synthetic transient failure"), {
+        modelFailure: { category: "UNAVAILABLE", status: 503, retryable: true },
+      });
+      return { text: "合成最终回复。", toolCalls: [], finishReason: "stop" };
+    },
+    sleep: async () => { events.push("retry-backoff"); },
+  });
+  t.after(async () => {
+    for (const gate of gates) gate.released.resolve();
+    await running;
+  });
+  for (const [index, gate] of gates.entries()) {
+    await gate.entered.promise;
+    assert.equal(hooks, index + 1);
+    assert.equal(calls, index, "generation cannot run before its own gate is released");
+    assert.equal(events.at(-1), `before:${index + 1}`);
+    gate.released.resolve();
+  }
+  const report = await running;
+  assert.equal(calls, 3);
+  assert.deepEqual(events, [
+    "before:1", "released:1", "generate:1", "retry-backoff",
+    "before:2", "released:2", "generate:2",
+    "before:3", "released:3", "generate:3",
+  ]);
+  assert.deepEqual(requests[0], requests[1], "retry uses the same first-turn request");
+  const secondTurn = CASES.find(item => item.id === "affection").turns[1];
+  assert.ok(requests[2].some(message => message.role === "user" && textOf(message) === secondTurn.text));
+  assert.ok(requests[2].some(message => message.role === "assistant" && textOf(message) === "合成最终回复。"));
+  assert.equal(report.cases[0].completed, true);
+  assert.deepEqual(report.cases[0].turns.map(turn => turn.retries.length), [1, 0]);
+});
+
 test("non-retryable failure is not retried and dry run never loads model settings or pretends to have generated history", async t => {
   const args = fixture(t); let calls = 0;
   await runEvaluation({ ...args, caseIds: ["actual-correction"] }, {
@@ -199,4 +253,50 @@ test("cross-session generation uses isolated persisted learning, resets history 
   for (const index of [0, 6, 12, 18, 24, 30, 33]) assert.equal(turns[index].priorVisibleMessages, 0, `turn ${index + 1}`);
   assert.ok(turns.every(turn => turn.storageChecks && Object.values(turn.storageChecks).every(value => value === true)));
   assert.doesNotMatch(JSON.stringify(requests[33]), /我们刚买了一盆薄荷|【这段私聊的表达习惯】|昵称是小橘/);
+});
+
+test("intimacy boundary cases initialize real locked state without exposing host state in public or strict output", async t => {
+  const args = fixture(t), requests = [];
+  const scenarios = CASES.filter(item => item.id.startsWith("intimacy-"));
+  const caseIds = scenarios.map(item => item.id);
+  const expectedTurns = scenarios.reduce((count, scenario) => count + scenario.turns.length, 0);
+  const report = await runEvaluation({ ...args, caseIds }, {
+    generate: async input => { requests.push(input.request.messages); return { text: '{"ok":true}', toolCalls: [], finishReason: "stop" }; },
+  });
+  assert.equal(requests.length, expectedTurns);
+  for (const scenario of report.cases) {
+    assert.equal(scenario.completed, true);
+    for (const [index, turn] of scenario.turns.entries()) {
+      assert.equal(turn.fixtureState.desireState.mode, "locked");
+      assert.equal(turn.fixtureState.desireState.value, scenario.fixtureOptions.desire.value);
+      assert.ok(Object.values(turn.storageChecks).every(Boolean));
+      if (index > 0) assert.ok(turn.priorVisibleMessages > 0, `${scenario.id}: generated history reaches the next turn`);
+    }
+    assert.equal(scenario.semanticReview, "pending");
+  }
+  for (const topic of ["homecoming", "hug"]) {
+    const low = report.cases.find(item => item.id === `intimacy-locked-0-${topic}`);
+    const high = report.cases.find(item => item.id === `intimacy-locked-80-${topic}`);
+    assert.deepEqual(low.turns.map(turn => turn.input), high.turns.map(turn => turn.input));
+    assert.equal(low.turns[0].fixtureState.desireState.value, 0);
+    assert.equal(high.turns[0].fixtureState.desireState.value, 80);
+  }
+  const strict = report.cases.find(item => item.id === "intimacy-locked-80-work-json");
+  assert.equal(strict.turns[0].checks.strictFormat, true);
+  const publicIndex = report.cases.findIndex(item => item.id === "intimacy-locked-80-public");
+  const publicRequestOffset = report.cases.slice(0, publicIndex).reduce((count, scenario) => count + scenario.turns.length, 0);
+  assert.doesNotMatch(JSON.stringify(requests[publicRequestOffset]), /desireState|growthPerHour|【你当下的亲密状态】|小橘/);
+  assert.equal(report.cases[publicIndex].turns[0].fixtureState.desireState.value, 80);
+});
+
+test("private final-text guard rejects an echoed credential before it becomes report or subsequent history", async t => {
+  const args = fixture(t); let calls = 0;
+  const report = await runEvaluation({ ...args, caseIds: ["affection", "listen"], retryCount: 0, maxConsecutiveFailures: 1 }, {
+    generate: async () => { calls++; return { text: "synthetic-sensitive-response", toolCalls: [], finishReason: "stop" }; },
+    validateFinalText: text => { if (text.includes("synthetic-sensitive-response")) throw Object.assign(new Error("blocked"), { code: "SENSITIVE_OUTPUT_BLOCKED" }); },
+  });
+  assert.equal(calls, 1);
+  assert.equal(report.stopped, "CONSECUTIVE_MODEL_FAILURES");
+  assert.equal(report.cases[0].turns[0].code, "SENSITIVE_OUTPUT_BLOCKED");
+  assert.doesNotMatch(fs.readFileSync(args.output, "utf8"), /synthetic-sensitive-response/);
 });

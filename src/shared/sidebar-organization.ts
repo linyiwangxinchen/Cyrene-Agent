@@ -5,6 +5,17 @@ export interface SidebarProject {
   hidden: boolean;
 }
 
+/** Compare canonical workspace paths in desktop and Web renderers alike. */
+export function sidebarWorkspaceKey(root: string): string {
+  const windows = /^[a-z]:[\\/]|^[\\/]{2}/iu.test(root);
+  const normalized = (windows ? root.replace(/\\/g, "/") : root).replace(/\/+$/, "") || "/";
+  return windows ? normalized.toLocaleLowerCase("en-US") : normalized;
+}
+
+export type SidebarProjectRegistrationResult =
+  | { ok: true; path: string; snapshot: SidebarOrganizationSnapshot }
+  | { ok: false; error: string };
+
 export interface SidebarProjectCategory {
   id: string;
   title: string;

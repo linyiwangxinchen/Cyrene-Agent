@@ -1,3 +1,5 @@
+import { cancellableModelText, parseModelJson } from "./model-json.mjs";
+
 const CHOICE_LIMIT = 3;
 
 // The character pack and fictional life already use books, stories, drawings, and playlists.
@@ -18,7 +20,7 @@ function choiceText(value, limit) {
 }
 
 function parseChoices(answer, favorites) {
-  const result = JSON.parse(answer.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, ""));
+  const result = parseModelJson(answer);
   if (!Array.isArray(result?.bars)) return [];
   const used = new Set(favorites.map(barKey));
   const choices = [];
@@ -46,7 +48,7 @@ export async function chooseVisitBars(llm, { favorites, readings, visits, signal
     const notes = readings.filter(row => !row.imported && row.analysisStatus === "complete" && row.summary)
       .slice(0, 5).map(row => ({ title: choiceText(row.title, 100), bar: choiceText(row.bar, 50), summary: choiceText(row.summary, 160) }));
     try {
-      const answer = await llm.generateText([
+      const answer = await cancellableModelText(llm, [
         {
           role: "system",
           content: [
@@ -57,7 +59,7 @@ export async function chooseVisitBars(llm, { favorites, readings, visits, signal
           ].join("\n"),
         },
         { role: "user", content: JSON.stringify({ favorites, recent, notes }) },
-      ], { signal, purpose: "forum-visit-choice", maxTokens: 350, timeoutMs: 15_000 });
+      ], { signal, purpose: "forum-visit-choice", responseFormat: "json" });
       choices = parseChoices(answer, favorites);
     } catch {
       signal.throwIfAborted();

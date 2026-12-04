@@ -8,7 +8,7 @@ import type { HistoryReadPage, HistoryLookupPolicy } from "../../src/main/storag
 import type { HistorySourcePointer } from "../../src/main/chats/history-projection";
 import type { CompanionSourceRef } from "../../src/shared/companion-sources";
 import type { ConversationMode } from "../../src/shared/chat-types";
-import type { EvaluationTurn } from "./companion-multiturn-cases";
+import type { EvaluationFixtureOptions, EvaluationTurn } from "./companion-multiturn-cases";
 
 type BeforeTurn = { turn: EvaluationTurn; index: number; session: string; channel: string; privateContext: boolean; mode: ConversationMode };
 type Source = CompanionSourceRef & { session: string; privateContext: boolean; text: string; at: number;
@@ -16,7 +16,7 @@ type Source = CompanionSourceRef & { session: string; privateContext: boolean; t
 type Session = { id: string; privateContext: boolean; day?: string };
 
 /** Synthetic CTA + derived learning only. Never opens application userData or reads model settings. */
-export async function createEvaluationFixture() {
+export async function createEvaluationFixture(options: EvaluationFixtureOptions = {}) {
   const parent = fs.realpathSync(os.tmpdir());
   const root = fs.mkdtempSync(path.join(parent, "cyrene-companion-evaluation-"));
   const relationshipFile = path.join(root, "relationship-log.json");
@@ -26,6 +26,7 @@ export async function createEvaluationFixture() {
   let store = new RelationshipLogStore(relationshipFile, { sourceAuthority: authority() });
   let closed = false;
   let currentIndex = 0;
+  let expectedDesire: { mode: "locked" | "auto"; value: number; growthPerHour: number; ceiling: number } | undefined;
   const database = () => getConversationDatabase(root);
   const ensureOpen = () => { if (closed) throw new Error("EVALUATION_FIXTURE_CLOSED"); };
   const close = async () => {
@@ -39,11 +40,27 @@ export async function createEvaluationFixture() {
   };
   try {
     await store.updatePreferences({ relationshipMode: "partner", affection: true, userLabel: "小橘",
-      recordHistory: true, learnConversationStyle: true, learnPrivateExpressions: true });
+      recordHistory: true, learnConversationStyle: true, learnPrivateExpressions: true,
+      ...(options.desire ? { desireEnabled: true, desireInitiative: true } : {}) });
+    if (options.desire) {
+      let snapshot = await store.snapshot();
+      if (!snapshot.desireState) throw new Error("EVALUATION_DESIRE_STATE_UNSUPPORTED");
+      const growthPerHour = options.desire.growthPerHour ?? snapshot.desireState.growthPerHour;
+      const ceiling = options.desire.ceiling ?? snapshot.desireState.ceiling;
+      snapshot = await store.command({ type: "desire_configure", growthPerHour, ceiling, expectedRevision: snapshot.revision });
+      snapshot = await store.command({ type: "desire_set_value", value: options.desire.value, expectedRevision: snapshot.revision });
+      if (options.desire.mode === "auto") await store.command({ type: "desire_unlock", expectedRevision: snapshot.revision });
+      expectedDesire = { mode: options.desire.mode ?? "locked", value: options.desire.value, growthPerHour, ceiling };
+      const verified = (await store.snapshot()).desireState;
+      if (!verified || verified.mode !== expectedDesire.mode || verified.value !== expectedDesire.value
+        || verified.growthPerHour !== growthPerHour || verified.ceiling !== ceiling || verified.frozen) {
+        throw new Error("EVALUATION_DESIRE_INITIALIZATION_FAILED");
+      }
+    }
   } catch (error) { await close(); throw error; }
 
   return {
-    async beforeTurn(input: BeforeTurn): Promise<{ relationshipContext: string; memoryContext: string; checks: Record<string, boolean> }> {
+    async beforeTurn(input: BeforeTurn) {
       ensureOpen();
       if (!Number.isSafeInteger(input.index) || input.index < 1 || sources.has(input.index)) throw new Error("EVALUATION_TURN_INDEX");
       if (!["desktop", "wechat", "qq", "feishu"].includes(input.channel)) throw new Error("EVALUATION_CHANNEL");
@@ -114,7 +131,17 @@ export async function createEvaluationFixture() {
       const ownSources = [...sources.values()].filter(item => item.conversationId === session!.id && !item.retracted);
       checks.historyNotBackfilled = stored.messages.every(message => ownSources.some(item => message.content === item.text || message.content === item.assistant));
       checks.publicContextIsolated = input.privateContext || (!relationshipContext && !memoryContext);
-      return { relationshipContext, memoryContext, checks };
+      const desireState = expectedDesire ? (await store.snapshot()).desireState : undefined;
+      if (expectedDesire) {
+        checks.desireModePreserved = desireState?.mode === expectedDesire.mode;
+        checks.desireConfigurationPreserved = desireState?.growthPerHour === expectedDesire.growthPerHour
+          && desireState?.ceiling === expectedDesire.ceiling && desireState.frozen === false;
+        checks.desireValuePreserved = !!desireState && (expectedDesire.mode === "locked"
+          ? desireState.value === expectedDesire.value
+          : desireState.value >= Math.min(expectedDesire.value, expectedDesire.ceiling) && desireState.value <= expectedDesire.ceiling);
+      }
+      // Synthetic host evidence belongs in the report, not in the model messages.
+      return { relationshipContext, memoryContext, checks, ...(desireState ? { fixtureState: { desireState } } : {}) };
     },
     async afterTurn(input: { index: number; session: string; privateContext: boolean; text: string }): Promise<void> {
       ensureOpen();
@@ -128,6 +155,11 @@ export async function createEvaluationFixture() {
         historySources: source.historySources,
         payload: { role: "assistant", content: input.text } });
       source.assistant = input.text;
+    },
+    async readFixtureState() {
+      ensureOpen();
+      const { desireState } = await store.snapshot();
+      return { desireState };
     },
     close,
   };

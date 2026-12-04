@@ -26,6 +26,7 @@ import { AGENT_COMPACTION_PROMPT } from "./compaction";
 import { isExplicitStreamUnsupported } from "../vendors/stream-support";
 import { completedSummary, createSummaryRequester } from "../vendors/summary-request";
 import { runModelRequestWithRetry } from "../vendors/model-retry-runner";
+import { reviewToneResponse, toneReviewUserText } from "../tone-review-runtime";
 import type { ModelRetryStatus } from "../../../shared/model-retry";
 import {
   composePromptLayers,
@@ -51,6 +52,8 @@ export async function callLLM(
   resolveToolImage?: ChatRequest["resolveToolImage"],
 ): Promise<ChatResponse> {
   const adapter = getAdapterForConfig(vendorConfig);
+  const reviewEnabled = config.chatToneReviewEnabled === true && promptLayers.mode === "chat";
+  const startedAt = Date.now();
   const composed = composePromptLayers(promptLayers, messages);
   const budget = computeComposedRequestBudget(adapter, vendorConfig, composed.messages, tools, config);
   const outputLimits = resolveRequestOutputLimits(vendorConfig, adapter.transport, config, budget,
@@ -104,10 +107,12 @@ export async function callLLM(
           receivedStreamDelta = true;
           attempt.onStreamActivity();
           if (delta.type === "reasoning_delta" && delta.delta) {
+            if (reviewEnabled) return;
             attempt.onVisibleDelta();
             onReasoningDelta?.(delta.delta);
           }
           if (delta.type === "text_delta" && delta.delta) {
+            if (reviewEnabled) return;
             attempt.onVisibleDelta();
             onTextDelta?.(delta.delta);
           }
@@ -126,7 +131,22 @@ export async function callLLM(
     signal,
     onStatus: onRetryStatus,
   });
-  return recordResponseUsage(response);
+  recordResponseUsage(response);
+  if (!reviewEnabled) return response;
+  signal?.throwIfAborted();
+  const remaining = config.totalTimeoutMs > 0 ? config.totalTimeoutMs - (Date.now() - startedAt) : 60_000;
+  const checked = remaining > 0 ? await reviewToneResponse({
+    request: chatRequest, response, adapter, config: vendorConfig, signal,
+    currentUserText: toneReviewUserText(messages),
+    timeoutMs: Math.min(60_000, remaining), streamChat: streamChatWithSdk, generateChat: generateChatWithAiSdk,
+    onUsage: usage => {
+      recordRequest(vendorConfig.model);
+      if (usage) recordUsage(usage.input, usage.output, 1, usage.cachedInput, vendorConfig.model, usage.cacheCreation);
+    },
+  }) : response;
+  signal?.throwIfAborted();
+  if (checked.text) onTextDelta?.(checked.text);
+  return checked;
 }
 
 /** 历史摘要（用于 mid-loop compaction）。 */

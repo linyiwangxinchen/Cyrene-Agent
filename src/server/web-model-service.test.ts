@@ -18,12 +18,15 @@ async function fixture(transport: "openai" | "anthropic" | "responses", options:
   delay?: number; status?: number; statusMessage?: string; generatedImage?: boolean; streamRequired?: boolean;
   jsonRequired?: boolean; unexpectedSse?: boolean; streamFailure?: "before-text" | "after-text"; reasoning?: boolean;
   streamFailureCode?: string; overloadFirstRequest?: boolean;
+  toneReviewEnabled?: boolean; responseTexts?: string[]; onRequest?: (number: number) => void;
 } = {}) {
   const requests: Array<{ url?: string; body: any }> = [];
   const server: Server = createServer(async (req, res) => {
     req.setEncoding("utf8");
     let text = ""; for await (const chunk of req) text += chunk;
     const body = JSON.parse(text); requests.push({ url: req.url, body });
+    options.onRequest?.(requests.length);
+    const responseText = options.responseTexts?.[requests.length - 1] ?? "真实的模型回复";
     if (options.delay) await new Promise(resolve => setTimeout(resolve, options.delay));
     if (res.destroyed) return;
     if (options.status) { res.writeHead(options.status, { "content-type": "application/json" }); res.end(JSON.stringify({ error: { message: options.statusMessage ?? "upstream rejected", type: "invalid_request_error" } })); return; }
@@ -37,7 +40,7 @@ async function fixture(transport: "openai" | "anthropic" | "responses", options:
     }
     if (body.stream || options.unexpectedSse) {
       res.writeHead(200, { "content-type": "text/event-stream", "retry-after": "0" });
-      const events = streamEvents(transport, { text: "真实的模型回复" });
+      const events = streamEvents(transport, { text: responseText });
       const overloaded = options.overloadFirstRequest && requests.length === 1;
       const failure = overloaded ? "before-text" : options.streamFailure;
       if (failure === "before-text") events.length = 0;
@@ -47,7 +50,7 @@ async function fixture(transport: "openai" | "anthropic" | "responses", options:
       for (const event of events) res.write(`event: ${event.type ?? "data"}\ndata: ${JSON.stringify(event)}\n\n`);
       if (transport === "openai") res.write("data: [DONE]\n\n"); res.end();
     } else {
-      let payload: any = responseBody(transport, { text: options.generatedImage ? "" : "真实的模型回复", reasoning: options.reasoning });
+      let payload: any = responseBody(transport, { text: options.generatedImage ? "" : responseText, reasoning: options.reasoning });
       if (options.generatedImage && transport === "responses") payload = { ...payload, output: [{ id: "image-call", type: "image_generation_call", result: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" }] };
       res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(payload));
     }
@@ -57,6 +60,7 @@ async function fixture(transport: "openai" | "anthropic" | "responses", options:
   const address = server.address() as { port: number };
   const data = await mkdtemp(path.join(os.tmpdir(), "cyrene-model-test-")); cleanup.push(() => rm(data, { recursive: true, force: true }));
   const store = new WebStore(data);
+  await store.patchSettings("general", { chatToneReviewEnabled: options.toneReviewEnabled ?? false });
   const profile = { id: "chosen", provider: "自定义端点", model: "default-model", models: ["default-model", "session-model"], baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: "test-only-key", explicitTransport: transport };
   await store.setModelProfiles([{ ...profile, id: "other", baseUrl: "http://127.0.0.1:1", model: "wrong" }, profile], "other");
   const session = await store.create({ mode: "chat", identityId: null });
@@ -82,6 +86,34 @@ function expectSameBoundedTurn(initial: any, retried: any) {
 }
 
 describe("headless model service", () => {
+  it.each(["openai", "anthropic", "responses"] as const)("%s 独立检查后只发送最终重写，不暴露初稿与检查 JSON", async transport => {
+    const seen: UnifiedStreamDelta[] = [];
+    const f = await fixture(transport, { toneReviewEnabled: true,
+      responseTexts: ["你肯定有心事，想说话我就听。", '{"needsRewrite":true,"reason":"脑补心事和陪伴说明"}', "还醒着呀，小橘。"],
+      onRequest: number => { if (number > 1) expect(seen).toHaveLength(0); },
+    });
+    const result = await requestSessionModel(f.store, f.session.id, "睡不着。", { onDelta: delta => seen.push(delta) });
+    expect(result.text).toBe("还醒着呀，小橘。");
+    expect(result.assistantMessage.content).toBe(result.text);
+    expect(result.assistantMessage.providerReplay).toBeUndefined();
+    expect(result.assistantMessage.rawAssistant).toBeUndefined();
+    expect(seen).toEqual([{ type: "text_delta", delta: result.text }]);
+    expect(f.requests).toHaveLength(3);
+    for (const auxiliary of f.requests.slice(1)) {
+      expect(auxiliary.body.tools ?? []).toHaveLength(0);
+      expect(JSON.stringify(auxiliary.body)).toContain("睡不着");
+    }
+  });
+
+  it("独立检查通过不重写，检查格式错误保留初稿", async () => {
+    for (const check of ['{"needsRewrite":false}', "not json"]) {
+      const f = await fixture("responses", { toneReviewEnabled: true, responseTexts: ["喜欢你呀♪", check] });
+      const seen: UnifiedStreamDelta[] = [];
+      expect((await requestSessionModel(f.store, f.session.id, "想你了", { onDelta: delta => seen.push(delta) })).text).toBe("喜欢你呀♪");
+      expect(f.requests).toHaveLength(2);
+      expect(seen).toEqual([{ type: "text_delta", delta: "喜欢你呀♪" }]);
+    }
+  });
   it("同一大窗口档案在官方 qwen-max 上按 32K 分片并重建，在自定义同名中转上使用档案", async () => {
     const f = await fixture("openai");
     await addOversizedHistory(f);

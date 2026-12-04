@@ -196,9 +196,13 @@ export interface PluginLlmMessage {
 }
 
 export interface PluginLlmGenerateOptions {
-  /** 1-8192; defaults to 1024. */
+  /** Request JSON with capability-aware provider hints; preserves the selected model's reasoning settings. */
+  responseFormat?: "text" | "json";
+  /** Saved model profile ID; omitted follows the current default. A missing explicit ID fails without fallback. */
+  modelProfileId?: string;
+  /** Optional positive integer override; omitted uses the same output budgeting as the main chat model. */
   maxTokens?: number;
-  /** 1000-300000 ms; defaults to the current chat timeout capped at 120s. */
+  /** Optional hard deadline including retries in ms (0 disables it); omitted follows the current chat per-request timeout. Global idle timeout still applies. */
   timeoutMs?: number;
   /** Optional cancellation signal owned by the plugin. */
   signal?: AbortSignal;
@@ -255,6 +259,8 @@ export interface PluginAgentRunResult {
 }
 
 export interface PluginLlmService {
+  /** Only true on hosts that honor generateText.modelProfileId; listProfiles alone does not imply support. */
+  readonly supportsModelProfileSelection?: boolean;
   /** 档案的公开摘要，不含地址、凭据或其他敏感字段。 */
   listProfiles?(): Promise<Array<{ id: string; name: string; model: string; isDefault: boolean }>>;
   generateText(

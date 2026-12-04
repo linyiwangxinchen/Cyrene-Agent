@@ -6,8 +6,8 @@ import type { ChannelId } from "./channels/types";
 import * as chatsStore from "./chats/chats-store";
 import { toolRegistry, type ToolDefinition } from "./orchestrator/tools/registry/tool-registry";
 import { loadGeneralSettings, saveGeneralSettings } from "./settings/settings-facade";
-import { loadModelSettings, resolveModelSettingsProfile } from "./settings/model-settings";
-import { pluginGenerateText } from "./plugin-llm";
+import { loadModelSettings } from "./settings/model-settings";
+import { createPluginLlmService } from "./plugin-llm";
 import { createPluginAgentRunner } from "./plugin-agent";
 import { ConversationJournalService } from "./orchestrator/conversation-journal-service";
 import { getConversationTranscriptStore } from "./orchestrator/conversation-transcript-store";
@@ -108,24 +108,7 @@ export function createPluginRuntime(deps: PluginRuntimeDeps): PluginManager {
       hostServices: createHostServiceFactory({
         pluginDataRoot,
         channelManager: { has: (channelId) => channelManager.has(channelId as ChannelId) },
-        llm: {
-          listProfiles: async () => {
-            const settings = loadModelSettings();
-            return (settings.modelProfiles ?? []).map((profile, index) => ({
-              id: profile.id,
-              name: profile.displayName || profile.model || profile.provider,
-              model: profile.model,
-              isDefault: settings.defaultModelProfileId ? settings.defaultModelProfileId === profile.id : index === 0,
-            }));
-          },
-          generateText: (messages, options) => pluginGenerateText(
-            messages,
-            resolveModelSettingsProfile(loadModelSettings()),
-            deps.llmClient,
-            enqueueLLMTask,
-            options,
-          ),
-        },
+        llm: createPluginLlmService({ loadModelSettings, llmClient: deps.llmClient, enqueueTask: enqueueLLMTask }),
         createAgentRunner: ({ pluginId, source, signal }) => createPluginAgentRunner({
           pluginId,
           source,

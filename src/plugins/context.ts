@@ -78,6 +78,7 @@ interface DisposableContext extends PluginContext {
 /** 给基础 LLM 服务包装插件专属 purpose 前缀，便于用量归因和审计。 */
 function wrapLlmPurpose(service: PluginLlmService, pluginId: string): PluginLlmService {
   return {
+    supportsModelProfileSelection: service.supportsModelProfileSelection === true,
     generateText: (messages, options) => service.generateText(messages, {
       ...options,
       purpose: options?.purpose ? `${pluginId}:${options.purpose}` : pluginId,

@@ -14,4 +14,9 @@
 .cy-companion__world-goals > div { display: grid; gap: 5px; }
 .cy-companion .ant-select { width: 100%; }
 .cy-companion__mobile-tabs { display: flex; flex-direction: column; gap: 8px; margin-bottom: 18px; min-width: 0; }
+.cy-companion__desire { border: 1px solid var(--rb-border-default); border-radius: 10px; padding: 16px; min-width: 0; }
+.cy-companion__desire p { color: var(--rb-text-secondary); line-height: 1.6; }
+.cy-companion__desire-value { display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 18px; align-items: center; }
+.cy-companion__desire-config { display: flex; flex-wrap: wrap; gap: 16px; margin-block: 14px; }
+.cy-companion__desire-config label { display: flex; flex-direction: column; gap: 8px; }
 @media (max-width: 680px) { .cy-companion__form { grid-template-columns: minmax(0, 1fr); } }

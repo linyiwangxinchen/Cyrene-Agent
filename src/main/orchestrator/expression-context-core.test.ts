@@ -73,7 +73,7 @@ describe("recent phrasing hint", () => {
     ];
     const context = buildCompanionSpeakingContext({ text: "那就晚安。", messages: mixed, owner: true });
     expect(context).toContain("最近 12 个已完成轮次");
-    expect(context).toContain("当下取舍");
+    expect(context).toContain("【这段对话】");
     expect(context).not.toMatch(/重复过的开头|内部有答案|还在查资料|近期用语/);
   });
 

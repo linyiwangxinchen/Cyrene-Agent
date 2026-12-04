@@ -2,6 +2,7 @@ import React from "react";
 import { Search } from "lucide-react";
 import type { ChatSessionMeta, ConversationMode } from "../../../../../shared/chat-types";
 import type { SidebarOrganizationDraft, SidebarOrganizationSnapshot } from "../../../../../shared/sidebar-organization";
+import { sidebarWorkspaceKey } from "../../../../../shared/sidebar-organization";
 import { useTranslation } from "../../../i18n";
 import { ModeSwitch } from "../../../components/ui/ModeSwitch";
 import { MomentsModeButton } from "../../../components/ui/MomentsModeButton";
@@ -85,9 +86,8 @@ export const ChatPageNavigation = React.memo(function ChatPageNavigation({
 
   function selectSearchSession(session: ChatSessionMeta) {
     setSearchOpen(false);
-    const normalizeRoot = (root: string) => root.replace(/[\\/]+$/, "").toLocaleLowerCase();
     const hiddenProject = session.workspaceRoot && sidebarOrganization?.projects.find((project) =>
-      project.hidden && normalizeRoot(project.workspaceRoot) === normalizeRoot(session.workspaceRoot!),
+      project.hidden && sidebarWorkspaceKey(project.workspaceRoot) === sidebarWorkspaceKey(session.workspaceRoot!),
     );
     if (hiddenProject && sidebarOrganization) {
       void onSaveSidebarOrganization({

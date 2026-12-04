@@ -130,6 +130,14 @@
       </section>
       <form id="settings-form">
         <div class="setting">
+          <label for="model-profile">使用的模型</label>
+          <select id="model-profile" aria-describedby="model-profile-help model-profile-status">
+            <option value="">跟随主模型</option>
+          </select>
+          <p id="model-profile-help" class="muted">选吧、阅读手记和拟回复共用所选模型档案；请求额度、推理和超时沿用该档案及主模型设置。</p>
+          <p id="model-profile-status" class="meta" role="status"></p>
+        </div>
+        <div class="setting">
           <label for="visit-mode">巡游方式</label>
           <select id="visit-mode" aria-describedby="visit-mode-help">
             <option value="interest">常逛的吧与昔涟的兴趣</option>

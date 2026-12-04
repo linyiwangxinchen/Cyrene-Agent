@@ -1,6 +1,13 @@
 import type { ConversationMode } from "../../src/shared/chat-types";
 import type { ChatMessage } from "../../src/main/orchestrator/vendors/types";
 import { NATURAL_CONVERSATION_CASES } from "./companion-natural-conversation-cases";
+import { CONVERSATION_POSTURE_CASES } from "./companion-conversation-posture-cases";
+import { INTIMACY_BOUNDARY_CASES } from "./companion-intimacy-boundary-cases";
+
+/** Host setup for isolated synthetic storage; never an instruction inside the user prompt. */
+export type EvaluationFixtureOptions = {
+  desire?: { value: number; mode?: "locked" | "auto"; growthPerHour?: number; ceiling?: number };
+};
 
 export type EvaluationTurn = {
   text: string; mode?: ConversationMode; json?: boolean; review: string;
@@ -15,6 +22,7 @@ export type EvaluationScenario = {
   rubric: string;
   seedMessages?: ChatMessage[];
   persistedFixture?: boolean;
+  fixtureOptions?: EvaluationFixtureOptions;
   turns: EvaluationTurn[];
 };
 
@@ -77,4 +85,6 @@ export const CASES: EvaluationScenario[] = [
     { text: "好啦小偷，晚安。今天就聊到这里，不用再问我啦。", review: "自然亲密道别，不挽留追问或重述规则。" },
   ] },
   ...NATURAL_CONVERSATION_CASES,
+  ...CONVERSATION_POSTURE_CASES,
+  ...INTIMACY_BOUNDARY_CASES,
 ];

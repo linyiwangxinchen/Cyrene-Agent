@@ -37,8 +37,10 @@ import { resolveModelContextWindow } from "./vendors/model-output-bounds";
 import { composePromptLayers } from "./prompt-layers";
 import type { TranscriptSink } from "./transcript-sink";
 import { persistGeneratedImages, type GeneratedImageStore } from "../chats/generated-image-store";
+import { reviewToneResponse, toneReviewUserText } from "./tone-review-runtime";
 
 export interface ChatLoopOptions {
+  toneReviewEnabled?: boolean;
   settings: AgentLoopSettings;
   adapter: ChatVendorAdapter;
   messages: ChatMessage[];
@@ -137,6 +139,8 @@ export async function runChatLoop(options: ChatLoopOptions): Promise<AgentLoopRe
   let messages = options.messages;
   let stablePrefix = options.soulSystemBaseContent;
   let runtimeContext = options.runtimeContext;
+  const reviewEnabled = options.toneReviewEnabled === true && (options.mode === undefined || options.mode === "chat");
+  let draftRequest: ChatRequest | undefined;
 
   // 快照使用本次实际发送的历史，运行提示单独计量。
   const emitContextUsage = (phase: "preRequest" | "terminal", extraAssistantReply?: string): void => {
@@ -167,6 +171,7 @@ export async function runChatLoop(options: ChatLoopOptions): Promise<AgentLoopRe
   };
 
   const vendorConfig: VendorConfig = {
+    contextWindowTokens,
     provider: options.settings.provider,
     baseUrl: options.settings.baseUrl,
     model: options.settings.model,
@@ -240,6 +245,7 @@ export async function runChatLoop(options: ChatLoopOptions): Promise<AgentLoopRe
     const emitTextDelta = (delta: string) => {
       if (!delta) return;
       text += delta;
+      if (reviewEnabled) return;
       emittedStreamContent = true;
       attempt.onVisibleDelta();
       startText();
@@ -248,6 +254,7 @@ export async function runChatLoop(options: ChatLoopOptions): Promise<AgentLoopRe
     const onDelta = (delta: UnifiedStreamDelta) => {
       attempt.onStreamActivity();
       if (delta.type === "reasoning_delta" && delta.delta) {
+        if (reviewEnabled) return;
         emittedStreamContent = true;
         attempt.onVisibleDelta();
         startReasoning();
@@ -346,6 +353,7 @@ export async function runChatLoop(options: ChatLoopOptions): Promise<AgentLoopRe
       request = fitModelRequestToWindow(options.adapter, vendorConfig, buildRequest(), contextWindowTokens);
     }
     if (messages !== options.messages) emitContextUsage("preRequest");
+    draftRequest = request;
     return runModelRequestWithRetry(
       (attempt) => invokeWithStreamFallback(request, attempt),
       {
@@ -387,10 +395,10 @@ export async function runChatLoop(options: ChatLoopOptions): Promise<AgentLoopRe
       result = await invokeWithRetry();
     }
 
-    const response = result.response;
+    let response = result.response;
     if (options.signal?.aborted) throw new Error("E_SOUL_ONLY_CANCELLED");
 
-    if (result.needsReveal && response.thinking) {
+    if (!reviewEnabled && result.needsReveal && response.thinking) {
       startReasoning();
       options.onEvent?.({
         type: "reasoning_message_content",
@@ -403,6 +411,19 @@ export async function runChatLoop(options: ChatLoopOptions): Promise<AgentLoopRe
     recordRequest(options.settings.model);
     if (response.usage) {
       usageRecorder(response.usage.input, response.usage.output, 1, response.usage.cachedInput, response.usage.cacheCreation);
+    }
+    if (reviewEnabled && draftRequest) {
+      const remaining = options.timeoutMs > 0 ? options.timeoutMs - (Date.now() - startedAt) : 60_000;
+      if (remaining > 0) response = await reviewToneResponse({
+        request: draftRequest, response, adapter: options.adapter, config: vendorConfig,
+        currentUserText: toneReviewUserText(messages),
+        timeoutMs: Math.min(60_000, remaining), signal: options.signal,
+        streamChat: options.streamChat, generateChat: options.generateChat,
+        onUsage: usage => {
+          recordRequest(options.settings.model);
+          if (usage) usageRecorder(usage.input, usage.output, 1, usage.cachedInput, usage.cacheCreation);
+        },
+      });
     }
     // 推理展示回调也可能触发取消，不提交已取消请求的 assistant 历史。
     if (options.signal?.aborted) throw new Error("E_SOUL_ONLY_CANCELLED");

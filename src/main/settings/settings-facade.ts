@@ -17,6 +17,8 @@ import {
   DEFAULT_PROACTIVE_QUIET_START_MINUTE,
   DEFAULT_PROACTIVE_QUIET_END_MINUTE,
   normalizeChatSocialContextEnabled,
+  normalizeChatToneReviewEnabled,
+  assertChatToneReviewPatch,
   normalizeDefaultChatMode,
   normalizeMobileMessageSegmentationMode,
   normalizeProactiveChatMode,
@@ -50,6 +52,7 @@ const DEFAULT_GENERAL_SETTINGS: GeneralSettings = {
   citaEnabled: false,
   citaSemanticEngine: "remote",
   chatSocialContextEnabled: false,
+  chatToneReviewEnabled: true,
   momentsEnabled: true,
   chatMomentsContextEnabled: true,
   cyreneMomentsPostingEnabled: false,
@@ -217,6 +220,7 @@ export function normalizeGeneralSettings(
     citaEnabled: cita.enabled,
     citaSemanticEngine: cita.semanticEngine,
     chatSocialContextEnabled: normalizeChatSocialContextEnabled(input?.chatSocialContextEnabled),
+    chatToneReviewEnabled: normalizeChatToneReviewEnabled(input?.chatToneReviewEnabled),
     momentsEnabled: input?.momentsEnabled === undefined
       ? DEFAULT_GENERAL_SETTINGS.momentsEnabled
       : Boolean(input.momentsEnabled),
@@ -492,6 +496,7 @@ export function loadGeneralSettings(): GeneralSettings {
 }
 
 export function saveGeneralSettings(partial: Partial<GeneralSettings>): GeneralSettings {
+  assertChatToneReviewPatch(partial);
   const before = loadGeneralSettings();
   const normalized = normalizeGeneralSettings({ ...before, ...partial });
   const filePath = getGeneralSettingsPath();

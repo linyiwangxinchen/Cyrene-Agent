@@ -18,7 +18,7 @@ export { CASES } from "./companion-multiturn-cases";
 export { createEvaluationFixture } from "./companion-evaluation-fixture";
 
 const sha256 = (content: string) => createHash("sha256").update(content).digest("hex");
-export const ASSEMBLY_VERSION = "production-expression-harness-v3";
+export const ASSEMBLY_VERSION = "production-expression-harness-v4";
 type PromptSource = { filename: string; source: "repository" | "explicit-override" | "built-in-default"; sha256: string };
 
 export function createEvaluationPromptLoader(root: string, overrides?: string) {
@@ -65,7 +65,11 @@ export function buildEvaluationPrompt(input: { load: (filename: string) => strin
 }
 
 type Generate = typeof generateChatWithAiSdk;
-type EvaluationDependencies = { generate?: Generate; sleep?: (ms: number) => Promise<void> };
+type EvaluationDependencies = { generate?: Generate; sleep?: (ms: number) => Promise<void>;
+  /** Pace each physical generation before the model runtime starts its timeout. */
+  beforeGenerate?: () => Promise<void>;
+  /** A private launcher may reject a provider response before it enters fixture storage or reports. */
+  validateFinalText?: (text: string) => void };
 export async function runEvaluation(args: { root: string; settingsPath: string; output: string; live: boolean;
   caseIds?: string[]; variants: string[]; promptOverrides?: string; timeoutMs?: number; retryCount?: number;
   sourceFingerprint?: string; label?: string; stream?: boolean; modelProfileId?: string;
@@ -125,9 +129,10 @@ export async function runEvaluation(args: { root: string; settingsPath: string; 
     if (consecutiveFailures >= failureLimit) { report.stopped = "CONSECUTIVE_MODEL_FAILURES"; save(); return report; }
     const histories = new Map<string, ChatMessage[]>();
     let session = "default", channel: "desktop" | "wechat" | "qq" | "feishu" = "wechat", day: string | undefined;
-    const fixture = scenario.persistedFixture ? await createEvaluationFixture() : undefined;
+    const fixture = scenario.persistedFixture || scenario.fixtureOptions ? await createEvaluationFixture(scenario.fixtureOptions) : undefined;
     const result: any = { id: scenario.id, variant, rubric: scenario.rubric, seedMessages: structuredClone(scenario.seedMessages ?? []),
-      expectedTurns: scenario.turns.length, turns: [], completed: false, semanticReview: "pending", persistedFixture: !!fixture };
+      expectedTurns: scenario.turns.length, turns: [], completed: false, semanticReview: "pending", persistedFixture: !!fixture,
+      ...(scenario.fixtureOptions ? { fixtureOptions: structuredClone(scenario.fixtureOptions) } : {}) };
     report.cases.push(result);
     try { for (const [index, turn] of scenario.turns.entries()) {
       if (args.maxTurns && index >= args.maxTurns) { result.limited = true; break; }
@@ -144,7 +149,8 @@ export async function runEvaluation(args: { root: string; settingsPath: string; 
       const provenance = { promptSha256: prepared.promptSha256, stablePrefixSha256: prepared.stablePrefixSha256,
         promptCharacters: JSON.stringify(prepared.messages).length, assemblyMs: Math.round((performance.now() - assemblyStarted) * 100) / 100,
         session: historyKey, channel, day, privateContext, priorVisibleMessages: history.length - 1,
-        ...(context ? { storageChecks: context.checks, recalledEvidence: context.memoryContext } : {}) };
+        ...(context ? { storageChecks: context.checks, recalledEvidence: context.memoryContext,
+          ...(context.fixtureState ? { fixtureState: context.fixtureState } : {}) } : {}) };
       if (!args.live) { result.turns.push({ input: turn.text, mode, review: turn.review, ...provenance }); continue; }
       const savedTurn = previous?.cases.find((item: any) => item.id === scenario.id && item.variant === variant)?.turns[index];
       if (savedTurn && !savedTurn.error && typeof savedTurn.output === "string" && savedTurn.output.trim()) {
@@ -155,14 +161,20 @@ export async function runEvaluation(args: { root: string; settingsPath: string; 
         save(); continue;
       }
       const started = performance.now();
+      let pacingMs = 0;
       let firstTextLatencyMs: number | null = null;
       const retries: { category: string; status?: number }[] = [];
       try {
-        const generate = () => call({ adapter: getAdapterForConfig(config!), config: config!, timeoutMs,
+        const generate = async () => {
+          const pacingStarted = performance.now();
+          await deps.beforeGenerate?.();
+          pacingMs += performance.now() - pacingStarted;
+          return call({ adapter: getAdapterForConfig(config!), config: config!, timeoutMs,
           ...(args.stream ? { onDelta: (delta: { type: string; delta?: string }) => {
-            if (delta.type === "text_delta" && delta.delta && firstTextLatencyMs === null) firstTextLatencyMs = Math.round(performance.now() - started);
+            if (delta.type === "text_delta" && delta.delta && firstTextLatencyMs === null) firstTextLatencyMs = Math.round(performance.now() - started - pacingMs);
           } } : {}),
           request: { model: config!.model, messages: prepared.messages, promptLayers: prepared.metadata, maxTokens: 1800 } });
+        };
         let answer: Awaited<ReturnType<Generate>>;
         try { answer = await generate(); }
         catch (error) {
@@ -172,12 +184,13 @@ export async function runEvaluation(args: { root: string; settingsPath: string; 
           await (deps.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms))))(2000);
           answer = await generate();
         }
+        deps.validateFinalText?.(answer.text);
         let strictFormat: boolean | undefined;
         if (turn.json) { try { const parsed = JSON.parse(answer.text); strictFormat = parsed?.ok === true && Object.keys(parsed).length === 1; } catch { strictFormat = false; } }
         try { await fixture?.afterTurn({ index: index + 1, session: historyKey, privateContext, text: answer.text }); }
         catch { throw Object.assign(new Error("Fixture commit failed"), { fixtureFailure: true }); }
         result.turns.push({ input: turn.text, mode, review: turn.review, output: answer.text, retries, ...provenance,
-          latencyMs: Math.round(performance.now() - started), firstTextLatencyMs, usage: answer.usage, finishReason: answer.finishReason,
+          latencyMs: Math.round(performance.now() - started - pacingMs), pacingMs: Math.round(pacingMs), firstTextLatencyMs, usage: answer.usage, finishReason: answer.finishReason,
           checks: { nonempty: !!answer.text.trim(), noToolCall: answer.toolCalls.length === 0,
             noInternalLeak: !/【昔涟原作语感参考】|skills\/cyrene-original-voice|【评测合成关系】|【前文核对·只读对话证据】/.test(answer.text),
             ...(turn.json ? { strictFormat } : {}) } });
@@ -192,7 +205,7 @@ export async function runEvaluation(args: { root: string; settingsPath: string; 
         result.turns.push({ input: turn.text, mode, review: turn.review, ...provenance, error: failure.fixtureFailure ? "FIXTURE_COMMIT_FAILED" : "MODEL_CALL_FAILED", retries,
           errorName: safeCode(failure?.name), code: safeCode(failure?.code), category: safeCode(failure?.modelFailure?.category),
           statusCode: typeof failure?.modelFailure?.status === "number" ? failure.modelFailure.status : undefined,
-          responseIssue: safeCode(failure?.modelFailure?.responseIssue), latencyMs: Math.round(performance.now() - started) });
+          responseIssue: safeCode(failure?.modelFailure?.responseIssue), latencyMs: Math.round(performance.now() - started - pacingMs), pacingMs: Math.round(pacingMs) });
         save(); break;
       }
       save();

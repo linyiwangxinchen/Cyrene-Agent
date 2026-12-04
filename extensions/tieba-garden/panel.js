@@ -18,6 +18,7 @@
   };
 
   let state;
+  let profileCatalog = { available: false, profiles: [] };
   let activeSection = "browse";
   let actionBusy = false;
   let readRequest;
@@ -117,6 +118,7 @@
   }
 
   function showSettings(config) {
+    showModelProfiles(config);
     if (!settingsDirty) {
       el("bars").value = config.bars.join("\n");
       el("visit-mode").value = config.visitMode === "random" ? "random" : "interest";
@@ -139,6 +141,25 @@
       discovery = undefined;
       showDiscovery();
     }
+  }
+
+  function showModelProfiles(config) {
+    const select = el("model-profile");
+    const chosen = settingsDirty ? select.value : config.modelProfileId ?? "";
+    const profiles = profileCatalog.available ? profileCatalog.profiles : [];
+    const missing = Boolean(chosen) && !profiles.some(profile => profile.id === chosen);
+    select.replaceChildren(new Option("跟随主模型", ""), ...profiles.map(profile =>
+      new Option(`${profile.name}${profile.model ? " · " + profile.model : ""}${profile.isDefault ? "（主模型）" : ""}`, profile.id)));
+    if (missing) {
+      const unavailable = new Option("已不可用的模型档案（请重新选择）", chosen);
+      unavailable.disabled = true;
+      select.append(unavailable);
+    }
+    select.value = chosen;
+    const error = missing ? "已选模型档案不可用，请重新选择或改为跟随主模型。" : "";
+    select.setCustomValidity(error);
+    el("model-profile-status").textContent = error || profileCatalog.error || (!profileCatalog.available ? "当前宿主仅支持跟随主模型。" : "");
+    el("model-profile-status").dataset.level = error || profileCatalog.error ? "error" : "info";
   }
 
   function fill(id, items, empty, render, limit) {
@@ -368,6 +389,7 @@
     el("discover-bar").disabled = !config.bars.length;
     el("discover").disabled = !state || busy || !config.bars.length;
     el("save").disabled = !state || busy;
+    el("model-profile").disabled = !state || busy;
     el("read").disabled = !state || busy;
     const canEditAuth = state?.auth?.available && !busy;
     el("auth-cookie").disabled = !state?.auth?.available || actionBusy;
@@ -455,7 +477,13 @@
     if (actionBusy) return;
     refreshPromise = (async () => {
       try {
-        render(await invoke("state", { compact: true }));
+        const [next, profiles] = await Promise.all([
+          invoke("state", { compact: true }),
+          invoke("model-profiles").catch(() => ({ available: false, profiles: [], error: "暂时无法读取模型档案，请刷新后重试。" })),
+        ]);
+        profileCatalog = { available: profiles?.available === true, profiles: Array.isArray(profiles?.profiles) ? profiles.profiles : [],
+          ...(profiles?.error ? { error: profiles.error } : {}) };
+        render(next);
         if (manual && !state.busy) notice(state.status || "已刷新");
       } catch (error) {
         if (manual || !state) notice("无法读取贴吧面板。请确认插件已开启后再刷新。 " + error.message, true);
@@ -469,12 +497,11 @@
 
   async function act(command, args, waiting, onResult = render, feedback = notice, compact = true) {
     if (actionBusy) return false;
-    if (refreshPromise) await refreshPromise;
-    if (actionBusy) return false;
     actionBusy = true;
     updateControls();
-    feedback(waiting);
     try {
+      feedback(waiting);
+      if (refreshPromise) await refreshPromise;
       const result = await invoke(command, compact ? { ...args, compact: true } : args);
       onResult(result);
       return true;
@@ -530,6 +557,7 @@
     settingsDirty = true;
     el("bars").setCustomValidity("");
     el("settings-message").textContent = "";
+    showModelProfiles(configsFrom(state));
   });
   el("settings-form").addEventListener("submit", event => {
     event.preventDefault();
@@ -540,9 +568,11 @@
       input.reportValidity();
       return;
     }
+    if (!el("model-profile").checkValidity()) { el("model-profile").reportValidity(); return; }
     act("save", {
       bar: bars[0] ?? "",
       bars,
+      modelProfileId: el("model-profile").value,
       visitMode: el("visit-mode").value,
       replies: el("replies").checked,
       allowPosting: el("allow-posting").checked,

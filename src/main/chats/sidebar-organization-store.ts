@@ -242,7 +242,10 @@ export async function initialize(): Promise<void> {
 
 export async function getSnapshot(): Promise<SidebarOrganizationSnapshot> {
   await initialize();
-  const reconciled = reconcile(snapshot!, (await chatsStore.listSessions()));
+  const sessions = await chatsStore.listSessions();
+  // Sessions can acquire a new workspace after initialization. Keep hidden entries
+  // as tombstones, but discover new roots without requiring an application restart.
+  const reconciled = reconcile(migrateLegacyProjects(snapshot!, sessions), sessions);
   if (JSON.stringify(reconciled) !== JSON.stringify(snapshot)) {
     reconciled.revision = snapshot!.revision + 1;
     try {
@@ -253,6 +256,26 @@ export async function getSnapshot(): Promise<SidebarOrganizationSnapshot> {
     }
   }
   return clone(snapshot!);
+}
+
+/** Register an already validated selection without creating an empty task. */
+export async function registerProject(workspaceRoot: string): Promise<SidebarOrganizationSnapshot> {
+  await getSnapshot();
+  const current = snapshot!;
+  const normalized = normalizeRoot(workspaceRoot);
+  const existing = current.projects.find(project => normalizeRoot(project.workspaceRoot) === normalized);
+  if (existing && !existing.hidden) return clone(current);
+  const next = clone(current);
+  if (existing) next.projects.find(project => project.id === existing.id)!.hidden = false;
+  else {
+    const id = projectId(workspaceRoot);
+    next.projects.push({ id, workspaceRoot, hidden: false });
+    next.projectOrder.push(id);
+  }
+  next.revision = current.revision + 1;
+  persist(next);
+  snapshot = next;
+  return clone(next);
 }
 
 export async function applyDraft(expectedRevision: number, draft: SidebarOrganizationDraft): Promise<SidebarOrganizationResult> {

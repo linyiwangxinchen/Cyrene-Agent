@@ -233,7 +233,7 @@ export class WebPersonaRuntime {
       promptFiles: MODE_PROMPT_FILES[mode], worldSnapshot };
   }
 
-  async recordTurn(userText: string, assistantText: string, channel: RelationshipChannel = "web"): Promise<void> {
-    await this.relationship.recordTurn({ userText, assistantText, cyreneFeeling: "", channel });
+  async recordTurn(userText: string, assistantText: string, channel: RelationshipChannel = "web", mode: ConversationMode = "chat"): Promise<void> {
+    await this.relationship.recordTurn({ userText, assistantText, cyreneFeeling: "", channel, mode });
   }
 }

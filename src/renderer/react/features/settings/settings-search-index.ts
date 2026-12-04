@@ -64,6 +64,7 @@ const sections: {
     source: "src/renderer/react/features/settings/PreferencesSettingsPanel.tsx",
     items: [
       "settingsPage.preferences.messaging",
+      "settingsPage.preferences.chatToneReview",
       "settingsPage.preferences.mobileSegmentation",
       "settingsPage.preferences.customStyle",
       "settingsPage.preferences.proactiveChat",

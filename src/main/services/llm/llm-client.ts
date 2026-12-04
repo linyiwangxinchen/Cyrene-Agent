@@ -46,6 +46,8 @@ export interface LlmClient {
       structuredOutput?: StructuredOutputRequest;
       maxTokens?: number;
       extraBody?: Record<string, unknown>;
+      /** Transport activity for the caller's idle timeout, including non-streaming response bytes. */
+      onStreamActivity?: () => void;
     },
     signal?: AbortSignal,
   ): Promise<{
@@ -61,7 +63,7 @@ export interface LlmClient {
 export type LlmRequestSettings = Pick<
   ModelSettings,
   "provider" | "baseUrl" | "model" | "apiKey" | "explicitTransport" | "reasoning" | "manualReasoning"
-> & { contextWindowTokens?: number };
+> & Pick<Partial<ModelSettings>, "contextWindowTokens" | "responsesNative" | "thinkingOverride" | "disableMaxToken">;
 
 function buildVendorConfig(settings: LlmRequestSettings): VendorConfig {
   return {
@@ -73,6 +75,9 @@ function buildVendorConfig(settings: LlmRequestSettings): VendorConfig {
     reasoning: settings.reasoning,
     manualReasoning: settings.manualReasoning,
     contextWindowTokens: settings.contextWindowTokens,
+    responsesNative: settings.responsesNative,
+    thinkingOverride: settings.thinkingOverride,
+    disableMaxToken: settings.disableMaxToken,
   };
 }
 
@@ -173,6 +178,7 @@ export function createLlmClient(): LlmClient {
       structuredOutput?: StructuredOutputRequest;
       maxTokens?: number;
       extraBody?: Record<string, unknown>;
+      onStreamActivity?: () => void;
     },
     signal?: AbortSignal,
   ): Promise<{
@@ -211,6 +217,7 @@ export function createLlmClient(): LlmClient {
         request: fitModelRequestToWindow(adapter, cfg, chatRequest),
         timeoutMs,
         signal,
+        onStreamActivity: options?.onStreamActivity,
       });
       recordModelUsage(settings.model, parsed);
       const totalTime = Date.now() - startTime;

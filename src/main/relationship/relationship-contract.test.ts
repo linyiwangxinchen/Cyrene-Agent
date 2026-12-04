@@ -26,16 +26,54 @@ describe("relationship contract and event bridge", () => {
     const partnerContext = await store.buildContext();
     expect(partnerContext).toContain("按对方选的伴侣式相处");
     expect(partnerContext).toContain("话题和语气合适时，可以自然表达亲近");
-    expect(partnerContext).toContain("暧昧调情");
+    expect(partnerContext).toContain("主动表达想念、撒娇");
+    expect(partnerContext).toContain("私聊时可以顺着话题主动调情");
+    expect(partnerContext).not.toContain("不自行发起调情");
     expect(partnerContext).toContain("切换 Work 不会把这段关系退回普通助手");
     expect(partnerContext).not.toMatch(/关系阶段|亲密度|羁绊进度|partner/);
+    await store.updatePreferences({ desireInitiative: true, desireEnabled: true });
+    await store.command({ type: "desire_set_value", value: 100, expectedRevision: (await store.snapshot()).revision });
+    const chatContext = await store.buildContext("chat", true, "晚上好", false, false);
+    expect(chatContext).toContain("私聊时可以顺着话题主动调情");
+    expect(chatContext).toMatch(/性欲(?:很强|极强)/);
+    const workContext = await store.buildContext("work", true, "帮我写代码", false, true);
+    expect(workContext).toContain("主动表达想念、撒娇");
+    expect(workContext).toContain("私聊时可以顺着话题主动调情");
+    expect(workContext).not.toMatch(/不自行发起调情|性欲(?:很强|极强)|舍不得松开/);
     await store.updatePreferences({ affection: false });
     expect(await store.buildContext()).toContain("省去恋爱称呼和撒娇");
-    expect(await store.buildContext()).not.toContain("暧昧调情");
+    expect(await store.buildContext()).not.toContain("主动表达想念、撒娇");
     await store.updatePreferences({ paused: true, affection: true });
     const pausedContext = await store.buildContext();
     expect(pausedContext).toContain("亲昵互动等对方恢复后再聊");
     expect(pausedContext).not.toContain("按对方选的伴侣式相处");
+  });
+
+  it.each([
+    { desireEnabled: false, desireInitiative: false, proactive: true },
+    { desireEnabled: true, desireInitiative: false, proactive: false },
+    { desireEnabled: true, desireInitiative: true, proactive: true },
+  ])("applies the flirting subsetting only while its desire module is enabled: %j", async ({ desireEnabled, desireInitiative, proactive }) => {
+    const store = makeStore();
+    await store.updatePreferences({ relationshipMode: "partner", affection: true, desireEnabled, desireInitiative });
+    await store.command({ type: "desire_set_value", value: 100, expectedRevision: (await store.snapshot()).revision });
+    const ordinary = await store.buildContext("chat", true, "睡不着", false, false);
+    const invited = await store.buildContext("chat", true, "想你抱抱", false, false);
+    const work = await store.buildContext("work", true, "只返回 JSON", false, true);
+    for (const result of [ordinary, invited, work]) {
+      expect(result).toContain("已选择恋人／伴侣关系");
+      expect(result).toContain("主动表达想念、撒娇");
+      expect(result.includes("私聊时可以顺着话题主动调情")).toBe(proactive);
+      expect(result.includes("不自行发起调情")).toBe(!proactive);
+    }
+    if (desireEnabled && !desireInitiative) {
+      expect(ordinary).toContain("更黏人");
+      expect(invited).toContain("回应对方这次主动表达的亲近");
+      expect(invited).toContain("舍不得松开");
+    }
+    if (!desireEnabled) expect(ordinary).not.toMatch(/主动调情已关闭|性欲(?:很强|极强)/);
+    expect(work).not.toMatch(/性欲(?:很强|极强)|舍不得松开/);
+    expect((await store.snapshot()).relationship).toMatchObject({ relationshipMode: "partner", desireEnabled, desireInitiative });
   });
 
   it("tracks a repair from acknowledgement through resolution", async () => {

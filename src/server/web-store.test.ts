@@ -4,6 +4,28 @@ import path from "node:path";
 import { expect, it } from "vitest";
 import { WebStore } from "./web-store";
 
+it("persists the tone review switch through Web reloads and rejects non-boolean patches", async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "cyrene-web-tone-review-"));
+  try {
+    let store = new WebStore(dataDir);
+    expect((await store.getSettings()).general.chatToneReviewEnabled).toBe(true);
+    await store.patchSettings("general", { chatToneReviewEnabled: false, language: "en" });
+    store = new WebStore(dataDir);
+    expect((await store.getPublicSettings()).general).toMatchObject({ chatToneReviewEnabled: false, language: "en" });
+    await store.patchSettings("general", { petZoom: 1.2 });
+    const saved = await readFile(path.join(dataDir, "web-data.json"), "utf8");
+    await expect(store.patchSettings("general", { chatToneReviewEnabled: "false" })).rejects.toThrow("必须为布尔值");
+    expect(await readFile(path.join(dataDir, "web-data.json"), "utf8")).toBe(saved);
+    expect((await new WebStore(dataDir).getSettings()).general.chatToneReviewEnabled).toBe(false);
+    await store.patchSettings("general", { chatToneReviewEnabled: true });
+    expect((await new WebStore(dataDir).getSettings()).general.chatToneReviewEnabled).toBe(true);
+    const legacy = JSON.parse(await readFile(path.join(dataDir, "web-data.json"), "utf8"));
+    delete legacy.settings.general.chatToneReviewEnabled;
+    await writeFile(path.join(dataDir, "web-data.json"), JSON.stringify(legacy));
+    expect((await new WebStore(dataDir).getSettings()).general.chatToneReviewEnabled).toBe(true);
+  } finally { await rm(dataDir, { recursive: true, force: true }); }
+});
+
 it("folds original renderer checkpoint deltas into stored messages and survives reload and replay", async () => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "cyrene-checkpoint-"));
   try {

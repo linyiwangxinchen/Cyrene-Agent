@@ -285,9 +285,11 @@ manifest 声明 `"deps": ["llm"]` 后，插件可以复用 Cyrene 里配好的�
 ```js
 const text = await ctx.deps.llm.generateText(
   [{ role: "user", content: "把这段话翻译成英文：……" }],
-  { purpose: "translate", maxTokens: 1024, timeoutMs: 30000 }
+  { purpose: "translate", signal: ctx.signal }
 );
 ```
+
+不传额度和超时覆盖时，请求沿用主模型的推理、输出预算、超时与重试设置。需要让用户选模型时，先确认 `supportsModelProfileSelection === true`，再用 `listProfiles()` 展示已保存档案，将选择的 ID 作为 `modelProfileId` 传入；不传则跟随当前主模型。
 
 ---
 

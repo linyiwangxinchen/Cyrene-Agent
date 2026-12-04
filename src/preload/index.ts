@@ -749,6 +749,7 @@ const chatStoreApi = {
   checkConversationReference: (sourceId: string, destinationId?: string): Promise<boolean> =>
     ipcRenderer.invoke(IPC.CHATS_CHECK_REFERENCE, { sourceId, destinationId }),
   getSidebarOrganization: () => ipcRenderer.invoke(IPC.CHATS_SIDEBAR_ORGANIZATION_GET) as Promise<SidebarOrganizationSnapshot>,
+  registerProject: (workspaceRoot: string) => ipcRenderer.invoke(IPC.CHATS_REGISTER_PROJECT, workspaceRoot) as Promise<import("../shared/sidebar-organization").SidebarProjectRegistrationResult>,
   applySidebarOrganization: (expectedRevision: number, draft: SidebarOrganizationDraft) =>
     ipcRenderer.invoke(IPC.CHATS_SIDEBAR_ORGANIZATION_APPLY, { expectedRevision, draft }) as Promise<SidebarOrganizationResult>,
   onSidebarOrganizationChanged: (callback: () => void) => {

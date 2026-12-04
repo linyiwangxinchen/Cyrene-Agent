@@ -25,6 +25,38 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); document.body.innerHTML = ""; });
 async function render() { await act(async () => { root.render(createElement(PreferencesSettingsPanel)); }); }
 
+const toneSwitch = () => host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="发送前语气检查"]')!;
+const saveButton = () => Array.from(host.querySelectorAll("button")).find(button => button.textContent?.replace(/\s/g, "") === "保存偏好")!;
+
+it("enables tone review for older settings and saves an explicit disabled value across remount", async () => {
+  await render();
+  expect(toneSwitch().getAttribute("aria-checked")).toBe("true");
+  expect(host.textContent).toContain("回复会稍晚显示");
+  await act(async () => toneSwitch().click());
+  await act(async () => saveButton().click());
+  expect(saveGeneral).toHaveBeenCalledWith(expect.objectContaining({ chatToneReviewEnabled: false }));
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await render();
+  expect(toneSwitch().getAttribute("aria-checked")).toBe("false");
+  await act(async () => toneSwitch().click());
+  await act(async () => saveButton().click());
+  expect(config.chatToneReviewEnabled).toBe(true);
+});
+
+it("keeps the tone-review choice available for retry after a failed save", async () => {
+  config.chatToneReviewEnabled = false;
+  await render();
+  await act(async () => toneSwitch().click());
+  saveGeneral.mockRejectedValueOnce(new Error("disk full"));
+  await act(async () => saveButton().click());
+  expect(config.chatToneReviewEnabled).toBe(false);
+  expect(toneSwitch().getAttribute("aria-checked")).toBe("true");
+  expect(toneSwitch().disabled).toBe(false);
+  await act(async () => saveButton().click());
+  expect(config.chatToneReviewEnabled).toBe(true);
+});
+
 it("changes willingness to share without raising a saved daily cap or changing quiet hours", async () => {
   await render();
   const densityRow = host.querySelector('[data-settings-search-id="settingsPage.preferences.proactiveDensity"]')!.closest(".cy-settings-row")!;

@@ -344,19 +344,21 @@ const text = await ctx.deps.llm.generateText(
   [{ role: "user", content: "Summarize this text" }],
   {
     purpose: "summary",
-    maxTokens: 1024,
-    timeoutMs: 30000,
     signal: abortController.signal
   }
 );
 ```
 
-LLM 请求使用当前默认模型档案，并统一经过 Cyrene 的 `LlmClient`、后台 FIFO 队列、
-限流重试、timeout、取消、token usage 与请求日志。限制：
+LLM 请求缺省使用每次调用时的默认模型档案，并经过 Cyrene 的 `LlmClient`、后台 FIFO 队列、
+统一请求重试、超时、取消、用量统计与请求日志。默认沿用模型推理设置和共用输出预算，不设置插件专用的小额度。
 
-- `maxTokens`：1-8192，缺省 1024；
-- `timeoutMs`：1000-300000；缺省使用聊天超时并封顶 120 秒；
+- `modelProfileId`：可选的已保存模型档案 ID；找不到时明确报错，不回退到其他模型。调用前检查 `ctx.deps.llm.supportsModelProfileSelection === true`，通过 `listProfiles()` 取得不含凭据的公开摘要。旧宿主可能已有 `listProfiles` 供 `runGoal` 使用，不能仅凭该方法推断 `generateText` 支持模型选择。
+- `responseFormat`：`"text"`（缺省）或 `"json"`。JSON 使用兼容的格式约定，保持所选模型推理强度；调用方仍需校验字段与引用。
+- `maxTokens`：可选正安全整数；不传时沿用主模型共用预算和能力检查，不再默认 1024 或封顶 8192。
+- `timeoutMs`：可选 0–2147483647 毫秒整数；不传时沿用主聊天请求超时，0 关闭硬截止，显式正值约束本次调用含重试的总预算。空闲超时及重试次数仍沿用主聊天设置。
 - `purpose`：只用于诊断标签，不影响模型选择。
+
+输出截断、空正文和拒绝分别返回 `PLUGIN_LLM_TRUNCATED`、`PLUGIN_LLM_EMPTY`、`PLUGIN_LLM_REFUSAL`；不会把思考内容当成正文。队列不再额外重试限流，避免与统一请求重试层叠加。
 
 ### Secrets（插件私有密钥）
 

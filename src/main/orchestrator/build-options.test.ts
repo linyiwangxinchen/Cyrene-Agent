@@ -93,6 +93,20 @@ async function buildAgentRunOptions(
 }
 
 describe("build-options", () => {
+  it.each([
+    { mode: "chat", enabled: true, expected: true },
+    { mode: "chat", enabled: false, expected: false },
+    { mode: "work", enabled: true, expected: false },
+    { mode: "learn", enabled: true, expected: false },
+    { mode: "code", enabled: true, expected: false },
+  ])("freezes the tone review preference only for Chat: $mode/$enabled", async ({ mode, enabled, expected }) => {
+    const deps = createBuildDeps();
+    deps.loadGeneralSettings = () => ({ chatToneReviewEnabled: enabled });
+    const result = await buildAgentRunOptions({ mode, executionMode: mode === "chat" ? "chat" : "work",
+      messages: [{ role: "user", content: "你好" }] }, deps);
+    expect(result.options.chatToneReviewEnabled).toBe(expected);
+  });
+
   it("uses explicitly shared dimensions independently and keeps peer writes scoped", async () => {
     const deps = createBuildDeps();
     const scope = "peer:wechat-linked";
@@ -159,7 +173,7 @@ describe("build-options", () => {
       expect(layers.usageParts?.personaContent).toContain(TASK_EXPRESSION);
       expect(layers.usageParts?.toolLayerContent).not.toContain(TASK_EXPRESSION);
       expect(options.soulRuntimeContext).not.toContain(TASK_EXPRESSION);
-      expect(options.soulRuntimeContext).not.toContain("【说话前的准备】");
+      expect(options.soulRuntimeContext).not.toContain("【这段对话】");
       expect(options.soulRuntimeContext).not.toContain("STYLE_PROMPT:");
       expect(options.soulSampling).toBeUndefined();
       expect(options.settings).toMatchObject({ provider: "test", model: "m", apiKey: "k" });
@@ -529,9 +543,9 @@ describe("build-options", () => {
     expect(options.messages.filter(message => message.role === "user")).toHaveLength(10);
     expect(options.companionReplyContext).toContain("省去建议、分析和追问");
     expect(options.messages.at(-1)?.content).toContain(text);
-    expect(options.soulSystemBaseContent).not.toContain("说话前的准备");
+    expect(options.soulSystemBaseContent).not.toContain("【这段对话】");
     expect((await buildAgentRunOptions({ ...input, privateRelationshipContext: false }, deps)).options.soulRuntimeContext)
-      .not.toContain("说话前的准备");
+      .not.toContain("【这段对话】");
   });
 
   it("只把私聊当前用户可见的原话交给语气判断", async () => {
@@ -1544,7 +1558,7 @@ describe("build-options", () => {
     expect(buildChannelSystem("feishu")).toContain("工作上下文")
   })
 
-  it("records relationship turn after agent run finishes", async () => {
+  it.each(["chat", "work", "code", "learn"] as const)("records the actual %s conversation mode after agent run finishes", async (mode) => {
     const recordRelationshipTurn = vi.fn(async () => {})
     const deps: OnRunFinishedDeps = {
       loadModelSettings: () => ({ provider: "test", baseUrl: "", model: "", apiKey: "", runtimeSync: "off" }),
@@ -1561,10 +1575,11 @@ describe("build-options", () => {
       recordRelationshipTurn,
     }
 
-    await onAgentRunFinished({ reply: "好呀", toolResults: [] }, "今天有点累", deps, "wechat", "chat",
-      { memoryScope: "peer:wechat-test", privateRelationshipContext: true })
+    await onAgentRunFinished({ reply: "好呀", toolResults: [], executionMode: "chat" }, "今天有点累", deps, "wechat", "chat",
+      { mode, memoryScope: "peer:wechat-test", privateRelationshipContext: true })
 
     expect(recordRelationshipTurn).toHaveBeenCalledWith({
+      mode,
       privateContext: true,
       userText: "今天有点累",
       assistantText: "好呀",
