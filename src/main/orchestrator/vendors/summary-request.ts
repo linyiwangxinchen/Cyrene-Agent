@@ -6,8 +6,14 @@ import { createTranscriptCompactionRequiredError } from "../../../shared/transcr
 type Generate = (input: ModelRunInput) => Promise<ChatResponse>;
 
 /** 一次压缩的所有分片和最终合并复用已协商的协议模式。 */
-export function createSummaryRequester(transport: Transport, generate: Generate, stream: Generate): Generate {
-  let streaming = transport === "responses";
+export function createSummaryRequester(
+  transport: Transport,
+  generate: Generate,
+  stream: Generate,
+  { compaction = false }: { compaction?: boolean } = {},
+): Generate {
+  // DeepSeek Messages 中转的非流式 thinking 可能没有签名，流式可以直接收集摘要正文。
+  let streaming = transport === "responses" || (compaction && transport === "anthropic");
   return async input => {
     let receivedDelta = false;
     const send = () => (streaming ? stream : generate)({ ...input, request: { ...input.request, stream: streaming },

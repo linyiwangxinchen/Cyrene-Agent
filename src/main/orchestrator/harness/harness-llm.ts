@@ -195,7 +195,7 @@ export async function summarizeHistory(
     ...outputLimits,
   };
 
-  const requestSummary = createSummaryRequester(adapter.transport, generateChatWithAiSdk, streamChatWithSdk);
+  const requestSummary = createSummaryRequester(adapter.transport, generateChatWithAiSdk, streamChatWithSdk, { compaction: true });
   return runModelRequestWithRetry(async ({ signal: attemptSignal, onStreamActivity, onVisibleDelta }) => {
     const response = await requestSummary({ adapter, request: chatRequest, config: vendorConfig,
       timeoutMs: 0, signal: attemptSignal, onStreamActivity, onDelta: onVisibleDelta });

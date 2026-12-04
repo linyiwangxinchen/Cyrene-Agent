@@ -258,7 +258,7 @@ export async function callSummarizeModel(
     };
   }
   const requestTimeoutMs = timeoutMs;
-  const runSummary = createSummaryRequester(adapter.transport, generateChatWithAiSdk, streamChatWithAiSdk);
+  const runSummary = createSummaryRequester(adapter.transport, generateChatWithAiSdk, streamChatWithAiSdk, { compaction: true });
 
   const summarizeChunk = async (history: string): Promise<string> => {
     // 大分片依赖显式输出上限。自定义端点选择省略时，不向它发送已接近窗口的分片。
@@ -266,8 +266,6 @@ export async function callSummarizeModel(
     if (remaining < maxTokens * 2 && disableMaxToken) {
       throw createTranscriptCompactionRequiredError(undefined, "output_limit_disabled");
     }
-    // 与正常 Responses 聊天使用同一流式通道，在本地收集完整摘要。
-    // Codex 兼容中转可能仅接受 stream:true，或始终返回 SSE，不能交给 JSON-only generateText。
     const request: ChatRequest = {
       model: settings.model,
       messages: [
