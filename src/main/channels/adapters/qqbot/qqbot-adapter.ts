@@ -24,7 +24,7 @@ import type {
   OutgoingPart,
 } from "../../types";
 import { loadChannelsSettings, type QqBotChannelConfig } from "../../settings-store";
-import { QqBotApiClient, QqBotApiError } from "./qqbot-api-client";
+import { QqBotApiClient, resolveQqBotCredentials, testQqBotConnection } from "./qqbot-api-client";
 import { QqBotWsClient, type QqBotEventType } from "./qqbot-ws-client";
 import { splitQqText } from "../qq/napcat-adapter";
 
@@ -151,13 +151,15 @@ export class QqBotAdapter implements ChannelAdapter {
 
   constructor(private readonly onStatusChanged?: () => void) {}
 
-  async start(): Promise<void> {
+  async start(signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return;
     const config = loadChannelsSettings().qqbot;
     if (!config.enabled) {
       this.setStatus({ enabled: false, phase: "offline", message: "未启用" });
       return;
     }
-    if (!config.appId || !config.appSecret) {
+    const credentials = resolveQqBotCredentials(config);
+    if (!credentials.appId || !credentials.clientSecret) {
       this.setStatus({
         enabled: true,
         phase: "config_missing",
@@ -166,17 +168,19 @@ export class QqBotAdapter implements ChannelAdapter {
       return;
     }
     this.setStatus({ enabled: true, phase: "starting", message: "正在连接 QQ 开放平台网关" });
-    const api = this.api = new QqBotApiClient({ appId: config.appId, clientSecret: config.appSecret });
-    this.memoryAccountId = config.appId;
+    const api = this.api = new QqBotApiClient(credentials);
     try {
-      const gatewayUrl = await this.api.getGatewayUrl();
+      const gatewayUrl = await api.getGatewayUrl();
+      if (signal?.aborted || this.api !== api) return;
+      this.memoryAccountId = credentials.appId;
       this.ws = new QqBotWsClient({
         gatewayUrl,
-        getAccessToken: () => this.api!.getAccessToken(),
+        getAccessToken: () => api.getAccessToken(),
         onDispatch: (type, data) => {
           if (this.api === api) this.handleDispatch(type, data);
         },
         onReadyChange: (ready) => {
+          if (this.api !== api || signal?.aborted) return;
           this.wsReady = ready;
           this.setStatus({
             enabled: true,
@@ -186,6 +190,7 @@ export class QqBotAdapter implements ChannelAdapter {
           });
         },
         onError: (error) => {
+          if (this.api !== api || signal?.aborted) return;
           if (this.status.phase === "running" && !this.wsReady) return; // 重连过程中的已知错误不覆盖状态
           this.setStatus({
             enabled: true,
@@ -197,9 +202,14 @@ export class QqBotAdapter implements ChannelAdapter {
       });
       await this.ws.start();
     } catch (error) {
+      if (this.api !== api || signal?.aborted) return;
+      this.api = null;
+      const ws = this.ws;
+      this.ws = null;
+      this.wsReady = false;
+      await ws?.stop().catch(() => undefined);
       const message = error instanceof Error ? error.message : String(error);
       this.setStatus({ enabled: true, phase: "error", message });
-      throw error;
     }
   }
 
@@ -207,6 +217,7 @@ export class QqBotAdapter implements ChannelAdapter {
     await this.ws?.stop();
     this.ws = null;
     this.api = null;
+    this.memoryAccountId = undefined;
     this.wsReady = false;
     this.botNickname = "";
     this.lastRejected = null;
@@ -226,17 +237,8 @@ export class QqBotAdapter implements ChannelAdapter {
     return this.api && this.memoryAccountId === configured ? this.memoryAccountId : undefined;
   }
 
-  async testConnection(): Promise<{ ok: boolean; error?: string; detail?: Record<string, unknown> }> {
-    const config = loadChannelsSettings().qqbot;
-    if (!config.appId || !config.appSecret) return { ok: false, error: "AppID / AppSecret 未配置" };
-    try {
-      const api = new QqBotApiClient({ appId: config.appId, clientSecret: config.appSecret });
-      await api.getGatewayUrl();
-      return { ok: true, detail: { appId: config.appId } };
-    } catch (error) {
-      const err = error instanceof QqBotApiError ? error : error instanceof Error ? error : new Error(String(error));
-      return { ok: false, error: err.message };
-    }
+  async testConnection(input?: unknown) {
+    return testQqBotConnection(loadChannelsSettings().qqbot, input);
   }
 
   async send(msg: OutgoingMessage, options?: ChannelSendOptions): Promise<{ ok: boolean; error?: string }> {

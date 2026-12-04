@@ -87,6 +87,8 @@ export class QqBotWsClient {
     this.ws = null;
     if (ws && ws.readyState <= WebSocket.OPEN) {
       ws.removeAllListeners();
+      // ws emits an error when close aborts an in-progress handshake.
+      ws.on("error", () => {});
       try {
         ws.close(1000, "client shutdown");
       } catch {
@@ -108,9 +110,10 @@ export class QqBotWsClient {
       this.scheduleReconnect();
       return;
     }
+    if (this.stopped) return;
     const ws = this.options.websocketFactory
       ? this.options.websocketFactory(this.options.gatewayUrl)
-      : new WebSocket(this.options.gatewayUrl);
+      : new WebSocket(this.options.gatewayUrl, { handshakeTimeout: 15_000 });
     this.ws = ws;
     this.heartbeatAcked = true;
 

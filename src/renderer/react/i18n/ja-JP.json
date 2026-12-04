@@ -1401,7 +1401,9 @@
         "allowAnyHint": "無効にすると、下の許可リストにあるユーザーのみ処理します。",
         "userAllowlist": "個別チャットユーザー OpenID 許可リスト",
         "groupAllowlist": "グループ OpenID 許可リスト",
-        "missingAppId": "先に AppID を入力してください。"
+        "missingAppId": "先に AppID を入力してください。",
+        "gatewayTestOk": "認証に成功し、QQ ゲートウェイのアドレスを取得しました。",
+        "savedWithConnectionError": "設定を保存しました。接続状態：{{error}}"
       },
       "saveAndStart": "保存してリッスンを開始"
     },

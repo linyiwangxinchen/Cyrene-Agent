@@ -370,7 +370,7 @@ export interface SettingsApi {
    * 必须配置 Access Token。渲染端看不到网络接口，因此不得自行复制该判定。
    */
   channelsQqResolveAuthRequirement: (input: { listenMode: string; customHost?: string }) => Promise<QqListenAuthRequirement>;
-  channelsQqBotTestConnection: () => Promise<{ ok: boolean; error?: string; detail?: Record<string, unknown> }>;
+  channelsQqBotTestConnection: (input?: { appId?: string; appSecret?: string }) => Promise<{ ok: boolean; error?: string; detail?: Record<string, unknown> }>;
   channelsLogGet: (limit?: number) => Promise<unknown[]>;
   channelsLogClear: () => Promise<{ ok: boolean }>;
   channelsRecoveryList: ChannelRecoveryApi["list"];

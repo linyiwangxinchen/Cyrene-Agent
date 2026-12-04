@@ -32,7 +32,7 @@ import { OneBotMediaManager, versionAtLeast, ONEBOT_STREAM_MIN_VERSION } from ".
 import { normalizeOneBotMessage } from "../main/channels/adapters/qq/onebot-normalizer";
 import { OneBotActionClient } from "../main/channels/adapters/qq/onebot-action-client";
 import { oneBotId, type OneBotEvent, type OneBotMessageEvent } from "../main/channels/adapters/qq/onebot-types";
-import { QqBotApiClient } from "../main/channels/adapters/qqbot/qqbot-api-client";
+import { QqBotApiClient, resolveQqBotCredentials, testQqBotConnection } from "../main/channels/adapters/qqbot/qqbot-api-client";
 import { QqBotWsClient, type QqBotEventType } from "../main/channels/adapters/qqbot/qqbot-ws-client";
 import { normalizeQqBotEvent } from "../main/channels/adapters/qqbot/qqbot-adapter";
 import type {
@@ -232,7 +232,7 @@ export class WebChannelRuntime {
   getStatuses(): Record<string, ChannelStatus> { return structuredClone(this.statuses); }
   getAuthRequirement(input: { listenMode?: unknown; customHost?: unknown }): unknown { return resolveQqListenAuthRequirement(input); }
 
-  async test(channel: string): Promise<{ ok: boolean; error?: string; detail?: Record<string, unknown> }> {
+  async test(channel: string, input?: unknown): Promise<{ ok: boolean; error?: string; detail?: Record<string, unknown> }> {
     if (channel === "feishu") {
       const settings = safeConfig((await this.configValue()).feishu);
       if (!textValue(settings.appId) || !this.secret(settings.appSecret)) return { ok: false, error: "飞书 App ID / App Secret 未配置" };
@@ -248,10 +248,7 @@ export class WebChannelRuntime {
     if (channel === "wechat") return this.wechat ? { ok: true, detail: { botId: this.wechatCredentials?.ilinkBotId } } : { ok: false, error: "微信尚未登录" };
     if (channel === "qqbot") {
       const settings = safeConfig((await this.configValue()).qqbot);
-      if (!textValue(settings.appId) || !textValue(settings.appSecret)) return { ok: false, error: "QQ Bot AppID / AppSecret 未配置" };
-      if (!this.qqbotApi) return { ok: false, error: this.statuses.qqbot.message ?? "QQ Bot 尚未连接" };
-      try { const gateway = await this.qqbotApi.getGatewayUrl(); return { ok: true, detail: { gatewayUrl: gateway, ready: this.qqbotWs?.isReady === true } }; }
-      catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
+      return testQqBotConnection(settings, input);
     }
     return { ok: false, error: "未知渠道" };
   }
@@ -461,16 +458,14 @@ export class WebChannelRuntime {
 
   private async startQqBot(settings: Record<string, unknown>): Promise<void> {
     if (settings.enabled === false) { this.setStatus("qqbot", { enabled: false, phase: "offline", message: "未启用" }); return; }
-    const appId = textValue(settings.appId); const appSecret = textValue(settings.appSecret);
-    if (!appId || !appSecret) { this.setStatus("qqbot", { enabled: true, phase: "config_missing", message: "缺少 AppID / AppSecret，请到 QQ 开放平台创建机器人" }); return; }
+    const credentials = resolveQqBotCredentials(settings);
+    if (!credentials.appId || !credentials.clientSecret) { this.setStatus("qqbot", { enabled: true, phase: "config_missing", message: "缺少 AppID / AppSecret，请到 QQ 开放平台创建机器人" }); return; }
     this.setStatus("qqbot", { enabled: true, phase: "starting", message: "正在连接 QQ 开放平台网关" });
-    const api = new QqBotApiClient({ appId, clientSecret: appSecret });
+    const api = new QqBotApiClient(credentials);
     this.qqbotApi = api;
     try {
-      const gatewayUrl = await Promise.race([
-        api.getGatewayUrl(),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("QQ Bot 网关查询超时（15 秒）")), 15_000)),
-      ]);
+      const gatewayUrl = await api.getGatewayUrl();
+      if (this.qqbotApi !== api) return;
       const ws = new QqBotWsClient({
         gatewayUrl,
         getAccessToken: () => api.getAccessToken(),
@@ -481,6 +476,7 @@ export class WebChannelRuntime {
       this.qqbotWs = ws;
       await ws.start();
     } catch (error) {
+      if (this.qqbotApi !== api) return;
       await this.qqbotWs?.stop().catch(() => undefined);
       this.qqbotWs = null;
       this.qqbotApi = null;

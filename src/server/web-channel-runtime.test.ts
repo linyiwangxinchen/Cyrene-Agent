@@ -5,7 +5,29 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebChannelRuntime } from "./web-channel-runtime";
 
 const dirs: string[] = [];
-afterEach(async () => { for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
+});
+
+it("tests a QQ Bot draft without a running adapter and can reuse the saved secret", async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "cyrene-web-qqbot-"));
+  dirs.push(dataDir);
+  const patchChannels = vi.fn(async patch => patch);
+  const runtime = new WebChannelRuntime(dataDir, {
+    channels: { qqbot: { enabled: false, appId: "saved-id", appSecret: "saved-secret" } }, patchChannels,
+  });
+  const fetchFn = vi.fn(async () => Response.json({ code: 10004, message: "机器人不存在" }));
+  vi.stubGlobal("fetch", fetchFn);
+
+  expect(await runtime.test("qqbot", { appId: " draft-id ", appSecret: "" })).toMatchObject({
+    ok: false, error: expect.stringContaining("10004 机器人不存在"),
+  });
+  expect(fetchFn).toHaveBeenCalledExactlyOnceWith("https://api.bot.qq.com/app/getAppAccessToken", expect.objectContaining({
+    body: JSON.stringify({ appId: "draft-id", clientSecret: "saved-secret" }),
+  }));
+  expect(patchChannels).not.toHaveBeenCalled();
+});
 
 describe("WebChannelRuntime multimodal delivery", () => {
   it("keeps generated image parts as OneBot image segments", async () => {

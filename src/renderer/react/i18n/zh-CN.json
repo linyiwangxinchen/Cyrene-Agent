@@ -1401,7 +1401,9 @@
         "allowAnyHint": "关闭时仅处理下方白名单中的用户。",
         "userAllowlist": "单聊用户 OpenID 白名单",
         "groupAllowlist": "群 OpenID 白名单",
-        "missingAppId": "请先填写 AppID。"
+        "missingAppId": "请先填写 AppID。",
+        "gatewayTestOk": "鉴权通过，已获取 QQ 网关地址。",
+        "savedWithConnectionError": "配置已保存。连接状态：{{error}}"
       },
       "saveAndStart": "保存并启动监听"
     },

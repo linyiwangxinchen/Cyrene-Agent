@@ -938,7 +938,11 @@ export function createWebServer(options: WebServerOptions = {}): WebServerHandle
       if (method === "GET" && url.pathname === "/api/channels/status") { writeJson(response, 200, channels.getStatuses()); return; }
       if (method === "POST" && url.pathname === "/api/channels/restart") { await channels.restart(); writeJson(response, 200, { ok: true, status: channels.getStatuses() }); return; }
       const channelTestParts = routeParts(url.pathname, "/api/channels/");
-      if (channelTestParts?.length === 2 && channelTestParts[1] === "test" && method === "POST") { writeJson(response, 200, await channels.test(channelTestParts[0])); return; }
+      if (channelTestParts?.length === 2 && channelTestParts[1] === "test" && method === "POST") {
+        const input = channelTestParts[0] === "qqbot" ? await readJson(request) : undefined;
+        writeJson(response, 200, await channels.test(channelTestParts[0], input));
+        return;
+      }
       if (method === "POST" && url.pathname === "/api/channels/wechat/login") { writeJson(response, 200, await channels.startWechatLogin()); return; }
       if (method === "POST" && url.pathname === "/api/channels/wechat/logout") { writeJson(response, 200, await channels.logoutWechat()); return; }
       if (method === "GET" && url.pathname === "/api/channels/logs") { writeJson(response, 200, await channels.getLogs(Number(url.searchParams.get("limit") ?? 100))); return; }

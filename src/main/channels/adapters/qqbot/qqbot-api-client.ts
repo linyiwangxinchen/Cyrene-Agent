@@ -6,9 +6,9 @@
 //   3) 网关地址查询（GET /gateway）
 //
 // 协议要点（官方文档 bot.q.qq.com/wiki api-v2）：
-//   - token 端点：POST https://bots.qq.com/app/getAppAccessToken {appId, clientSecret}
+//   - token 端点：POST https://api.bot.qq.com/app/getAppAccessToken {appId, clientSecret}
 //     → {access_token, expires_in}（秒，一般 7200）。无需 Basic Auth。
-//   - 业务 API base：https://api.sgroup.qq.com，鉴权头 `Authorization: QQBot <token>`。
+//   - 业务 API base：https://api.bot.qq.com，鉴权头 `Authorization: QQBot <token>`。
 //   - 2025-04-21 后官方不再提供主动推送，所有发送都必须携带 msg_id（被动回复）。
 export interface QqBotTokenProviderConfig {
   appId: string;
@@ -18,8 +18,9 @@ export interface QqBotTokenProviderConfig {
 /** 可注入的 fetch（测试用）。签名与全局 fetch 一致。 */
 export type QqBotFetch = (url: string, init?: RequestInit) => Promise<Response>;
 
-const TOKEN_URL = "https://bots.qq.com/app/getAppAccessToken";
-const API_BASE = "https://api.sgroup.qq.com";
+const API_BASE = "https://api.bot.qq.com";
+const TOKEN_URL = `${API_BASE}/app/getAppAccessToken`;
+const REQUEST_TIMEOUT_MS = 15_000;
 /** token 过期前 5 分钟刷新，避免边界抖动 */
 const TOKEN_REFRESH_MARGIN_MS = 5 * 60_000;
 
@@ -40,10 +41,39 @@ export class QqBotApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
-    readonly code?: unknown,
+    readonly code?: string | number,
   ) {
     super(message);
     this.name = "QqBotApiError";
+  }
+}
+
+type CredentialsInput = { appId?: unknown; appSecret?: unknown };
+
+export function resolveQqBotCredentials(saved: CredentialsInput, input?: unknown): QqBotTokenProviderConfig {
+  const draft = input && typeof input === "object" ? input as CredentialsInput : {};
+  return {
+    appId: (typeof draft.appId === "string" ? draft.appId : typeof saved.appId === "string" ? saved.appId : "").trim(),
+    clientSecret: (typeof draft.appSecret === "string" ? draft.appSecret.trim() : "")
+      || (typeof saved.appSecret === "string" ? saved.appSecret.trim() : ""),
+  };
+}
+
+export async function testQqBotConnection(saved: CredentialsInput, input?: unknown): Promise<{ ok: boolean; error?: string; detail?: Record<string, unknown> }> {
+  const credentials = resolveQqBotCredentials(saved, input);
+  if (!credentials.appId || !credentials.clientSecret) return { ok: false, error: "请填写 QQ 开放平台的 AppID / AppSecret" };
+  try {
+    const gatewayUrl = await new QqBotApiClient(credentials).getGatewayUrl();
+    return { ok: true, detail: { gatewayUrl } };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+function businessCode(body: Record<string, unknown>): number | string | undefined {
+  for (const code of [body.code, body.err_code]) {
+    if (typeof code === "number" && Number.isSafeInteger(code) && code !== 0) return code;
+    if (typeof code === "string" && /^-?\d{1,10}$/.test(code) && Number(code) !== 0) return code;
   }
 }
 
@@ -72,7 +102,7 @@ export class QqBotApiClient {
   }
 
   private async refreshToken(): Promise<string> {
-    const res = await this.fetchFn(TOKEN_URL, {
+    const { res, data, validJson } = await this.fetchResponse("鉴权", TOKEN_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -80,22 +110,28 @@ export class QqBotApiClient {
         clientSecret: this.config.clientSecret,
       }),
     });
-    if (!res.ok) {
-      throw new QqBotApiError(`获取 access_token 失败 (HTTP ${res.status})`, res.status);
+    const code = businessCode(data);
+    if (String(code) === "10004") {
+      throw new QqBotApiError("QQ Bot 鉴权失败（10004 机器人不存在）。请核对 QQ 开放平台同一个机器人的 AppID 和 AppSecret。", res.status, code);
     }
-    const data = (await res.json()) as { access_token?: string; expires_in?: string | number };
-    if (!data.access_token) throw new QqBotApiError("access_token 响应缺少 access_token", 200);
+    if (!res.ok || code !== undefined) throw this.responseError("鉴权", res, data, code);
+    if (!validJson || typeof data.access_token !== "string" || !data.access_token.trim()) {
+      throw new QqBotApiError(`QQ Bot 鉴权响应无有效 access_token（HTTP ${res.status}）`, res.status);
+    }
     const expiresInSec = Number(data.expires_in ?? 7200);
     this.token = data.access_token;
-    this.tokenExpiresAt = Date.now() + (Number.isFinite(expiresInSec) ? expiresInSec : 7200) * 1000;
+    this.tokenExpiresAt = Date.now() + (Number.isFinite(expiresInSec) && expiresInSec > 0 ? expiresInSec : 7200) * 1000;
     return this.token;
   }
 
   /** 查询 WebSocket 网关地址。 */
   async getGatewayUrl(): Promise<string> {
-    const data = await this.request<{ url?: string }>("/gateway");
-    if (!data.url) throw new QqBotApiError("gateway 响应缺少 url", 200);
-    return data.url;
+    const { res, data } = await this.request("网关查询", "/gateway");
+    const url = typeof data.url === "string" ? URL.parse(data.url) : null;
+    if (!url || url.protocol !== "wss:" || url.username || url.password) {
+      throw new QqBotApiError(`QQ Bot 网关响应无有效 WSS 地址（HTTP ${res.status}）`, res.status);
+    }
+    return url.href;
   }
 
   /**
@@ -106,7 +142,7 @@ export class QqBotApiClient {
     const path = target.chatType === "group"
       ? `/v2/groups/${encodeURIComponent(target.openid)}/messages`
       : `/v2/users/${encodeURIComponent(target.openid)}/messages`;
-    await this.request(path, {
+    await this.request("消息回复", path, {
       method: "POST",
       body: JSON.stringify({
         msg_type: 0,
@@ -117,9 +153,9 @@ export class QqBotApiClient {
     });
   }
 
-  private async request<T>(path: string, init?: RequestInit): Promise<T> {
+  private async request(operation: string, path: string, init?: RequestInit) {
     const token = await this.getAccessToken();
-    const res = await this.fetchFn(`${API_BASE}${path}`, {
+    const { res, data, validJson } = await this.fetchResponse(operation, `${API_BASE}${path}`, {
       ...init,
       headers: {
         "Content-Type": "application/json",
@@ -127,18 +163,40 @@ export class QqBotApiClient {
         ...(init?.headers ?? {}),
       },
     });
-    if (!res.ok) {
-      let detail = "";
-      try {
-        const body = (await res.json()) as { code?: unknown; message?: unknown };
-        detail = body.message ? ` ${String(body.message)} (code ${String(body.code)})` : "";
-      } catch {
-        // 非 JSON 错误体，忽略
-      }
-      throw new QqBotApiError(`QQ Bot API ${path} 失败 (HTTP ${res.status})${detail}`, res.status);
+    const code = businessCode(data);
+    // 发送接口的 201/202 表示平台已受理异步处理。
+    if (!res.ok || (res.status === 200 && code !== undefined)) throw this.responseError(operation, res, data, code);
+    if (!validJson) throw new QqBotApiError(`QQ Bot ${operation}响应不是有效 JSON（HTTP ${res.status}）`, res.status);
+    return { res, data };
+  }
+
+  private async fetchResponse(operation: string, url: string, init: RequestInit) {
+    const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    let res: Response;
+    let body: string;
+    try {
+      res = await this.fetchFn(url, { ...init, redirect: "error", signal });
+      body = await res.text();
+    } catch {
+      throw new QqBotApiError(signal.aborted ? `QQ Bot ${operation}超时（15 秒）` : `QQ Bot ${operation}无法连接 QQ 开放平台`, 0);
     }
-    // 204 / 空 body 场景
-    const text = await res.text();
-    return (text ? JSON.parse(text) : {}) as T;
+    try {
+      const parsed: unknown = body ? JSON.parse(body) : {};
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return { res, data: parsed as Record<string, unknown>, validJson: true };
+      }
+    } catch {
+      // 保留状态码，由调用方区分 HTTP 错误和无效响应。
+    }
+    return { res, data: {}, validJson: false };
+  }
+
+  private responseError(operation: string, res: Response, data: Record<string, unknown>, code?: string | number): QqBotApiError {
+    let detail = typeof data.message === "string" ? data.message : typeof data.msg === "string" ? data.msg : "";
+    for (const secret of [this.config.clientSecret, this.config.appId, this.token]) {
+      if (secret) detail = detail.replaceAll(secret, "[已隐藏]");
+    }
+    detail = detail.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 300);
+    return new QqBotApiError(`QQ Bot ${operation}失败（HTTP ${res.status}${code === undefined ? "" : `，错误码 ${code}`}）${detail ? ` ${detail}` : ""}`, res.status, code);
   }
 }

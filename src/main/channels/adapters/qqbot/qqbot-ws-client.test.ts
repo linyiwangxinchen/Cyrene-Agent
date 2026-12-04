@@ -15,6 +15,7 @@ class FakeWebSocket extends EventEmitter {
 
   close(): void {
     if (this.closed) return;
+    if (this.readyState === 0) this.emit("error", new Error("WebSocket was closed before the connection was established"));
     this.closed = true;
     this.readyState = 3;
     this.emit("close");
@@ -62,6 +63,15 @@ function sentOp(socket: FakeWebSocket, op: number): Record<string, unknown> | un
 }
 
 describe("QqBotWsClient protocol", () => {
+  it("can stop an unfinished WebSocket handshake without an unhandled error", async () => {
+    const { client, socket } = createClient();
+    socket.readyState = 0;
+    await client.start();
+    await expect(client.stop()).resolves.toBeUndefined();
+    expect(socket.closed).toBe(true);
+    expect(client.isReady).toBe(false);
+  });
+
   it("sends Identify with QQBot token and C2C/group intents after Hello", async () => {
     const { client, socket } = createClient();
     await client.start();

@@ -357,9 +357,9 @@ function registerChannelsIpc(
   );
 
   // ── QQ 官方机器人 IPC ─────────────────────────────────────────────────────
-  ipc.handle(IPC.CHANNELS_QQBOT_TEST_CONNECTION, async () => {
+  ipc.handle(IPC.CHANNELS_QQBOT_TEST_CONNECTION, async (_e, input: unknown) => {
     if (!qqBotAdapter) return { ok: false, error: "QQ Bot adapter 未初始化" };
-    return await qqBotAdapter.testConnection();
+    return await qqBotAdapter.testConnection(input);
   });
 
   // 消息日志

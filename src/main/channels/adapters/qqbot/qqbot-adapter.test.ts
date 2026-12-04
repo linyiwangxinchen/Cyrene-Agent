@@ -46,8 +46,8 @@ const apiState = vi.hoisted(() => ({
   sent: [] as Array<{ target: string; content: string; msgId: string; msgSeq: number }>,
 }));
 
-vi.mock("./qqbot-api-client", () => ({
-  QqBotApiError: class extends Error {},
+vi.mock("./qqbot-api-client", async importOriginal => ({
+  ...await importOriginal<typeof import("./qqbot-api-client")>(),
   QqBotApiClient: class {
     async getGatewayUrl(): Promise<string> {
       return "wss://fake-gateway";

@@ -1401,7 +1401,9 @@
         "allowAnyHint": "When disabled, only users in the allowlist below can message the bot.",
         "userAllowlist": "Direct-message user OpenID allowlist",
         "groupAllowlist": "Group OpenID allowlist",
-        "missingAppId": "Enter the AppID first."
+        "missingAppId": "Enter the AppID first.",
+        "gatewayTestOk": "Authenticated and retrieved the QQ gateway address.",
+        "savedWithConnectionError": "Settings saved. Connection status: {{error}}"
       },
       "saveAndStart": "Save and start listener"
     },

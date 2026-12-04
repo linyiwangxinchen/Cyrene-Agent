@@ -141,6 +141,52 @@ describe("external channel settings migration", () => {
     expect(document.body.textContent).not.toContain("must-not-be-echoed");
   });
 
+  it("tests QQ Bot form values and reports a saved config separately from authentication failure", async () => {
+    const qqbot = { enabled: true, appId: "saved-id", hasAppSecret: true };
+    const error = "QQ Bot 鉴权失败（10004 机器人不存在）";
+    const saveConfig = vi.fn().mockResolvedValue({ qqbot });
+    const testConnection = vi.fn().mockResolvedValue({ ok: false, error });
+    const restart = vi.fn();
+    Object.assign(window, { settings: {
+      getGeneral: async () => ({}),
+      channelsGetConfig: async () => ({ qqbot }),
+      channelsGetStatus: async () => saveConfig.mock.calls.length ? { qqbot: { enabled: true, phase: "error", message: error } } : {},
+      channelsLogGet: async () => [],
+      channelsContextBindingsGet: async () => ({ externalChats: [], bindings: [], conversations: [] }),
+      channelsSaveConfig: saveConfig,
+      channelsQqBotTestConnection: testConnection,
+      channelsRestart: restart,
+      onChannelsStatusChanged: () => () => {},
+      onChannelsWechatQrcode: () => () => {},
+      onChannelsWechatLoginDone: () => () => {},
+    } });
+    const host = await renderSettings();
+    await act(async () => { buttonByText(host, "连接手机")!.click(); });
+    const card = Array.from(host.querySelectorAll("button")).find(button => button.textContent?.includes("QQ 机器人"));
+    await act(async () => { card!.click(); });
+    const appId = document.querySelector<HTMLInputElement>('input[value="saved-id"]')!;
+    const secret = document.querySelector<HTMLInputElement>('input[autocomplete="new-password"]')!;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setValue.call(appId, " draft-id ");
+      appId.dispatchEvent(new Event("input", { bubbles: true }));
+      setValue.call(secret, " draft-secret ");
+      secret.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { buttonByText(document, "测试连接")!.click(); });
+    expect(testConnection).toHaveBeenCalledExactlyOnceWith({ appId: "draft-id", appSecret: "draft-secret" });
+    expect(saveConfig).not.toHaveBeenCalled();
+    expect(document.querySelector(".cy-channels-feedback")?.textContent).toContain(error);
+
+    await act(async () => { buttonByText(document, "保存并连接")!.click(); });
+    expect(saveConfig).toHaveBeenCalledExactlyOnceWith({ qqbot: expect.objectContaining({ appId: "draft-id", appSecret: "draft-secret" }) });
+    expect(restart).not.toHaveBeenCalled();
+    expect(document.querySelector(".cy-channels-feedback")?.textContent).toContain("配置已保存");
+    expect(document.querySelector(".cy-channels-feedback")?.textContent).toContain(error);
+    expect(secret.value).toBe("");
+    expect(secret.placeholder).toContain("已保存");
+  });
+
   it("shows the current Feishu outcome after saving trimmed credentials and after recovery", async () => {
     const saveConfig = vi.fn().mockResolvedValue({});
     const restart = vi.fn().mockResolvedValue({});

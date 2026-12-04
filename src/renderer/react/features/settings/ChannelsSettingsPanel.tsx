@@ -50,11 +50,14 @@ function readConfig(value: unknown): ChannelValues {
   const feishu = source.feishu && typeof source.feishu === "object" ? source.feishu as ChannelConfig : {};
   const safeFeishu: ChannelConfig = { ...defaultValues.feishu, ...feishu, hasAppSecret: Boolean(feishu.appSecret || feishu.hasAppSecret) };
   delete safeFeishu.appSecret;
+  const qqbot = source.qqbot && typeof source.qqbot === "object" ? source.qqbot as ChannelConfig : {};
+  const safeQqBot: ChannelConfig = { ...defaultValues.qqbot, ...qqbot, hasAppSecret: Boolean(qqbot.appSecret || qqbot.hasAppSecret) };
+  delete safeQqBot.appSecret;
   return { ...defaultValues, ...source,
     wechat: { ...defaultValues.wechat, ...(source.wechat as object ?? {}) },
     feishu: safeFeishu,
     qq: { ...defaultValues.qq, ...(source.qq as object ?? {}) },
-    qqbot: { ...defaultValues.qqbot, ...(source.qqbot as object ?? {}) },
+    qqbot: safeQqBot,
   };
 }
 
@@ -205,9 +208,14 @@ export function ChannelsSettingsPanel() {
     if (!api) return false;
     setBusy(id); setFeedback("");
     try {
-      await api.channelsSaveConfig({ [id]: patch });
+      const saved = await api.channelsSaveConfig({ [id]: patch });
       if (restart) await api.channelsRestart();
-      setValues((current) => ({ ...current, [id]: { ...current[id], ...patch } }));
+      const changes = { ...patch };
+      if (id === "qqbot") {
+        delete changes.appSecret;
+        changes.hasAppSecret = readConfig(saved).qqbot.hasAppSecret;
+      }
+      setValues((current) => ({ ...current, [id]: { ...current[id], ...changes } }));
       setFeedback(t("settingsPage.channels.saved"));
       await refreshStatus();
       return true;
@@ -266,7 +274,11 @@ export function ChannelsSettingsPanel() {
     const title = channelName(t, id);
     const status = statuses[id];
     const feishuConnectionFailed = id === "feishu" && (status?.phase === "error" || status?.phase === "config_missing");
-    const dialogFeedback = feishuConnectionFailed ? statusLabel(status) : feedback;
+    const qqbotSavedButOffline = id === "qqbot" && feedback === t("settingsPage.channels.saved")
+      && (status?.phase === "error" || status?.phase === "config_missing");
+    const dialogFeedback = qqbotSavedButOffline
+      ? t("settingsPage.channels.qqbot.savedWithConnectionError", { error: statusLabel(status) })
+      : feishuConnectionFailed ? statusLabel(status) : feedback;
     const channelToolAccess = <>
       <label className="cy-channels-field"><span>{t("settingsPage.channels.channelToolPermission")}</span><SettingsSelect ariaLabel={t("settingsPage.channels.channelToolPermission")} value={typeof config.toolSandbox === "string" ? config.toolSandbox : "inherit"} onChange={(value) => updateChannel(id, "toolSandbox", value === "inherit" ? undefined : value)} options={[{ value: "inherit", label: t("settingsPage.channels.channelToolInherit") }, { value: "off", label: t("settingsPage.channels.toolsOff") }, { value: "all", label: t("settingsPage.channels.toolsAll") }]} /></label>
       <div className="cy-settings-row"><div className="cy-settings-row__copy"><strong>{t("settingsPage.channels.channelAllowAnyUser")}</strong><span>{t("settingsPage.channels.channelAllowAnyUserHint")}</span></div><SettingsSwitch ariaLabel={t("settingsPage.channels.channelAllowAnyUser")} checked={config.allowAnyUser !== false} onChange={(checked) => updateChannel(id, "allowAnyUser", checked)} /></div>
@@ -316,9 +328,36 @@ export function ChannelsSettingsPanel() {
           <div className="cy-settings-row"><div className="cy-settings-row__copy"><strong>{t("settingsPage.channels.qqbot.allowAnyPrivate")}</strong><span>{t("settingsPage.channels.qqbot.allowAnyHint")}</span></div><SettingsSwitch ariaLabel={t("settingsPage.channels.qqbot.allowAnyPrivate")} checked={Boolean(config.allowAnyPrivate)} onChange={(checked) => updateChannel(id, "allowAnyPrivate", checked)} /></div>
           <label className="cy-channels-field"><span>{t("settingsPage.channels.qqbot.userAllowlist")}</span><Input.TextArea rows={2} value={listValue(config, "allowedUserOpenids")} onChange={(event) => updateChannel(id, "allowedUserOpenids", event.target.value)} /></label>
           <label className="cy-channels-field"><span>{t("settingsPage.channels.qqbot.groupAllowlist")}</span><Input.TextArea rows={2} value={listValue(config, "allowedGroupOpenids")} onChange={(event) => updateChannel(id, "allowedGroupOpenids", event.target.value)} /></label>
-          <div className="cy-channels-actions"><Button loading={busy === "qqbot-test"} onClick={async () => { if (!api) return; setBusy("qqbot-test"); try { const result = await api.channelsQqBotTestConnection(); setFeedback(result.ok ? t("settingsPage.channels.testOk") : result.error ?? t("settingsPage.channels.testFailed")); } catch (error) { setFeedback(error instanceof Error ? error.message : t("settingsPage.channels.testFailed")); } finally { setBusy(""); } }}>{t("settingsPage.channels.testConnection")}</Button><Button type="primary" loading={busy === "qqbot"} onClick={() => { const appId = stringValue(config, "appId").trim(); if (!appId) { setFeedback(t("settingsPage.channels.qqbot.missingAppId")); return; } const patch = { enabled: Boolean(config.enabled), appId, allowAnyPrivate: Boolean(config.allowAnyPrivate), allowedUserOpenids: typeof config.allowedUserOpenids === "string" ? splitList(config.allowedUserOpenids, true) : config.allowedUserOpenids, allowedGroupOpenids: typeof config.allowedGroupOpenids === "string" ? splitList(config.allowedGroupOpenids, true) : config.allowedGroupOpenids, ...(secretDrafts.qqbot ? { appSecret: secretDrafts.qqbot } : {}) }; void saveChannel(id, patch, true).then((saved) => { if (saved) setSecretDrafts((current) => ({ ...current, qqbot: "" })); }); }}>{t("settingsPage.channels.saveAndConnect")}</Button></div>
+          <div className="cy-channels-actions">
+            <Button loading={busy === "qqbot-test"} disabled={Boolean(busy)} onClick={async () => {
+              if (!api) return;
+              setBusy("qqbot-test");
+              try {
+                const result = await api.channelsQqBotTestConnection({
+                  appId: stringValue(config, "appId").trim(),
+                  appSecret: secretDrafts.qqbot.trim(),
+                });
+                setFeedback(result.ok ? t("settingsPage.channels.qqbot.gatewayTestOk") : result.error ?? t("settingsPage.channels.testFailed"));
+              } catch (error) {
+                setFeedback(error instanceof Error ? error.message : t("settingsPage.channels.testFailed"));
+              } finally { setBusy(""); }
+            }}>{t("settingsPage.channels.testConnection")}</Button>
+            <Button type="primary" loading={busy === "qqbot"} disabled={Boolean(busy)} onClick={async () => {
+              const appId = stringValue(config, "appId").trim();
+              if (!appId) { setFeedback(t("settingsPage.channels.qqbot.missingAppId")); return; }
+              const appSecret = secretDrafts.qqbot.trim();
+              const patch = {
+                enabled: Boolean(config.enabled), appId,
+                allowAnyPrivate: Boolean(config.allowAnyPrivate),
+                allowedUserOpenids: typeof config.allowedUserOpenids === "string" ? splitList(config.allowedUserOpenids, true) : config.allowedUserOpenids,
+                allowedGroupOpenids: typeof config.allowedGroupOpenids === "string" ? splitList(config.allowedGroupOpenids, true) : config.allowedGroupOpenids,
+                ...(appSecret ? { appSecret } : {}),
+              };
+              if (await saveChannel(id, patch)) setSecretDrafts((current) => ({ ...current, qqbot: "" }));
+            }}>{t("settingsPage.channels.saveAndConnect")}</Button>
+          </div>
         </>}
-        {dialogFeedback && <Alert className="cy-channels-feedback" type={feishuConnectionFailed || /失败|错误|无法|请先/.test(dialogFeedback) ? "error" : "info"} showIcon message={dialogFeedback} />}
+        {dialogFeedback && <Alert className="cy-channels-feedback" type={feishuConnectionFailed || qqbotSavedButOffline || /失败|错误|无法|请先/.test(dialogFeedback) ? "error" : "info"} showIcon message={dialogFeedback} />}
       </div>
     </Modal>;
   };
