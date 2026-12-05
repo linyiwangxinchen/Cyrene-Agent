@@ -62,7 +62,7 @@ export function isQqBotEventAllowed(
     senderId: string;
     chatId: string;
   },
-  config: QqBotChannelConfig,
+  config: Pick<QqBotChannelConfig, "allowAnyPrivate" | "allowedUserOpenids" | "allowedGroupOpenids">,
 ): boolean {
   if (data.chatType === "private") {
     return config.allowAnyPrivate || config.allowedUserOpenids.includes(data.senderId);
@@ -144,7 +144,9 @@ export class QqBotAdapter implements ChannelAdapter {
   private status: ChannelStatus = { enabled: false, phase: "offline", message: "未启用" };
   private botNickname = "";
   private wsReady = false;
+  private sandbox = false;
   private lastRejected: { openid: string; chatType: "private" | "group"; at: number } | null = null;
+  private lastAcceptedAt?: string;
   private dedupe = new Map<string, number>();
   /** chatId → 最近一条入站消息（被动回复窗口跟踪） */
   private lastInbound = new Map<string, InboundReplyContext>();
@@ -173,11 +175,12 @@ export class QqBotAdapter implements ChannelAdapter {
       const gatewayUrl = await api.getGatewayUrl();
       if (signal?.aborted || this.api !== api) return;
       this.memoryAccountId = credentials.appId;
+      this.sandbox = credentials.sandbox === true;
       this.ws = new QqBotWsClient({
         gatewayUrl,
         getAccessToken: () => api.getAccessToken(),
         onDispatch: (type, data) => {
-          if (this.api === api) this.handleDispatch(type, data);
+          if (this.api === api && !signal?.aborted) this.handleDispatch(type, data);
         },
         onReadyChange: (ready) => {
           if (this.api !== api || signal?.aborted) return;
@@ -219,8 +222,10 @@ export class QqBotAdapter implements ChannelAdapter {
     this.api = null;
     this.memoryAccountId = undefined;
     this.wsReady = false;
+    this.sandbox = false;
     this.botNickname = "";
     this.lastRejected = null;
+    this.lastAcceptedAt = undefined;
     this.dedupe.clear();
     this.lastInbound.clear();
     this.setStatus({ enabled: false, phase: "offline", message: "已停止" });
@@ -233,27 +238,28 @@ export class QqBotAdapter implements ChannelAdapter {
   }
 
   getMemoryAccountId(): string | undefined {
-    const configured = loadChannelsSettings().qqbot.appId;
-    return this.api && this.memoryAccountId === configured ? this.memoryAccountId : undefined;
+    const config = loadChannelsSettings().qqbot;
+    return this.api && this.memoryAccountId === config.appId && this.sandbox === (config.sandbox === true)
+      ? this.memoryAccountId : undefined;
   }
 
   async testConnection(input?: unknown) {
     return testQqBotConnection(loadChannelsSettings().qqbot, input);
   }
 
-  async send(msg: OutgoingMessage, options?: ChannelSendOptions): Promise<{ ok: boolean; error?: string }> {
+  async send(msg: OutgoingMessage, options?: ChannelSendOptions): ReturnType<ChannelAdapter["send"]> {
     const api = this.api;
-    if (!api || !this.wsReady) return { ok: false, error: "QQ 机器人网关未连接" };
+    if (!api || !this.wsReady) return { ok: false, error: "QQ 机器人网关未连接", deliveryState: "failed" };
     const chatType = msg.chatType ?? "private";
     const inbound = this.lastInbound.get(msg.targetId);
-    if (!inbound) return { ok: false, error: "官方 QQ Bot 仅支持被动回复（没有可引用的入站消息）" };
+    if (!inbound) return { ok: false, error: "被动回复缺少可引用的 QQ 消息，请在目标私聊或群里给机器人发一条消息", deliveryState: "failed" };
     const windowMs = REPLY_WINDOW_MS[chatType];
     if (Date.now() - inbound.receivedAt > windowMs) {
-      return { ok: false, error: `被动回复窗口已过（${chatType === "private" ? "60 分钟" : "5 分钟"}）` };
+      return { ok: false, error: `被动回复窗口已过（${chatType === "private" ? "60 分钟" : "5 分钟"}）`, deliveryState: "failed" };
     }
     const seqLimit = REPLY_SEQ_LIMIT[chatType];
     if (inbound.seqUsed >= seqLimit) {
-      return { ok: false, error: `该消息回复次数已达上限（${seqLimit} 次）` };
+      return { ok: false, error: `该消息回复次数已达上限（${seqLimit} 次）`, deliveryState: "failed" };
     }
 
     const chunks: string[] = [];
@@ -308,6 +314,8 @@ export class QqBotAdapter implements ChannelAdapter {
     if (!incoming) return;
 
     const config = loadChannelsSettings().qqbot;
+    const accountId = this.memoryAccountId;
+    if (!config.enabled || !accountId || accountId !== config.appId || this.sandbox !== (config.sandbox === true)) return;
     if (!isQqBotEventAllowed(
       { chatType: incoming.chatType ?? "private", senderId: incoming.senderId, chatId: incoming.chatId },
       config,
@@ -340,7 +348,8 @@ export class QqBotAdapter implements ChannelAdapter {
       });
     }
 
-    const accountId = this.getMemoryAccountId();
+    this.lastAcceptedAt = new Date().toISOString();
+    this.setStatus({ ...this.status, detail: this.statusDetail() });
     void this.deliverIncoming({ ...incoming, accountId });
   }
 
@@ -405,9 +414,11 @@ export class QqBotAdapter implements ChannelAdapter {
 
   private statusDetail(): Record<string, unknown> {
     return {
-      appId: loadChannelsSettings().qqbot.appId || undefined,
+      appId: this.memoryAccountId,
+      sandbox: this.sandbox,
       botNickname: this.botNickname || undefined,
       wsReady: this.wsReady,
+      lastAcceptedAt: this.lastAcceptedAt,
       lastRejectedOpenid: this.lastRejected?.openid,
       lastRejectedChatType: this.lastRejected?.chatType,
       lastRejectedAt: this.lastRejected ? new Date(this.lastRejected.at).toISOString() : undefined,

@@ -52,10 +52,25 @@ interface WsPayload {
 }
 
 const DEFAULT_MAX_BACKOFF_MS = 60_000;
+const READY_TIMEOUT_MS = 15_000;
+const FATAL_CLOSE_REASONS: Partial<Record<number, string>> = {
+  4001: "平台拒绝网关操作码",
+  4002: "平台拒绝网关数据格式",
+  4004: "鉴权失败，请核对机器人凭证及平台状态",
+  4010: "平台拒绝当前网关分片",
+  4011: "平台要求调整网关分片",
+  4012: "平台拒绝当前网关版本",
+  4013: "平台拒绝当前事件订阅",
+  4014: "机器人缺少消息事件订阅权限",
+  4914: "平台限制了当前连接环境，请检查 QQ 开放平台的机器人状态及沙箱配置",
+  4915: "平台拒绝机器人连接，请检查 QQ 开放平台的机器人状态",
+};
 
 export class QqBotWsClient {
   private ws: WebSocket | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private readyTimer: ReturnType<typeof setTimeout> | null = null;
+  private identifyTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
   private seq = 0;
@@ -77,6 +92,7 @@ export class QqBotWsClient {
 
   async start(): Promise<void> {
     this.stopped = false;
+    this.lastError = null;
     await this.connect(false);
   }
 
@@ -117,7 +133,9 @@ export class QqBotWsClient {
     this.ws = ws;
     this.heartbeatAcked = true;
 
+    ws.on("open", () => this.waitForReady(ws));
     ws.on("message", (raw: unknown) => {
+      if (this.ws !== ws) return;
       try {
         this.handlePayload(JSON.parse(String(raw)) as WsPayload, token, resume);
       } catch (error) {
@@ -125,14 +143,24 @@ export class QqBotWsClient {
       }
     });
     ws.on("error", (error: Error) => {
-      this.lastError = error;
-      this.options.onError(error);
+      if (this.ws !== ws) return;
+      this.reportError(new Error(token ? error.message.replaceAll(token, "[已隐藏]") : error.message));
     });
-    ws.on("close", () => {
-      this.clearHeartbeat();
+    ws.on("close", (code: number) => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      this.clearTimers();
       if (this.stopped) return;
-      // close 后统一走重连；是否可 Resume 由 connect 内决定
       this.setReady(false);
+      const reason = FATAL_CLOSE_REASONS[code];
+      if (reason) {
+        this.reportError(new Error(`QQ Bot 网关关闭（${code}）${reason}`));
+        return;
+      }
+      if (code === 4006 || code === 4007 || (code >= 4900 && code <= 4913)) {
+        this.sessionId = "";
+        this.seq = 0;
+      }
       this.scheduleReconnect();
     });
   }
@@ -162,6 +190,7 @@ export class QqBotWsClient {
         const data = (payload.d ?? {}) as Record<string, unknown>;
         if (type === "READY") {
           this.sessionId = String(data.session_id ?? "");
+          this.options.onDispatch(type, data);
           this.backoffMs = 1_000;
           this.setReady(true);
         } else if (type === "RESUMED") {
@@ -187,11 +216,15 @@ export class QqBotWsClient {
         }
         break;
       case 9: {
-        // Invalid Session：重新 Identify（丢弃旧 session）
         this.sessionId = "";
         this.seq = 0;
-        setTimeout(() => {
-          if (!this.stopped) this.sendIdentify(token);
+        this.setReady(false);
+        const ws = this.ws;
+        if (!ws || this.identifyTimer) break;
+        this.waitForReady(ws);
+        this.identifyTimer = setTimeout(() => {
+          this.identifyTimer = null;
+          if (this.ws === ws && !this.stopped) this.sendIdentify(token);
         }, 3_000);
         break;
       }
@@ -252,6 +285,28 @@ export class QqBotWsClient {
     }, delay);
   }
 
+  private waitForReady(ws: WebSocket): void {
+    if (this.ws !== ws || this.ready || this.readyTimer) return;
+    this.readyTimer = setTimeout(() => {
+      this.readyTimer = null;
+      if (this.ws !== ws || this.ready) return;
+      this.reportError(new Error("QQ Bot 网关握手后 15 秒内未完成事件订阅，正在重连"));
+      ws.terminate();
+    }, READY_TIMEOUT_MS);
+  }
+
+  private reportError(error: Error): void {
+    this.lastError = error;
+    this.options.onError(error);
+  }
+
+  private clearReadyTimers(): void {
+    if (this.readyTimer) clearTimeout(this.readyTimer);
+    if (this.identifyTimer) clearTimeout(this.identifyTimer);
+    this.readyTimer = null;
+    this.identifyTimer = null;
+  }
+
   private clearHeartbeat(): void {
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
@@ -261,6 +316,7 @@ export class QqBotWsClient {
 
   private clearTimers(): void {
     this.clearHeartbeat();
+    this.clearReadyTimers();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -268,6 +324,10 @@ export class QqBotWsClient {
   }
 
   private setReady(ready: boolean): void {
+    if (ready) {
+      this.clearReadyTimers();
+      this.lastError = null;
+    }
     if (this.ready === ready) return;
     this.ready = ready;
     this.options.onReadyChange(ready);

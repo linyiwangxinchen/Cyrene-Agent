@@ -184,6 +184,8 @@ export interface QqBotChannelConfig extends ChannelRuntimeConfig {
   appId?: string;
   /** AppSecret（ClientSecret）。磁盘密文，运行时明文，规则同飞书 appSecret。 */
   appSecret?: string;
+  /** 测试成员通过 QQ 开放平台沙箱收发消息。 */
+  sandbox?: boolean;
   /** 所有单聊放行（openid 无法提前知道，首次联系被拒时会展示 openid 供加白） */
   allowAnyPrivate: boolean;
   /** 单聊用户 openid 白名单 */
@@ -253,6 +255,7 @@ const DEFAULT_SETTINGS: ChannelsSettings = {
   },
   qqbot: {
     enabled: false,
+    sandbox: false,
     allowAnyPrivate: false,
     allowedUserOpenids: [],
     allowedGroupOpenids: [],
@@ -356,6 +359,7 @@ function normalize(input: Partial<ChannelsSettings> | null | undefined): Channel
       ...normalizeChannelRuntime(b),
       appId: typeof b?.appId === "string" ? b.appId.trim() : undefined,
       appSecret: typeof b?.appSecret === "string" ? b?.appSecret : undefined,
+      sandbox: safeBool(b?.sandbox, false),
       allowAnyPrivate: safeBool(b?.allowAnyPrivate, false),
       allowedUserOpenids: normalizeOpenids(b?.allowedUserOpenids),
       allowedGroupOpenids: normalizeOpenids(b?.allowedGroupOpenids),

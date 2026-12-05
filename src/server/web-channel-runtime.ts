@@ -34,7 +34,7 @@ import { OneBotActionClient } from "../main/channels/adapters/qq/onebot-action-c
 import { oneBotId, type OneBotEvent, type OneBotMessageEvent } from "../main/channels/adapters/qq/onebot-types";
 import { QqBotApiClient, resolveQqBotCredentials, testQqBotConnection } from "../main/channels/adapters/qqbot/qqbot-api-client";
 import { QqBotWsClient, type QqBotEventType } from "../main/channels/adapters/qqbot/qqbot-ws-client";
-import { normalizeQqBotEvent } from "../main/channels/adapters/qqbot/qqbot-adapter";
+import { isQqBotEventAllowed, normalizeQqBotEvent } from "../main/channels/adapters/qqbot/qqbot-adapter";
 import type {
   ChannelCapability,
   ChannelStatus,
@@ -469,9 +469,27 @@ export class WebChannelRuntime {
       const ws = new QqBotWsClient({
         gatewayUrl,
         getAccessToken: () => api.getAccessToken(),
-        onDispatch: (type, data) => this.handleQqBotDispatch(type, data),
-        onReadyChange: (ready) => this.setStatus("qqbot", { enabled: true, phase: ready ? "running" : "starting", message: ready ? "QQ Bot 网关已连接" : "QQ Bot 网关重连中", detail: { gatewayUrl, ready } }),
-        onError: (error) => this.setStatus("qqbot", { enabled: true, phase: this.qqbotWs?.isReady ? "running" : "error", message: error.message, detail: { gatewayUrl } }),
+        onDispatch: (type, data) => {
+          void this.handleQqBotDispatch(api, type, data).catch(() => {
+            if (this.qqbotApi !== api) return;
+            const status = this.statuses.qqbot;
+            this.setStatus("qqbot", { ...status, message: "收到 QQ 消息，处理或回复失败" });
+          });
+        },
+        onReadyChange: (ready) => {
+          if (this.qqbotApi !== api) return;
+          this.setStatus("qqbot", {
+            enabled: true, phase: ready ? "running" : "starting", message: ready ? "QQ Bot 网关已连接" : "QQ Bot 网关重连中",
+            detail: { ...this.statuses.qqbot.detail, appId: credentials.appId, sandbox: credentials.sandbox, gatewayUrl, ready },
+          });
+        },
+        onError: (error) => {
+          if (this.qqbotApi !== api) return;
+          this.setStatus("qqbot", {
+            enabled: true, phase: this.qqbotWs?.isReady ? "running" : "error", message: error.message,
+            detail: { ...this.statuses.qqbot.detail, appId: credentials.appId, sandbox: credentials.sandbox, gatewayUrl },
+          });
+        },
       });
       this.qqbotWs = ws;
       await ws.start();
@@ -484,21 +502,31 @@ export class WebChannelRuntime {
     }
   }
 
-  private async handleQqBotDispatch(type: QqBotEventType, data: Record<string, unknown>): Promise<void> {
-    if (type !== "C2C_MESSAGE_CREATE" && type !== "GROUP_AT_MESSAGE_CREATE" && type !== "GROUP_MESSAGE_CREATE") return;
-    const author = asRecord(data.author); const group = type !== "C2C_MESSAGE_CREATE";
-    const senderId = textValue(author[group ? "member_openid" : "user_openid"]); const chatId = group ? textValue(data.group_openid) : senderId;
-    const messageId = textValue(data.id); if (!senderId || !chatId || !messageId) return;
-    const settings = safeConfig((await this.configValue()).qqbot);
-    const users = Array.isArray(settings.allowedUserOpenids) ? settings.allowedUserOpenids.map(String) : [];
-    const groups = Array.isArray(settings.allowedGroupOpenids) ? settings.allowedGroupOpenids.map(String) : [];
-    if ((!group && settings.allowAnyPrivate !== true && !users.includes(senderId)) || (group && !groups.includes(chatId))) return;
+  private async handleQqBotDispatch(api: QqBotApiClient, type: QqBotEventType, data: Record<string, unknown>): Promise<void> {
     const incoming = normalizeQqBotEvent(type, data);
-    if (!incoming) return;
+    if (!incoming?.messageId) return;
+    const { senderId, chatId, messageId } = incoming;
+    const chatType = incoming.chatType ?? "private";
+    const settings = safeConfig((await this.configValue()).qqbot);
+    if (this.qqbotApi !== api || settings.enabled === false) return;
+    const status = this.statuses.qqbot;
+    const at = new Date().toISOString();
+    if (!isQqBotEventAllowed({ chatType, senderId, chatId }, {
+      allowAnyPrivate: settings.allowAnyPrivate === true,
+      allowedUserOpenids: Array.isArray(settings.allowedUserOpenids) ? settings.allowedUserOpenids.map(String) : [],
+      allowedGroupOpenids: Array.isArray(settings.allowedGroupOpenids) ? settings.allowedGroupOpenids.map(String) : [],
+    })) {
+      this.setStatus("qqbot", { ...status, detail: {
+        ...status.detail, lastRejectedOpenid: chatType === "group" ? chatId : senderId, lastRejectedChatType: chatType, lastRejectedAt: at,
+      } });
+      return;
+    }
+    this.qqbotReplyContext.set(chatId, { messageId, chatType, seq: 0, at: Date.now() });
+    this.setStatus("qqbot", { ...status, detail: { ...status.detail, lastAcceptedAt: at } });
     await this.downloadRemoteAttachments(incoming, "qqbot");
-    this.qqbotReplyContext.set(chatId, { messageId, chatType: incoming.chatType!, seq: 0, at: Date.now() });
+    if (this.qqbotApi !== api) return;
     const response = await this.onMessage?.(incoming);
-    if (response) await this.sendQqBot(response);
+    if (response && this.qqbotApi === api) await this.sendQqBot(response);
   }
 
   private async sendQqBot(message: OutgoingMessage): Promise<void> {

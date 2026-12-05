@@ -173,18 +173,65 @@ describe("external channel settings migration", () => {
       setValue.call(secret, " draft-secret ");
       secret.dispatchEvent(new Event("input", { bubbles: true }));
     });
+    const sandbox = document.querySelector<HTMLButtonElement>('button[aria-label="使用 QQ 沙箱"]')!;
+    await act(async () => { sandbox.click(); });
     await act(async () => { buttonByText(document, "测试连接")!.click(); });
-    expect(testConnection).toHaveBeenCalledExactlyOnceWith({ appId: "draft-id", appSecret: "draft-secret" });
+    expect(testConnection).toHaveBeenCalledExactlyOnceWith({ appId: "draft-id", appSecret: "draft-secret", sandbox: true });
     expect(saveConfig).not.toHaveBeenCalled();
     expect(document.querySelector(".cy-channels-feedback")?.textContent).toContain(error);
 
     await act(async () => { buttonByText(document, "保存并连接")!.click(); });
-    expect(saveConfig).toHaveBeenCalledExactlyOnceWith({ qqbot: expect.objectContaining({ appId: "draft-id", appSecret: "draft-secret" }) });
+    expect(saveConfig).toHaveBeenCalledExactlyOnceWith({ qqbot: expect.objectContaining({ appId: "draft-id", appSecret: "draft-secret", sandbox: true }) });
     expect(restart).not.toHaveBeenCalled();
     expect(document.querySelector(".cy-channels-feedback")?.textContent).toContain("配置已保存");
     expect(document.querySelector(".cy-channels-feedback")?.textContent).toContain(error);
     expect(secret.value).toBe("");
     expect(secret.placeholder).toContain("已保存");
+  });
+
+  it("shows a rejected QQ OpenID for the connected bot and saves it with the private allowlist", async () => {
+    const qqbot = { enabled: true, appId: "fixture-app", hasAppSecret: true, allowAnyPrivate: false, allowedUserOpenids: ["1234567890"] };
+    const openid = "QQTEST_OPENID_9876543210";
+    const status = {
+      qqbot: {
+        phase: "running",
+        message: "网关已连接",
+        detail: { appId: qqbot.appId, lastRejectedOpenid: openid, lastRejectedChatType: "private" },
+      },
+    };
+    const saveConfig = vi.fn().mockResolvedValue({ qqbot });
+    let emitStatus: ((snapshot: unknown) => void) | undefined;
+    Object.assign(window, { settings: {
+      getGeneral: async () => ({}),
+      channelsGetConfig: async () => ({ qqbot }),
+      channelsGetStatus: async () => ({ qqbot: { ...status.qqbot, detail: { ...status.qqbot.detail, appId: "different-app" } } }),
+      channelsLogGet: async () => [],
+      channelsContextBindingsGet: async () => ({ externalChats: [], bindings: [], conversations: [] }),
+      channelsSaveConfig: saveConfig,
+      onChannelsStatusChanged: (listener: (snapshot: unknown) => void) => {
+        emitStatus = listener;
+        return () => { emitStatus = undefined; };
+      },
+      onChannelsWechatQrcode: () => () => {},
+      onChannelsWechatLoginDone: () => () => {},
+    } });
+    const host = await renderSettings();
+    await act(async () => { buttonByText(host, "连接手机")!.click(); });
+    const card = Array.from(host.querySelectorAll("button")).find(button => button.textContent?.includes("QQ 机器人"));
+    await act(async () => { card!.click(); });
+    expect(document.body.textContent).toContain("白名单里有疑似 QQ 号或群号");
+    expect(document.body.textContent).not.toContain(openid);
+
+    await act(async () => { emitStatus!(status); });
+    expect(document.body.textContent).toContain(openid);
+    await act(async () => { buttonByText(document, "填入白名单")!.click(); });
+    expect(saveConfig).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("保存后请对方再发一条消息");
+
+    await act(async () => { buttonByText(document, "保存并连接")!.click(); });
+    expect(saveConfig).toHaveBeenCalledExactlyOnceWith({ qqbot: expect.objectContaining({
+      allowAnyPrivate: false, allowedUserOpenids: ["1234567890", openid], allowedGroupOpenids: [],
+    }) });
   });
 
   it("shows the current Feishu outcome after saving trimmed credentials and after recovery", async () => {

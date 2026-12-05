@@ -8,17 +8,18 @@
 // 协议要点（官方文档 bot.q.qq.com/wiki api-v2）：
 //   - token 端点：POST https://api.bot.qq.com/app/getAppAccessToken {appId, clientSecret}
 //     → {access_token, expires_in}（秒，一般 7200）。无需 Basic Auth。
-//   - 业务 API base：https://api.bot.qq.com，鉴权头 `Authorization: QQBot <token>`。
-//   - 2025-04-21 后官方不再提供主动推送，所有发送都必须携带 msg_id（被动回复）。
+//   - 正式与沙箱环境共用鉴权接口，按环境查询网关和发出被动回复。
 export interface QqBotTokenProviderConfig {
   appId: string;
   clientSecret: string;
+  sandbox?: boolean;
 }
 
 /** 可注入的 fetch（测试用）。签名与全局 fetch 一致。 */
 export type QqBotFetch = (url: string, init?: RequestInit) => Promise<Response>;
 
 const API_BASE = "https://api.bot.qq.com";
+const SANDBOX_API_BASE = "https://sandbox.api.sgroup.qq.com";
 const TOKEN_URL = `${API_BASE}/app/getAppAccessToken`;
 const REQUEST_TIMEOUT_MS = 15_000;
 /** token 过期前 5 分钟刷新，避免边界抖动 */
@@ -48,7 +49,7 @@ export class QqBotApiError extends Error {
   }
 }
 
-type CredentialsInput = { appId?: unknown; appSecret?: unknown };
+type CredentialsInput = { appId?: unknown; appSecret?: unknown; sandbox?: unknown };
 
 export function resolveQqBotCredentials(saved: CredentialsInput, input?: unknown): QqBotTokenProviderConfig {
   const draft = input && typeof input === "object" ? input as CredentialsInput : {};
@@ -56,6 +57,7 @@ export function resolveQqBotCredentials(saved: CredentialsInput, input?: unknown
     appId: (typeof draft.appId === "string" ? draft.appId : typeof saved.appId === "string" ? saved.appId : "").trim(),
     clientSecret: (typeof draft.appSecret === "string" ? draft.appSecret.trim() : "")
       || (typeof saved.appSecret === "string" ? saved.appSecret.trim() : ""),
+    sandbox: typeof draft.sandbox === "boolean" ? draft.sandbox : saved.sandbox === true,
   };
 }
 
@@ -155,7 +157,8 @@ export class QqBotApiClient {
 
   private async request(operation: string, path: string, init?: RequestInit) {
     const token = await this.getAccessToken();
-    const { res, data, validJson } = await this.fetchResponse(operation, `${API_BASE}${path}`, {
+    const base = this.config.sandbox ? SANDBOX_API_BASE : API_BASE;
+    const { res, data, validJson } = await this.fetchResponse(operation, `${base}${path}`, {
       ...init,
       headers: {
         "Content-Type": "application/json",

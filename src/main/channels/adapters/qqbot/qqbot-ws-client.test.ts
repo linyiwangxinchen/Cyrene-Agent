@@ -42,7 +42,7 @@ afterEach(async () => {
   sockets.length = 0;
 });
 
-function createClient(): { client: QqBotWsClient; socket: FakeWebSocket } {
+function createClient(onError: (error: Error) => void = () => undefined): { client: QqBotWsClient; socket: FakeWebSocket } {
   const socket = new FakeWebSocket();
   sockets.push(socket);
   const client = new QqBotWsClient({
@@ -50,7 +50,7 @@ function createClient(): { client: QqBotWsClient; socket: FakeWebSocket } {
     getAccessToken: async () => "fake-token",
     onDispatch: () => undefined,
     onReadyChange: () => undefined,
-    onError: () => undefined,
+    onError,
     websocketFactory: () => socket,
   });
   clients.push(client);
@@ -102,7 +102,36 @@ describe("QqBotWsClient protocol", () => {
 
     socket.receive({ op: 0, t: "C2C_MESSAGE_CREATE", s: 2, d: { id: "m1", content: "hi" } });
     socket.receive({ op: 0, t: "GROUP_AT_MESSAGE_CREATE", s: 3, d: { group_openid: "g1" } });
-    expect(events.map((e) => e.type)).toEqual(["C2C_MESSAGE_CREATE", "GROUP_AT_MESSAGE_CREATE"]);
+    expect(events.map((e) => e.type)).toEqual(["READY", "C2C_MESSAGE_CREATE", "GROUP_AT_MESSAGE_CREATE"]);
+  });
+
+  it("reports a subscription timeout when the gateway handshake succeeds but never sends READY", async () => {
+    vi.useFakeTimers();
+    const onError = vi.fn();
+    const { client, socket } = createClient(onError);
+    await client.start();
+    socket.emit("open");
+    socket.receive({ op: 10, d: { heartbeat_interval: 30_000 } });
+
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("未完成事件订阅") }));
+    expect(client.isReady).toBe(false);
+    expect(socket.terminated).toBe(true);
+  });
+
+  it("keeps the gateway permission error visible without reconnecting indefinitely", async () => {
+    vi.useFakeTimers();
+    const onError = vi.fn();
+    const { client, socket } = createClient(onError);
+    await client.start();
+    socket.emit("open");
+    socket.receive({ op: 10, d: { heartbeat_interval: 30_000 } });
+    socket.emit("close", 4014);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(client.isReady).toBe(false);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: expect.stringContaining("4014") }));
+    expect(socket.sent).toHaveLength(1);
   });
 
   it("sends heartbeats carrying the latest seq and terminates when ACK is missing", async () => {

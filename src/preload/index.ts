@@ -438,7 +438,7 @@ const settingsApi = {
   // 权威鉴权预检：监听地址能否解析、是否必须配 token 只有主进程知道
   channelsQqResolveAuthRequirement: (input: { listenMode: string; customHost?: string }) =>
     ipcRenderer.invoke(IPC.CHANNELS_QQ_RESOLVE_AUTH_REQUIREMENT, input) as Promise<QqListenAuthRequirement>,
-  channelsQqBotTestConnection: (input?: { appId?: string; appSecret?: string }) =>
+  channelsQqBotTestConnection: (input?: { appId?: string; appSecret?: string; sandbox?: boolean }) =>
     ipcRenderer.invoke(IPC.CHANNELS_QQBOT_TEST_CONNECTION, input),
   // 消息日志
   channelsLogGet: (limit?: number) => ipcRenderer.invoke(IPC.CHANNELS_LOG_GET, limit ?? 100),

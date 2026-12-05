@@ -1403,6 +1403,15 @@
         "groupAllowlist": "グループ OpenID 許可リスト",
         "missingAppId": "先に AppID を入力してください。",
         "gatewayTestOk": "認証に成功し、QQ ゲートウェイのアドレスを取得しました。",
+        "sandbox": "QQ サンドボックスを使用",
+        "sandboxHint": "QQ オープンプラットフォームのテストアカウントからメッセージを受信し、返信します。ボットに合った環境を選んでください。",
+        "numericAllowlistHint": "許可リストに QQ 番号またはグループ番号らしい値があります。ボットが受信したユーザーまたはグループの OpenID を使ってください。",
+        "privateRejected": "許可リストにないユーザーから QQ の個人メッセージが届きました。",
+        "groupRejected": "許可リストにないグループから QQ のメッセージが届きました。",
+        "addOpenid": "許可リストに入力",
+        "openidAddedToDraft": "許可リストに入力しました。保存後、相手にもう一度メッセージを送ってもらってください。",
+        "messageAccepted": "許可リストを通過した QQ メッセージを受信しました。",
+        "waitingForMessage": "QQ メッセージを待っています。サンドボックスのボットには、プラットフォームで登録したテストアカウントから送信してください。",
         "savedWithConnectionError": "設定を保存しました。接続状態：{{error}}"
       },
       "saveAndStart": "保存してリッスンを開始"

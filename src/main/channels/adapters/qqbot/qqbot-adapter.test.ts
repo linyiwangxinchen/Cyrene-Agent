@@ -94,10 +94,12 @@ import { QqBotAdapter, isQqBotEventAllowed, normalizeQqBotEvent } from "./qqbot-
 import type { IncomingMessage, OutgoingMessage } from "../../types";
 
 const adapters: QqBotAdapter[] = [];
+const originalAllowedUsers = mockedSettings.qqbot.allowedUserOpenids;
 
 afterEach(async () => {
   for (const adapter of adapters.splice(0)) await adapter.stop();
   apiState.sent.length = 0;
+  mockedSettings.qqbot.allowedUserOpenids = originalAllowedUsers;
 });
 
 function c2cEvent(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -181,19 +183,35 @@ describe("isQqBotEventAllowed", () => {
 });
 
 describe("QqBotAdapter", () => {
-  it("starts, records rejected openid, and reports it in status detail", async () => {
+  it("reports an OpenID blocked by a numeric allowlist and replies after that OpenID is allowed", async () => {
+    const senderId = originalAllowedUsers[0];
+    mockedSettings.qqbot.allowedUserOpenids = ["1234567890"];
     const adapter = new QqBotAdapter();
     adapters.push(adapter);
+    const onMessage = vi.fn(async () => null);
+    adapter.onMessage = onMessage;
     await adapter.start();
     expect(adapter.getStatus().phase).toBe("running");
 
-    // 未在白名单的单聊：被拒且 openid 进入状态详情（供 UI 展示）
-    wsState.options.onDispatch("C2C_MESSAGE_CREATE", c2cEvent({
-      id: "msg-stranger",
-      author: { user_openid: "STRANGER000000000000000000001" },
-    }));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(adapter.getStatus().detail?.lastRejectedOpenid).toBe("STRANGER000000000000000000001");
+    wsState.options.onDispatch("C2C_MESSAGE_CREATE", c2cEvent());
+    expect(onMessage).not.toHaveBeenCalled();
+    expect(adapter.getStatus().detail).toMatchObject({
+      appId: mockedSettings.qqbot.appId, lastRejectedOpenid: senderId, lastRejectedChatType: "private",
+    });
+    const outgoing: OutgoingMessage = {
+      channel: "qqbot", targetId: senderId, chatType: "private", parts: [{ kind: "text", text: "测试回复" }],
+    };
+    await expect(adapter.send(outgoing)).resolves.toMatchObject({ ok: false, deliveryState: "failed" });
+    expect(apiState.sent).toHaveLength(0);
+
+    mockedSettings.qqbot.allowedUserOpenids = [senderId];
+    wsState.options.onDispatch("C2C_MESSAGE_CREATE", c2cEvent({ id: "fresh-message" }));
+    await vi.waitFor(() => expect(onMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ senderId, messageId: "fresh-message" })));
+    expect(adapter.getStatus().detail?.lastAcceptedAt).toEqual(expect.any(String));
+    await expect(adapter.send(outgoing)).resolves.toEqual({ ok: true });
+    expect(apiState.sent).toEqual([{
+      target: `private:${senderId}`, content: "测试回复", msgId: "fresh-message", msgSeq: 1,
+    }]);
   });
 
   it("delivers whitelisted messages to onMessage and sends passive replies with msg_seq", async () => {

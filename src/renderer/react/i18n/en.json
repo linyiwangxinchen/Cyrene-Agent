@@ -1403,6 +1403,15 @@
         "groupAllowlist": "Group OpenID allowlist",
         "missingAppId": "Enter the AppID first.",
         "gatewayTestOk": "Authenticated and retrieved the QQ gateway address.",
+        "sandbox": "Use QQ sandbox",
+        "sandboxHint": "Receive and reply to messages from test accounts in the QQ Open Platform sandbox. Choose the environment that matches your bot.",
+        "numericAllowlistHint": "An allowlist entry looks like a QQ user or group number. Use the user or group OpenID received by the bot.",
+        "privateRejected": "A QQ direct message arrived from a sender outside the allowlist.",
+        "groupRejected": "A QQ group message arrived from a group outside the allowlist.",
+        "addOpenid": "Fill in allowlist",
+        "openidAddedToDraft": "OpenID added to the form. Save the settings and ask the sender to send another message.",
+        "messageAccepted": "A QQ message passed the allowlist.",
+        "waitingForMessage": "Waiting for QQ messages. A sandbox bot needs a message from a test account configured on the platform.",
         "savedWithConnectionError": "Settings saved. Connection status: {{error}}"
       },
       "saveAndStart": "Save and start listener"

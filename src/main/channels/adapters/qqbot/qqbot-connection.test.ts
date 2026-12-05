@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createChannelConfigLifecycle } from "../../config-lifecycle";
 import { loadChannelsSettings, saveChannelsSettings } from "../../settings-store";
 import { QqBotAdapter } from "./qqbot-adapter";
-import { QqBotApiClient } from "./qqbot-api-client";
+import { QqBotApiClient, resolveQqBotCredentials } from "./qqbot-api-client";
 
 const userData = vi.hoisted(() => ({ path: "" }));
 vi.mock("electron", () => ({
@@ -75,5 +75,25 @@ describe("QQ Bot connection configuration", () => {
     await expect(api.getGatewayUrl()).rejects.toMatchObject({
       status: 200, code: 11263, message: "QQ Bot 网关查询失败（HTTP 200，错误码 11263） permission denied [已隐藏] [已隐藏]",
     });
+  });
+
+  it("persists the sandbox choice and uses it for both gateway discovery and replies", async () => {
+    userData.path = mkdtempSync(path.join(os.tmpdir(), "cyrene-qqbot-sandbox-"));
+    saveChannelsSettings({ qqbot: { sandbox: true, appId: "fixture-id", appSecret: "fixture-secret" } });
+    const saved = loadChannelsSettings().qqbot;
+    expect(saved.sandbox).toBe(true);
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(Response.json({ access_token: "test-token" }))
+      .mockResolvedValueOnce(Response.json({ url: "wss://sandbox.api.sgroup.qq.com/websocket" }))
+      .mockResolvedValueOnce(Response.json({ id: "reply" }));
+    const api = new QqBotApiClient(resolveQqBotCredentials(saved), fetchFn);
+
+    expect(await api.getGatewayUrl()).toBe("wss://sandbox.api.sgroup.qq.com/websocket");
+    await api.sendText({ openid: "test-openid", chatType: "private" }, "收到", { msgId: "inbound", msgSeq: 1 });
+    expect(fetchFn.mock.calls.map(([url]) => url)).toEqual([
+      "https://api.bot.qq.com/app/getAppAccessToken",
+      "https://sandbox.api.sgroup.qq.com/gateway",
+      "https://sandbox.api.sgroup.qq.com/v2/users/test-openid/messages",
+    ]);
   });
 });

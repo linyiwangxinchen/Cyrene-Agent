@@ -25,12 +25,13 @@ type ContextSnapshot = Awaited<ReturnType<SettingsApi["channelsContextBindingsGe
 const defaultValues: ChannelValues = {
   wechat: { enabled: false }, feishu: { enabled: false },
   qq: { enabled: false, listenMode: "auto", port: 6200, allowedPrivateUserIds: [], allowedGroupIds: [] },
-  qqbot: { enabled: false, allowAnyPrivate: false, allowedUserOpenids: [], allowedGroupOpenids: [] },
+  qqbot: { enabled: false, sandbox: false, allowAnyPrivate: false, allowedUserOpenids: [], allowedGroupOpenids: [] },
   rateLimitPerUser: 10, rateLimitPerChannel: 100, ttsEnabled: true,
   stickerEnabled: true, mirrorToDesktop: true, toolSandbox: "all",
 };
 
 const channelIds: ChannelId[] = ["wechat", "feishu", "qq", "qqbot"];
+const qqBotOpenidPattern = /^[A-Za-z0-9_-]{8,64}$/u;
 
 function ChannelProviderIcon({ id, label }: { id: ChannelId; label: string }) {
   const brand = id === "wechat" ? siWechat : id === "qq" || id === "qqbot" ? siQq : null;
@@ -72,7 +73,7 @@ function listValue(config: ChannelConfig, key: string): string {
 }
 
 function splitList(value: string, openid = false): string[] {
-  const pattern = openid ? /^[A-Za-z0-9_-]{8,64}$/u : /^\d+$/u;
+  const pattern = openid ? qqBotOpenidPattern : /^\d+$/u;
   return Array.from(new Set(value.split(/[\s,，]+/u).map((item) => item.trim()).filter((item) => pattern.test(item))));
 }
 
@@ -279,6 +280,18 @@ export function ChannelsSettingsPanel() {
     const dialogFeedback = qqbotSavedButOffline
       ? t("settingsPage.channels.qqbot.savedWithConnectionError", { error: statusLabel(status) })
       : feishuConnectionFailed ? statusLabel(status) : feedback;
+    const qqBotStatus = id === "qqbot" && enabled && status?.phase === "running"
+      && status.detail?.appId === stringValue(config, "appId").trim()
+      && (status.detail?.sandbox === true) === (config.sandbox === true) ? status.detail : undefined;
+    const rejectedOpenid = qqBotStatus?.lastRejectedOpenid;
+    const rejectedChatType = qqBotStatus?.lastRejectedChatType;
+    const rejectedList = rejectedChatType === "group" ? "allowedGroupOpenids"
+      : rejectedChatType === "private" && !config.allowAnyPrivate ? "allowedUserOpenids" : undefined;
+    const canAddRejectedOpenid = rejectedList && typeof rejectedOpenid === "string"
+      && qqBotOpenidPattern.test(rejectedOpenid) && !splitList(listValue(config, rejectedList), true).includes(rejectedOpenid);
+    const hasNumericQqEntry = id === "qqbot" && ["allowedUserOpenids", "allowedGroupOpenids"].some((key) =>
+      listValue(config, key).split(/[\s,，]+/u).some((entry) => /^\d{5,15}$/u.test(entry)),
+    );
     const channelToolAccess = <>
       <label className="cy-channels-field"><span>{t("settingsPage.channels.channelToolPermission")}</span><SettingsSelect ariaLabel={t("settingsPage.channels.channelToolPermission")} value={typeof config.toolSandbox === "string" ? config.toolSandbox : "inherit"} onChange={(value) => updateChannel(id, "toolSandbox", value === "inherit" ? undefined : value)} options={[{ value: "inherit", label: t("settingsPage.channels.channelToolInherit") }, { value: "off", label: t("settingsPage.channels.toolsOff") }, { value: "all", label: t("settingsPage.channels.toolsAll") }]} /></label>
       <div className="cy-settings-row"><div className="cy-settings-row__copy"><strong>{t("settingsPage.channels.channelAllowAnyUser")}</strong><span>{t("settingsPage.channels.channelAllowAnyUserHint")}</span></div><SettingsSwitch ariaLabel={t("settingsPage.channels.channelAllowAnyUser")} checked={config.allowAnyUser !== false} onChange={(checked) => updateChannel(id, "allowAnyUser", checked)} /></div>
@@ -325,9 +338,31 @@ export function ChannelsSettingsPanel() {
           <p className="cy-channels-hint">{t("settingsPage.channels.qqbot.description")}</p>
           <label className="cy-channels-field"><span>AppID</span><SettingsInput value={stringValue(config, "appId")} onChange={(event) => updateChannel(id, "appId", event.target.value)} /></label>
           <label className="cy-channels-field"><span>AppSecret</span><SettingsPasswordInput value={secretDrafts.qqbot} placeholder={config.hasAppSecret ? t("settingsPage.channels.secretSaved") : t("settingsPage.channels.secretPlaceholder")} autoComplete="new-password" showLabel={t("settingsPage.channels.showSecret")} hideLabel={t("settingsPage.channels.hideSecret")} onChange={(event) => setSecretDrafts((current) => ({ ...current, qqbot: event.target.value }))} /></label>
+          <div className="cy-settings-row">
+            <div className="cy-settings-row__copy">
+              <strong>{t("settingsPage.channels.qqbot.sandbox")}</strong>
+              <span>{t("settingsPage.channels.qqbot.sandboxHint")}</span>
+            </div>
+            <SettingsSwitch ariaLabel={t("settingsPage.channels.qqbot.sandbox")} checked={config.sandbox === true}
+              disabled={Boolean(busy)} onChange={(checked) => updateChannel(id, "sandbox", checked)} />
+          </div>
           <div className="cy-settings-row"><div className="cy-settings-row__copy"><strong>{t("settingsPage.channels.qqbot.allowAnyPrivate")}</strong><span>{t("settingsPage.channels.qqbot.allowAnyHint")}</span></div><SettingsSwitch ariaLabel={t("settingsPage.channels.qqbot.allowAnyPrivate")} checked={Boolean(config.allowAnyPrivate)} onChange={(checked) => updateChannel(id, "allowAnyPrivate", checked)} /></div>
           <label className="cy-channels-field"><span>{t("settingsPage.channels.qqbot.userAllowlist")}</span><Input.TextArea rows={2} value={listValue(config, "allowedUserOpenids")} onChange={(event) => updateChannel(id, "allowedUserOpenids", event.target.value)} /></label>
           <label className="cy-channels-field"><span>{t("settingsPage.channels.qqbot.groupAllowlist")}</span><Input.TextArea rows={2} value={listValue(config, "allowedGroupOpenids")} onChange={(event) => updateChannel(id, "allowedGroupOpenids", event.target.value)} /></label>
+          {hasNumericQqEntry && <Alert type="warning" showIcon message={t("settingsPage.channels.qqbot.numericAllowlistHint")} />}
+          {canAddRejectedOpenid && <Alert
+            type="warning"
+            showIcon
+            message={t(rejectedChatType === "group" ? "settingsPage.channels.qqbot.groupRejected" : "settingsPage.channels.qqbot.privateRejected")}
+            description={<code>{rejectedOpenid}</code>}
+            action={<Button size="small" disabled={Boolean(busy)} onClick={() => {
+              updateChannel(id, rejectedList, [...splitList(listValue(config, rejectedList), true), rejectedOpenid]);
+              setFeedback(t("settingsPage.channels.qqbot.openidAddedToDraft"));
+            }}>{t("settingsPage.channels.qqbot.addOpenid")}</Button>}
+          />}
+          {qqBotStatus && !canAddRejectedOpenid && <p className="cy-channels-hint">
+            {t(typeof qqBotStatus.lastAcceptedAt === "string" ? "settingsPage.channels.qqbot.messageAccepted" : "settingsPage.channels.qqbot.waitingForMessage")}
+          </p>}
           <div className="cy-channels-actions">
             <Button loading={busy === "qqbot-test"} disabled={Boolean(busy)} onClick={async () => {
               if (!api) return;
@@ -336,6 +371,7 @@ export function ChannelsSettingsPanel() {
                 const result = await api.channelsQqBotTestConnection({
                   appId: stringValue(config, "appId").trim(),
                   appSecret: secretDrafts.qqbot.trim(),
+                  sandbox: config.sandbox === true,
                 });
                 setFeedback(result.ok ? t("settingsPage.channels.qqbot.gatewayTestOk") : result.error ?? t("settingsPage.channels.testFailed"));
               } catch (error) {
@@ -348,6 +384,7 @@ export function ChannelsSettingsPanel() {
               const appSecret = secretDrafts.qqbot.trim();
               const patch = {
                 enabled: Boolean(config.enabled), appId,
+                sandbox: config.sandbox === true,
                 allowAnyPrivate: Boolean(config.allowAnyPrivate),
                 allowedUserOpenids: typeof config.allowedUserOpenids === "string" ? splitList(config.allowedUserOpenids, true) : config.allowedUserOpenids,
                 allowedGroupOpenids: typeof config.allowedGroupOpenids === "string" ? splitList(config.allowedGroupOpenids, true) : config.allowedGroupOpenids,

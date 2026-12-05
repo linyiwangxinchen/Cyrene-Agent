@@ -1403,6 +1403,15 @@
         "groupAllowlist": "群 OpenID 白名单",
         "missingAppId": "请先填写 AppID。",
         "gatewayTestOk": "鉴权通过，已获取 QQ 网关地址。",
+        "sandbox": "使用 QQ 沙箱",
+        "sandboxHint": "接收和回复 QQ 开放平台沙箱测试账号的消息。已发布的正式机器人请选择对应环境。",
+        "numericAllowlistHint": "白名单里有疑似 QQ 号或群号的数字。请使用机器人收到的用户或群 OpenID。",
+        "privateRejected": "收到一条 QQ 私聊，发送者未列入白名单。",
+        "groupRejected": "收到一条 QQ 群消息，该群未列入白名单。",
+        "addOpenid": "填入白名单",
+        "openidAddedToDraft": "已填入白名单。保存后请对方再发一条消息。",
+        "messageAccepted": "已收到通过白名单的 QQ 消息。",
+        "waitingForMessage": "正在等待 QQ 消息。沙箱机器人需由平台配置的测试账号发送。",
         "savedWithConnectionError": "配置已保存。连接状态：{{error}}"
       },
       "saveAndStart": "保存并启动监听"
