@@ -52,7 +52,7 @@ export async function callLLM(
   resolveToolImage?: ChatRequest["resolveToolImage"],
 ): Promise<ChatResponse> {
   const adapter = getAdapterForConfig(vendorConfig);
-  const reviewEnabled = config.chatToneReviewEnabled === true && promptLayers.mode === "chat";
+  const reviewEnabled = config.chatToneReviewEnabled === true && (promptLayers.mode === "chat" || config.privateChannelChat === true);
   const startedAt = Date.now();
   const composed = composePromptLayers(promptLayers, messages);
   const budget = computeComposedRequestBudget(adapter, vendorConfig, composed.messages, tools, config);

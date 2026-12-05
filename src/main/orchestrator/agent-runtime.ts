@@ -3,6 +3,9 @@ import { resolveIdentitySharing, isIdentitySharingCurrent } from "../channels/ow
 import { app } from "electron";
 import path from "node:path";
 import { InitiativeOpportunityStore } from "../proactive/initiative-opportunities";
+import { buildProactiveChatContext } from "../proactive/proactive-chat-context";
+import { getProactiveChannelAvailability } from "../channels/proactive-delivery";
+import { channelManager } from "../channels/manager";
 import { isMemoryFollowupAtomOpen, MEMORY_FOLLOWUP_SOURCE } from "../proactive/memory-initiative";
 import { loadPromptFile } from "../prompts/prompt-loader";
 import type { ScheduledTask } from "../scheduler/types";
@@ -304,6 +307,20 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
       resolveIdentitySharing,
       isIdentitySharingCurrent,
       buildMemoryCompatibilityContext,
+      buildProactiveContext: context => {
+        const settings = rawDeps.loadGeneralSettings();
+        const target = settings.proactiveDeliveryTarget;
+        try {
+          return buildProactiveChatContext({ ...context, target,
+            enabled: settings.proactiveChatMode === "on", paused: getRelationshipStore().getControls().paused,
+            ...(target === "local" ? {} : { route: getProactiveChannelAvailability(target, channelManager) }),
+            diagnostics: initiativeStore.diagnostics(Date.now(), context.conversationId),
+          });
+        } catch {
+          // Missing runtime records do not prove a missing capability.
+          return "【主动联系的运行事实】应用支持后台主动联系，但本轮未读到当前投递状态。不能因此断言没有主动消息能力，也不能编造未发送的原因。";
+        }
+      },
       buildXilianLifeContext: async (userText) => {
         if (!scope) return "";
         try {

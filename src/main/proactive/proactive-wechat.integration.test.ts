@@ -154,7 +154,7 @@ describe("assembled proactive WeChat delivery", () => {
 
     expect(modelRequests).toHaveLength(1);
     expect(modelRequests[0].model).toBe("gpt-6.1-sol");
-    expect(modelRequests[0].max_output_tokens).toBe(4096);
+    expect(modelRequests[0].max_output_tokens).toBe(8192);
     const firstPrompt = JSON.stringify(modelRequests[0]);
     expect(firstPrompt).toContain(userText);
     expect(firstPrompt).toContain(priorText);

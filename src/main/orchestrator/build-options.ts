@@ -149,6 +149,7 @@ export interface BuildOptionsDeps {
   buildMemoryCompatibilityContext?: typeof import("../memory/memory-compatibility-context").buildMemoryCompatibilityContext;
   /** 只读的昔涟虚拟生活上下文；失败时由调用方降级为空。 */
   buildXilianLifeContext?: (userText: string) => string | Promise<string>;
+  buildProactiveContext?: (input: { conversationId: string; channel?: ChannelId; recipientScope?: string }) => string;
   /** 昔涟外貌参考图的本地路径（自拍/合影时随请求发送）；没有时返回空数组。 */
   listXilianReferenceImages?: () => string[];
   /** 这一轮是否适合主动发自拍；返回提示词表示“可以发”。 */
@@ -829,7 +830,7 @@ export async function buildAgentRunOptions(
   const ownerContext = isOwnerMemoryScope(relationshipScope);
   // 微信/QQ 私聊开放工具后以 Work 执行，但这仍是私聊：人设、表达、记忆按聊天处理。
   const companionChannelChat = !isChatMode && Boolean(input.currentUser)
-    && (input.channel === "wechat" || input.channel === "qq")
+    && (input.channel === "wechat" || input.channel === "qq" || input.channel === "qqbot")
     && privateContext;
   const companionChat = isChatMode || companionChannelChat;
 
@@ -1336,6 +1337,8 @@ export async function buildAgentRunOptions(
       visibleMemoryContexts.includes(fact.text) || visibleMemoryContexts.includes(JSON.stringify(fact.text))) }).catch(() => undefined)
     : undefined;
   const lifeContext = privateContext ? await deps.buildXilianLifeContext?.(latestUserText) : "";
+  const proactiveContext = privateContext ? deps.buildProactiveContext?.({ conversationId,
+    channel: input.channel === "desktop" || input.channel === "web" ? undefined : input.channel, recipientScope: relationshipScope }) : "";
   const memoryStillAvailable = () => getMemoryModeVersion() === memoryModeVersion && isPersonalMemoryEnabled();
   function assemblePrompts(memoryIsCurrent: boolean) {
     const finalTools = memoryIsCurrent ? capabilities.tools : capabilities.tools.filter(tool =>
@@ -1386,6 +1389,7 @@ export async function buildAgentRunOptions(
       relationshipContext,
       taskMethodRun?.prompt,
       lifeContext,
+      proactiveContext,
       companionSpeakingContext,
       imageGenerationPersonaContext,
       attachmentContext,
@@ -1485,7 +1489,8 @@ export async function buildAgentRunOptions(
       maxParallelToolCalls: typeof generalSettings.maxParallelToolCalls === "number"
         ? Math.max(1, Math.min(MAX_PARALLEL_TOOL_CALLS, Math.trunc(generalSettings.maxParallelToolCalls)))
         : 4,
-      chatToneReviewEnabled: isChatMode && generalSettings.chatToneReviewEnabled === true,
+      chatToneReviewEnabled: companionChat && generalSettings.chatToneReviewEnabled === true,
+      privateChannelChat: companionChannelChat,
       messages: fcMessages,
       cleanMessages: cleanFcMessages,
       recipientIsolated: transcriptContext?.recipientIsolated,

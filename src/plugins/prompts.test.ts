@@ -28,7 +28,7 @@ describe("PluginPromptRegistry", () => {
     registry.register("bili-garden", { id: "expressions", privateCompanionOnly: true, provide, listExpressionEvidence: list }, signal, "builtin");
     expect(await registry.build(privateChat)).toContain('"原话":"花盆加班"');
     expect(provide).not.toHaveBeenCalled();
-    expect(list).toHaveBeenCalledWith({ limit: 100, signal: expect.any(AbortSignal) });
+    expect(list).toHaveBeenCalledWith({ limit: 500, signal: expect.any(AbortSignal) });
     expect(await registry.build(privateChat, ["花盆，加班"])).toBe("");
     expect(await registry.build(privateChat, [], [])).toBe("");
     expect(await registry.build({ ...privateChat, privateCompanion: undefined })).toBe("");
@@ -57,7 +57,7 @@ describe("PluginPromptRegistry", () => {
     expect(await registry.selectExpressionContext(active)).toBeUndefined();
   });
 
-  it("普通私聊优先使用 B 站和贴吧支持的接话方式，只把适用策略交给模型", async () => {
+  it("普通私聊保留相关样本的场景和具体接法，不把它们压成固定策略", async () => {
     const registry = createPluginPromptRegistry();
     const signal = new AbortController().signal;
     registry.register("bili-garden", {
@@ -67,16 +67,42 @@ describe("PluginPromptRegistry", () => {
     registry.register("tieba-garden", {
       id: "expressions", provide: () => "",
       listExpressionEvidence: () => [{
-        id: "floor", quote: "那你歇会儿再浇呗", at: 101, strategy: "pacing" as const, topics: ["阳台浇水"],
+        id: "floor", quote: "那你歇会儿再浇呗", at: 101, strategy: "pacing" as const, topics: ["阳台浇水"], delivery: "接着他正在浇的花说一句，事情不急。",
         source: { kind: "forum_authenticated" as const, unit: "1234", id: "1234:post:1", url: "https://tieba.baidu.com/p/1234#post_content_1" },
       }],
     }, signal, "builtin");
     const input = { use: "conversation", userText: privateChat.userText, allowedOwners: ["bili-garden", "tieba-garden"] } as const;
     const selected = await registry.selectExpressionContext(input);
     expect(selected?.sourceOwners).toEqual(input.allowedOwners);
-    expect(selected?.text).toContain("用短句回应重点");
-    expect(selected?.text).not.toMatch(/花盆加班|歇会儿|bilibili\.com|baidu\.com/);
+    expect(selected?.text).toContain("阳台浇水");
+    expect(selected?.text).toContain("那你歇会儿再浇呗");
+    expect(selected?.text).toContain("接着他正在浇的花说一句");
+    expect(selected?.text).toContain("不是你或用户的经历");
     expect(await registry.selectExpressionContext({ ...input, userText: "我难受，先听我说" })).toBeUndefined();
+  });
+
+  it("没有相符语境时不因多篇帖子使用承接句就给每轮套同一条规则", async () => {
+    const registry = createPluginPromptRegistry();
+    registry.register("tieba-garden", { id: "expressions", provide: () => "", listExpressionEvidence: () => ["1234", "5678"].map(unit => ({
+      id: unit, quote: unit === "1234" ? "数值确实涨了" : "这次队伍更容易成型", at: 101, strategy: "acknowledge", topics: ["深渊数值膨胀和队伍养成"],
+      source: { kind: "forum_authenticated", id: `${unit}:post:1`, unit, url: `https://tieba.baidu.com/p/${unit}` },
+    })) }, new AbortController().signal, "builtin");
+    for (const userText of ["我回来了", "好无聊啊", "今天下班好累", "想你了", "哈哈哈哈这个也太离谱了"]) {
+      expect(await registry.build({ ...privateChat, userText })).toBe("");
+    }
+    expect(await registry.build({ ...privateChat, userText: "深渊数值膨胀是不是越来越难打了" })).toContain("数值确实涨了");
+  });
+
+  it("按日常场景选取已核对的老样本，不要求策略标签或两个相同关键词", async () => {
+    const registry = createPluginPromptRegistry();
+    registry.register("tieba-garden", { id: "expressions", provide: () => "", listExpressionEvidence: () => [{
+      id: "greeting", quote: "哟，你可算来了", at: 99, topics: ["熟人回来，顺着招呼聊下去"], delivery: "带点熟悉的打趣，没必要重新问候一遍。",
+      source: { kind: "forum_public", id: "1234:post:1", unit: "1234", url: "https://tieba.baidu.com/p/1234" },
+    }] }, new AbortController().signal, "builtin");
+    expect(await registry.build({ ...privateChat, userText: "我到家啦" })).toContain("哟，你可算来了");
+    expect(await registry.build({ ...privateChat, userText: "我到家啦" }, ["哟，你可算来了"])).toBe("");
+    expect(await registry.build({ ...privateChat, userText: "我到家啦" }, ["重新问候"])).toBe("");
+    expect(await registry.build({ ...privateChat, privateCompanion: undefined, userText: "我到家啦" })).toBe("");
   });
 
   it("普通私聊里的正式写作交给当前任务，同话题的日常提及仍可取用", async () => {

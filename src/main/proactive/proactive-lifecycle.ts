@@ -137,6 +137,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
     selfie?: { scene: string; conversationId: string };
   } = { history: [], ordinary: [], worldShare: false };
   let lastOutcome: ProactiveEvaluationStatus["lastOutcome"];
+  let noCandidateReason: string | undefined;
   let proactiveStatus: ProactiveEvaluationStatus = {
     candidateScore: null,
     targetScore: DEFAULT_PROACTIVE_TARGET_SCORE,
@@ -764,6 +765,9 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
       onOpportunityDecision: (candidate, decision, input) => {
         if (candidate.opportunityId) initiativeStore.resolve(candidate.opportunityId, decision, input);
       },
+      onGenerationFailed: (candidate, now, reason) => {
+        if (candidate.opportunityId) initiativeStore.retryGeneration(candidate.opportunityId, now, reason);
+      },
       buildMessages: async (candidate) => buildProactiveAgentMessages(candidate),
       runModel: async (messages, deliveryTarget) => {
         if (generationShares.careStale) return { kind: "drop" };
@@ -793,8 +797,11 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
           explicitTransport: settings.explicitTransport,
           reasoning: settings.reasoning,
           manualReasoning: settings.manualReasoning,
+          thinkingOverride: settings.thinkingOverride,
+          disableMaxToken: settings.disableMaxToken,
         };
-        const decision = await runProactiveModel({ settings: vendorSettings, messages, timeoutMs: 45_000 });
+        const timeoutMs = Math.max(30, Math.min(1800, settings.chatRequestTimeoutSec ?? 300)) * 1000;
+        const decision = await runProactiveModel({ settings: vendorSettings, messages, timeoutMs });
         const compose = generationShares.compose;
         if (decision.kind !== "send" || !compose) return decision;
         if (deliveryContextChanged(generationDeliveryContext, target) || memorySettingsChanged()) return { kind: "drop" };
@@ -835,7 +842,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
             localNow: new Date(), timezone: compose.timezone, replyBurden: compose.replyBurden,
             bilibiliVideo: compose.bilibiliVideo,
           }),
-          timeoutMs: 45_000,
+          timeoutMs,
           parse: "message",
         });
         if (result.kind === "invalid") return { kind: "error", reason: `compose_${result.reason}` };
@@ -908,6 +915,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
       getProactiveState: loadProactiveState,
       getTimezone: () => resolveChatContextTimezone(loadUserProfile().timezone),
       getTargetScore: () => options.loadGeneralSettings().proactiveTargetScore ?? DEFAULT_PROACTIVE_TARGET_SCORE,
+      getNoCandidateReason: () => noCandidateReason,
       getCandidateBlockReason: (candidate) => {
         const decision = canStartProactiveGeneration(getProactiveRuntimeSnapshot(), loadProactiveState(), candidate);
         if (!decision.allowed) return decision.reason;
@@ -1003,13 +1011,21 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
               sceneId: `life:${moment.id}`, momentId: moment.id, score: 72, sceneCooldownMs: 0 });
           }
         }
+        const blockReason = (opportunity: InitiativeOpportunityInput): string | undefined => {
+          if (route && !route.available) return route.reason;
+          if (opportunity.source === "user_care" && !canAskAboutRecentWellbeing(opportunity.occurredAt, ctx.now, ctx.localHour)) return "care_source_time_not_suitable";
+          if ((opportunity.score ?? 70) < (settings.proactiveTargetScore ?? DEFAULT_PROACTIVE_TARGET_SCORE)) return "score_too_low";
+          const decision = canStartProactiveGeneration(ctx.snapshot, ctx.state, initiativeCandidate(opportunity));
+          return decision.allowed ? undefined : decision.reason;
+        };
         const selected = initiativeStore.select({ now: ctx.now, opportunities,
           density: normalizeProactiveDensity(settings.proactiveDensity), dayKey: ctx.localDate,
           dailyAttemptLimit: Math.min(60, Math.max(8, (settings.proactiveDailyLimit ?? 3) * 2 + 4)),
-          eligible: opportunity => (route === null || route.available)
-            && (opportunity.source !== "user_care" || canAskAboutRecentWellbeing(opportunity.occurredAt, ctx.now, ctx.localHour))
-            && (opportunity.score ?? 70) >= (settings.proactiveTargetScore ?? DEFAULT_PROACTIVE_TARGET_SCORE)
-            && canStartProactiveGeneration(ctx.snapshot, ctx.state, initiativeCandidate(opportunity)).allowed });
+          eligible: opportunity => !blockReason(opportunity) });
+        const blockers = opportunities.map(blockReason);
+        noCandidateReason = route && !route.available ? route.reason
+          : blockers.length && blockers.every(Boolean) ? blockers[0]
+            : initiativeStore.diagnostics(ctx.now, conversationId).reason;
         return selected ? [{ ...initiativeCandidate(selected, selected.key), reason: selected.summary }] : [];
       },
       onExplanation: explanation => { proactiveStatus.explanation = explanation; },
@@ -1061,6 +1077,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
       const settings = options.loadGeneralSettings();
       const route = settings.proactiveDeliveryTarget === "local" ? null : getProactiveChannelAvailability(settings.proactiveDeliveryTarget, channelManager);
       const state = loadProactiveState();
+      const diagnostics = initiativeStore.diagnostics(Date.now(), route?.available ? route.recipient.conversationId ?? route.recipient.sessionId : undefined);
       return {
         ...proactiveStatus,
         targetScore: settings.proactiveTargetScore ?? DEFAULT_PROACTIVE_TARGET_SCORE,
@@ -1068,6 +1085,8 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
         delivery: { target: settings.proactiveDeliveryTarget, ready: route === null || route.available, ...(route && !route.available ? { reason: route.reason } : {}) },
         unansweredCount: state.unansweredCount,
         lastProactiveAt: state.lastProactiveAt,
+        ...(diagnostics.retryAt !== undefined ? { retryAt: diagnostics.retryAt } : {}),
+        ...(diagnostics.failureReason ? { failureReason: diagnostics.failureReason } : {}),
       };
     },
     enqueueCompanionMoment: (moment) => lifeStore.enqueue(moment),

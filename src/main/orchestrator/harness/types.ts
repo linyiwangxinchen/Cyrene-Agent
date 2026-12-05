@@ -123,6 +123,7 @@ export const INITIAL_HARNESS_CACHE_STATE: HarnessCacheState = {
 export interface HarnessConfig {
   /** 仅 Chat 最终回复使用独立语气检查，工具调用和其他模式保持原协议。 */
   chatToneReviewEnabled?: boolean;
+  privateChannelChat?: boolean;
   /** 已声明为安全的工具最多可同时执行几个；1 表示串行。 */
   maxParallelToolCalls: number;
   /** 工具轮上限；0 表示不限。达到上限后不再发起下一次模型请求。 */

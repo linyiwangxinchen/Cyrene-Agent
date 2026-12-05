@@ -83,6 +83,7 @@ export interface ProactiveTriggerDependencies {
   getPendingCandidate?: () => ProactiveCandidate | undefined;
   getCandidateBlockReason?: (candidate: ProactiveCandidate) => string | undefined;
   onCandidateSuppressed?: (candidate: ProactiveCandidate) => void;
+  getNoCandidateReason?: () => string | undefined;
 }
 
 export interface ProactiveTriggerController {
@@ -526,7 +527,7 @@ export function createProactiveTrigger(deps: ProactiveTriggerDependencies): Proa
 
     if (sorted.length === 0) {
       const nearest = allSorted[0];
-      reportEvaluation(snapshot, "no_candidate", nearest?.score ?? null, nearest?.sceneId ?? null, nearest ? "score_too_low" : "no_scene");
+      reportEvaluation(snapshot, "no_candidate", nearest?.score ?? null, nearest?.sceneId ?? null, nearest ? "score_too_low" : deps.getNoCandidateReason?.() ?? "no_scene");
       previousIdleSec = snapshot.idleSec;
       return;
     }

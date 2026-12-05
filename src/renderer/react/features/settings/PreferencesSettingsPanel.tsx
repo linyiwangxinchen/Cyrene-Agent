@@ -64,6 +64,8 @@ interface PreferencesValues {
 type ChannelStatus = Record<string, { phase?: string }>;
 
 type ProactiveEvaluationStatus = {
+  retryAt?: number;
+  failureReason?: string;
   candidateScore: number | null;
   targetScore: number;
   sceneId: string | null;
@@ -413,6 +415,8 @@ export function PreferencesSettingsPanel() {
                       <span>{proactiveReason(proactiveStatus.reason ?? proactiveStatus.state)}</span>
                       {proactiveStatus.delivery && <span>{t("settingsPage.preferences.proactiveDeliveryStatus")}: {proactiveReason(proactiveStatus.delivery.ready ? "ready" : proactiveStatus.delivery.reason ?? "delivery_unavailable")}</span>}
                       {proactiveStatus.lastOutcome && <span>{t("settingsPage.preferences.proactiveLastOutcome")}: {proactiveReason(proactiveStatus.lastOutcome.state)}{proactiveStatus.lastOutcome.reason ? ` · ${proactiveReason(proactiveStatus.lastOutcome.reason)}` : ""} · {new Date(proactiveStatus.lastOutcome.at).toLocaleString()}</span>}
+                      {proactiveStatus.retryAt && <span>{t("settingsPage.preferences.proactiveRetryAt")}: {new Date(proactiveStatus.retryAt).toLocaleString()}</span>}
+                      {proactiveStatus.failureReason && <span>{t("settingsPage.preferences.proactiveFailureReason")}: {proactiveReason(proactiveStatus.failureReason)}</span>}
                       {typeof proactiveStatus.unansweredCount === "number" && <span>{t("settingsPage.preferences.proactiveUnanswered", { count: proactiveStatus.unansweredCount })}</span>}
                       {proactiveStatus.lastProactiveAt && <span>{t("settingsPage.preferences.proactiveLastSent")}: {new Date(proactiveStatus.lastProactiveAt).toLocaleString()}</span>}
                     </div>

@@ -116,7 +116,7 @@ describe("runProactiveModel", () => {
       messages: [{ role: "system", content: "system" }], timeoutMs: 1000,
       fetchFn: vi.fn(async () => new Response("{}", { status: 200 })),
     });
-    expect(mocks.buildRequest.mock.calls[0][0].maxTokens).toBe(4096);
+    expect(mocks.buildRequest.mock.calls[0][0].maxTokens).toBeGreaterThanOrEqual(8192);
     expect(result).toEqual({ kind: "invalid", reason: "output_token_limit" });
   });
 });

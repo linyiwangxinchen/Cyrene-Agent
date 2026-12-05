@@ -37,7 +37,9 @@ export function resolveChannelAgentPolicy(
     };
   }
   return {
-    executionMode: "work",
+    // 私聊的表达方式与工具权限独立。Chat 本身会按工具目录进入 Harness，
+    // 不需要为了执行工具切换到 Work；飞书保留工作渠道的默认模式。
+    executionMode: context?.channel === "feishu" ? "work" : "chat",
     exposeTools: true,
     includeInteractiveTools: false,
     permissionMode: "allow_all",

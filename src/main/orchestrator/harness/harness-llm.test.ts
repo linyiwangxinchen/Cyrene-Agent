@@ -182,6 +182,21 @@ describe("callLLM independent tone review", () => {
   const reviewedConfig = { ...harnessConfig, chatToneReviewEnabled: true };
   const needsRewrite = () => makeResponse('{"needsRewrite":true,"reason":"初稿补出了未提供的心理状态，并多出陪伴说明。"}');
 
+  it("reviews a verified mobile private chat on the Work execution path before revealing its answer", async () => {
+    const visible: string[] = [];
+    fakeStreamChat.mockImplementationOnce(async input => {
+      input.onDelta({ type: "text_delta", delta: "你被吓到了吧，抱抱。" });
+      expect(visible).toEqual([]);
+      return makeResponse("你被吓到了吧，抱抱。");
+    }).mockResolvedValueOnce(needsRewrite()).mockResolvedValueOnce(makeResponse("刚才那句说错了，我能主动给你发消息。"));
+    const result = await callLLM(vendorConfig, { ...chatLayers, mode: "work" }, messages, [],
+      { ...reviewedConfig, privateChannelChat: true }, undefined, undefined, text => visible.push(text));
+    expect(fakeStreamChat).toHaveBeenCalledTimes(3);
+    expect(result.text).toBe("刚才那句说错了，我能主动给你发消息。");
+    expect(visible).toEqual([result.text]);
+    expect(fakeStreamChat.mock.calls[1][0].request.tools).toBeUndefined();
+  });
+
   it("buffers the draft and review, emits only the rewritten answer, and charges all three requests", async () => {
     const visible: string[] = [], reasoning: string[] = [];
     const draft = makeResponse("文件记录是 42。我会耐心陪着你把每个细节看完。");

@@ -39,6 +39,10 @@ export interface InitiativeOpportunity extends InitiativeOpportunityInput {
   resumeOn?: "user_message" | "evidence_change";
   finishedAt?: number;
   lastAttemptSelectionAt?: number;
+  /** Technical failures retry the same unsent opportunity, never a delivery receipt. */
+  retryAt?: number;
+  retryCount?: number;
+  lastFailureReason?: string;
 }
 interface InitiativeData {
   version: 1;
@@ -110,6 +114,9 @@ export class InitiativeOpportunityStore {
       && finite(entry.threshold) && entry.threshold > 0 && finite(entry.accumulated) && entry.accumulated >= 0
       && finite(entry.lastAdvancedAt) && finite(entry.previousRate) && entry.previousRate >= 0 && typeof entry.wasEligible === "boolean"
       && (entry.holdUntil === undefined || finite(entry.holdUntil))
+      && (entry.retryAt === undefined || finite(entry.retryAt))
+      && (entry.retryCount === undefined || Number.isSafeInteger(entry.retryCount) && entry.retryCount >= 0 && entry.retryCount <= 3)
+      && (entry.lastFailureReason === undefined || typeof entry.lastFailureReason === "string" && /^[a-z0-9_]{1,80}$/.test(entry.lastFailureReason))
       && (entry.resumeOn === undefined || entry.resumeOn === "user_message" || entry.resumeOn === "evidence_change"))) {
       throw new Error("Invalid initiative opportunity");
     }
@@ -134,6 +141,13 @@ export class InitiativeOpportunityStore {
     const now = input.now;
     const firstInProcess = !this.resumed;
     const before = JSON.stringify(data);
+    for (const entry of data.entries) if (entry.status === "held" && entry.retryAt !== undefined
+      && entry.retryAt <= now && entry.expiresAt > now) {
+      entry.status = "pending";
+      entry.accumulated = Math.max(entry.accumulated, entry.threshold);
+      entry.lastAdvancedAt = now; entry.wasEligible = false; entry.previousRate = 0;
+      delete entry.retryAt; delete entry.resumeOn; delete entry.holdUntil;
+    }
     // A crash between selection and durable delivery intent must not install an
     // endless in-flight item. Durable intents are replayed by the service before
     // this selection path; abandoned generations wait for new evidence.
@@ -223,6 +237,8 @@ export class InitiativeOpportunityStore {
     if (entry.status === next) return true; // durable intent ACK cleanup may be replayed
     if (!["pending", "selected", "held"].includes(entry.status)) return false;
     entry.status = next;
+    delete entry.retryAt;
+    delete entry.lastFailureReason;
     entry.lastAdvancedAt = input.now; entry.wasEligible = false;
     if (decision === "hold") {
       entry.resumeOn = input.resumeOn ?? "evidence_change";
@@ -236,6 +252,41 @@ export class InitiativeOpportunityStore {
     const entries = this.read()?.entries ?? [];
     const entry = entries.find(item => item.key === id) ?? [...entries].reverse().find(item => item.id === id);
     return entry && (now === undefined || entry.expiresAt > now) ? clone(entry) : undefined;
+  }
+
+  /** At most three retries, spaced 30/60/120 minutes apart and bounded by source expiry. */
+  retryGeneration(id: string, now: number, reason: string): boolean {
+    const data = this.read();
+    const entry = data?.entries.find(item => item.key === id);
+    if (!data || !entry || !finite(now) || entry.status !== "selected" || entry.expiresAt <= now) return false;
+    const count = entry.retryCount ?? 0;
+    const retryAt = now + 30 * 60_000 * 2 ** count;
+    entry.status = "held"; entry.wasEligible = false; entry.lastAdvancedAt = now;
+    entry.resumeOn = "evidence_change";
+    entry.lastFailureReason = /^[a-z0-9_]{1,80}$/.test(reason) ? reason : "generation_error";
+    delete entry.retryAt;
+    if (count < 3 && retryAt < entry.expiresAt) {
+      entry.retryCount = count + 1;
+      entry.retryAt = retryAt;
+    }
+    this.write(data);
+    return entry.retryAt !== undefined;
+  }
+
+  /** Read-only diagnostics contain codes and counts, never private message material. */
+  diagnostics(now: number, conversationId?: string): { reason: string; retryAt?: number; failureReason?: string } {
+    const entries = (this.read()?.entries ?? []).filter(entry => entry.expiresAt > now
+      && (conversationId === undefined || entry.conversationId === conversationId));
+    const retry = entries.filter(entry => entry.status === "held" && entry.retryAt !== undefined)
+      .sort((a, b) => a.retryAt! - b.retryAt!)[0];
+    if (retry) return { reason: "generation_retry", retryAt: retry.retryAt, failureReason: retry.lastFailureReason };
+    if (entries.some(entry => entry.status === "pending")) return { reason: "waiting_opportunity" };
+    const failed = entries.filter(entry => entry.status === "held" && entry.lastFailureReason)
+      .sort((a, b) => b.lastAdvancedAt - a.lastAdvancedAt)[0];
+    if (failed) return { reason: "generation_retry_exhausted", failureReason: failed.lastFailureReason };
+    if (entries.some(entry => entry.status === "held" && entry.resumeOn === "user_message")) return { reason: "held_user_message" };
+    if (entries.some(entry => entry.status === "held")) return { reason: "held_evidence_change" };
+    return { reason: "no_scene" };
   }
 
   /** An unsent draft with stale time context needs to become eligible again before it can retry. */
@@ -295,7 +346,7 @@ export class InitiativeOpportunityStore {
   readThoughts(input: { now: number; conversationId?: string; limit?: number } | number): InitiativeOpportunity[] {
     const options = typeof input === "number" ? { now: input } : input;
     const data = this.read();
-    return (data?.entries ?? []).filter(entry => entry.status === "held" && entry.expiresAt > options.now
+    return (data?.entries ?? []).filter(entry => entry.status === "held" && !entry.lastFailureReason && entry.expiresAt > options.now
       && (!entry.holdUntil || entry.holdUntil > options.now)
       && (options.conversationId === undefined || entry.conversationId === options.conversationId))
       .sort((a, b) => b.occurredAt - a.occurredAt).slice(0, Math.max(0, Math.min(20, options.limit ?? 5))).map(clone);

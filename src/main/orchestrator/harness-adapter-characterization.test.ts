@@ -112,4 +112,13 @@ describe("harness-adapter characterization", () => {
       "return",
     ]);
   });
+
+  it.each([true, false])("passes private channel Chat classification through Work execution: %s", async privateChannelChat => {
+    await runHarnessWithAdapter({
+      runId: "mobile-tone-review", settings: { provider: "test", baseUrl: "", model: "test-model", apiKey: "", contextWindowTokens: 256_000 },
+      messages: [{ role: "user", content: "哎？" }], toolSystemContent: "", soulSystemBaseContent: "昔涟",
+      executionMode: "work", conversationMode: "work", chatToneReviewEnabled: true, privateChannelChat,
+    } as never, new AbortController().signal, () => undefined);
+    expect(runHarness.mock.calls[0][0].config).toMatchObject({ privateChannelChat, chatToneReviewEnabled: privateChannelChat });
+  });
 });

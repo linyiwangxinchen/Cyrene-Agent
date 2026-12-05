@@ -58,6 +58,7 @@ export interface ProactiveChatServiceDeps {
   validateCandidate?: (candidate: ProactiveCandidate) => string | undefined;
   beforeModel?: (candidate: ProactiveCandidate) => boolean;
   onOpportunityDecision?: (candidate: ProactiveCandidate, decision: "send" | "hold" | "drop" | "delivery_partial" | "delivery_unknown", input: { now: number; resumeOn?: "user_message" | "evidence_change" }) => void;
+  onGenerationFailed?: (candidate: ProactiveCandidate, now: number, reason: string) => void;
   log?: (event: string, detail?: unknown) => void;
 }
 
@@ -72,6 +73,11 @@ export interface ProactiveChatService {
 
 export function createProactiveChatService(deps: ProactiveChatServiceDeps): ProactiveChatService {
   let generating = false;
+  const deferGenerationFailure = (candidate: ProactiveCandidate, reason: string): void => {
+    const now = deps.getSnapshot().now;
+    if (deps.onGenerationFailed) deps.onGenerationFailed(candidate, now, reason);
+    else deps.onOpportunityDecision?.(candidate, "hold", { now, resumeOn: "evidence_change" });
+  };
 
   const cloneState = (state: ProactiveState): ProactiveState => ({
     ...state,
@@ -299,10 +305,9 @@ export function createProactiveChatService(deps: ProactiveChatServiceDeps): Proa
           const silentState = deps.loadState();
           if (silentState.proactiveEpoch === generationEpoch) {
             silentState.globalDesire = 0;
-            silentState.lastFiredAt[candidate.sceneId] = deps.getSnapshot().now;
             deps.saveState(silentState);
           }
-          deps.log?.("model_silent", { scene: candidate.sceneId, decision: result.kind });
+          deps.log?.("model_silent", { scene: candidate.sceneId, reason: result.kind === "hold" ? `held_${result.resumeOn}` : result.kind === "drop" ? "model_drop" : "model_silent" });
           return;
         }
         if (result.kind === "send") {
@@ -313,7 +318,7 @@ export function createProactiveChatService(deps: ProactiveChatServiceDeps): Proa
           // 技术失败或无效输出才允许寻找旧预设；Epoch 失效已在上方提前拦截。
           const fallback = await deps.getFallback(candidate);
           if (!fallback?.text.trim()) {
-            deps.onOpportunityDecision?.(candidate, "hold", { now: deps.getSnapshot().now, resumeOn: "user_message" });
+            deferGenerationFailure(candidate, result.reason);
             deps.log?.("fallback_unavailable", { scene: candidate.sceneId, result: result.kind, reason: result.reason });
             return;
           }
@@ -382,7 +387,7 @@ export function createProactiveChatService(deps: ProactiveChatServiceDeps): Proa
         await deliverIntent(intent, frozenDeliveryTarget ?? "local");
       } catch (error) {
         if (!deps.loadState().pendingCommitIntent) {
-          deps.onOpportunityDecision?.(candidate, "hold", { now: deps.getSnapshot().now, resumeOn: "user_message" });
+          deferGenerationFailure(candidate, "generation_error");
         }
         deps.log?.("evaluation_failed", { scene: candidate.sceneId, reason: "generation_error" });
         throw error;

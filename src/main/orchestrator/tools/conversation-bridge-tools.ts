@@ -32,6 +32,8 @@ export function buildConversationBridgePrompt(toolIds: ReadonlySet<string>): str
     + "用户点名飞书、微信或 QQ 时，发送和订阅都传对应的 channel。只有一个本人私聊时宿主会直接选中。多个时用 list_conversations 按 channel 查找，确认后同时传 channel 和 targetId。渠道查不到就说明原因，等用户决定；哪怕本机只有当前 Work 会话，也不能用它替代手机渠道。"
     + "用户指定当前 Work 绑定的手机渠道时，从 list_conversations 选择 kind=channel 且 conversationId 对应这个 Work 的 targetId。有多个匹配时先确认收件渠道。"
     + "用 watch_conversation 登记完成通知，由宿主按运行结果发送。state=delivered 且 target.kind=channel 表示平台确认接收，state=written 表示已写入本机对话，state=pending 表示等待投递。结果未知时先核对回执。"
+    + (!toolIds.has("send_conversation_message") || !toolIds.has("watch_conversation")
+      ? "本轮没有发送/订阅工具时说明当前不可用，只针对缺少的那项操作，不把它推断成后台主动聊天或其他渠道也无法发送。" : "")
     + "查完自然接回当前对话：仍是同一位昔涟，延续已确认的关系、昵称、俏皮与音符；微信按日常短消息说，先给用户关心的进展，需要时再展开。";
 }
 

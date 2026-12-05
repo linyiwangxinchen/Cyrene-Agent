@@ -93,6 +93,34 @@ async function buildAgentRunOptions(
 }
 
 describe("build-options", () => {
+  it.each(["wechat", "qq", "qqbot"].flatMap(channel => [true, false].map(enabled => ({ channel, enabled }))))
+    ("honours the tone switch for private $channel even with Work tools: $enabled", async ({ channel, enabled }) => {
+    const deps = createBuildDeps();
+    deps.loadGeneralSettings = () => ({ chatToneReviewEnabled: enabled });
+    const input = { sessionId: "mobile-private", channel, memoryScope: "peer:wechat_fixture123",
+      executionMode: "work", currentUser: { turnId: "turn-a", text: "哎？" },
+      modelContext: { messages: [{ role: "user", content: "哎？" }], uncertainEffects: [], throughSeq: 1 } };
+    const { options } = await buildAgentRunOptions(input, deps);
+    expect(options.executionMode).toBe("work");
+    expect(options.privateChannelChat).toBe(true);
+    expect(options.chatToneReviewEnabled).toBe(enabled);
+    const group = (await buildAgentRunOptions({ ...input, privateRelationshipContext: false }, deps)).options;
+    expect(group.privateChannelChat).toBe(false);
+    expect(group.chatToneReviewEnabled).toBe(false);
+  });
+  it("injects current proactive facts into private chat and excludes groups and plugin prompts", async () => {
+    const deps = createBuildDeps();
+    deps.buildProactiveContext = vi.fn(() => "PROACTIVE_RUNTIME_FACTS");
+    const input = { mode: "chat", executionMode: "chat", sessionId: "chat-a", channel: "wechat", memoryScope: "peer:wechat_proactive123",
+      currentUser: { turnId: "proactive-check", text: "哎？" }, privateRelationshipContext: true,
+      modelContext: { messages: [{ role: "user", content: "哎？" }], uncertainEffects: [], throughSeq: 1 } };
+    const result = await buildAgentRunOptions(input, deps);
+    expect(result.options.soulRuntimeContext).toContain("PROACTIVE_RUNTIME_FACTS");
+    expect(deps.buildProactiveContext).toHaveBeenCalledWith({ conversationId: "chat-a", channel: "wechat", recipientScope: "peer:wechat_proactive123" });
+    for (const patch of [{ privateRelationshipContext: false }, { promptSource: "plugin-agent" }]) {
+      expect((await buildAgentRunOptions({ ...input, ...patch }, deps)).options.soulRuntimeContext).not.toContain("PROACTIVE_RUNTIME_FACTS");
+    }
+  });
   it.each([
     { mode: "chat", enabled: true, expected: true },
     { mode: "chat", enabled: false, expected: false },
@@ -825,13 +853,14 @@ describe("build-options", () => {
     expect(result.options.toolSystemContent).not.toContain("TOOL_SYSTEM");
   });
 
-  it("exposes only opted-in tools for enhanced chat", async () => {
+  it.each([undefined, "wechat", "qq", "qqbot"])("exposes opted-in tools for enhanced Chat in %s", async (channel) => {
     const deps = createBuildDeps();
     deps.loadGeneralSettings = () => ({
       currentStyleId: "default",
       customStyle: { diversity: { driver: "model-default" }, repetition: "model-default" },
       chatSocialContextEnabled: false,
       chatToolsEnabled: true,
+      chatToneReviewEnabled: true,
       // 勾选 music_search；read_file 不勾（验证未声明 modes 的工具不漏进 chat）。
       toolModeOverrides: { music_search: { chat: true }, read_file: { chat: false } },
     });
@@ -843,11 +872,14 @@ describe("build-options", () => {
       sessionId: "chat-tools",
       mode: "chat",
       executionMode: "chat",
+      channel,
       messages: [{ role: "user", content: "放首歌" }],
     }, deps);
     expect((result.options.tools ?? []).map((t: { id: string }) => t.id)).toEqual(["music_search"]);
     // 有工具时 chat 也注入工具目录 prompt（进 harness stablePrefix）。
     expect(result.options.toolSystemContent).toContain("TOOL_SYSTEM");
+    expect(result.options.executionMode).toBe("chat");
+    expect(result.options.chatToneReviewEnabled).toBe(true);
   });
 
   it("Work 模式工具数超过阈值时把按需加载划分同时交给工具目录和运行选项", async () => {

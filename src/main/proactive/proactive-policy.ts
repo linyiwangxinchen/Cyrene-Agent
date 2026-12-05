@@ -71,11 +71,12 @@ export function canStartProactiveGeneration(
   if (snapshot.screenLocked) return block("screen_locked");
   if (snapshot.conversationBusy) return block("conversation_busy");
   if (snapshot.generationBusy) return block("generation_busy");
-  if (snapshot.quietStartMinute !== undefined && snapshot.quietEndMinute !== undefined && snapshot.localMinute !== undefined
-    && isWithinQuietWindow(snapshot.localHour * 60 + snapshot.localMinute, snapshot.quietStartMinute, snapshot.quietEndMinute)) {
+  const customQuiet = snapshot.quietStartMinute !== undefined && snapshot.quietEndMinute !== undefined;
+  if (customQuiet && snapshot.localMinute !== undefined
+    && isWithinQuietWindow(snapshot.localHour * 60 + snapshot.localMinute, snapshot.quietStartMinute!, snapshot.quietEndMinute!)) {
     return block("custom_quiet_period");
   }
-  if (!standaloneCare && isNight(snapshot.localHour)
+  if (!customQuiet && !standaloneCare && isNight(snapshot.localHour)
     && snapshot.idleSec >= NIGHT_ACTIVE_IDLE_LIMIT_SEC) return block("night_inactive");
   if (snapshot.dailyLimit === 0) return block("daily_limit");
   if (snapshot.dailyLimit !== undefined && snapshot.localDate && state.dailyMessageDate === snapshot.localDate

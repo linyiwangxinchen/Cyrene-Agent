@@ -17,6 +17,52 @@ describe("persistent initiative opportunities", () => {
   beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "initiative-core-")); file = path.join(root, "thoughts.json"); });
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
+  it("retries generation after restart with no user message, retaining eligibility gates and attempt budgets", () => {
+    let store = new InitiativeOpportunityStore(file, () => 0.999);
+    const item = opportunity({ conversationId: "private-a" });
+    store.select({ now: NOW, opportunities: [item], eligible: true });
+    const selected = store.select({ now: NOW + minute, opportunities: [item], eligible: true })!;
+    expect(store.markAttempt(selected.key, NOW + minute, "2026-11-17", 8)).toBe(true);
+    expect(store.retryGeneration(selected.key, NOW + minute, "http_429")).toBe(true);
+    expect(store.diagnostics(NOW + minute, "private-a")).toEqual({ reason: "generation_retry", retryAt: NOW + 31 * minute, failureReason: "http_429" });
+    expect(store.diagnostics(NOW + minute, "private-b")).toEqual({ reason: "no_scene" });
+    expect(store.readThoughts({ now: NOW + minute, conversationId: "private-a" })).toEqual([]);
+    store = new InitiativeOpportunityStore(file, () => { throw new Error("must not reroll"); });
+    expect(store.select({ now: NOW + 30 * minute, opportunities: [item], eligible: true })).toBeUndefined();
+    expect(store.select({ now: NOW + 31 * minute, opportunities: [item], eligible: false })).toBeUndefined();
+    expect(store.select({ now: NOW + 32 * minute, opportunities: [item], eligible: true, dayKey: "2026-11-17", dailyAttemptLimit: 1 })).toBeUndefined();
+    const retry = store.select({ now: NOW + 33 * minute, opportunities: [item], eligible: true, dayKey: "2026-11-17", dailyAttemptLimit: 8 })!;
+    expect(retry.key).toBe(selected.key);
+    expect(store.markAttempt(retry.key, NOW + 33 * minute, "2026-11-17", 8)).toBe(true);
+    store.resolve(retry.key, "send", { now: NOW + 33 * minute });
+    expect(store.retryGeneration(retry.key, NOW + 34 * minute, "timeout")).toBe(false);
+    expect(store.select({ now: NOW + 90 * minute, opportunities: [item], eligible: true })).toBeUndefined();
+  });
+
+  it("bounds technical retries and never turns deliberate model silence into a timed resend", () => {
+    const store = new InitiativeOpportunityStore(file, () => 0.999);
+    const item = opportunity();
+    store.select({ now: NOW, opportunities: [item], eligible: true });
+    let selected = store.select({ now: NOW + minute, opportunities: [item], eligible: true })!;
+    let now = NOW + minute;
+    for (const delay of [30, 60, 120]) {
+      expect(store.retryGeneration(selected.key, now, "timeout")).toBe(true);
+      expect(store.select({ now: now + delay * minute - 1, opportunities: [item], eligible: true })).toBeUndefined();
+      now += delay * minute;
+      selected = store.select({ now, opportunities: [item], eligible: true })!;
+    }
+    expect(store.retryGeneration(selected.key, now, "timeout")).toBe(false);
+    expect(store.diagnostics(now).reason).toBe("generation_retry_exhausted");
+    expect(store.select({ now: now + 60 * minute, opportunities: [item], eligible: true })).toBeUndefined();
+
+    const other = opportunity({ id: "other", sourceEventId: "other", occurredAt: now });
+    store.select({ now, opportunities: [other], eligible: true });
+    const held = store.select({ now: now + minute, opportunities: [other], eligible: true })!;
+    store.resolve(held.key, "hold", { now: now + minute, resumeOn: "user_message" });
+    expect(store.select({ now: now + 60 * minute, opportunities: [other], eligible: true })).toBeUndefined();
+    expect(store.find(held.key)?.status).toBe("held");
+  });
+
   it("does not create timer-only opportunities or replay a historical backlog on first enable", () => {
     const random = vi.fn(() => 0.5);
     const store = new InitiativeOpportunityStore(file, random);

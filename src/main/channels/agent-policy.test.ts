@@ -14,9 +14,9 @@ describe("mobile channel agent policy", () => {
     });
   });
 
-  it("routes all through CyreneHarness without Ask or approval", () => {
-    expect(resolveChannelAgentPolicy("all")).toEqual({
-      executionMode: "work",
+  it.each(["wechat", "qq", "qqbot"] as const)("keeps %s in Chat with tools without Ask or approval", (channel) => {
+    expect(resolveChannelAgentPolicy("all", { channel, chatType: "private" })).toEqual({
+      executionMode: "chat",
       exposeTools: true,
       includeInteractiveTools: false,
       permissionMode: "allow_all",
@@ -25,8 +25,12 @@ describe("mobile channel agent policy", () => {
     });
   });
 
-  it("always disables tools for QQ group chats", () => {
-    const policy = resolveChannelAgentPolicy("all", { channel: "qq", chatType: "group" });
+  it("preserves the Feishu work default", () => {
+    expect(resolveChannelAgentPolicy("all", { channel: "feishu" }).executionMode).toBe("work");
+  });
+
+  it.each(["qq", "qqbot"] as const)("always disables tools for %s group chats", (channel) => {
+    const policy = resolveChannelAgentPolicy("all", { channel, chatType: "group" });
     expect(policy).toEqual({
       executionMode: "chat",
       exposeTools: false,

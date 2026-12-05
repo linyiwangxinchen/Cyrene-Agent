@@ -111,6 +111,8 @@ export interface CyreneRunOptions {
   settings: AgentLoopSettings;
   /** Chat 最终正文先独立检查，必要时重写；关闭时保持即时流式输出。 */
   chatToneReviewEnabled?: boolean;
+  /** Verified mobile private chat may use Work tools while retaining Chat expression. */
+  privateChannelChat?: boolean;
   /** 本 Run 快照的 Harness 安全工具并发上限。 */
   maxParallelToolCalls?: number;
   /**
@@ -600,7 +602,7 @@ export class CyreneAgent extends AbstractAgent {
             : (options.tools ?? toolRegistry.getEnabledTools()).filter((tool) => tool.enabled).length;
           flowLog("── 新请求 ─────────────────────────");
           flowLog(`1. 准备上下文：${executionMode === "chat" ? "Chat" : "Work"} 模式，模型 ${options.settings.model}，${enabledToolCount} 个工具可用`);
-          flowLog(`2. 理解用户请求：${executionMode === "chat" ? "Chat 模式无需工具上下文" : `完成，可信引用 ${(options.trustedRefs ?? []).length} 个`}`);
+          flowLog(`2. 理解用户请求：${executionMode === "chat" && !chatWithTools ? "纯聊天上下文已准备" : `完成，可信引用 ${(options.trustedRefs ?? []).length} 个`}`);
 
           let result: AgentLoopResult;
           if (executionMode === "chat" && !chatWithTools) {

@@ -18,6 +18,9 @@ const channelMocks = vi.hoisted(() => ({
   getSession: vi.fn(),
   getSessionRecord: vi.fn(),
   resolveSessionModelSettings: vi.fn(() => ({ provider: "bound-provider", model: "bound-model", contextWindowTokens: 16000, multimodal: true })),
+  toolSandbox: vi.fn(() => "off"),
+  toolAuthorized: vi.fn(() => true),
+  runOptions: vi.fn(),
   buildAndRunAgent: undefined as ((...args: unknown[]) => Promise<unknown>) | undefined,
   dispatcherDeps: [] as Array<Record<string, any>>,
   agentError: undefined as Error | undefined,
@@ -121,6 +124,7 @@ vi.mock("../orchestrator/cyrene-agent", () => ({
     }
 
     runWithEvents(options: { runId: string }) {
+      channelMocks.runOptions(options);
       return { subscribe: ({ next, complete, error }: { next?: (event: unknown) => void; complete: () => void; error: (err: Error) => void }) => {
         for (const event of channelMocks.agentHarnessEvents) {
           sendHarnessEventAsAgui(event, "assistant-1", "thread-1", options.runId, (mapped) => next?.(mapped));
@@ -134,8 +138,8 @@ vi.mock("../orchestrator/cyrene-agent", () => ({
 }));
 vi.mock("./settings-store", () => ({
   loadChannelsSettings: () => ({ toolSandbox: "safe" }),
-  resolveChannelToolSandbox: (_settings: unknown, _channel: unknown) => "off",
-  isChannelToolAuthorized: () => true,
+  resolveChannelToolSandbox: channelMocks.toolSandbox,
+  isChannelToolAuthorized: channelMocks.toolAuthorized,
 }));
 vi.mock("../settings/settings-facade", () => ({
   loadGeneralSettings: () => ({}),
@@ -147,10 +151,6 @@ vi.mock("../settings/model-settings", () => ({
 }));
 vi.mock("./agent-input", () => ({
   buildChannelAttachmentInputs: async () => ({ attachments: [], imageAttachments: [] }),
-}));
-vi.mock("./agent-policy", () => ({
-  resolveChannelAgentPolicy: () => ({ exposeTools: false, executionMode: "chat" }),
-  enforceChannelAgentPolicy: vi.fn(),
 }));
 
 // eslint-disable-next-line import/first
@@ -196,9 +196,24 @@ beforeEach(() => {
   channelMocks.relationshipControls.mockReset().mockReturnValue({ learningRevision: 7 });
   channelMocks.getMemoryAccountId.mockReset().mockReturnValue(undefined);
   channelMocks.isGroupBoundConversation.mockReset().mockReturnValue(false);
+  channelMocks.toolSandbox.mockReset().mockReturnValue("off");
+  channelMocks.toolAuthorized.mockReset().mockReturnValue(true);
 });
 
 describe("createChannelsSubsystem lifecycle", () => {
+  it.each(["wechat", "qq", "qqbot"])("%s 开启全部渠道工具仍按 Chat 运行并保留已选工具", async channel => {
+    channelMocks.toolSandbox.mockReturnValue("all");
+    const runtime = makeAgentRuntime();
+    const tools = [{ id: "shell", enabled: true }];
+    vi.mocked(runtime.buildOptions).mockResolvedValue({ options: { executionMode: "chat", conversationMode: "chat",
+      tools, capabilities: { mode: "chat", tools, toolIds: new Set(["shell"]), skills: [], skillIds: new Set() } }, latestUserText: "看看工作进展" } as never);
+    createChannelsSubsystem({ ...makeChannelsDeps(), agentRuntime: runtime });
+    await channelMocks.buildAndRunAgent!({ channel, senderId: "user", chatId: "user", chatType: "private", text: "看看工作进展", at: new Date() }, "mobile-chat");
+    expect(runtime.buildOptions).toHaveBeenCalledWith(expect.objectContaining({ executionMode: "chat",
+      userTurnId: expect.any(String), assistantTurnId: expect.any(String), workspaceBindingSessionId: null }));
+    expect(channelMocks.runOptions).toHaveBeenCalledWith(expect.objectContaining({ executionMode: "chat", conversationMode: "chat", tools,
+      harnessInteractiveTools: false, allowPermissionPrompt: false, channelContext: expect.objectContaining({ allowedToolIds: ["shell"] }) }));
+  });
   it("绑定微信沿用目标会话模型档案，压缩与图片路由使用同一份设置", async () => {
     const session = { id: "desktop-1", modelProfileId: "bound-profile", model: "bound-model" };
     channelMocks.getSessionRecord.mockResolvedValue(session);

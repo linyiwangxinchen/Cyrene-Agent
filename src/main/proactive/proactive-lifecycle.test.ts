@@ -66,8 +66,8 @@ function run(target?: "local" | "wechat" | "feishu") { return mocks.deps!.runMod
 function expectResolved(session = {}) {
   const expected = resolveSessionModelSettings(mocks.settings, session);
   expect(mocks.runModel).toHaveBeenLastCalledWith({
-    settings: Object.fromEntries(["provider", "baseUrl", "model", "apiKey", "explicitTransport", "responsesNative", "reasoning", "manualReasoning", "contextWindowTokens"].map((key) => [key, expected[key as keyof ModelSettings]])),
-    messages, timeoutMs: 45_000,
+    settings: Object.fromEntries(["provider", "baseUrl", "model", "apiKey", "explicitTransport", "responsesNative", "reasoning", "manualReasoning", "contextWindowTokens", "thinkingOverride", "disableMaxToken"].map((key) => [key, expected[key as keyof ModelSettings]])),
+    messages, timeoutMs: (expected.chatRequestTimeoutSec ?? 300) * 1000,
   });
 }
 

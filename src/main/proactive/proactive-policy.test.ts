@@ -40,6 +40,13 @@ function candidate(patch: Partial<ProactiveCandidate> = {}): ProactiveCandidate 
 }
 
 describe("proactive hard policy", () => {
+  it("honours custom quiet hours instead of also applying the legacy night ban", () => {
+    const state = createDefaultProactiveState();
+    const custom = { quietStartMinute: 479, quietEndMinute: 480, idleSec: 3600 };
+    expect(canStartProactiveGeneration(snapshot({ ...custom, localHour: 23, localMinute: 0 }), state, candidate()).allowed).toBe(true);
+    expect(canStartProactiveGeneration(snapshot({ ...custom, localHour: 7, localMinute: 59 }), state, candidate()).reason).toBe("custom_quiet_period");
+    expect(canStartProactiveGeneration(snapshot({ localHour: 23, idleSec: 3600 }), state, candidate()).reason).toBe("night_inactive");
+  });
   it("uses a short anti-flood bound independently of the daily cap", () => {
     expect(getGlobalProactiveIntervalMs()).toBe(GLOBAL_PROACTIVE_INTERVAL_MS);
     expect(getGlobalProactiveIntervalMs(20)).toBe(3 * 60 * 1000);

@@ -673,6 +673,8 @@ export interface PluginExpressionEvidence {
   strategy?: PluginExpressionStrategy;
   cues?: readonly PluginExpressionCue[];
   topics?: readonly string[];
+  /** Source-specific explanation of how the reply fits its scene; treated as quoted data. */
+  delivery?: string;
 }
 
 export interface PluginPromptProvider {

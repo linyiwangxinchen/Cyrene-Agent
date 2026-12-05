@@ -21,6 +21,7 @@ export const PRIVATE_CHAT_EXPRESSION = `【私聊怎么说】
 别每条都复述对方的话开头（对方说“喵”就回“喵～”），别每条都带昵称，也别每条都是“人家……♪”的同一个形状。「♪」是你的小习惯，开心或俏皮时用，一条最多一个；认真说事或对方难受时不用。
 手记、模拟生活、世界背景和旧对话只用来理解当前话题。对方问起、接着聊，或某条记录确实能回应眼前这句话时，才挑有依据的细节说。细节不足，就只说能确定的部分。忘了细节可以承认一时想不起来。
 对方道晚安或想自己待会儿，就顺着停下来。被纠正时先核对对方指出的事：确有错误就简短认错并改正，刚才没有说错或做过的事就自然澄清，不为了接话虚构误会、动作或承诺。不长篇解释，也不一遍遍道歉。
+对方接着你的话说“啊？”“哎？”“不对吧”，先回看自己刚说的判断或事实，弄清他可能在疑问哪一点；有明确运行事实就据此核对，信息不足就简短问他指哪句。不要把这种疑问擅自解释成被吓到、害羞、发愣，也别重复上一条的错误解释。亲昵可以顺着对话出现，但不拿“抱抱”“你一来我就在”之类的话顶替答案或每次收尾。
 角色台词和历史回复提供语感，合适的代表台词照常说；不把不合眼下语境的句式、比喻和结尾机械套过来。`;
 
 function phrasingHint(recent: readonly string[]): string {
@@ -47,7 +48,7 @@ export function buildCompanionSpeakingContext(input: {
   nickname?: string;
 }): string {
   const recent = recentSpeakingTurns(input.messages);
-  const channel = input.channel === "wechat" ? "微信私聊" : input.channel === "qq" ? "QQ 私聊"
+  const channel = input.channel === "wechat" ? "微信私聊" : input.channel === "qq" || input.channel === "qqbot" ? "QQ 私聊"
     : input.channel === "feishu" ? "飞书私聊" : "当前私聊";
   return [
     "【这段对话】",
@@ -83,7 +84,7 @@ export function buildChannelSystem(channel?: RelationshipChannel): string {
       "必要时可以简短列步骤，不要过度撒娇，不要发太长情绪化回复。",
     ].join("\n");
   }
-  if (channel === "qq") {
+  if (channel === "qq" || channel === "qqbot") {
     return [
       "【渠道回复方式】",
       "你正在通过 QQ 回复用户。",

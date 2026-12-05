@@ -42,8 +42,8 @@ export async function runProactiveModel(input: RunProactiveModelInput): Promise<
   try {
     const request = adapter.buildRequest(fitModelRequestToWindow(adapter, input.settings, {
       model: input.settings.model, messages: input.messages, stream: false,
-      // 推理也消耗输出预算，小窗口按本轮真实剩余量缩小。
-      maxTokens: reasoning.control !== "none" && input.settings.reasoning?.mode !== "off" ? 4096 : 600,
+      // 推理和正文共享输出额度，预留与主请求相同的 8192 基础预算，再按窗口约束缩小。
+      maxTokens: reasoning.control !== "none" && input.settings.reasoning?.mode !== "off" ? 8192 : 600,
     }), input.settings);
     const response = await (input.fetchFn ?? fetch)(request.url, {
       method: "POST",

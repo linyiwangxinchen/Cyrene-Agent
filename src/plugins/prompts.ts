@@ -15,7 +15,8 @@ export const MAX_PLUGIN_PROMPT_TOTAL_CHARS = 32_000;
 /** 未声明 sources 的 Provider 视为只参与既有场景，与旧版注册行为保持一致（向后兼容）。 */
 const LEGACY_PROMPT_SOURCES: readonly PluginPromptSource[] = ["conversation", "scheduler"];
 const BUILTIN_EXPRESSION_PROVIDERS = new Set(["bili-garden", "tieba-garden"]);
-const MAX_EXPRESSION_EVIDENCE_PER_PROVIDER = 100;
+// 在宿主内检索已有资料，避免样本增加后较早但贴切的表达永远进不了候选。
+const MAX_EXPRESSION_EVIDENCE_PER_PROVIDER = 500;
 
 interface PromptEntry {
   ownerId: string;

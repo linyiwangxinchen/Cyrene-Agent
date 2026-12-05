@@ -84,7 +84,8 @@ export async function runHarnessWithAdapter(
     ...(options.initialHarnessState ? { initialState: options.initialHarnessState } : {}),
     vendorConfig,
     config: {
-      chatToneReviewEnabled: options.executionMode === "chat" && options.chatToneReviewEnabled === true,
+      chatToneReviewEnabled: (options.executionMode === "chat" || options.privateChannelChat === true) && options.chatToneReviewEnabled === true,
+      privateChannelChat: options.privateChannelChat === true,
       maxParallelToolCalls: options.maxParallelToolCalls,
       // 0 表示禁用整轮执行时钟；单次模型/工具超时仍由各自策略处理。
       totalTimeoutMs: 0,

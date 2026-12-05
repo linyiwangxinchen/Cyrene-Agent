@@ -61,6 +61,8 @@ export interface ProactiveEvaluationStatus {
   delivery?: { target: "local" | "wechat" | "feishu"; ready: boolean; reason?: string };
   unansweredCount?: number;
   lastProactiveAt?: number | null;
+  retryAt?: number;
+  failureReason?: string;
 }
 
 /** Durable intent captured before delivery; retries must replay this exact payload. */

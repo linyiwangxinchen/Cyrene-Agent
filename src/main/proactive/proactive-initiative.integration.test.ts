@@ -116,6 +116,27 @@ function entries(): InitiativeOpportunity[] {
   const file = path.join(mocks.root, "initiative-opportunities.json");
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")).entries : [];
 }
+
+it("recovers a failed proactive generation after cooldown without requiring an incoming message", async () => {
+  random.mockReturnValue(0.9999);
+  addKnownStory();
+  mocks.runModel.mockResolvedValueOnce({ kind: "error", reason: "timeout" })
+    .mockResolvedValue({ kind: "hold", resumeOn: "evidence_change" });
+  setup();
+  await tick(NOW);
+  await tick(NOW + minute);
+  expect(mocks.runModel).toHaveBeenCalledOnce();
+  expect(mocks.runModel.mock.calls[0][0].timeoutMs).toBe(300_000);
+  expect(lifecycle.getProactiveStatus()).toMatchObject({ retryAt: NOW + 31 * minute, failureReason: "timeout" });
+  expect(entries().find(entry => entry.source === "amphoreus")).toMatchObject({ status: "held", retryCount: 1 });
+  await tick(NOW + 30 * minute);
+  expect(mocks.runModel).toHaveBeenCalledOnce();
+  await tick(NOW + 31 * minute);
+  expect(mocks.runModel).toHaveBeenCalledTimes(2);
+  expect(lifecycle.getProactiveStatus().failureReason).toBeUndefined();
+  expect(mocks.loadState().lastProactiveAt).toBeNull();
+  expect(appendAssistant).not.toHaveBeenCalled();
+});
 async function tick(now: number) { vi.setSystemTime(now); await mocks.controller.evaluateNow("integration"); }
 
 describe("Bilibili video shares in the shared lifecycle", () => {

@@ -83,7 +83,7 @@ describe("proactive chat service", () => {
     expect(ctx.getFallback).not.toHaveBeenCalled();
     expect(ctx.commitMessage).not.toHaveBeenCalled();
     expect(ctx.state.globalDesire).toBe(0);
-    expect(ctx.state.lastFiredAt.work_break).toBe(NOW);
+    expect(ctx.state.lastFiredAt.work_break).toBeUndefined();
     expect(ctx.state.unansweredCount).toBe(0);
   });
 
@@ -100,6 +100,33 @@ describe("proactive chat service", () => {
     blocked.setSnapshot({ conversationBusy: true });
     await blocked.service.evaluateCandidate(candidate);
     expect(blocked.commitMessage).not.toHaveBeenCalled();
+  });
+
+  it.each([{ kind: "error", reason: "timeout" }, { kind: "invalid", reason: "output_token_limit" }])
+    ("retries an unsent generation failure without waiting for user activity: $reason", async failure => {
+      const onGenerationFailed = vi.fn();
+      const onOpportunityDecision = vi.fn();
+      const ctx = setup({ runModel: vi.fn(async () => failure), getFallback: vi.fn(async () => null), onGenerationFailed, onOpportunityDecision });
+      await ctx.service.evaluateCandidate(candidate);
+      expect(onGenerationFailed).toHaveBeenCalledWith(candidate, NOW, failure.reason);
+      expect(onOpportunityDecision).not.toHaveBeenCalled();
+      expect(ctx.commitMessage).not.toHaveBeenCalled();
+      expect(ctx.state.lastProactiveAt).toBeNull();
+      expect(ctx.state.lastFiredAt.work_break).toBeUndefined();
+      expect(ctx.state.unansweredCount).toBe(0);
+    });
+
+  it("resumes a held candidate without inventing a full-day delivery cooldown", async () => {
+    const runModel = vi.fn().mockResolvedValueOnce({ kind: "hold", resumeOn: "user_message" })
+      .mockResolvedValueOnce({ kind: "send", text: "看到这只小猫就想发给你。" });
+    const ctx = setup({ runModel });
+    const daily = { ...candidate, sceneCooldownMs: 86_400_000 };
+    await ctx.service.evaluateCandidate(daily);
+    ctx.service.invalidateForUserMessage();
+    ctx.setSnapshot({ now: NOW + 60 * 60_000 });
+    await ctx.service.evaluateCandidate(daily);
+    expect(runModel).toHaveBeenCalledTimes(2);
+    expect(ctx.commitMessage).toHaveBeenCalledOnce();
   });
 
   it("records a successful commit and blocks the third unanswered message", async () => {

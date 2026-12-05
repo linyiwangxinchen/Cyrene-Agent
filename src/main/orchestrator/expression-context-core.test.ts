@@ -59,6 +59,8 @@ describe("recent phrasing hint", () => {
     expect(channel).toContain("短、自然、有来有回");
     expect(channel).toContain("不要写长段说明");
     expect(channel).toContain("回一句记住了就行，不列清单");
+    expect(buildCompanionSpeakingContext({ text: "抱抱", messages: [], owner: true, channel: "qqbot" })).toContain("QQ 私聊");
+    expect(buildChannelSystem("qqbot")).toContain("回复要自然、简洁，适合即时聊天");
   });
 
   it("uses at most twelve completed turns, ignoring earlier repetitions, tools and internal replies", () => {
