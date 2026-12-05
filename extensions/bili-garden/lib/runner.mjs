@@ -1,4 +1,5 @@
 import { locateVideoExpression, rememberExpression } from "./expressions.mjs";
+import { learnReadExpressions } from "./expression-learning.mjs";
 import { videoId } from "./config.mjs";
 import { evidenceView, saveReport, validateCitations } from "./content.mjs";
 
@@ -119,12 +120,13 @@ export class GardenRunner {
     };
     const commentEvidence = new Map();
     const videosRead = new Map();
+    const learnedExpressions = new Set();
     const searches = [];
-    let reportDenial, reportError, discoveryError;
+    let reportDenial, reportError, discoveryError, learningDenied;
     function recordRead(view) {
       if (run.kind === "discover") {
         const previous = videosRead.get(view.bvid);
-        const excerpts = view.segments?.slice(0, 6).map(({ index, from, text }) => ({ index, from, text: String(text).slice(0, 160) }));
+        const excerpts = view.segments?.slice(0, 20).map(({ index, from, text }) => ({ index, from, text: String(text).slice(0, 240) }));
         videosRead.set(view.bvid, {
           bvid: view.bvid,
           title: String(view.title || previous?.title || "").slice(0, 150),
@@ -245,17 +247,22 @@ export class GardenRunner {
           );
           const rows = Array.isArray(result) ? result : result?.comments;
           commentEvidence.set(videoId(a.bvid), Array.isArray(rows) ? rows.map(row=>({id:String(row.rpid??""),text:row.content?.message??row.content??row.text})).filter(row=>typeof row.text==="string") : []);
+          signal.throwIfAborted();
+          this.store.put("comments", videoId(a.bvid), { bvid: videoId(a.bvid), rows: commentEvidence.get(videoId(a.bvid)), readAt: Date.now() });
           return result;
         },
       ),
       ...(cfg.learnExpressions && run.kind !== "guard" ? [tool("learn_expression", "从已读字幕、转写或评论中选一段真实日常口语，学习人怎样回应上一句。优先看顺着细节接话、赞同或保留意见、停顿与收尾，略过口号、旁白和单独的热梗。", { bvid: str("BV号"), quote: str("逐字引用"), scene: str("他们正在谈什么，这句为什么适合当时的场景"), cue: str("可迁移的接话场景，如庆祝、惊讶、接梗、鼓励"), style: str("选一种接话方式：acknowledge 承接进展或感受，detail 接一个细节，playful 接玩笑，reassure 打气，pacing 短答或自然收尾，surprise 对具体意外表示好奇"), delivery: str("一句话概括怎样接话，让昔涟可以用自己的话表达"), commentId: str("评论 ID（可选）") }, ["bvid","quote","scene"], async a => {
+        signal.throwIfAborted();
         if (!this.config().learnExpressions) throw new Error("表达学习已关闭");
         const bvid = videoId(a.bvid);
         const quote = String(a.quote ?? "").trim();
         const match = locateVideoExpression(bvid, quote, { video: this.store.get("evidence", bvid),
           comments: commentEvidence.get(bvid), commentId: a.commentId });
         if (!match) throw new Error("该原句无法定位到已读视频或评论");
-        return rememberExpression(this.store, match.source.url, quote, a.scene, match.text, a, match.source);
+        const sample = rememberExpression(this.store, match.source.url, quote, a.scene, match.text, a, match.source);
+        learnedExpressions.add(sample.id);
+        return sample;
       }, "mutation")] : []),
       tool(
         "propose_interaction",
@@ -395,6 +402,8 @@ export class GardenRunner {
       checkTool: async (id) =>
         !signal.aborted && tools.some((t) => t.id === id),
       onEvent: (event) => {
+        if (event.kind === "tool_denied" && event.toolName === `${this.pluginId}_learn_expression`)
+          learningDenied = true;
         if (run.kind === "discover" && event.kind === "tool_denied") {
           if (event.toolName === `${this.pluginId}_finish_report`) reportDenial = event.reason;
           if (["search", "read_video", "find_evidence"].some(name => event.toolName === `${this.pluginId}_${name}`))
@@ -488,6 +497,28 @@ export class GardenRunner {
       throw new Error(
         "模型没有提交可核对的结构化结果，原始视频和已完成动作已保留",
       );
+    // 报告成功不代表表达已学到：模型常直接 finish_report，漏掉可选学习工具。
+    // 单独复核本轮已读资料，沿用模型档案与整轮剩余时限；失败不撤销已保存报告。
+    if (run.kind === "discover" && cfg.learnExpressions && this.config().learnExpressions) {
+      let learning = { status: "learned", count: learnedExpressions.size };
+      if (!learnedExpressions.size) {
+        const remainingMs = deadline - Date.now();
+        if (learningDenied) learning = { status: "skipped", count: 0, reason: "learning_tool_denied" };
+        else if (remainingMs <= 0) learning = { status: "skipped", count: 0, reason: "run_deadline" };
+        else {
+          this.store.updateRun(run.id, { phase: "整理读到的表达" });
+          try {
+            learning = await learnReadExpressions({ store: this.store, llm: this.llm, config: this.config,
+              readings: videosRead, comments: commentEvidence,
+              signal: AbortSignal.any([signal, AbortSignal.timeout(remainingMs)]) });
+          } catch {
+            signal.throwIfAborted();
+            learning = { status: "failed", count: 0, reason: "model_request_failed" };
+          }
+        }
+      }
+      this.store.updateRun(run.id, { expressionLearning: learning });
+    }
     return {
       ...result,
       report: this.store.get("report", run.id),

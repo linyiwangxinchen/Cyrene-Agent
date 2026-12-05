@@ -18,5 +18,5 @@ export function register(ctx) {
   ctx.registerIpc("forum", forum.invoke);
   const timer = setInterval(forum.backgroundTick, 60_000);
   timer.unref?.();
-  ctx.onDispose(() => clearInterval(timer));
+  ctx.onDispose(async () => { clearInterval(timer); await forum.close(); });
 }

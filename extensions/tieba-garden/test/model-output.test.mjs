@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { cancellableModelText, parseModelJson } from "../lib/model-json.mjs";
-import { writeReadingNote } from "../lib/notes.mjs";
+import { writeReadingNote, tiebaExpressionEvidence } from "../lib/notes.mjs";
 import { chooseVisitBars } from "../lib/visit-interests.mjs";
 
 const reading = { tid: "42", title: "读书", bar: "读书", floors: [
   { post: "123", body: "慢慢来，读完这本再看看。", page: 1, origin: "forum_public" },
 ] };
 const valid = JSON.stringify({ summary: "大家聊起了读书的节奏。", evidence: ["慢慢来"],
-  expressions: [{ quote: "慢慢来", scene: "聊读书的节奏", style: "pacing" }] });
+  expressions: [{ quote: "慢慢来", scene: "聊读书的节奏", delivery: "聊到各自读了多少，顺着进度说一句。", style: "pacing" }] });
 const signal = () => new AbortController().signal;
 
 test("extracts one whole container from fences and surrounding explanation without losing quoted braces", () => {
@@ -39,6 +39,9 @@ test("format repair uses the same source once, inherits model settings and retai
   assert.equal(note.samples.length, 1);
   assert.equal(note.evidence[0].source, "https://tieba.baidu.com/p/42#post_content_123");
   assert.equal(note.samples[0].at, 1000);
+  const evidence = tiebaExpressionEvidence(note.samples, 500)[0];
+  assert.equal(evidence.delivery, "聊到各自读了多少，顺着进度说一句。");
+  assert.deepEqual(evidence.topics, ["聊读书的节奏"]);
 });
 
 for (const code of ["PLUGIN_LLM_EMPTY", "PLUGIN_LLM_TRUNCATED"]) {

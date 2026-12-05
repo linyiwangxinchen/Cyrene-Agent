@@ -9,6 +9,7 @@ import { InteractionPolicy, worthwhile } from "./policy.mjs";
 import { due, localClock, videoId, withinWindow } from "./config.mjs";
 import { markdownReport, timePlaylist } from "./content.mjs";
 import { forgetExpression, visibleExpressions } from "./expressions.mjs";
+import { HistoryExpressionLearning } from "./history-learning.mjs";
 
 export class GardenService {
   constructor(
@@ -51,6 +52,9 @@ export class GardenService {
       charter: async () => this.charter(),
       pluginId: ctx.id,
     });
+    this.historyLearning = new HistoryExpressionLearning({ store: this.store, llm: ctx.deps.llm,
+      config: () => this.store.config(), signal: ctx.signal, now,
+      busy: () => this.closed || this.active || this.scanBusy || this.runtime.status().installing });
     this.ensureCharter();
     if (schedule) {
       this.timer = setInterval(() => {
@@ -113,6 +117,7 @@ export class GardenService {
       reports: this.store.list("report", 40),
       memories: this.store.list("memory", 60),
       expressions: visibleExpressions(this.store),
+      historyLearning: this.historyLearning.snapshot(),
       actions: this.store.actions(100),
       questions: this.store.list("question", 30),
       events: this.store.list("event", 35),
@@ -150,7 +155,7 @@ export class GardenService {
     guardItems,
   } = {}) {
     if (this.closed) throw new Error("插件已停止");
-    if (this.active || this.scanBusy || this.runtime.status().installing)
+    if (this.active || this.historyLearning.running || this.scanBusy || this.runtime.status().installing)
       throw new Error("已有任务、评论扫描或环境安装正在运行");
     if (!["discover", "question", "guard"].includes(kind))
       throw new Error("任务类型无效");
@@ -159,7 +164,7 @@ export class GardenService {
       throw new Error("请选择视频并填写问题");
     const account = await this.account();
     if (!account.loggedIn) throw new Error("请先在设置中登录 B 站");
-    if (this.active || this.closed) throw new Error("已有任务运行或插件已停止");
+    if (this.active || this.historyLearning.running || this.closed) throw new Error("已有任务运行或插件已停止");
     const cfg = this.store.config();
     if (
       cfg.modelProfileId &&
@@ -169,6 +174,7 @@ export class GardenService {
       )
     )
       throw new Error("选择的模型档案已删除，请重新选择");
+    if (this.active || this.historyLearning.running || this.closed) throw new Error("已有任务运行或插件已停止");
     const day = localClock(new Date(this.now()), cfg.timezone).day;
     if (
       kind === "discover" &&
@@ -239,17 +245,18 @@ export class GardenService {
     return { started: true, runId: run.id };
   }
   cancel() {
+    this.historyLearning.cancel();
     this.active?.controller.abort();
     this.installController?.abort();
     this.runtime.stopWorker(new Error("用户取消了任务"));
     return { cancelled: true };
   }
   async tick() {
-    if (this.closed || this.active || this.scanBusy || this.runtime.status().installing) return;
+    if (this.closed || this.active || this.historyLearning.running || this.scanBusy || this.runtime.status().installing) return;
     const cfg = this.store.config();
     if (!cfg.autoRun && !cfg.guardOn) return;
     const account = await this.account();
-    if (!account.loggedIn) return;
+    if (!account.loggedIn || this.closed || this.active || this.historyLearning.running) return;
     const clock = localClock(new Date(this.now()), cfg.timezone);
     if (withinWindow(clock.minute, cfg.quietStart, cfg.quietEnd)) return;
     if (
@@ -280,7 +287,7 @@ export class GardenService {
       await this.start({ source: "auto" });
   }
   async scanGuard() {
-    if (this.scanBusy || this.active) throw new Error("已有扫描或模型任务运行");
+    if (this.scanBusy || this.active || this.historyLearning.running) throw new Error("已有扫描或模型任务运行");
     const cfg = this.store.config();
     if (!cfg.guardOn) throw new Error("评论守护未启用");
     this.scanBusy = true;
@@ -381,6 +388,11 @@ export class GardenService {
     switch (command) {
       case "snapshot":
         return this.snapshot();
+      case "learn-history":
+        return this.historyLearning.start();
+      case "cancel-history-learning":
+        this.historyLearning.cancel();
+        return { cancelled: true };
       case "config": {
         if (
           args.modelProfileId &&
@@ -391,6 +403,7 @@ export class GardenService {
         )
           throw new Error("模型档案不存在");
         const value = this.store.saveConfig(args);
+        if (args.learnExpressions === false) this.historyLearning.cancel();
         const run = this.active ? this.store.run(this.active.id) : null;
         if (
           run &&
@@ -419,7 +432,7 @@ export class GardenService {
         this.accountCache = null;
         return { ok: true };
       case "install": {
-        if (this.active || this.runtime.status().installing)
+        if (this.active || this.historyLearning.running || this.runtime.status().installing)
           throw new Error("请等待当前任务结束");
         this.installController = new AbortController();
         const signal = AbortSignal.any([
@@ -556,7 +569,7 @@ export class GardenService {
           : { started: false, message: r.message || "没有需要回复的新评论" };
       }
       case "guard-retry": {
-        if (this.active || this.scanBusy) throw new Error("请等待本轮任务或扫描结束");
+        if (this.active || this.historyLearning.running || this.scanBusy) throw new Error("请等待本轮任务或扫描结束");
         const account = await this.account();
         if (!account.loggedIn) throw new Error("请先登录");
         const cfg = this.store.config();
@@ -580,6 +593,7 @@ export class GardenService {
     const pending = [
       this.runtime.close(),
       this.active?.promise,
+      this.historyLearning.close(),
       this.installPromise,
     ].filter(Boolean);
     const end = Promise.allSettled(pending).then(() => this.store.close());

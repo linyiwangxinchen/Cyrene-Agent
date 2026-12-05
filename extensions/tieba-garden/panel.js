@@ -397,6 +397,10 @@
     el("auth-check").disabled = !canEditAuth || !state.auth.hasCookie;
     el("auth-clear").disabled = !canEditAuth || !state.auth.hasCookie;
     for (const button of document.querySelectorAll("[data-requires-idle]")) button.disabled = busy;
+    const learning = state?.historyLearning;
+    el("history-learning-start").disabled = !state || busy || !config.learn;
+    el("history-learning-cancel").hidden = learning?.status !== "running";
+    el("history-learning-cancel").disabled = actionBusy || learning?.status !== "running";
     if (activeReply) {
       const length = Array.from(activeReply.content.trim()).length;
       const postingEnabled = config.allowPosting === true;
@@ -432,6 +436,15 @@
     const config = configsFrom(next);
     const readings = next.history ?? (next.reading ? [next.reading] : []);
     const samples = next.samples ?? [];
+    const learning = next.historyLearning;
+    const progress = el("history-learning-progress");
+    progress.hidden = !learning || learning.status === "idle";
+    progress.max = Math.max(1, learning?.total ?? 0);
+    progress.value = learning?.processed ?? 0;
+    const learningLabels = { running: "正在补学", complete: "补学完成", cancelled: "已停止，可继续", interrupted: "上次中断，可继续", partial: "部分未完成，可重试", failed: "补学未完成，可重试" };
+    el("history-learning-status").textContent = learningLabels[learning?.status]
+      ? `${learningLabels[learning.status]} · ${learning.processed}/${learning.total} 条历史 · 整理表达 ${learning.learned} 条 · 跳过 ${learning.skipped} · 失败 ${learning.failed}${learning.current ? " · " + learning.current : ""}${learning.reason === "model_failures" ? " · 连续失败已暂停，请检查模型配置后继续" : ""}`
+      : config.learn ? "可为已有历史补全表达、场景和接法。" : "先在巡游设置中开启表达学习。";
     el("read-count").textContent = readings.length;
     el("sample-count").textContent = samples.length;
     el("schedule-summary").textContent = !config.auto ? "未开启" : localTime(next.nextVisitAt) || "等待巡游";
@@ -692,6 +705,12 @@
       render(state);
     });
   }
+  el("history-learning-start").addEventListener("click", () => {
+    if (!el("history-learning-start").disabled) void act("learn-history", { background: true }, "开始从历史记录补学表达…");
+  });
+  el("history-learning-cancel").addEventListener("click", () => {
+    if (!el("history-learning-cancel").disabled) void act("cancel-history-learning", {}, "正在停止补学，已完成进度会保留…");
+  });
 
   const fallback = window.matchMedia("(prefers-color-scheme: dark)");
   document.documentElement.dataset.theme = fallback.matches ? "dark" : "light";

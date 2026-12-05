@@ -6,6 +6,7 @@ import { createReadSession } from "./session.mjs";
 import { chooseVisitBars } from "./visit-interests.mjs";
 import { chooseRandomVisitBar } from "./random-visit.mjs";
 import { cancellableModelText } from "./model-json.mjs";
+import { createHistoryLearning } from "./history-learning.mjs";
 
 const HOUR = 3_600_000;
 const READING_LIMIT = 36;
@@ -67,7 +68,7 @@ function recoveryVisits(visits, now) {
     : visit);
 }
 
-export function createForum(ctx, { page, postReply = submitThreadReply, now = Date.now, randomIndex } = {}) {
+export function createForum(ctx, { page, postReply = submitThreadReply, now = Date.now, randomIndex, historyPaceMs = 500 } = {}) {
   const config = () => configFrom(ctx.storage.get("config"));
   async function modelProfiles() {
     const list = ctx.deps.llm?.listProfiles;
@@ -131,8 +132,12 @@ export function createForum(ctx, { page, postReply = submitThreadReply, now = Da
   let active;
   let manualDiscovery = false;
   let status = data.status;
+  const historyLearning = createHistoryLearning({ ctx, now, paceMs: historyPaceMs,
+    readings: () => data.readings, samples: () => data.samples, analyze,
+    enabled: () => config().learn, busy: () => Boolean(active) || manualDiscovery });
+  const busy = () => Boolean(active) || manualDiscovery || historyLearning.running;
   async function start(job, background, compact) {
-    if (active || manualDiscovery) throw new Error("昔涟正在逛吧，请等本轮结束");
+    if (busy()) throw new Error("昔涟正在处理贴吧任务，请等本轮结束");
     ctx.signal.throwIfAborted();
     const work = Promise.resolve().then(job).catch(error => {
       status = formatError(error);
@@ -155,18 +160,23 @@ export function createForum(ctx, { page, postReply = submitThreadReply, now = Da
     return items.map(item => ({ ...item, read: read.has(item.id) }));
   }
 
-  async function analyze(reading) {
+  async function analyze(reading, { signal = ctx.signal, expressionsOnly = false } = {}) {
     const allowLearning = config().learn;
     const llm = ctx.deps.llm;
     if (!llm) {
+      if (expressionsOnly) throw new Error("请先配置可用的模型");
       const stored = { ...reading, analysisStatus: "unavailable", analysisError: "宿主没有配置可用的模型服务" };
       saveReading(stored);
       return stored;
     }
-    status = "正在写手记 · " + reading.title;
-    if (reading.analysisStatus !== "pending") saveReading({ ...reading, analysisStatus: "pending", analysisError: "" });
+    if (!expressionsOnly) {
+      status = "正在写手记 · " + reading.title;
+      if (reading.analysisStatus !== "pending") saveReading({ ...reading, analysisStatus: "pending", analysisError: "" });
+    }
     try {
-      const result = await writeReadingNote(await selectedLlm(), reading, allowLearning, ctx.signal, now());
+      const result = await writeReadingNote(await selectedLlm(), reading, allowLearning, signal, now());
+      signal.throwIfAborted();
+      if (expressionsOnly && !config().learn) throw new Error("表达学习已关闭");
       const samples = new Map(data.samples.map(row => [row.id, row]));
       const accepted = config().learn ? result.samples.filter(sample => !data.forgotten.includes(sample.id)
         && !data.forgotten.includes(legacyTiebaExpressionId(sample.tid, sample.quote))
@@ -187,19 +197,22 @@ export function createForum(ctx, { page, postReply = submitThreadReply, now = Da
           const sameLocation = sample.origin.id === existing.origin?.id;
           const reference = exactRead && (!previousExact || sameLocation && sample.origin.version !== existing.origin.version)
             ? { quote: sample.quote, source: sample.source, origin: sample.origin } : {};
-          if (reference.origin || !existing.style && sample.style) samples.set(existing.id, { ...existing, ...reference, style: existing.style ?? sample.style });
+          if (expressionsOnly || reference.origin || !existing.style && sample.style) samples.set(existing.id, { ...existing, ...reference,
+            ...(expressionsOnly ? { scene: sample.scene, delivery: sample.delivery ?? existing.delivery, cue: sample.cue ?? existing.cue,
+              style: sample.style ?? existing.style } : { style: existing.style ?? sample.style }) });
           acceptedIds.push(existing.id);
         }
       }
       const stored = {
-        ...reading, summary: result.summary || reading.summary, evidence: result.evidence.length ? result.evidence : reading.evidence,
-        analysisStatus: "complete", analysisError: "",
+        ...(expressionsOnly ? current : reading),
+        ...(!expressionsOnly ? { summary: result.summary || reading.summary, evidence: result.evidence.length ? result.evidence : reading.evidence,
+          analysisStatus: "complete", analysisError: "" } : {}),
         sampleIds: [...new Set([...current.sampleIds, ...acceptedIds])],
       };
       saveReading(stored, [...samples.values()].slice(-500));
-      return stored;
+      return expressionsOnly ? { ...stored, repairedExpressions: acceptedIds.length } : stored;
     } catch (error) {
-      if (ctx.signal.aborted) throw error;
+      if (signal.aborted || expressionsOnly) throw error;
       const current = data.readings.find(row => row.tid === reading.tid) ?? reading;
       const stored = { ...current, analysisStatus: "failed", analysisError: formatError(error) };
       saveReading(stored);
@@ -429,7 +442,7 @@ export function createForum(ctx, { page, postReply = submitThreadReply, now = Da
     const history = compact ? data.readings.map(({ floors, ...row }) => ({ ...row, floorCount: floors.length })) : data.readings;
     return {
       config: cfg, auth, reading: history[0], history, visits: data.visits,
-      samples: data.samples, busy: Boolean(active) || manualDiscovery, status, nextVisitAt: nextVisitAt(cfg),
+      samples: data.samples, busy: busy(), status, nextVisitAt: nextVisitAt(cfg), historyLearning: historyLearning.snapshot(),
     };
   }
 
@@ -478,24 +491,34 @@ export function createForum(ctx, { page, postReply = submitThreadReply, now = Da
   }
 
   return {
+    async close() { historyLearning.cancel(); await historyLearning.wait(); },
     readings: () => data.readings,
     learningEnabled: () => config().learn,
     learnedExpressions: () => config().learn ? data.samples : [],
     backgroundTick() {
       const cfg = config();
-      if (!active && !manualDiscovery && !ctx.signal.aborted && cfg.auto &&
+      if (!busy() && !ctx.signal.aborted && cfg.auto &&
         (nextVisitAt(cfg) ?? 0) <= now()) void start(() => visit("auto"), true).catch(() => {});
     },
     async invoke(cmd, value) {
       const args = value && typeof value === "object" ? value : {};
       if (cmd === "model-profiles") return modelProfiles();
       if (cmd === "state") return state(args.compact === true);
+      if (cmd === "learn-history") {
+        historyLearning.start();
+        if (args.background === false) await historyLearning.wait();
+        return state(args.compact === true);
+      }
+      if (cmd === "cancel-history-learning") {
+        historyLearning.cancel();
+        return state(args.compact === true);
+      }
       if (cmd === "draft-reply" || cmd === "post-reply") {
         const rejectReply = message => {
           if (cmd === "draft-reply") throw new Error(message);
           return { outcome: "rejected", message };
         };
-        if (active || manualDiscovery) return rejectReply("请等当前贴吧操作结束");
+        if (busy()) return rejectReply("请等当前贴吧操作结束");
         let tid;
         try { tid = threadId(args.url); }
         catch { return rejectReply("请输入贴吧帖子链接"); }
@@ -517,7 +540,7 @@ export function createForum(ctx, { page, postReply = submitThreadReply, now = Da
         }
       }
       if (cmd === "auth-save" || cmd === "auth-clear" || cmd === "auth-check") {
-        if (active || manualDiscovery) throw new Error("请等本轮逛吧结束后再管理登录会话");
+        if (busy()) throw new Error("请等本轮贴吧任务结束后再管理登录会话");
         manualDiscovery = true;
         try {
           if (cmd === "auth-check") await checkSession(barName(args.bar));
@@ -540,8 +563,9 @@ export function createForum(ctx, { page, postReply = submitThreadReply, now = Da
         if (Object.hasOwn(args, "bar") && !Object.hasOwn(args, "bars")) next.bars = [args.bar];
         ctx.signal.throwIfAborted();
         ctx.storage.set("config", configFrom(next));
+        if (args.learn === false) historyLearning.cancel();
       } else if (cmd === "discover") {
-        if (active || manualDiscovery) throw new Error("昔涟正在逛吧，请等本轮结束");
+        if (busy()) throw new Error("昔涟正在处理贴吧任务，请等本轮结束");
         manualDiscovery = true;
         try { return await discover(selectedBar(args.bar) || config().bar); }
         finally { manualDiscovery = false; }

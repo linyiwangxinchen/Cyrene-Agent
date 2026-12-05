@@ -98,6 +98,15 @@
           <p class="muted" id="learning-help">读取学习设置中…</p>
         </div>
       </div>
+      <div class="spacer">
+        <div class="actions">
+          <button type="button" id="history-learning-start">从历史记录补学表达</button>
+          <button type="button" id="history-learning-cancel" hidden>取消补学</button>
+        </div>
+        <p class="muted">使用当前配置的模型，重新整理已保存的楼层原文。保留手记与阅读时间；缺少原文会跳过。再次点击可继续未完成的部分。</p>
+        <progress id="history-learning-progress" aria-label="历史表达补学进度" max="1" value="0" hidden></progress>
+        <p id="history-learning-status" class="meta" role="status" aria-live="polite"></p>
+      </div>
       <div id="samples" class="sample-grid"></div>
       <button type="button" id="more-samples" class="more" hidden>查看更多表达</button>
     </section>

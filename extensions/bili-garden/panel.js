@@ -83,7 +83,7 @@
         if (control)
           control.disabled =
             control.id === "run" &&
-            Boolean(state.data?.run || state.data?.environment?.installing);
+            Boolean(state.data?.run || state.data?.historyLearning?.status === "running" || state.data?.environment?.installing);
       }
     };
   function show(title, content) {
@@ -279,7 +279,7 @@
     $("garden").setAttribute("aria-busy", "false");
     const elapsed = d.run ? Math.floor((Date.now() - d.run.started) / 1000) : null;
     const signature = JSON.stringify([d.account, d.stats.picked, d.config.perDay,
-      d.environment.installing, d.environment.installed, d.config.autoRun, d.run?.id, d.run?.phase, elapsed]);
+      d.environment.installing, d.environment.installed, d.config.autoRun, d.run?.id, d.run?.phase, elapsed, d.historyLearning]);
     if (signature !== statusSignature) replace(
       $("status"),
       h(
@@ -333,10 +333,11 @@
             " 秒",
           )
         : null,
+      d.historyLearning?.status === "running" ? h("div", { class: "progress" }, `正在补学历史表达 · ${d.historyLearning.processed}/${d.historyLearning.total}`) : null,
     );
     statusSignature = signature;
-    $("run").disabled = Boolean(d.run || d.environment.installing);
-    $("cancel").hidden = !d.run && !d.environment.installing;
+    $("run").disabled = Boolean(d.run || d.environment.installing || d.historyLearning?.status === "running");
+    $("cancel").hidden = !d.run && !d.environment.installing && d.historyLearning?.status !== "running";
     if ($("environment-log")) {
       const log = (d.environment.log || []).join("\n");
       if ($("environment-log").textContent !== log) $("environment-log").textContent = log;
@@ -496,6 +497,18 @@
         ),
       ),
     );
+    const learning = d.historyLearning;
+    const running = learning?.status === "running";
+    const startLearning = button("从历史记录补学表达", safely(() => action("learn-history", {}, "已开始从历史记录补学表达")));
+    startLearning.disabled = Boolean(!d.config.learnExpressions || d.run || d.environment.installing || running);
+    const learningLabels = { running: "正在补学", complete: "补学完成", cancelled: "已停止，可继续", interrupted: "上次中断，可继续", partial: "部分未完成，可重试", failed: "补学未完成，可重试" };
+    box.append(h("section", { class: "entry", "aria-label": "历史表达补学" },
+      h("div", { class: "buttons" }, startLearning, running ? button("取消补学", safely(() => action("cancel-history-learning", {}, "已请求停止，完成进度会保留"))) : null),
+      h("p", { class: "muted" }, "使用当前配置的模型，整理已保存的字幕、转写和评论，补全表达及接法。保留原手记；缺少原文会跳过，再次点击可继续未完成的部分。"),
+      learningLabels[learning?.status] ? h("div", { role: "status", "aria-live": "polite" },
+        h("progress", { max: Math.max(1, learning.total), value: learning.processed, "aria-label": "历史表达补学进度" }),
+        h("p", {}, `${learningLabels[learning.status]} · ${learning.processed}/${learning.total} 条历史 · 整理表达 ${learning.learned} 条 · 跳过 ${learning.skipped} · 失败 ${learning.failed}${learning.current ? " · " + learning.current : ""}${learning.reason === "model_failures" ? " · 连续失败已暂停，请检查模型配置后继续" : ""}`))
+        : h("p", { class: "meta" }, d.config.learnExpressions ? "可以补学已经收录过的历史。" : "先在设置中开启表达学习。")));
     if (!d.reports.length)
       box.append(empty("读完一轮视频后，昔涟会在这里留下手记。"));
     for (const r of d.reports)
@@ -968,6 +981,13 @@
             `${labels[r.status] || r.status} · ${r.kind === "guard" ? "评论守护" : r.kind === "question" ? "视频追问" : "发现视频"}`,
           ),
           h("div", { class: "meta" }, fmtTime(r.started)),
+          r.expressionLearning ? h("p", { class: r.expressionLearning.status === "failed" ? "error" : "meta" },
+            r.expressionLearning.status === "learned" ? `本轮收录 ${r.expressionLearning.count} 条表达`
+              : r.expressionLearning.status === "failed" ? "表达整理未完成；已读视频和手记已保留"
+                : r.expressionLearning.status === "disabled" ? "表达学习已关闭"
+                  : r.expressionLearning.reason === "learning_tool_denied" ? "表达学习工具已被禁用"
+                  : r.expressionLearning.status === "skipped" ? "本轮未进行表达整理"
+                    : "已检查本轮资料，没有可收录的日常表达") : null,
           r.error ? h("p", { class: "error" }, r.error) : null,
           r.usage
             ? h(
@@ -1038,7 +1058,7 @@
     // Polling unrelated task progress must not redraw the user's current page.
     const view = state.tab === "queue" ? d.videos.filter(v => v.queueStatus === "queued").map(videoView)
       : state.tab === "discover" ? [d.videos.filter(v => v.picked && v.feedback !== "dislike").map(videoView), d.questions.slice(0, 8)]
-      : state.tab === "notes" ? [d.reports, d.memories]
+      : state.tab === "notes" ? [d.reports, d.memories, d.expressions, d.historyLearning, d.config.learnExpressions, Boolean(d.run || d.environment.installing)]
       : state.tab === "actions" ? [d.actions, d.guard, d.cooldown?.until > Date.now() ? d.cooldown : null]
       : [d.config, d.account, d.environment, d.profiles, d.charter, d.runs, d.events];
     const signature = JSON.stringify([state.tab, view]);

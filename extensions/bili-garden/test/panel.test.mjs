@@ -109,3 +109,37 @@ test("发现卡片展示视频自己的分享话，并标明自动识别的来�
   assert.match(card.textContent, /本地语音转写，可能有识别误差/);
   assert.match(card.textContent, /转写提到了浇花的时间/);
 });
+
+test("手记里的历史补学可启动、更新表达列表和取消，关闭学习时禁用入口", async t => {
+  const f = await fixture(t);
+  f.state.data.config.learnExpressions = true;
+  f.poll(); await until(() => f.d.querySelector("#garden").getAttribute("aria-busy") === "false");
+  await new Promise(setImmediate);
+  f.button("手记").click();
+  assert.equal(f.button("从历史记录补学表达").disabled, false);
+  f.state.hook = command => {
+    if (command === "learn-history") {
+      f.state.data.historyLearning = { status: "running", total: 2, processed: 0, learned: 0, skipped: 0, failed: 0 };
+      return { started: true };
+    }
+    if (command === "cancel-history-learning") {
+      f.state.data.historyLearning.status = "cancelled";
+      return { cancelled: true };
+    }
+  };
+  f.button("从历史记录补学表达").click();
+  await until(() => f.button("取消补学") && !f.d.querySelector("#run").getAttribute("aria-busy"));
+  assert.equal(f.button("从历史记录补学表达").disabled, true);
+  assert.equal(f.d.querySelector("#run").disabled, true);
+  Object.assign(f.state.data.historyLearning, { processed: 1, learned: 1 });
+  f.state.data.expressions = [{ id: "sample", quote: "你可算来了", scene: "老朋友回来打招呼", source: "字幕" }];
+  f.poll();
+  await until(() => f.d.querySelector('[aria-label="历史表达补学进度"]').value === 1);
+  assert.match(f.d.querySelector("#page").textContent, /你可算来了/);
+  f.button("取消补学").click();
+  await until(() => !f.button("取消补学") && !f.button("从历史记录补学表达").disabled);
+  assert.match(f.d.querySelector("#page").textContent, /已停止，可继续.*1\/2/);
+  f.state.data.config.learnExpressions = false; f.poll();
+  await until(() => f.button("从历史记录补学表达").disabled);
+  assert.equal(f.calls.filter(cmd => cmd === "learn-history").length, 1);
+});

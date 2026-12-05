@@ -52,6 +52,7 @@ export function listVideoExpressionEvidence(store, limit) {
     return { id: row.id, quote: row.quote, at: row.at,
       source: row.evidence ?? { kind: "legacy", id: row.id, unit, url: row.source },
       topics: [row.scene], ...(situation ? { cues: [situation] } : {}), ...(strategy ? { strategy } : {}),
+      ...(typeof row.delivery === "string" ? { delivery: row.delivery } : {}),
     };
   });
 }
@@ -64,6 +65,7 @@ export function rememberExpression(
   evidence,
   style = {},
   reference,
+  { refreshMetadata = false } = {},
 ) {
   quote = String(quote ?? "").trim();
   scene = String(scene ?? "").trim();
@@ -87,18 +89,18 @@ export function rememberExpression(
   const id = existing?.id ?? key;
   const technique = strategies.has(style.style) ? style.style : existing?.style;
   if (existing && (!reference || reference.kind === "legacy" && existing.evidence?.kind !== "legacy"
-    || existing.evidence?.version === reference.version && existing.evidence?.id === reference.id && technique === existing.style)) return existing;
+    || !refreshMetadata && existing.evidence?.version === reference.version && existing.evidence?.id === reference.id && technique === existing.style)) return existing;
   return store.put("expression", id, {
     id,
     source,
     quote,
     scene,
     ...(technique ? { style: technique } : {}),
-    cue: typeof style.cue === "string" ? style.cue.slice(0, 12) : undefined,
+    cue: typeof style.cue === "string" ? style.cue.slice(0, 12) : existing?.cue,
     delivery:
       typeof style.delivery === "string"
         ? style.delivery.slice(0, 100)
-        : undefined,
+        : existing?.delivery,
     ...(reference ? { evidence: reference } : {}),
     at: existing?.at ?? Date.now(),
   });
