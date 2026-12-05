@@ -5,6 +5,16 @@ Cyrene-Agent 的版本变更记录。格式参考 [Keep a Changelog](https://kee
 
 > 本文件由 `pnpm run release` 生成，请勿手工编辑；需要调整措辞请改写对应的提交信息。
 
+## [1.3.7-17](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7-16...v1.3.7-17) (2026-12-06)
+
+### 新增
+
+* **表达学习:** 支持从历史阅读记录补学表达 ([639e6b3](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/639e6b338e67df0fafe23b255c65a303c5a90332))
+
+### 修复
+
+* **聊天:** 修复主动消息与手机私聊表达 ([ae27e21](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/ae27e216ebec425505a6f338abeac90caafc902e))
+
 ## [1.3.7-16](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7-14...v1.3.7-16) (2026-12-05)
 
 ### 修复
