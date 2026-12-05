@@ -5,6 +5,12 @@ Cyrene-Agent 的版本变更记录。格式参考 [Keep a Changelog](https://kee
 
 > 本文件由 `pnpm run release` 生成，请勿手工编辑；需要调整措辞请改写对应的提交信息。
 
+## [1.3.7-16](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7-14...v1.3.7-16) (2026-12-05)
+
+### 修复
+
+* **QQ机器人:** 支持沙箱收发并提示白名单拦截 ([aa1c2a8](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/aa1c2a85b423da6b75efb726f40fb3aa424df4a2))
+
 ## [1.3.7-14](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7-13...v1.3.7-14) (2026-12-04)
 
 ### 修复
