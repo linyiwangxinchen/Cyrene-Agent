@@ -274,7 +274,7 @@ function materializeNodes(
         ? node.entry.payload.attachments
         : node.entry.payload.replacementUser?.attachments;
       messages.push({
-        role: "user", content: node.text,
+        role: "user", content: node.text, at: node.entry.at,
         ...(attachments?.length ? { userAttachments: structuredClone(attachments) } : {}),
       });
       sourceSeqs.push(node.entry.seq);
@@ -282,7 +282,7 @@ function materializeNodes(
     }
     if (node.kind === "compaction") continue;
     const payload = node.entry.payload;
-    messages.push(payload);
+    messages.push({ ...payload, at: node.entry.at });
     sourceSeqs.push(node.entry.seq);
     if (!payload.toolCalls?.length) continue;
 

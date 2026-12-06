@@ -6,11 +6,12 @@ import { recordRecentMemoryInjection } from "../memory/recent-injected-memory";
 import { l2DmaeManager } from "../memory/l2-dmae-manager";
 import { toolRegistry } from "./tools/registry/tool-registry";
 import { isMemoryEnabled, isPersonalMemoryEnabled } from "../memory/memory-mode";
-import { selectOwnerL2Memories, selectOwnerProfileFields } from "../memory/memory-owner-recall";
+import { activeMemorySourceFacts, selectOwnerL2Memories, selectOwnerProfileFields } from "../memory/memory-owner-recall";
+import { memoryTimeLabel, MEMORY_CHRONOLOGY_RULE } from "../memory/memory-time-context";
 import { readMemoryEpisodes } from "../memory/memory-episode-recall";
 import { buildRecallQueryPlan, type RecallQueryPlan } from "../memory/recall-query-plan";
 import type { MemoryFactObserver } from "../memory/memory-mention-types";
-import { candidateSources } from "../memory/memory-source-policy";
+import { candidateSources, memorySourceKey } from "../memory/memory-source-policy";
 
 export { ToolCallResult } from "./types";
 
@@ -26,7 +27,7 @@ export { buildToneInjection } from "./tone-injector";
  * 构建相关记忆注入：返回经 V5 DMAE 排序后的 active L2 记忆，以及实体关系。
  * L2 DMAE 状态更新由调用方（call-prompt-builder.ts）在调用本函数前完成。
  */
-export async function buildMemoryInjection(_userInput: string, onFact?: MemoryFactObserver): Promise<string> {
+export async function buildMemoryInjection(_userInput: string, onFact?: MemoryFactObserver, timezone?: string): Promise<string> {
   if (!isMemoryEnabled()) return "";
   const parts: string[] = [];
 
@@ -36,15 +37,18 @@ export async function buildMemoryInjection(_userInput: string, onFact?: MemoryFa
     const activeL2 = await l2DmaeManager.getActiveL2ForPrompt(allL2, 4);
     recordRecentMemoryInjection(activeL2.map((l2) => l2.id));
     if (activeL2.length > 0) {
+      const sources = [...new Map(activeL2.flatMap(candidateSources).map(source => [memorySourceKey(source), source])).values()];
+      const sourceFacts = await activeMemorySourceFacts(sources);
+      const facts = new Map(sources.map((source, index) => [memorySourceKey(source), sourceFacts[index]]));
       const annotated = activeL2.map((l2) => {
         onFact?.({ text: l2.content, kind: l2.mentionKind ?? "unknown", sources: candidateSources(l2) });
         const sourceQuote = l2.sourceQuote ?? l2.triggerText;
         const hasConflict = !!(l2.conflictWith && l2.conflictWith.length > 0);
         const conflictSuffix = hasConflict ? " ⚠️（该信息可能存在矛盾记录）" : "";
         const quoteSuffix = sourceQuote ? `（原文：${sourceQuote}）` : "";
-        return `· ${l2.content}${conflictSuffix}${quoteSuffix}`;
+        return `· ${memoryTimeLabel(l2.createdAt, candidateSources(l2).map(source => facts.get(memorySourceKey(source))), timezone)} ${l2.content}${conflictSuffix}${quoteSuffix}`;
       });
-      parts.push("【相关记忆】\n以下是历史背景，仅在与当前问题相关时引用；以最新用户消息及明确纠正为准，不把旧目标当作本轮任务。\n" + annotated.join("\n"));
+      parts.push("【相关记忆】\n以下是历史背景，仅在与当前问题相关时引用；以最新用户消息及明确纠正为准，不把旧目标当作本轮任务。\n" + MEMORY_CHRONOLOGY_RULE + "\n" + annotated.join("\n"));
     }
   } catch (err) {
     if (isDimensionMismatchError(err)) {
@@ -65,6 +69,7 @@ export async function buildVectorMemoryContext(query: string, plan?: RecallQuery
   return content.length === 0 ? "" : [
     "【相关事件记忆】",
     "这份资料来自旧的用户消息，只作背景。与本轮明确说明冲突时，以本轮用户说明为准。",
+    MEMORY_CHRONOLOGY_RULE,
     ...content.map(item => `- ${item}`),
   ].join("\n");
 }

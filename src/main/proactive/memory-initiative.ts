@@ -20,11 +20,11 @@ export function isMemoryFollowupAtomOpen(atom: SocialAtom | undefined, now: numb
 export function memoryFollowupOpportunities(atoms: readonly SocialAtom[], now: number, conversationId: string): InitiativeOpportunityInput[] {
   return atoms
     .filter((atom) => atom.conversationId === conversationId && isMemoryFollowupAtomOpen(atom, now)
-      && now - atom.createdAt >= MEMORY_FOLLOWUP_DELAY_MS && now - atom.createdAt <= MEMORY_FOLLOWUP_MAX_AGE_MS)
-    .sort((left, right) => right.createdAt - left.createdAt)
+      && now - (atom.sourceAt ?? atom.createdAt) >= MEMORY_FOLLOWUP_DELAY_MS && now - (atom.sourceAt ?? atom.createdAt) <= MEMORY_FOLLOWUP_MAX_AGE_MS)
+    .sort((left, right) => (right.sourceAt ?? right.createdAt) - (left.sourceAt ?? left.createdAt))
     .slice(0, 2)
     .map((atom) => {
-      const occurredAt = atom.createdAt + MEMORY_FOLLOWUP_DELAY_MS;
+      const occurredAt = (atom.sourceAt ?? atom.createdAt) + MEMORY_FOLLOWUP_DELAY_MS;
       return {
         id: `memory:${atom.id}`, source: MEMORY_FOLLOWUP_SOURCE, sourceEventId: atom.id, evidenceVersion: 1, conversationId,
         motive: "followup" as const, summary: atom.content,

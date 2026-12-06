@@ -2928,7 +2928,10 @@
       "reset": "Reset to default",
       "cancel": "Cancel",
       "proactiveDensity": "Willingness to share",
-      "proactiveDensityDescription": "Quiet is more selective. Active makes room for interesting discoveries and passing thoughts, while still allowing time for her own activities.",
+      "proactiveDensityDescription": "Quiet is more selective. Active also makes room for spontaneous conversation and affection. Unanswered messages are followed only by independent shares, spaced further apart.",
+      "proactivePresencePreset": "More often",
+      "proactivePresencePresetDescription": "Choose Active with a daily cap of 12, for a rhythm of about 8–12 small shares and affectionate messages. Save to apply. Actual frequency depends on uptime, quiet hours and suitable topics.",
+      "proactivePresencePresetApply": "Use this rhythm",
       "proactiveActive": "Active",
       "proactiveDiagnostics": "Advanced settings and diagnostics"
     }

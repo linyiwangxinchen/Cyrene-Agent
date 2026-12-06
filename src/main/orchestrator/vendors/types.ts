@@ -96,6 +96,8 @@ export interface ProviderReplay {
  */
 export interface ChatMessage {
   role: "system" | "user" | "assistant" | "tool";
+  /** Original transcript timestamp; only prompt assembly uses it, never a vendor wire field. */
+  at?: number;
   content?: ChatMessageContent;
   /** assistant 上的工具调用（统一结构，OpenAI wire 再转成 tool_calls[].function）。 */
   toolCalls?: ToolCall[];

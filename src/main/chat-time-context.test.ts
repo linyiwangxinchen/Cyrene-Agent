@@ -105,7 +105,31 @@ describe("chat time context", () => {
     expect(buildConversationTimeContext([
       { role: "assistant", content: "上一条", at: Date.UTC(2026, 6, 13, 2, 0) },
       { role: "user", content: "本轮" },
-    ], "Asia/Taipei").timeContext).toBe("");
+    ], "Asia/Taipei").timeContext).not.toContain("距离上一条有效聊天消息");
+  });
+
+  it("keeps both sides' dates across a year boundary and does not guess missing or future times", () => {
+    const now = Date.parse("2027-01-02T10:00:00+08:00");
+    const result = buildConversationTimeContext([
+      { role: "user", content: "明天去看展", at: Date.parse("2026-12-31T23:55:00+08:00") },
+      { role: "assistant", content: "好呀", at: Date.parse("2027-01-01T00:05:00+08:00") },
+      { role: "user", content: "时间不对", at: now + 1 },
+    ], "Asia/Shanghai", now);
+    expect(result.timeContext).toContain("2026-12-31 23:55");
+    expect(result.timeContext).toContain("昔涟，发送时间：2027-01-01 00:05");
+    expect(result.messages[1].content).toBe("好呀");
+    expect(result.cleanMessages[2].at).toBeUndefined();
+    expect(result.timeContext).toContain("用户，发送时间：未知");
+  });
+
+  it("preserves multimodal content while the time index only previews text", () => {
+    const content = [{ type: "text", text: "这张图怎么样" }, { type: "image_url", image_url: { url: "data:image/png;base64,PRIVATEIMAGE" } }];
+    const result = buildConversationTimeContext([
+      { role: "user", content, at: Date.parse("2026-12-06T09:00:00+08:00") },
+    ] as unknown as import("./chat-time-context").ChatContextMessage[], "Asia/Shanghai");
+    expect(result.timestampedMessages[0].content).toEqual(content);
+    expect(result.timeContext).toContain("这张图怎么样");
+    expect(result.timeContext).not.toContain("PRIVATEIMAGE");
   });
 
   it("strips leaked leading chat timestamp metadata from model replies", () => {

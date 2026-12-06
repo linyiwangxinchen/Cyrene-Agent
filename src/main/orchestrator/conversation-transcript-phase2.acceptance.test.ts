@@ -65,7 +65,8 @@ function assertCanonicalContinuity(
   messages: Array<{ role: string; content?: unknown }>,
   options: { compacted?: boolean; expectSecond?: boolean } = {},
 ): void {
-  const userContents = messages.filter((message) => message.role === "user").map((message) => message.content);
+  const userContents = messages.filter((message) => message.role === "user").map((message) =>
+    typeof message.content === "string" ? message.content.replace(/^<internal_context>[\s\S]*?<\/internal_context>\s*/u, "") : message.content);
   if (options.expectSecond) expect(userContents).toContain("second turn");
   if (!options.compacted) expect(userContents.some((content) => String(content).startsWith("edited first turn"))).toBe(true);
   expect(messages.filter((message) => message.role === "assistant").length).toBeGreaterThan(0);

@@ -14,6 +14,7 @@ import { normalizeUiLanguage } from "../../shared/ui-language";
 import {
   DEFAULT_PROACTIVE_TARGET_SCORE,
   DEFAULT_PROACTIVE_DENSITY,
+  DEFAULT_PROACTIVE_DAILY_LIMIT,
   DEFAULT_PROACTIVE_QUIET_START_MINUTE,
   DEFAULT_PROACTIVE_QUIET_END_MINUTE,
   normalizeChatSocialContextEnabled,
@@ -81,7 +82,7 @@ const DEFAULT_GENERAL_SETTINGS: GeneralSettings = {
   proactiveTargetScore: DEFAULT_PROACTIVE_TARGET_SCORE,
   proactiveQuietStartMinute: DEFAULT_PROACTIVE_QUIET_START_MINUTE,
   proactiveQuietEndMinute: DEFAULT_PROACTIVE_QUIET_END_MINUTE,
-  proactiveDailyLimit: 3,
+  proactiveDailyLimit: DEFAULT_PROACTIVE_DAILY_LIMIT,
   companionPluginSharingEnabled: false,
   proactiveExpressionSources: [],
   ttsEngine: "off",

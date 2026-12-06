@@ -242,7 +242,7 @@ function silenceBonus(ctx: ProactiveTriggerContext): number {
 }
 
 /** 未回复惩罚。 */
-function unansweredPenalty(unansweredCount: 0 | 1 | 2): number {
+function unansweredPenalty(unansweredCount: number): number {
   if (unansweredCount === 0) return 0;
   if (unansweredCount === 1) return -18;
   return -100;

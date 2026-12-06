@@ -1,4 +1,4 @@
-import { canAskAboutRecentWellbeing, relationshipOpportunities, standaloneCareOpportunity, standaloneCareWindowDate, STANDALONE_CARE_SCENE, userCareOpportunity } from "./relationship-opportunities";
+import { canAskAboutRecentWellbeing, relationshipOpportunities, standaloneCareOpportunity, standaloneCareWindowDate, STANDALONE_CARE_SCENE, userCareOpportunity, REQUESTS_SPACE } from "./relationship-opportunities";
 import { followupIdFromScene, followupOpportunities } from "./followup-opportunities";
 import { createCompanionLifeStore, type CompanionDeliveryReviewStatus, type CompanionLifeObservationKind, type CompanionLifeStore, type CompanionMoment } from "./companion-life";
 import { bilibiliShareProse, bilibiliVideoSource, type BilibiliVideoEvidence } from "./bilibili-share";
@@ -42,7 +42,8 @@ import { canCommitProactiveMessage, canStartProactiveGeneration } from "./proact
 import { loadProactiveState, saveProactiveState } from "./proactive-state-store";
 import { createProactiveTrigger, formatLocalDate, getZonedDateParts, type ProactiveOpportunity, type ProactiveTriggerController } from "./proactive-trigger";
 import { runProactiveModel } from "./proactive-model";
-import { DEFAULT_PROACTIVE_TARGET_SCORE, normalizeProactiveDensity } from "../../shared/preferences";
+import { DEFAULT_PROACTIVE_DAILY_LIMIT, DEFAULT_PROACTIVE_TARGET_SCORE, normalizeProactiveDensity } from "../../shared/preferences";
+import { COMPANION_PRESENCE_SOURCE, companionPresenceOpportunity } from "./companion-presence";
 import { InitiativeOpportunityStore, type InitiativeOpportunityInput } from "./initiative-opportunities";
 import { worldInitiativeOpportunities, boredomInitiativeOpportunity, relatedConversationOpportunity } from "./world-initiative";
 import type { ProactiveCandidate, ProactiveCommitIntent, ProactiveEvaluationStatus, ProactiveRuntimeSnapshot, ProactiveDeliveryContext } from "./proactive-types";
@@ -132,7 +133,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
   let generationShares: {
     history: ProactiveHistoryTurn[]; ordinary: ProactiveHistoryTurn[]; worldShare: boolean; careStale?: boolean;
     /** Material for the compose step, frozen with the decision prompt. */
-    compose?: { persona: string; personMemory: string; history: ProactiveHistoryTurn[]; timezone: string; replyBurden?: ProactiveCandidate["replyBurden"]; bilibiliVideo?: BilibiliVideoEvidence };
+    compose?: { persona: string; personMemory: string; history: ProactiveHistoryTurn[]; timezone: string; replyBurden?: ProactiveCandidate["replyBurden"]; bilibiliVideo?: BilibiliVideoEvidence; sourceContext?: string };
     /** 主动自拍：先生成图片，再写配文。 */
     selfie?: { scene: string; conversationId: string };
   } = { history: [], ordinary: [], worldShare: false };
@@ -201,6 +202,10 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
       if (standaloneCareWindowDate(clock.localDate, clock.localHour) !== opportunity.evidenceVersion) return "care_source_time_not_suitable";
       if (loadProactiveState().unansweredCount !== 0) return "unanswered_limit";
     }
+    if (opportunity.source === COMPANION_PRESENCE_SOURCE) {
+      if (!opportunity.conversationId || isGroupBoundConversation(opportunity.conversationId)) return "care_source_private_chat_required";
+      if (normalizeProactiveDensity(options.loadGeneralSettings().proactiveDensity) !== "active") return "disabled";
+    }
     if (opportunity.source === "amphoreus") {
       const personal = worldStore.worldView().amphoreus?.personal;
       if (!personal?.changes.some(change => change.eventId === opportunity.sourceEventId && String(change.version) === String(opportunity.evidenceVersion))) return "world_source_changed";
@@ -268,7 +273,8 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
     // ordinary session is the current conversation and the proactive session
     // remains the singleton dedicated history.
     const sessions = await chatsStore.listSessions();
-    const ordinaryMeta = sessions.find((session) => session.purpose !== "proactive-chat");
+    const ordinaryMeta = sessions.find(session => !session.purpose && session.mode === "chat" && !isGroupBoundConversation(session.id))
+      ?? sessions.find((session) => session.purpose !== "proactive-chat");
     const proactiveMeta = sessions.find((session) => session.purpose === "proactive-chat");
     const [ordinaryProjection, proactiveProjection] = await Promise.all([
       ordinaryMeta ? conversationJournal.readProjection(ordinaryMeta.id) : Promise.resolve(null),
@@ -307,6 +313,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
       quietStartMinute: settings.proactiveQuietStartMinute,
       quietEndMinute: settings.proactiveQuietEndMinute,
       dailyLimit: settings.proactiveDailyLimit,
+      density: normalizeProactiveDensity(settings.proactiveDensity),
       idleSec,
       enabled: settings.proactiveChatMode === "on" && !getRelationshipStore().getControls().paused,
       conversationBusy: normalConversationBusyCount > 0,
@@ -391,11 +398,11 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
     const recentTopic = histories.ordinary.slice(-4).map((turn) => turn.content).join("\n");
     const retrievalQuery = `${candidate.sceneId}\n${recentTopic}`.trim();
     const mentionCandidates: MemoryMentionFact[] = [];
-    const [profileContext, memoryContext] = standaloneCare || memoryMode === "off" || target !== "local" || !histories.careAllowed ? ["", ""] : await Promise.all([
+    const [profileContext, memoryContext] = memoryMode === "off" || target !== "local" || !histories.careAllowed ? ["", ""] : await Promise.all([
       buildAlwaysOnContext(retrievalQuery, histories.ordinary.map((turn) => ({ role: turn.role, content: turn.content }))).catch(() => ""),
-      buildMemoryInjection(retrievalQuery, fact => mentionCandidates.push(fact)).catch(() => ""),
+      buildMemoryInjection(retrievalQuery, fact => mentionCandidates.push(fact), resolveChatContextTimezone(loadUserProfile().timezone)).catch(() => ""),
     ]);
-    const relationshipContext = !standaloneCare && target === "local"
+    const relationshipContext = target === "local"
       ? await buildRelationshipContext(historyTarget?.conversationId ?? historyTarget?.sessionId ?? "proactive-local", true, undefined, false, false) : "";
     const state = loadProactiveState();
     const snapshot = getProactiveRuntimeSnapshot();
@@ -403,7 +410,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
     generationDeliveryContext.timezone = snapshot.timezone;
     const memoryConversationId = histories.conversationId ?? historyTarget?.conversationId;
     const memoryScope = target === "local" ? "owner" : generationRecipient?.recipientScope;
-    const personAtoms = !standaloneCare && memoryMode !== "off" && memoryScope && memoryConversationId && histories.careAllowed
+    const personAtoms = memoryMode !== "off" && memoryScope && memoryConversationId && histories.careAllowed
       ? await filterActiveSocialAtoms(options.listPersonMemory?.(memoryConversationId, snapshot.now, memoryScope) ?? []) : [];
     const personMemory = buildPersonMemoryContext(personAtoms, retrievalQuery, { now: snapshot.now, timezone: snapshot.timezone }).contextBlock;
     if (followup || initiative?.source === "user_care" || initiative?.source === MEMORY_FOLLOWUP_SOURCE || standaloneCare) mentionCandidates.length = 0;
@@ -425,17 +432,18 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
     const expressionQuery = ["日常聊天 接话", moment?.bilibiliVideo?.title].filter(Boolean).join(" ").slice(0, 300);
     const expression = await selectProactiveExpression(expressionQuery, generationDeliveryContext, target);
     if (expression) generationDeliveryContext.expression = { query: expressionQuery, evidenceKey: expression.evidenceKey };
-    const composeHistory = standaloneCare ? [] : [...histories.ordinary, ...histories.proactive];
+    const composeHistory = [...histories.ordinary, ...histories.proactive];
     generationShares.compose = {
       persona: [buildProactivePersonaPrompt(), channelSystem, PRIVATE_CHAT_EXPRESSION, relationshipContext,
         expression?.text,
-        buildRecentPhrasingHint(composeHistory.slice().sort((a, b) => a.at - b.at).map(turn => ({ role: turn.role, content: turn.content })), target === "local" && !standaloneCare ? companion.relationship.userLabel : undefined)]
+        buildRecentPhrasingHint(composeHistory.slice().sort((a, b) => a.at - b.at).map(turn => ({ role: turn.role, content: turn.content })), target === "local" ? companion.relationship.userLabel : undefined)]
         .filter(part => part?.trim()).join("\n\n---\n\n"),
-      personMemory: [personMemory, mentions?.context].filter(Boolean).join("\n\n"),
+      personMemory: [personMemory, followup || initiative?.source === "user_care" || initiative?.source === MEMORY_FOLLOWUP_SOURCE || standaloneCare ? "" : memoryContext, mentions?.context].filter(Boolean).join("\n\n"),
       history: composeHistory,
       timezone: snapshot.timezone,
       replyBurden: candidate.replyBurden,
       bilibiliVideo: moment?.bilibiliVideo,
+      sourceContext: moment?.summary ?? candidate.momentSummary,
     };
     if (initiative?.source === SELFIE_SOURCE) {
       const life = currentLifeSnapshot(snapshot.now);
@@ -446,7 +454,13 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
       if (!histories.careAllowed) generationShares.careStale = true;
     }
     const lastUser = histories.ordinary.filter(turn => turn.role === "user").at(-1);
-    if (standaloneCare) {
+    if (initiative?.source === COMPANION_PRESENCE_SOURCE) {
+      generationShares.careStale = !companion.relationship.proactiveLifeEnabled || !histories.careAllowed
+        || snapshot.density !== "active" || companionPresenceOpportunity(lastUser, histories.conversationId, {
+          now: snapshot.now, localDate: snapshot.localDate, localHour: snapshot.localHour, localMinute: snapshot.localMinute,
+          lastActivity: histories.ordinary.at(-1)?.at,
+        })?.sourceEventId !== initiative.sourceEventId;
+    } else if (standaloneCare) {
       generationShares.careStale = !companion.relationship.proactiveLifeEnabled || !histories.careAllowed
         || standaloneCareOpportunity(lastUser, histories.conversationId, {
           now: snapshot.now, localDate: snapshot.localDate, localHour: snapshot.localHour, lastActivity: histories.ordinary.at(-1)?.at,
@@ -454,17 +468,18 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
     } else if (initiative?.source === "user_care") {
       generationShares.careStale = !histories.careAllowed || userCareOpportunity(lastUser, histories.conversationId, snapshot.now)?.evidenceVersion !== initiative.evidenceVersion;
     }
+    if (lastUser && REQUESTS_SPACE.test(lastUser.content)) generationShares.careStale = true;
     const careContext = followup ? { kind: "requested_followup" as const, at: followup.nextEligibleAt, topic: followup.topic }
       : initiative?.source === "user_care" ? { kind: "user_message" as const, at: initiative.occurredAt }
-      : rememberedAtom ? { kind: "remembered" as const, at: rememberedAtom.createdAt, topic: socialAtomDisplayText(rememberedAtom) }
+      : rememberedAtom ? { kind: "remembered" as const, at: rememberedAtom.sourceAt ?? Number.NaN, topic: socialAtomDisplayText(rememberedAtom) }
       : standaloneCare ? { kind: "standalone_care" as const }
       : undefined;
     return buildProactiveMessages({
       basePersona: buildProactivePersonaPrompt() + "\n\n" + relationshipContext,
       userProfile: profileContext,
       relevantMemory: [careContext ? "" : memoryContext, personMemory, mentions?.context].filter(part => part?.trim()).join("\n\n"),
-      ordinaryHistory: standaloneCare ? [] : histories.ordinary,
-      proactiveHistory: standaloneCare ? [] : histories.proactive,
+      ordinaryHistory: histories.ordinary,
+      proactiveHistory: histories.proactive,
       sceneId: candidate.sceneId,
       localNow: new Date(snapshot.now),
       idleSec: snapshot.idleSec,
@@ -761,7 +776,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
         if (candidate.opportunityId) initiativeStore.requeue(candidate.opportunityId, now);
       },
       validateCandidate: validateInitiative,
-      beforeModel: candidate => !candidate.opportunityId || initiativeStore.markAttempt(candidate.opportunityId, Date.now(), lifeDateKey(Date.now()), Math.min(60, Math.max(8, (options.loadGeneralSettings().proactiveDailyLimit ?? 3) * 2 + 4))),
+      beforeModel: candidate => !candidate.opportunityId || initiativeStore.markAttempt(candidate.opportunityId, Date.now(), lifeDateKey(Date.now()), Math.min(60, Math.max(8, (options.loadGeneralSettings().proactiveDailyLimit ?? DEFAULT_PROACTIVE_DAILY_LIMIT) * 2 + 4))),
       onOpportunityDecision: (candidate, decision, input) => {
         if (candidate.opportunityId) initiativeStore.resolve(candidate.opportunityId, decision, input);
       },
@@ -841,6 +856,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
             plan: selfie ? `${plan}\n${SELFIE_CAPTION_NOTE}` : plan,
             localNow: new Date(), timezone: compose.timezone, replyBurden: compose.replyBurden,
             bilibiliVideo: compose.bilibiliVideo,
+            sourceContext: compose.sourceContext,
           }),
           timeoutMs,
           parse: "message",
@@ -963,13 +979,26 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
         const lifeState = lifeStore.refreshState({ now: ctx.now, dateKey: ctx.localDate,
           ...(personal ? { energy: personal.energy, activity: personal.currentActivity?.activity === "rest" && personal.energy >= 55 ? "idle" : personal.currentActivity?.activity } : {}) });
         if (!companion.relationship.paused && companion.relationship.proactiveLifeEnabled) {
-          if (ctx.state.unansweredCount === 0 && (route === null || route.available)) {
+          if (route === null || route.available) {
             const histories = await getProactiveHistories(route?.available ? route.recipient : undefined, target);
             const lastUser = histories.ordinary.filter(turn => turn.role === "user").at(-1);
-            if (histories.careAllowed) {
+            if (lastUser && REQUESTS_SPACE.test(lastUser.content)) {
+              initiativeStore.suspend(ctx.now);
+              noCandidateReason = "held_user_message";
+              return [];
+            }
+            if (histories.careAllowed && normalizeProactiveDensity(settings.proactiveDensity) === "active") {
+              const presence = companionPresenceOpportunity(lastUser, histories.conversationId, {
+                now: ctx.now, localDate: ctx.localDate, localHour: ctx.localHour, localMinute: ctx.snapshot.localMinute,
+                lastActivity: histories.ordinary.at(-1)?.at,
+              });
+              if (presence) opportunities.push(presence);
+            }
+            if (histories.careAllowed && ctx.state.unansweredCount === 0) {
               const care = userCareOpportunity(lastUser, histories.conversationId, ctx.now);
               if (care) opportunities.push(care);
-              if (!care || !canAskAboutRecentWellbeing(care.occurredAt, ctx.now, ctx.localHour)) {
+              if (normalizeProactiveDensity(settings.proactiveDensity) !== "active"
+                && (!care || !canAskAboutRecentWellbeing(care.occurredAt, ctx.now, ctx.localHour))) {
                 const greeting = standaloneCareOpportunity(lastUser, histories.conversationId, {
                   now: ctx.now, localDate: ctx.localDate, localHour: ctx.localHour, lastActivity: histories.ordinary.at(-1)?.at,
                 });
@@ -1020,7 +1049,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
         };
         const selected = initiativeStore.select({ now: ctx.now, opportunities,
           density: normalizeProactiveDensity(settings.proactiveDensity), dayKey: ctx.localDate,
-          dailyAttemptLimit: Math.min(60, Math.max(8, (settings.proactiveDailyLimit ?? 3) * 2 + 4)),
+          dailyAttemptLimit: Math.min(60, Math.max(8, (settings.proactiveDailyLimit ?? DEFAULT_PROACTIVE_DAILY_LIMIT) * 2 + 4)),
           eligible: opportunity => !blockReason(opportunity) });
         const blockers = opportunities.map(blockReason);
         noCandidateReason = route && !route.available ? route.reason

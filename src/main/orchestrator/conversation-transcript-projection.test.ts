@@ -112,7 +112,7 @@ describe("conversation transcript projection", () => {
         message: { role: "user", visibility: "internal", content: "处理图片的后台命令已完成" } },
     };
     const entries: TranscriptEntry[] = [photo, pending];
-    const expectedPhoto = { role: "user", content: "按原图处理", userAttachments: photo.payload.attachments };
+    const expectedPhoto = { role: "user", content: "按原图处理", at: photo.at, userAttachments: photo.payload.attachments };
     for (const materialize of [buildFullModelContext, buildModelContextFromCompactedView, buildCompactionSourceView]) {
       expect(materialize(entries, noRuns).messages).toEqual([expectedPhoto]);
     }
@@ -157,7 +157,7 @@ describe("conversation transcript projection", () => {
     expect(reduceTranscriptProjection(entries, seed).messages).toEqual(full.messages);
     const rewind: TranscriptEntry = { seq: ++nextSeq, id: "rewind-background", at: nextSeq, kind: "turn_rewind",
       payload: { anchorUserTurnId: "background-user", disposition: "keep_user", reason: "regenerate" } };
-    expect(buildFullModelContext([...entries, rewind], noRuns).messages).toEqual([{ role: "user", content: "run a command" }]);
+    expect(buildFullModelContext([...entries, rewind], noRuns).messages).toEqual([{ role: "user", content: "run a command", at: first.at }]);
   });
   it("excludes retired completions and their obsolete compaction summary from every model view", () => {
     const first = user("workspace-user", "run a command");
@@ -172,7 +172,7 @@ describe("conversation transcript projection", () => {
       payload: { jobId: "B", sourceWorkspace: "B", message: { role: "user", visibility: "internal", content: "workspace B output" } } };
     const entries = [first, event, checkpoint, retirement, current];
     for (const materialize of [buildFullModelContext, buildModelContextFromCompactedView, buildCompactionSourceView]) {
-      expect(materialize(entries, noRuns).messages).toEqual([{ role: "user", content: "run a command" }, current.payload.message]);
+      expect(materialize(entries, noRuns).messages).toEqual([{ role: "user", content: "run a command", at: first.at }, current.payload.message]);
     }
     expect(entries).toContain(event);
     expect(reduceTranscriptProjection(entries).messages.map(message => message.content).filter(Boolean)).toEqual(["run a command"]);
@@ -187,8 +187,8 @@ describe("conversation transcript projection", () => {
       { seq: 6, id: "shell-retired:A", at: 6, kind: "background_event_retired", payload: { jobId: "A", sourceSeq: 2 } },
       { seq: 7, id: "B", at: 7, turnId: "B", revision: 1, kind: "user", payload: { text: "workspace B" } },
     ];
-    expect(buildModelContextFromCompactedView(entries, noRuns).messages).toEqual([{ role: "user", content: "workspace B" }]);
-    expect(buildCompactionSourceView(entries, noRuns).messages).toEqual([{ role: "user", content: "workspace B" }]);
+    expect(buildModelContextFromCompactedView(entries, noRuns).messages).toEqual([{ role: "user", content: "workspace B", at: 7 }]);
+    expect(buildCompactionSourceView(entries, noRuns).messages).toEqual([{ role: "user", content: "workspace B", at: 7 }]);
   });
 
   it("墓碑移除目标 user 及其尾部但不删除更早 UI 历史", () => {
@@ -481,9 +481,9 @@ describe("conversation transcript projection", () => {
     const nextUser = user("u2", "retry");
     const model = buildFullModelContext([assistantEntry, receipt, nextUser], noRuns);
     expect(model.messages).toHaveLength(3);
-    expect(model.messages[0]).toEqual(assistantEntry.payload);
+    expect(model.messages[0]).toEqual({ ...assistantEntry.payload, at: assistantEntry.at });
     expect(model.messages[1]).toEqual(expect.objectContaining({ role: "system", internal: expect.any(Object) }));
-    expect(model.messages[2]).toEqual({ role: "user", content: "retry" });
+    expect(model.messages[2]).toEqual({ role: "user", content: "retry", at: nextUser.at });
   });
 
   it("delivery receipt uses latest-wins and consumes the failure before the next user once", () => {
@@ -597,7 +597,7 @@ describe("conversation transcript projection", () => {
       runId: "run-1",
     });
     // 提示必须紧贴在「中断后第一个 user」之前
-    expect(model.messages[model.messages.indexOf(notes[0]) + 1]).toEqual({ role: "user", content: "换个方向" });
+    expect(model.messages[model.messages.indexOf(notes[0]) + 1]).toMatchObject({ role: "user", content: "换个方向" });
   });
 
   it("runtime_error 中断提示使用系统失败语义", () => {
@@ -651,7 +651,7 @@ describe("conversation transcript projection", () => {
       runId: "run-crash",
     });
     // 提示紧贴在崩溃后的第一个 user 之前
-    expect(model.messages[model.messages.indexOf(notes[0]) + 1]).toEqual({ role: "user", content: "继续" });
+    expect(model.messages[model.messages.indexOf(notes[0]) + 1]).toMatchObject({ role: "user", content: "继续" });
   });
 
   it("中断后的 user 产生 assistant 即闭合：后续轮次不再注入提示", () => {
@@ -695,7 +695,7 @@ describe("conversation transcript projection", () => {
     // 中断前的 assistant（含工具调用）不算闭合证据：提示仍要注入
     expect(notes).toHaveLength(1);
     expect(notes[0].content).toContain("用户主动停止");
-    expect(model.messages[model.messages.indexOf(notes[0]) + 1]).toEqual({ role: "user", content: "算了，改成先整理要点" });
+    expect(model.messages[model.messages.indexOf(notes[0]) + 1]).toMatchObject({ role: "user", content: "算了，改成先整理要点" });
   });
 
   it("中断后尚无新 user 时暂不注入：下一个 user 到达前的窗口保持干净", () => {

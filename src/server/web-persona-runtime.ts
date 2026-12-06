@@ -229,7 +229,7 @@ export class WebPersonaRuntime {
     // Keep the shared layer composer, but place context immediately before the real current turn.
     const composed = composePromptLayers({ stablePrefix, runtimeContext, mode }, time.timestampedMessages.slice(0, -1));
     composed.messages.push(time.timestampedMessages.at(-1)!);
-    return { ...composed, historyCount: time.timestampedMessages.length - 1, sampling, styleId, mode,
+    return { ...composed, historyCount: time.timestampedMessages.length - 1, sampling, styleId, mode, timezone,
       promptFiles: MODE_PROMPT_FILES[mode], worldSnapshot };
   }
 

@@ -5,6 +5,8 @@ export interface SocialTurnEvidence {
   id: string;
   role: "user" | "assistant";
   text: string;
+  /** Original transcript time, never the extraction/retry time. */
+  at?: number;
 }
 
 export interface SocialExtractionInput {
@@ -32,6 +34,8 @@ export interface SocialAtom {
   quoteOnly?: boolean;
   evidenceQuote: string;
   createdAt: number;
+  /** Time of the message containing evidenceQuote; absent for unverified legacy records. */
+  sourceAt?: number;
   expiresAt?: number;
   status: SocialAtomStatus;
   supersededByAtomId?: string;

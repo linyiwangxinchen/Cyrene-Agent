@@ -1,6 +1,7 @@
 import type { ChatMessage } from "../orchestrator/vendors/types";
 import type { GeneratedImageAttachment } from "../../shared/generated-image";
-import { resolveChatContextTimezone } from "../chat-time-context";
+import { buildConversationTimeContext, resolveChatContextTimezone } from "../chat-time-context";
+import { COMPANION_PRESENCE_SOURCE } from "./companion-presence";
 import { getZonedDateParts } from "./proactive-trigger";
 import { bilibiliEvidencePrompt, type BilibiliVideoEvidence } from "./bilibili-share";
 
@@ -19,7 +20,7 @@ export interface BuildProactiveMessagesInput {
   sceneId: string;
   localNow: Date;
   idleSec: number;
-  unansweredCount: 0 | 1 | 2;
+  unansweredCount: number;
   /**
    * 已 resolver 后的用户有效时区（合法 IANA 字符串）。
    * 所有本地时间解释（早晚判定、历史消息时间、当前时间）都基于该时区。
@@ -62,8 +63,13 @@ const PROACTIVE_SYSTEM = `[proactive_system]
 不要声称自己调用了工具、读取了屏幕或执行了任何外部动作。`;
 
 const CARE_SYSTEM = `[care_system]
-主动联系优先关心对方。有具体来由时，顺着对方亲口提过的事或约好要跟进的事，轻轻问一句近况，或者说一句不用回复也成立的关心。具体、简短，不催答，不诊断，不替对方总结情绪。
-过去说过的感受只代表当时。用一个轻轻的问候确认现在怎么样，不默认对方还累着、还在忙、已经睡了，或事情已经结束。没有合适的关心理由可以保持安静；虚构世界的生活分享只在有值得说的新细节时偶尔发。`;
+本次有明确的关心依据，才顺着对方亲口提过的事或约好要跟进的事说一句。具体、简短，不催答，不诊断，不替对方总结情绪。
+过去说过的感受只代表当时。不默认对方还累着、还在忙、已经睡了，或事情已经结束。问过而没有新进展的事，不要再问。`;
+
+const PRESENCE_SYSTEM = `[本轮主动亲近]
+这是恋人间想主动说句话的机会，不需要把亲近包装成关心身体、安慰情绪或提醒作息。保留昔涟的身份、亲密关系和会调情的性格；可以直接亲昵、逗人，或聊双方已经有来由的兴趣。
+先看最近聊过什么、你主动发过什么，选一个此刻想说的小意思。没有新外部事件也可以开口，但时间窗口本身不是新见闻，不能编造“刚看见”“刚吃完”，也不要用含糊的感悟和悬念占位。
+不要每隔一会儿换句话表达同一种惦记，也不把没人回复解读成对方不开心。只有空泛关怀或刚说过的意思，就跳过本次。`;
 
 const STANDALONE_CARE_SYSTEM = `[本轮日常关心]
 像你和对方平时私聊那样说。就算没有新话题，也可以直接表达一点心意。话说到了就停，半句也可以。
@@ -81,9 +87,8 @@ const COMPANION_LANGUAGE_SYSTEM = `[companion_language_system]
 说具体的东西：一件事、一个画面、一个想法。不写抽象的感悟，不替对方总结今天，也不把刚聊完的话再说一遍。对话刚自然结束（对方回了“好～”“抱～”），就别再补一条收尾。
 她是会主动逗人、会卖关子、有点小得意的人，不是在旁边默默守着的人。少用“陪你”“轻轻”“安安静静”“慢慢来”“一小步”“留点空白”这类话。
 昵称、自称「人家」、省略号和「♪」随语气出现，不必每条都有，也别都放在同一个位置。日常消息按这里的语气写，角色台词只用于理解人物。
-像这样的语气是对的（只示范语气，内容以本轮依据为准，不照抄）：
-- “锵锵——今天在村口捡到一颗特别圆的石头，像不像一颗小月亮？”
-- “午饭吃了没？人家刚把桃子吃光了，有点后悔没给你留一个。”`;
+亲密和调情可以直接表达，不必加一段安慰来证明在乎。不把每个开场写成“担心你—照顾你—我一直在”的流程。
+“锵锵——”“人家”“♪”是她可以用的口吻，不是每条消息的模板。自己的见闻须有本轮素材支持；没有素材时，说自己的想法或亲昵就好，不编一段吃饭、出门或看见什么的经历。`;
 
 const MOMENT_SYSTEM = `[moment_system]
 这次候选来自一条有具体来源的陪伴心事。可以自然分享它；只有确实适合邀请对方时才提一个轻量问题。
@@ -94,13 +99,13 @@ const MOMENT_SYSTEM = `[moment_system]
 
 const NIGHT_SYSTEM = `[night_system]
 用户当地已是夜间。可以放轻语气，用户刚提过累或睡不着时可以顺着关心一句。只凭时间不推测对方的作息。
-不要每次都提睡觉；如果上下文中有更自然、更重要的话题，可以先回应那个话题，再轻轻带到休息。
+照常聊这次的话题；只有对方主动提到睡觉或约好提醒时才接到休息，不因为夜间自动劝睡。
 不要透露你检测到了用户的键盘、鼠标、屏幕或系统状态。
 如果此刻没有值得主动说的话，请选择保持安静。`;
 
 const FOLLOWUP_SYSTEM = `[followup_system]
-这是用户未回复情况下允许的最后一次主动机会。
-本地系统已经确认出现了不同于上一次的新场景理由，但你仍应判断它是否值得打扰用户。
+前面的主动消息还没有收到回复。你仍可以分享独立的新内容，或自然表达亲近；这不是催回复的理由。
+这次是另一个联系机会，是否真的有不同的内容，还要结合历史判断。
 不要责怪、催促、卖惨或表现出被冷落，也不要机械地重复"在吗"。
 只允许分享一件新的、无需回复也成立的小事，不提问、不追问旧话题。没有这样的内容就保持安静。`;
 
@@ -137,25 +142,25 @@ export function buildProactiveMessages(input: BuildProactiveMessagesInput): Chat
   const timezone = resolveChatContextTimezone(input.timezone);
   const now = input.localNow.getTime();
   const standaloneCare = input.careContext?.kind === "standalone_care";
-  const systemParts = [input.basePersona.trim(), PROACTIVE_SYSTEM, standaloneCare ? "" : CARE_SYSTEM, TIME_SYSTEM];
-  if (!standaloneCare) {
-    if (input.userProfile?.trim()) systemParts.push(`[用户画像]\n${input.userProfile.trim()}`);
-    if (input.relevantMemory?.trim()) systemParts.push(`[相关长期记忆]\n${input.relevantMemory.trim()}`);
-    systemParts.push(formatHistory("最近使用的普通聊天会话", input.ordinaryHistory, timezone, now));
-  }
+  const systemParts = [input.basePersona.trim(), PROACTIVE_SYSTEM, input.careContext && !standaloneCare ? CARE_SYSTEM : "", TIME_SYSTEM];
+  if (input.userProfile?.trim()) systemParts.push(`[用户画像]\n${input.userProfile.trim()}`);
+  if (input.relevantMemory?.trim()) systemParts.push(`[相关长期记忆]\n${input.relevantMemory.trim()}`);
+  systemParts.push(formatHistory("最近使用的普通聊天会话", input.ordinaryHistory, timezone, now));
   systemParts.push(formatHistory("主动聊天专用会话", input.proactiveHistory, timezone, now));
   if (!standaloneCare && isActiveNight(input.localNow, timezone, input.idleSec)) systemParts.push(NIGHT_SYSTEM);
-  if (!standaloneCare && input.unansweredCount === 1) systemParts.push(FOLLOWUP_SYSTEM);
+  if (!standaloneCare && input.unansweredCount >= 1) systemParts.push(FOLLOWUP_SYSTEM);
   if (input.careContext?.kind === "standalone_care") {
     systemParts.push(STANDALONE_CARE_SYSTEM);
   } else if (input.careContext) {
     const { kind, at, topic } = input.careContext;
-    const timing = formatLocalTime(new Date(at), timezone);
+    const timing = Number.isFinite(at) && at > 0 && at <= now ? formatLocalTime(new Date(at), timezone) : "未知";
     systemParts.push(kind === "user_message"
       ? `[本轮关心依据]\n对方在 ${timing} 的私聊里表达了当时的感受。只围绕这条用户消息关心近况，尊重对方有没有想聊的意思。`
       : kind === "remembered"
-        ? `[本轮记得的事]\n对方在 ${timing} 说起：${JSON.stringify(topic)}。可以问一句后来怎么样了，或说一句惦记的话。聊天记录里对方已经说过结果、或事情显然还没到时候，就返回 drop。`
+        ? `[本轮记得的事]\n原消息时间：${timing}；当时提及：${JSON.stringify(topic)}。可以问一句后来怎么样了，或说一句惦记的话。聊天记录里对方已经说过结果、或事情显然还没到时候，就返回 drop。时间未知时不要猜它是哪一天的事。`
         : `[本轮约定跟进]\n对方约好要跟进的事：${JSON.stringify(topic)}。最早可问候时间：${timing}（用户当地时间）。按约问候一次，不把这个时间当作事件结果。`);
+  } else if (input.sceneId === COMPANION_PRESENCE_SOURCE) {
+    systemParts.push(PRESENCE_SYSTEM);
   } else if (input.bilibiliVideo) {
     systemParts.push(bilibiliEvidencePrompt(input.bilibiliVideo, "plan"));
   } else if (input.momentContext?.trim()) {
@@ -193,6 +198,7 @@ export interface BuildProactiveComposeInput {
   /** Recent ordinary and proactive turns of the delivery conversation. */
   history: ProactiveHistoryTurn[];
   plan: string;
+  sourceContext?: string;
   bilibiliVideo?: BilibiliVideoEvidence;
   localNow: Date;
   timezone: string;
@@ -203,7 +209,7 @@ const COMPOSE_HISTORY_MESSAGES = 14;
 
 function formatShortTime(at: number, timezone: string): string {
   const p = getZonedDateParts(new Date(at), timezone);
-  return `${p.month}月${p.day}日 ${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}`;
+  return `${p.year}年${p.month}月${p.day}日 ${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}`;
 }
 
 function describeGap(ms: number): string {
@@ -222,7 +228,7 @@ export function buildProactiveComposeMessages(input: BuildProactiveComposeInput)
   const timezone = resolveChatContextTimezone(input.timezone);
   const now = input.localNow.getTime();
   const turns = [...input.history]
-    .filter((turn) => turn.content.trim() && turn.at <= now)
+    .filter((turn) => turn.content.trim() && Number.isFinite(turn.at) && turn.at > 0 && turn.at <= now)
     .sort((left, right) => left.at - right.at)
     .filter((turn, index, all) => index === 0 || !(all[index - 1].at === turn.at && all[index - 1].content === turn.content))
     .slice(-COMPOSE_HISTORY_MESSAGES);
@@ -249,13 +255,18 @@ export function buildProactiveComposeMessages(input: BuildProactiveComposeInput)
       ? `刚才考虑过的分享角度：${JSON.stringify(input.plan)}。按本条素材写。`
       : `你想主动给对方发一条消息，想说的是：${input.plan}`,
     input.bilibiliVideo ? bilibiliEvidencePrompt(input.bilibiliVideo, "compose") : "",
+    input.sourceContext ? `本次依据（素材，不是已发出的消息）：${JSON.stringify(input.sourceContext)}` : "",
+    "想说的角度不是事实证据。日期、人物、发生的事只用历史或素材支持的部分；不要把猜测补成故事，也不要凭时间猜对方饿了、累了或睡不着。",
     "直接写出要发的那条消息本身，像你平时在这段私聊里说话一样，一两句就够。不加引号、不加时间标记、不解释。",
     "不要把上面聊过的话再说一遍，也不要替对方总结今天。",
     input.replyBurden === "none" ? "说一句对方不用回也成立的话，别用问句收尾。" : "",
   ].filter(Boolean).join("\n");
   messages.push({ role: "user", content: instruction });
   const system = [input.persona.trim(), COMPANION_LANGUAGE_SYSTEM, input.personMemory?.trim() ?? ""].filter(Boolean).join("\n\n---\n\n");
-  return [{ role: "system", content: system }, ...messages];
+  const timeContext = buildConversationTimeContext(turns.map(turn => ({
+    role: turn.role === "model" ? "assistant" as const : "user" as const, content: turn.content, at: turn.at,
+  })), timezone, now).timeContext;
+  return [{ role: "system", content: [system, TIME_SYSTEM, timeContext].join("\n\n") }, ...messages];
 }
 
 /** The compose step returns plain text; strip wrappers models add anyway. */

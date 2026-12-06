@@ -183,7 +183,7 @@ describe("headless model service", () => {
     expect(result.text).toBe("真实的模型回复");
     const bodies = f.requests.map(entry => entry.body);
     expect(bodies.length).toBeGreaterThan(3);
-    expect(bodies.slice(0, -2).filter(body => !body.stream)).toHaveLength(transport === "responses" ? 0 : 1);
+    expect(bodies.slice(0, -2).filter(body => !body.stream)).toHaveLength(transport === "openai" ? 1 : 0);
     const [initial, retried] = bodies.slice(-2);
     expect(initial.stream).not.toBe(true);
     expect(retried.stream).toBe(true);
@@ -199,7 +199,7 @@ describe("headless model service", () => {
     expect(deltas).toEqual([{ type: "reasoning_delta", delta: "reason" }, { type: "text_delta", delta: result.text }]);
     const bodies = f.requests.map(entry => entry.body);
     expect(bodies.length).toBeGreaterThan(3);
-    expect(bodies.slice(0, -2).filter(body => body.stream)).toHaveLength(transport === "responses" ? 1 : 0);
+    expect(bodies.slice(0, -2).filter(body => body.stream)).toHaveLength(transport === "openai" ? 0 : 1);
     const [initial, retried] = bodies.slice(-2);
     expect(initial.stream).toBe(true);
     expect(retried.stream).not.toBe(true);

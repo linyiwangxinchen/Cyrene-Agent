@@ -334,11 +334,48 @@ describe("world initiative in the shared lifecycle", () => {
     expect(mocks.runModel).not.toHaveBeenCalled();
   });
 
+  it("can initiate a grounded private conversation after two unanswered messages in active mode", async () => {
+    mocks.route = boundChannel();
+    mocks.history = [
+      { role: "user", at: NOW - 180 * minute, content: "我最近在看星际旅行", channelSource },
+      { role: "model", at: NOW - 100 * minute, content: "那个设定确实有意思", channelSource },
+    ];
+    mocks.saveState({ ...mocks.loadState(), unansweredCount: 2, lastProactiveAt: NOW - 100 * minute });
+    random.mockReturnValue(0.9999);
+    setup({ proactiveDeliveryTarget: "wechat", proactiveDensity: "active", proactiveDailyLimit: 12 });
+    await tick(NOW);
+    await tick(NOW + minute);
+    expect(mocks.runModel).toHaveBeenCalledOnce();
+    const request = JSON.stringify(mocks.runModel.mock.calls[0][0].messages);
+    expect(request).toContain("[本轮主动亲近]");
+    expect(request).toContain("星际旅行");
+    expect(request).toContain("2026-11-17 07:00");
+    expect(request).toContain("连续未回复次数：2");
+    expect(request).not.toContain("[care_system]");
+    await tick(NOW + 2 * minute);
+    expect(mocks.runModel.mock.calls.filter(([call]) => JSON.stringify(call.messages).includes("候选场景：companion_presence"))).toHaveLength(1);
+    expect(mocks.loadState().unansweredCount).toBe(2);
+  });
+
+  it("uses the most recent private Chat even when a Work session was used more recently", async () => {
+    const chats = await import("../chats/chats-store");
+    const listing = vi.spyOn(chats, "listSessions").mockResolvedValue([
+      { id: "recent-work", mode: "work" }, { id: "bound", mode: "chat" },
+    ] as Awaited<ReturnType<typeof chats.listSessions>>);
+    try {
+      mocks.history = [{ role: "user", at: NOW - 60 * minute, content: "我最近在看星际旅行" }];
+      setup({ proactiveDensity: "active", proactiveDeliveryTarget: "local" });
+      await tick(NOW);
+      expect(entries().find(entry => entry.source === "companion_presence")).toMatchObject({ conversationId: "bound" });
+      expect(entries().some(entry => entry.conversationId === "recent-work")).toBe(false);
+    } finally { listing.mockRestore(); }
+  });
+
   it("considers a low-pressure check-in once the private chat has been quiet for thirty minutes", async () => {
     mocks.route = boundChannel();
     mocks.history = [{ role: "user", at: NOW - 30 * minute, content: "我刚冲了杯咖啡", channelSource }];
     random.mockReturnValue(0.9999);
-    setup({ proactiveDeliveryTarget: "wechat" });
+    setup({ proactiveDensity: "natural", proactiveDeliveryTarget: "wechat" });
     await tick(NOW - minute);
     expect(entries()).toEqual([]);
     await tick(NOW);
@@ -352,20 +389,20 @@ describe("world initiative in the shared lifecycle", () => {
     expect(mocks.runModel).toHaveBeenCalledOnce();
     const messages = mocks.runModel.mock.calls[0][0].messages as Array<{ role: string; content: string }>;
     expect(messages.find(message => message.role === "system")?.content).toContain("[本轮日常关心]");
-    expect(messages.some(message => String(message.content).includes("我刚冲了杯咖啡"))).toBe(false);
+    expect(messages.some(message => String(message.content).includes("我刚冲了杯咖啡"))).toBe(true);
   });
 
-  it("keeps private context out of both phases of an everyday check-in and declines a question", async () => {
+  it("keeps destination history in both phases and declines a reply-seeking check-in", async () => {
     mocks.route = boundChannel();
     mocks.history = [{ role: "user", at: NOW - 30 * minute, content: "本轮私人内容：厨房里留着半杯咖啡", channelSource }];
     mocks.runModel.mockResolvedValueOnce({ kind: "send", text: "发一句轻松问候" })
       .mockResolvedValueOnce({ kind: "send", text: "你忙完了吗？请回复我。" });
     random.mockReturnValue(0.9999);
-    setup({ proactiveDeliveryTarget: "wechat" });
+    setup({ proactiveDensity: "natural", proactiveDeliveryTarget: "wechat" });
     await tick(NOW);
     await tick(NOW + minute);
     expect(mocks.runModel).toHaveBeenCalledTimes(2);
-    for (const [request] of mocks.runModel.mock.calls) expect(JSON.stringify(request.messages)).not.toContain("半杯咖啡");
+    for (const [request] of mocks.runModel.mock.calls) expect(JSON.stringify(request.messages)).toContain("半杯咖啡");
     expect(entries().find(entry => entry.source === "standalone_care")?.status).toBe("held");
     expect(mocks.loadState().pendingCommitIntent).toBeUndefined();
   });
@@ -396,7 +433,7 @@ describe("world initiative in the shared lifecycle", () => {
     mocks.route = boundChannel();
     mocks.history = [{ role: "user", at: beforeMidnight - 30 * minute, content: "刚把桌子收拾好", channelSource }];
     random.mockReturnValue(0.9999);
-    setup({ proactiveDeliveryTarget: "wechat" });
+    setup({ proactiveDensity: "natural", proactiveDeliveryTarget: "wechat" });
     await tick(beforeMidnight);
     await tick(beforeMidnight + minute);
 
@@ -414,7 +451,7 @@ describe("world initiative in the shared lifecycle", () => {
     mocks.route = boundChannel();
     mocks.history = [{ role: "user", at: beforeMidnight - 30 * minute, content: "刚把桌子收拾好", channelSource }];
     random.mockReturnValue(0.9999);
-    setup({ proactiveDeliveryTarget: "wechat", proactiveQuietStartMinute: 23 * 60, proactiveQuietEndMinute: 2 * 60 });
+    setup({ proactiveDensity: "natural", proactiveDeliveryTarget: "wechat", proactiveQuietStartMinute: 23 * 60, proactiveQuietEndMinute: 2 * 60 });
     await tick(beforeMidnight);
     await tick(beforeMidnight + minute);
     await tick(beforeMidnight + 2 * minute);
@@ -429,7 +466,7 @@ describe("world initiative in the shared lifecycle", () => {
     mocks.route = boundChannel();
     mocks.history = [{ role: "user", at: beforeClosing - 30 * minute, content: "刚把桌子收拾好", channelSource }];
     random.mockReturnValue(0.9999);
-    setup({ proactiveDeliveryTarget: "wechat" });
+    setup({ proactiveDensity: "natural", proactiveDeliveryTarget: "wechat" });
     await tick(beforeClosing);
     expect(entries().find(entry => entry.source === "standalone_care")).toMatchObject({ evidenceVersion: "2026-11-17", status: "pending" });
     await tick(beforeClosing + minute);
@@ -445,7 +482,7 @@ describe("world initiative in the shared lifecycle", () => {
       mocks.saveState({ ...mocks.loadState(), unansweredCount: 1, lastProactiveAt: NOW - 60 * minute });
     }
     random.mockReturnValue(0.9999);
-    setup({ proactiveDeliveryTarget: "wechat" });
+    setup({ proactiveDensity: "natural", proactiveDeliveryTarget: "wechat" });
     await tick(NOW);
     await tick(NOW + minute);
     expect(entries().some(entry => entry.source === "standalone_care")).toBe(false);

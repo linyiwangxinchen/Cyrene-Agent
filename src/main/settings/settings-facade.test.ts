@@ -250,6 +250,8 @@ describe("proactive density migration", () => {
     expect(legacy).toMatchObject({ proactiveDensity: "active", proactiveDailyLimit: 20,
       proactiveDeliveryTarget: "feishu", proactiveQuietStartMinute: 1380, proactiveQuietEndMinute: 420 });
     expect(normalizeGeneralSettings({ proactiveDensity: "quiet", proactiveDailyLimit: 0 })).toMatchObject({ proactiveDensity: "quiet", proactiveDailyLimit: 0 });
+    expect(normalizeGeneralSettings({})).toMatchObject({ proactiveDensity: "active", proactiveDailyLimit: 12, proactiveChatMode: "off" });
+    expect(normalizeGeneralSettings({ proactiveDailyLimit: 3 }).proactiveDailyLimit).toBe(3);
     expect(normalizeGeneralSettings({ proactiveDensity: "invalid" } as never).proactiveDensity).toBe("active");
   });
 });

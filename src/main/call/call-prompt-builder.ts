@@ -41,7 +41,7 @@ export async function buildCallSystemPrompt(
   }
 
   let memoryInjection = "";
-  try { memoryInjection = await buildMemoryInjection(userText); } catch { /* ignore */ }
+  try { memoryInjection = await buildMemoryInjection(userText, undefined, resolveChatContextTimezone(loadUserProfile().timezone)); } catch { /* ignore */ }
 
   const relationshipContext = await buildRelationshipContext("call", true, userText);
   const userTz = resolveChatContextTimezone(loadUserProfile().timezone);

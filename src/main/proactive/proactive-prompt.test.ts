@@ -80,7 +80,7 @@ describe("proactive prompt", () => {
       timezone: TIMEZONE,
     });
     expect(String(messages[0].content)).toContain("[followup_system]");
-    expect(String(messages[0].content)).toContain("最后一次主动机会");
+    expect(String(messages[0].content)).toContain("这不是催回复的理由");
     expect(String(messages[0].content)).toContain("不要机械地重复");
   });
 
@@ -166,7 +166,8 @@ describe("proactive prompt", () => {
     expect(system).toContain("对方在做什么、几点睡、心情怎样，消息里只说已知的事");
     expect(system).toContain("刚说过类似的话、上一条主动消息还没收到回复，或此刻说了会打扰，就返回 drop");
     expect(system).toContain("[2026-07-22 00:00] assistant: 愿你今晚过得轻松一点。");
-    for (const unrelated of ["私聊称呼", "之前的私事", "前几天在准备答辩", "虚构世界里的计划", "[care_system]", "[night_system]"]) {
+    for (const context of ["私聊称呼", "之前的私事", "前几天在准备答辩"]) expect(system).toContain(context);
+    for (const unrelated of ["虚构世界里的计划", "[care_system]", "[night_system]"]) {
       expect(system).not.toContain(unrelated);
     }
     expect(String(messages[1].content)).toContain("用户当地时间：2026-07-22 00:30（星期三，Asia/Shanghai）");

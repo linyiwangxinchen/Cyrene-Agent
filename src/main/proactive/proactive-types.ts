@@ -8,6 +8,7 @@ export interface ProactiveRuntimeSnapshot {
   quietStartMinute?: number;
   quietEndMinute?: number;
   dailyLimit?: number;
+  density?: import("../../shared/preferences").ProactiveDensity;
   idleSec: number;
   enabled: boolean;
   conversationBusy: boolean;
@@ -99,7 +100,7 @@ export interface ProactiveCommitIntent {
 
 export interface ProactiveState {
   proactiveEpoch: number;
-  unansweredCount: 0 | 1 | 2;
+  unansweredCount: number;
   lastProactiveAt: number | null;
   lastProactiveScene: string | null;
   lastNormalConversationEndedAt: number | null;

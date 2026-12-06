@@ -135,8 +135,8 @@ it("reads each previous store after a mode switch and rejects stale, forgotten, 
     expect(await contextFor("2026年11月20日高山远足和2026年11月26日高山远足")).toBe("");
     const multiContext = JSON.parse((await contextFor("2026年11月20日高山远足；2026年11月23日高山远足")).split("\n").at(-1)!);
     for (const records of [multiContext.事件记忆, multiContext.对话摘要, multiContext.维基事实] as string[][]) {
-      expect(records.join()).toMatch(/【事件日 2026-11-20】[^,]*山鹑/u);
-      expect(records.join()).toMatch(/【事件日 2026-11-23】[^,]*狐狸/u);
+      expect(records.some(record => record.startsWith("【事件日 2026-11-20】") && record.includes("山鹑"))).toBe(true);
+      expect(records.some(record => record.startsWith("【事件日 2026-11-23】") && record.includes("狐狸"))).toBe(true);
       expect(records.join()).not.toMatch(/蓝帐篷|回执衍生/u);
     }
     expect(await contextFor("嗯嗯")).toBe("");

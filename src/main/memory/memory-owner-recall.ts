@@ -37,10 +37,19 @@ export async function filterActiveSocialAtoms(atoms: SocialAtom[]): Promise<Soci
   const scoped = atoms.flatMap(atom => atom.sourceEntryId
     ? [{ atom, source: { conversationId: atom.conversationId, messageId: atom.sourceEntryId } }] : []);
   if (scoped.length === 0) return [];
-  const active = await activeMemorySourceKeys(scoped.map(({ source }) => source), false);
-  const state = await memoryStore.load();
+  const sources = scoped.map(({ source }) => source);
+  const [active, facts, state] = await Promise.all([
+    activeMemorySourceKeys(sources, false), activeMemorySourceFacts(sources), memoryStore.load(),
+  ]);
+  const times = new Map(facts.flatMap((fact, index) => fact ? [[memorySourceKey(sources[index]), fact] as const] : []));
   return scoped.filter(({ source, atom }) => active.has(memorySourceKey(source))
-    && !isForgottenSocialFact(state, source, atom.content)).map(({ atom }) => atom);
+    && !isForgottenSocialFact(state, source, atom.content)).map(({ atom, source }) => {
+      const fact = times.get(memorySourceKey(source));
+      // Rehydrate legacy memories from the still-active source, without
+      // rewriting a user's file or claiming extraction time was message time.
+      return fact && atom.evidenceQuote && fact.text.includes(atom.evidenceQuote)
+        ? { ...atom, sourceAt: fact.at } : atom;
+    });
 }
 
 export async function selectOwnerL2Memories(state: MemoryStore, ids?: ReadonlySet<string>): Promise<L2Memory[]> {

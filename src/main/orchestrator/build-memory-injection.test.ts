@@ -23,6 +23,7 @@ const l2DmaeManagerMock = vi.hoisted(() => ({
 vi.mock("../rag", () => ragMock)
 vi.mock("../memory/memory-store", () => ({ memoryStore: memoryStoreMock }))
 vi.mock("../memory/memory-owner-recall", () => ({
+  activeMemorySourceFacts: async (sources: unknown[]) => sources.map(() => ({ at: Date.parse("2026-01-02T01:00:00Z"), text: "原消息" })),
   selectOwnerL2Memories: async (state: { l2: unknown[] }) => state.l2,
   selectOwnerProfileFields: async () => new Set<string>(),
 }))
@@ -70,9 +71,10 @@ describe("buildMemoryInjection", () => {
     const context = await buildMemoryInjection("跑步 React")
 
     // 有 sourceQuote → 用 sourceQuote 原文
-    expect(context).toContain("· 用户喜欢跑步（原文：我每周都去跑步，雷打不动）")
+    expect(context).toContain("用户喜欢跑步（原文：我每周都去跑步，雷打不动）")
+    expect(context).toContain("原消息：")
     // 无 sourceQuote → 回退到 triggerText
-    expect(context).toContain("· 用户用 React 做前端（原文：我用 React 做前端）")
+    expect(context).toContain("用户用 React 做前端（原文：我用 React 做前端）")
   })
 
   it("returns empty when no active L2", async () => {

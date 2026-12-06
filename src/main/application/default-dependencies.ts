@@ -254,6 +254,7 @@ export async function createRuntimeDependencies(
   // 自动压缩与 CHATS_COMPACT 必须共享同一个会话级压缩器，避免两条路径各自组装 provider。
   const getTranscriptCompactor = createTranscriptCompactorGetter(() =>
     createModelBackedConversationTranscriptCompactor({
+      getTimezone: () => loadUserProfile().timezone,
       store: getConversationTranscriptStore(app.getPath("userData")),
       runReader: getHarnessRunStore(app.getPath("userData")),
       // 统一向窗口推送运行前和运行中压缩的阶段及上下文占用。

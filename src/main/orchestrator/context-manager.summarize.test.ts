@@ -24,6 +24,19 @@ describe("callSummarizeModel 长会话恢复", () => {
     mocks.generate.mockResolvedValue(response());
   });
 
+  it("preserves source dates in the user's timezone through compaction instead of dating old messages as today", async () => {
+    await callSummarizeModel([
+      { role: "user", at: Date.parse("2025-12-31T15:50:00Z"), content: "明天去看展" },
+      { role: "assistant", at: Date.parse("2025-12-31T16:05:00Z"), content: "到时候告诉我哪个展品好玩" },
+      { role: "user", content: "这条没有时间" },
+    ], adapter, { ...settings, contextWindowTokens: 8192 }, undefined, { timeoutMs: 1000, timezone: "Asia/Shanghai" });
+    const request = mocks.generate.mock.calls[0][0].request;
+    expect(request.messages[1].content).toContain("2025-12-31 23:50, Asia/Shanghai");
+    expect(request.messages[1].content).toContain("2026-01-01 00:05, Asia/Shanghai");
+    expect(request.messages[1].content).toContain("原消息发送时间：时间未知");
+    expect(request.messages[0].content).toContain("不能按本次压缩时间重算");
+  });
+
   it("图片仅保留标记和文件引用，摘要包含工具调用参数、结果及生成文件", async () => {
     await callSummarizeModel([
       { role: "user", content: [{ type: "text", text: "按原照片制作，保留字面 $& 和 $`" },

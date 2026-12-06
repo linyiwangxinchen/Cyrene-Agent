@@ -145,7 +145,7 @@ export async function requestSessionModel(store: WebStore, sessionId: string, pr
       // 先确认固定提示、运行环境、附件与当前指令能放入窗口，再对独立 Web 会话生成临时摘要。
       fitModelRequestToWindow(adapter, config, { ...request, messages: [...prefix, ...current] });
       const history = messages.slice(start, end);
-      const summary = await callSummarizeModel(history, adapter, config, options.signal, { timeoutMs });
+      const summary = await callSummarizeModel(history, adapter, config, options.signal, { timeoutMs, timezone: built.timezone });
       const checkpoint = buildCompactionCheckpoint(summary);
       outgoing = fitModelRequestToWindow(adapter, config, { ...request, messages: [...prefix, checkpoint, ...current] });
       const recent = history.map(message => message.role).lastIndexOf("user");

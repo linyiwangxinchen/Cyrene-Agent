@@ -73,6 +73,7 @@ export interface TranscriptCompactionModelSettings {
 /** Composition-root factory: the existing context-manager summarizer is the only provider path. */
 export function createModelBackedConversationTranscriptCompactor(input: {
   store: ConversationTranscriptStore;
+  getTimezone?: () => string | undefined;
   runReader?: TranscriptRunReader;
   onPhase?: ConversationTranscriptCompactorOptions["onPhase"];
 }): ConversationTranscriptCompactor {
@@ -99,6 +100,7 @@ export function createModelBackedConversationTranscriptCompactor(input: {
         }),
         { ...settings, contextWindowTokens: settings.contextWindowTokens ?? 256_000 },
         signal,
+        { timezone: input.getTimezone?.() },
       );
     },
   });

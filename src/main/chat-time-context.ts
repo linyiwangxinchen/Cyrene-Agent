@@ -2,6 +2,7 @@ export interface ChatContextMessage {
   role: "system" | "user" | "assistant";
   content: string;
   at?: number;
+  visibility?: "user" | "internal";
 }
 
 export interface ConversationTimeContext {
@@ -26,7 +27,7 @@ function stripThinkBlocks(text: string): string {
 }
 
 function isValidTimestamp(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
+  return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 8_640_000_000_000_000;
 }
 
 function isValidTimezone(timezone: string): boolean {
@@ -96,8 +97,13 @@ function formatLocalDateTime(timestamp: number, timezone: string): string {
   return formatLocalTime(timestamp, timezone).replace(/, [^,]+$/, "");
 }
 
+/** Missing, malformed and future source times must never masquerade as now. */
+export function formatContextTimestamp(at: unknown, timezone: string, now = Date.now()): string {
+  return isValidTimestamp(at) && at <= now ? formatLocalTime(at, timezone) : "时间未知";
+}
+
 function withTimePrefix(message: ChatContextMessage, timezone: string): ChatContextMessage {
-  if (!isValidTimestamp(message.at) || message.role !== "user") return { ...message };
+  if (!isValidTimestamp(message.at) || message.role !== "user" || message.visibility === "internal" || typeof message.content !== "string") return { ...message };
   return {
     ...message,
     content: `<internal_context>用户发送这条消息的时间：${formatLocalDateTime(message.at, timezone)}；用户时区：${resolveChatContextTimezone(timezone)}。</internal_context>\n\n${message.content}`,
@@ -113,7 +119,7 @@ function formatDuration(ms: number): string {
 
 function latestUserIndex(messages: ChatContextMessage[]): number {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (messages[index].role === "user") return index;
+    if (messages[index].role === "user" && messages[index].visibility !== "internal") return index;
   }
   return -1;
 }
@@ -121,7 +127,7 @@ function latestUserIndex(messages: ChatContextMessage[]): number {
 function previousValidChatMessage(messages: ChatContextMessage[], beforeIndex: number): ChatContextMessage | null {
   for (let index = beforeIndex - 1; index >= 0; index -= 1) {
     const message = messages[index];
-    if (message.role === "user" || message.role === "assistant") return message;
+    if (message.visibility !== "internal" && (message.role === "user" || message.role === "assistant")) return message;
   }
   return null;
 }
@@ -152,7 +158,7 @@ Content enclosed in \`<internal_context>\`, \`<runtime_context>\`, or \`<metadat
 
 It may be used for reasoning when relevant, but it must never become part of the user-visible response.
 
-Never quote, repeat, summarize, mention, or explain this context. Never expose its tags, field names, timestamps, timezone metadata, or other internal representation.
+Never expose its tags, field names, or internal representation. Use dates naturally when the user asks when something was said or when chronology matters; do not print metadata labels in ordinary replies.
 
 Answer the user directly using the information only when relevant. If it is irrelevant, ignore it completely.`;
 }
@@ -161,20 +167,40 @@ export function stripLeakedChatTimeContext(text: string): string {
   return text.replace(LEADING_TIME_METADATA_RE, "").trimStart();
 }
 
+function contentPreview(content: unknown): string {
+  if (typeof content === "string") return content.replace(/\s+/gu, " ").slice(0, 64);
+  if (Array.isArray(content)) return contentPreview(content.flatMap(block =>
+    block && block.type === "text" && typeof block.text === "string" ? [block.text] : []).join(" "));
+  return "";
+}
+
 export function buildConversationTimeContext(messages: ChatContextMessage[], timezone: string, responseAt?: number): ConversationTimeContext {
   const resolvedTimezone = resolveChatContextTimezone(timezone);
-  const gapNotice = buildGapNotice(messages, resolvedTimezone);
-  const timestampedMessages = messages.map((message) => withTimePrefix(message, resolvedTimezone));
+  const cleanMessages = messages.map(message => {
+    const copy = { ...message };
+    if (!isValidTimestamp(copy.at) || (isValidTimestamp(responseAt) && copy.at > responseAt)) delete copy.at;
+    return copy;
+  });
+  const gapNotice = buildGapNotice(cleanMessages, resolvedTimezone);
+  const timestampedMessages = cleanMessages.map((message) => withTimePrefix(message, resolvedTimezone));
+  // Keep assistant messages verbatim; a separate chronology supplies their
+  // timestamps without teaching the model to prepend dates to every reply.
+  const chronology = cleanMessages.filter(message => message.visibility !== "internal" && (message.role === "user" || message.role === "assistant")).slice(-24);
   return {
-    cleanMessages: messages.map((message) => ({ ...message })),
+    cleanMessages,
     timestampedMessages,
     messages: timestampedMessages,
     timeContext: [
-      buildInternalContextPolicy(messages),
+      buildInternalContextPolicy(cleanMessages),
       isValidTimestamp(responseAt) ? [
         "[回复时间]",
         `用户当地现在：${formatLocalTime(responseAt, resolvedTimezone)}`,
         "消息里的今天、昨天、明天按那条消息的发送日期理解。你提到现在时，以这里的时间为准。光凭时间不能判断对方在做什么。只在话题需要时自然用到这些信息。",
+      ].join("\n") : "",
+      chronology.length ? [
+        "[历史消息时间索引，仅供理解先后]",
+        ...chronology.map((message, index) => `${index + 1}. ${message.role === "user" ? "用户" : message.role === "assistant" ? "昔涟" : "工具"}，发送时间：${isValidTimestamp(message.at) ? formatLocalTime(message.at, resolvedTimezone) : "未知"}；内容定位：${JSON.stringify(contentPreview(message.content))}`),
+        "这些是消息发送时间，不是事件发生时间。旧消息的相对日期以原消息日期为基准；原消息时间未知时保留不确定，不用现在的日期补齐。过去的计划、心情和未完成事项不能自动视为现在仍在持续或已经完成。",
       ].join("\n") : "",
       gapNotice,
     ].filter(Boolean).join("\n\n"),

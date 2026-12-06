@@ -85,7 +85,7 @@ describe("materializeTranscript", () => {
       }),
     ];
     expect(buildFullModelContext(entries, noRuns).messages).toEqual([
-      { role: "user", content: "canonical" },
+      { role: "user", content: "canonical", at: entries[0].at },
     ]);
   });
 
@@ -99,7 +99,7 @@ describe("materializeTranscript", () => {
       e.replaceUser("rw2", "turn-1", 3, "third"),
     ], noRuns);
     expect(active.messages.filter((message) => message.role === "user"))
-      .toEqual([{ role: "user", content: "third" }]);
+      .toMatchObject([{ role: "user", content: "third", at: expect.any(Number) }]);
     expect(active.messages.some((message) => message.content === "old answer")).toBe(false);
   });
 

@@ -2928,7 +2928,10 @@
       "reset": "既定に戻す",
       "cancel": "キャンセル",
       "proactiveDensity": "分かち合う気持ち",
-      "proactiveDensityDescription": "控えめでは話す内容をより慎重に選びます。活発では面白い発見やふと浮かんだ考えを共有しやすくなりますが、自分のことに集中して静かに過ごすこともあります。",
+      "proactiveDensityDescription": "控えめでは話す内容を慎重に選びます。活発では自分から話しかけたり、親しく冗談を交わしたりします。返事がないときは間隔を空け、返信を求めない新しい話題だけを届けます。",
+      "proactivePresencePreset": "もっと話しかける",
+      "proactivePresencePresetDescription": "活発・1日上限12回に設定し、1日に8～12回程度の小さな共有や親しい会話を目指します。保存後に反映されます。実際の回数は稼働時間、おやすみ時間、話題によって変わります。",
+      "proactivePresencePresetApply": "このペースにする",
       "proactiveActive": "活発",
       "proactiveDiagnostics": "詳細設定と動作診断"
     }

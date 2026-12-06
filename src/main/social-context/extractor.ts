@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import { normalizeMemoryMentionKind, MEMORY_MENTION_KIND_GUIDANCE } from "../memory/memory-mention-types";
 import { extractJsonCandidates } from "../orchestrator/structured-output/json-candidates";
+import { formatContextTimestamp } from "../chat-time-context";
 import type {
   SocialAtom,
   SocialAtomType,
@@ -169,13 +170,15 @@ export function parseAndValidateSocialExtraction(
       rejectedCount += 1;
       continue;
     }
+    const sourceAt = typeof turn.at === "number" && Number.isFinite(turn.at) && turn.at > 0 && turn.at <= input.now ? turn.at : undefined;
     let expiresAt: number | undefined;
     if (type === "open_loop") {
       // 对方说“下周三答辩”时，可以留到答辩之后；没有给出时间就按三天。
       const requested = typeof record.expiresAt === "number" && Number.isFinite(record.expiresAt) ? record.expiresAt : undefined;
-      expiresAt = requested && requested > input.now
-        ? Math.min(requested, input.now + MAX_OPEN_LOOP_TTL_MS)
-        : input.now + OPEN_LOOP_TTL_MS;
+      expiresAt = requested !== undefined
+        ? Math.min(requested, (sourceAt ?? input.now) + MAX_OPEN_LOOP_TTL_MS)
+        : (sourceAt ?? input.now) + OPEN_LOOP_TTL_MS;
+      if (expiresAt <= input.now) continue;
     } else if (type === "short_term") {
       expiresAt = typeof record.expiresAt === "number" && Number.isFinite(record.expiresAt)
         ? record.expiresAt
@@ -214,6 +217,7 @@ export function parseAndValidateSocialExtraction(
       evidenceTurnId: evidenceTurnId!,
       evidenceQuote,
       createdAt: input.now,
+      ...(sourceAt !== undefined ? { sourceAt } : {}),
       ...(expiresAt ? { expiresAt } : {}),
       status: "active",
     };
@@ -255,10 +259,13 @@ export function buildSocialExtractionPrompt(
     "- short_term：对方生活里最近发生或正在发生的事（今天开了一天会、这周在赶论文、在减肥）。expiresAt 设为这件事不再“最近”的时间，通常 2 到 14 天后。",
     "- open_loop：之后自然可以问起的事——对方将要做、还没有结果的事（下周三答辩、明天面试），或助手问了对方还没答的具体问题。expiresAt 可设为那件事结束后一两天，不填则三天。",
     "不记：撒娇和亲昵互动（戳、抱、亲）、角色扮演的动作、对昔涟或虚构世界的设定、对回复方式的意见、工具任务本身（做 PDF、改文件）。",
-    "content 写成一句完整、独立的话，用“对方”指代用户。涉及时间时写成具体日期（例如“11月21日上午面试”），不要写“明天”“这周”。",
+    "content 写成一句完整、独立的话，用“对方”指代用户。原消息有可靠时间时，把相对日期转换为包含年份的具体日期，不要写“明天”“这周”。原消息时间未知则保留原话并说明日期未知，不拿当前整理时间推算事件日期。",
+    "消息时间、事件日期和记忆整理时间要分开。未来计划不写成完成，提过的心情不写成持续状态；补处理旧消息不能把过期事项续成新的待办。",
     "",
     localDateLine(input.now, input.timezone),
     `当前时间戳：${input.now}`,
+    `用户原消息发送时间：${formatContextTimestamp(input.userTurn.at, input.timezone ?? "Asia/Shanghai", input.now)}`,
+    `助手原消息发送时间：${formatContextTimestamp(input.assistantTurn.at, input.timezone ?? "Asia/Shanghai", input.now)}`,
     `用户消息 id=${input.userTurn.id}：${input.userTurn.text}`,
     `助手消息 id=${input.assistantTurn.id}：${input.assistantTurn.text}`,
     "本轮已检索旧原子：",

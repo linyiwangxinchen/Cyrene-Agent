@@ -1524,7 +1524,7 @@ export async function buildAgentRunOptions(
             ? withAttachmentPathReferences([message], message.userAttachments)[0]
             : message);
           const rebuilt = chatImageMode
-            ? buildConversationTimeContext(compactedMessages as unknown as ChatContextMessage[], resolveChatContextTimezone(profile.timezone))
+            ? buildConversationTimeContext(compactedMessages as unknown as ChatContextMessage[], resolveChatContextTimezone(profile.timezone), Date.now())
               .timestampedMessages as unknown as ChatMessage[]
             : compactedMessages;
           const route = chatImageMode === "caption" ? { mode: "caption" as const } : imageRoute;
@@ -1571,6 +1571,7 @@ export async function buildAgentRunOptions(
           userTurnId: (input.userTurnId ?? input.memoryTurnIds?.userTurnId)!,
           assistantTurnId: (input.assistantTurnId ?? input.memoryTurnIds?.assistantTurnId)!,
           retrievedAtoms: retrievedSocialAtoms,
+          userTurnAt: cleanLlm.filter(message => message.role === "user" && message.visibility !== "internal").at(-1)?.at,
           now: Date.now(),
           timezone: resolveChatContextTimezone(profile.timezone),
         },
@@ -1645,6 +1646,7 @@ export async function onAgentRunFinished(
         id: socialContext.userTurnId,
         role: "user",
         text: sideEffectUserText,
+        at: socialContext.userTurnAt,
       },
       assistantTurn: {
         id: socialContext.assistantTurnId,

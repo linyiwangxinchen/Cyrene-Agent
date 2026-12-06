@@ -23,7 +23,8 @@ describe("what she remembers about the person", () => {
   it("is present even when the message has nothing to search for", () => {
     const { contextBlock, retrievedAtoms } = buildPersonMemoryContext(atoms, "戳～", { now: NOW, timezone: "Asia/Shanghai" });
     expect(contextBlock).toContain("对方的生日是11月14日");
-    expect(contextBlock).toContain("11月16日说：对方上午组会");
+    expect(contextBlock).toContain("提及：时间未知；记录：2026-11-16 17:10, Asia/Shanghai");
+    expect(contextBlock).toContain("对方上午组会");
     expect(contextBlock).toContain("对方11月21日上午面试");
     expect(contextBlock).not.toContain("赶论文");
     expect(retrievedAtoms.map(item => item.id).sort()).toEqual(["birthday", "interview", "meetings", "swim"]);
@@ -38,6 +39,18 @@ describe("what she remembers about the person", () => {
 
   it("returns nothing when there is nothing to remember", () => {
     expect(buildPersonMemoryContext([], "喵", { now: NOW, timezone: "Asia/Shanghai" }).contextBlock).toBe("");
+  });
+
+  it("distinguishes source time from later extraction, including old quotes with relative dates", () => {
+    const sourceAt = Date.parse("2025-12-31T23:30:00+08:00");
+    const result = buildPersonMemoryContext([
+      atom("old", "long_term", "不采用的改写", NOW, { sourceAt, quoteOnly: true, evidenceQuote: "明天就要换工作了" }),
+      atom("bad", "long_term", "时间有误的旧背景", NOW, { sourceAt: NOW + DAY }),
+    ], "工作", { now: NOW, timezone: "Asia/Shanghai" });
+    expect(result.contextBlock).toContain("提及：2025-12-31 23:30, Asia/Shanghai；记录：2026-11-20 13:00");
+    expect(result.contextBlock).toContain('原话 "明天就要换工作了"');
+    expect(result.contextBlock).toContain("提及：时间未知");
+    expect(result.contextBlock).not.toContain("不采用的改写");
   });
 
   it("asks the extractor for absolute dates in the user's calendar", () => {

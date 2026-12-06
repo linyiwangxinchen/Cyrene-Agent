@@ -230,6 +230,7 @@ export interface CyreneRunOptions {
     userTurnId: string;
     assistantTurnId: string;
     retrievedAtoms: SocialAtom[];
+    userTurnAt?: number;
     now: number;
     timezone?: string;
   };

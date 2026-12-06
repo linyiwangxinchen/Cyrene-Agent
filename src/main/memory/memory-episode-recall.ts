@@ -7,6 +7,7 @@ import { candidateSources, memorySourceKey } from "./memory-source-policy";
 import { memoryStore } from "./memory-store";
 import type { L2Memory } from "./memory-types";
 import type { MemoryFactObserver } from "./memory-mention-types";
+import { memoryTimeLabel } from "./memory-time-context";
 
 const MAX_CANDIDATES = 40;
 
@@ -69,8 +70,13 @@ export async function readMemoryEpisodes(input: { query: string; plan: RecallQue
     }) + (memory.conflictWith?.length ? "（存在矛盾记录）" : "");
     return [{ ...previous, text }];
   });
-  return getMemoryModeVersion() === version ? selectRecallByTopic(checked, 4).map(item => {
+  if (getMemoryModeVersion() !== version) return [];
+  const selected = selectRecallByTopic(checked, 4);
+  const missingSources = [...new Map(selected.flatMap(({ item }) => candidateSources(item))
+    .filter(source => !facts.has(memorySourceKey(source))).map(source => [memorySourceKey(source), source])).values()];
+  (await activeMemorySourceFacts(missingSources)).forEach((fact, index) => facts.set(memorySourceKey(missingSources[index]), fact));
+  return getMemoryModeVersion() === version ? selected.map(item => {
     input.onFact?.({ text: item.text, sources: candidateSources(item.item), kind: item.item.mentionKind ?? "unknown" });
-    return item.text;
+    return `${memoryTimeLabel(item.item.createdAt, candidateSources(item.item).map(source => facts.get(memorySourceKey(source))), input.timeZone)} ${item.text}`;
   }) : [];
 }

@@ -378,6 +378,13 @@ export function PreferencesSettingsPanel() {
               )}
               {values.proactiveChatMode === "on" && <>
                 <div className="cy-settings-row">
+                  <div className="cy-settings-row__copy"><strong>{t("settingsPage.preferences.proactivePresencePreset")}</strong><span>{t("settingsPage.preferences.proactivePresencePresetDescription")}</span></div>
+                  <Button onClick={() => {
+                    setValues(current => ({ ...current, proactiveDensity: "active", proactiveDailyLimit: DEFAULT_PROACTIVE_DAILY_LIMIT, proactiveTargetScore: DEFAULT_PROACTIVE_TARGET_SCORE }));
+                    setStatus(t("settingsPage.preferences.unsaved"));
+                  }}>{t("settingsPage.preferences.proactivePresencePresetApply")}</Button>
+                </div>
+                <div className="cy-settings-row">
                   <div className="cy-settings-row__copy"><strong data-settings-search-id="settingsPage.preferences.proactiveDensity">{t("settingsPage.preferences.proactiveDensity")}</strong><span>{t("settingsPage.preferences.proactiveDensityDescription")}</span></div>
                   <SettingsSegmented aria-label={t("settingsPage.preferences.proactiveDensity")} value={values.proactiveDensity} options={[
                     { label: t("settingsPage.preferences.quiet"), value: "quiet" },

@@ -40,6 +40,19 @@ function input(overrides: Partial<SocialExtractionInput> = {}): SocialExtraction
 }
 
 describe("social extraction validation", () => {
+  it("anchors extracted memories to the source message and does not renew old open loops", () => {
+    const sourceAt = NOW - 10 * 86_400_000;
+    const delayed = input({ userTurn: { id: "user-2", role: "user", text: "明天去杭州", at: sourceAt } });
+    const operation = { operation: "add", type: "long_term", content: "对方提到去杭州", evidenceTurnId: "user-2",
+      evidenceQuote: "明天去杭州", supersedesAtomId: null, expiresAt: null };
+    const result = parseAndValidateSocialExtraction(JSON.stringify({ operations: [operation] }), delayed);
+    expect(result.operations[0]).toMatchObject({ atom: { sourceAt, createdAt: NOW } });
+    const expired = parseAndValidateSocialExtraction(JSON.stringify({ operations: [{ ...operation, type: "open_loop" }] }), delayed);
+    expect(expired).toEqual({ operations: [], rejectedCount: 0 });
+    const prompt = buildSocialExtractionPrompt(delayed);
+    expect(prompt).toContain("用户原消息发送时间：2026-07-14 08:00, Asia/Shanghai");
+    expect(prompt).toContain("不拿当前整理时间推算事件日期");
+  });
   it("spells out the exact prompt-json field contract and forbids common aliases", () => {
     const prompt = buildSocialExtractionPrompt(input());
 

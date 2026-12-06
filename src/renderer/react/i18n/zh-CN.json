@@ -2928,7 +2928,10 @@
       "reset": "恢复默认",
       "cancel": "取消",
       "proactiveDensity": "分享意愿",
-      "proactiveDensityDescription": "安静时更挑选值得说的事；活跃时更愿意分享有趣见闻和临时念头，也可能专心做事而暂时安静。",
+      "proactiveDensityDescription": "安静时更挑选值得说的事；活跃时也会自己找话聊、亲昵打趣。没及时回复时，只发不需要回应的新内容，并拉开间隔。",
+      "proactivePresencePreset": "多冒泡",
+      "proactivePresencePresetDescription": "切换为活跃、每日上限 12 次，适合希望一天有 8～12 次小分享和亲近的节奏。保存后生效；实际次数受在线时长、勿扰和合适话题影响。",
+      "proactivePresencePresetApply": "使用这个节奏",
       "proactiveActive": "活跃",
       "proactiveDiagnostics": "高级设置与运行诊断"
     }

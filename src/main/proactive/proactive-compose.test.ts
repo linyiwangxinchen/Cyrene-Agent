@@ -34,9 +34,10 @@ describe("two-step proactive generation", () => {
     expect(String(messages[0].content)).toContain("对方叫雯雯");
     // A conversation cannot start with her own turn; consecutive user turns are merged.
     expect(messages.slice(1).map(message => message.role)).toEqual(["user", "assistant", "user", "user"]);
-    expect(String(messages[1].content)).toBe("[11月20日 12:00] 呜～");
+    expect(String(messages[1].content)).toBe("[2026年11月20日 12:00] 呜～");
     expect(String(messages[2].content)).toBe("怎么啦？");
-    expect(String(messages[3].content)).toContain("开了一上午会\n[11月20日 12:02] 好累");
+    expect(String(messages[3].content)).toContain("开了一上午会\n[2026年11月20日 12:02] 好累");
+    expect(String(messages[0].content)).toContain("昔涟，发送时间：2026-11-20 12:01, Asia/Shanghai");
     const instruction = String(messages.at(-1)!.content);
     expect(instruction).toContain("这条不是对方发来的");
     expect(instruction).toContain("问问午饭吃了没");

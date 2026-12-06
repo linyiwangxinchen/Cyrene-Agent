@@ -9,7 +9,7 @@ const CARE_MAX_AGE_MS = 6 * HOUR_MS;
 export const STANDALONE_CARE_SCENE = "standalone_care";
 export const STANDALONE_CARE_MIN_IDLE_MS = 30 * 60_000;
 const STANDALONE_CARE_MAX_IDLE_MS = 7 * 24 * HOUR_MS;
-const REQUESTS_SPACE = /(?:别|不要|不用)(?:再)?.{0,6}(?:问|提|发消息|打扰)|(?:想|让我)一个人|先不聊了/u;
+export const REQUESTS_SPACE = /(?:别|不要|不用)(?:再)?.{0,6}(?:问|提|发消息|打扰)|(?:想|让我)一个人|先不聊了/u;
 const CARE_MOODS = new Set(["疲惫", "焦虑", "低落"]);
 const DIRECT_FEELINGS = "累(?!计|积)|困(?!难|扰|境|惑|住)|疲惫|疲倦|没精神|紧张|焦虑|烦躁|担心|心慌|委屈|难过|伤心|失落|想哭|不开心|压力(?:太大|很大|大|山大)";
 const TIME_WORDS = "今天|现在|刚才|刚刚|最近|昨晚|昨天|这几天|这会儿";
@@ -65,7 +65,7 @@ export function standaloneCareOpportunity(
   return {
     id: `${STANDALONE_CARE_SCENE}:${windowDate}`, source: STANDALONE_CARE_SCENE, sourceEventId: STANDALONE_CARE_SCENE,
     evidenceVersion: windowDate, conversationId, motive: "connection",
-    summary: "想给对方发一句关心。",
+    summary: "想主动找恋人说一句话。可以亲昵、打趣或聊共同话题；没有对方近期的明确感受，就不安排安慰、照顾或作息提醒。",
     occurredAt: clock.now, expiresAt: clock.now + 24 * HOUR_MS, strengthPerHour: 0.75,
     replyBurden: "none", sceneId: STANDALONE_CARE_SCENE, score: 68, sceneCooldownMs: 24 * HOUR_MS,
   };

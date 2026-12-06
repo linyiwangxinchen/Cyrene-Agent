@@ -194,6 +194,7 @@ export async function startHeadlessCore() {
   // Web keeps resolving the session model in the shared runtime before invoking
   // compaction; do not re-read the global profile here and overwrite it.
   const transcriptCompactor = createModelBackedConversationTranscriptCompactor({
+    getTimezone: () => loadUserProfile().timezone,
     store: getConversationTranscriptStore(root),
     runReader: getHarnessRunStore(root),
     onPhase: (phase, id, usage) => broadcastCompactionPhase(id, phase, usage),

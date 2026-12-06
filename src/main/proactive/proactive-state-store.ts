@@ -106,6 +106,8 @@ export function loadProactiveState(): ProactiveState {
     return {
       ...base,
       ...legacyFields,
+      unansweredCount: typeof raw.unansweredCount === "number" && Number.isSafeInteger(raw.unansweredCount)
+        ? Math.max(0, Math.min(999, raw.unansweredCount)) : 0,
       affinity: { ...base.affinity, ...(raw.affinity ?? {}) },
       lastFiredAt: { ...(raw.lastFiredAt ?? {}) },
       ...(Array.isArray(raw.recentProactiveAt) ? { recentProactiveAt: raw.recentProactiveAt.filter(at => typeof at === "number" && Number.isFinite(at)).slice(-4) } : {}),

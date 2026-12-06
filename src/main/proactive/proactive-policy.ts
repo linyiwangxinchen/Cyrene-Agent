@@ -12,6 +12,9 @@ import { STANDALONE_CARE_MIN_IDLE_MS, STANDALONE_CARE_SCENE } from "./relationsh
 export const NORMAL_QUIET_MS = 45 * 60 * 1000;
 export const GLOBAL_PROACTIVE_INTERVAL_MS = 3 * 60 * 1000;
 export const FOLLOWUP_INTERVAL_MS = 15 * 60 * 1000;
+export const ACTIVE_PROACTIVE_INTERVAL_MS = 45 * 60_000;
+export const ACTIVE_UNANSWERED_INTERVAL_MS = 90 * 60_000;
+export const ACTIVE_NORMAL_QUIET_MS = 20 * 60_000;
 export const HOURLY_PROACTIVE_LIMIT = 4;
 export const NIGHT_ACTIVE_IDLE_LIMIT_SEC = 60;
 // A score cannot substitute for a new source and a low response burden.
@@ -67,6 +70,7 @@ export function canStartProactiveGeneration(
   candidate: ProactiveCandidate,
 ): ProactiveCommitDecision {
   const standaloneCare = candidate.sceneId === STANDALONE_CARE_SCENE;
+  const active = snapshot.density === "active";
   if (!snapshot.enabled) return block("disabled");
   if (snapshot.screenLocked) return block("screen_locked");
   if (snapshot.conversationBusy) return block("conversation_busy");
@@ -83,18 +87,20 @@ export function canStartProactiveGeneration(
     && (state.dailyMessageCount ?? 0) >= snapshot.dailyLimit) return block("daily_limit");
   if (candidate.replyBurden === "question" && snapshot.localDate && state.dailyMessageDate === snapshot.localDate
     && (state.dailyQuestionCount ?? 0) >= 3) return block("daily_question_limit");
-  if (state.unansweredCount >= 2) return block("unanswered_limit");
+  // In the active rhythm, silence is not a permanent opt-out. Only an
+  // independent, low-burden share can continue; questions still wait for a reply.
+  if (state.unansweredCount >= 2 && !active) return block("unanswered_limit");
   const recent = state.recentProactiveAt ?? (state.lastProactiveAt === null ? [] : [state.lastProactiveAt]);
   if (recent.filter(at => at > snapshot.now - 3_600_000 && at <= snapshot.now).length >= HOURLY_PROACTIVE_LIMIT) return block("hourly_limit");
 
   if (
     state.lastNormalConversationEndedAt !== null &&
-    snapshot.now - state.lastNormalConversationEndedAt < (standaloneCare ? STANDALONE_CARE_MIN_IDLE_MS : NORMAL_QUIET_MS)
+    snapshot.now - state.lastNormalConversationEndedAt < (active ? ACTIVE_NORMAL_QUIET_MS : standaloneCare ? STANDALONE_CARE_MIN_IDLE_MS : NORMAL_QUIET_MS)
   ) return block("normal_quiet_period");
 
   if (
     state.lastProactiveAt !== null &&
-    snapshot.now - state.lastProactiveAt < getGlobalProactiveIntervalMs(snapshot.dailyLimit)
+    snapshot.now - state.lastProactiveAt < (active ? ACTIVE_PROACTIVE_INTERVAL_MS : getGlobalProactiveIntervalMs(snapshot.dailyLimit))
   ) return block("global_cooldown");
 
   const sceneLastFiredAt = state.lastFiredAt[candidate.sceneId];
@@ -103,14 +109,17 @@ export function canStartProactiveGeneration(
     snapshot.now - sceneLastFiredAt < candidate.sceneCooldownMs
   ) return block("scene_cooldown");
 
-  if (state.unansweredCount === 1) {
+  if (state.unansweredCount >= 1) {
+    const followupInterval = active
+      ? state.unansweredCount >= 2 ? ACTIVE_UNANSWERED_INTERVAL_MS : 60 * 60_000
+      : getFollowupIntervalMs(snapshot.dailyLimit);
     if (
       state.lastProactiveAt !== null &&
-      snapshot.now - state.lastProactiveAt < getFollowupIntervalMs(snapshot.dailyLimit)
+      snapshot.now - state.lastProactiveAt < followupInterval
     ) return block("followup_cooldown");
     if (!candidate.sourceEventId || candidate.replyBurden !== "none"
       || candidate.sourceEventId === state.lastProactiveSourceEventId) return block("followup_requires_new_content");
-    if (state.lastProactiveScene === candidate.sceneId) return block("followup_same_scene");
+    if (!active && state.lastProactiveScene === candidate.sceneId) return block("followup_same_scene");
     if (candidate.score < followupScoreFloor(candidate)) return block("followup_score_too_low");
   }
 
@@ -148,7 +157,7 @@ export function markProactiveCommitted(
   now: number,
   localDate?: string,
 ): void {
-  state.unansweredCount = Math.min(2, state.unansweredCount + 1) as 0 | 1 | 2;
+  state.unansweredCount = Math.min(999, state.unansweredCount + 1);
   state.lastProactiveAt = now;
   state.lastProactiveScene = candidate.sceneId;
   state.lastProactiveSourceEventId = candidate.sourceEventId;
