@@ -48,6 +48,9 @@ import { createProactiveLifecycle } from "./proactive-lifecycle";
 import { loadProactiveState } from "./proactive-state-store";
 import type { GeneralSettings } from "../settings/general-settings";
 import { resolveChannelMemoryScope } from "../channels/memory-scope";
+import { InitiativeOpportunityStore } from "./initiative-opportunities";
+import { REPLY_FOLLOWUP_SOURCE, replyFollowupOpportunity } from "./reply-followup";
+import { getRelationshipStore } from "../relationship/relationship-log";
 
 const sender = { channel: "wechat", chatType: "private", accountId: "fixture-bot", senderId: "wx-owner" } as const;
 const channelSource = { channel: sender.channel, chatType: sender.chatType, recipientScope: resolveChannelMemoryScope(sender)! };
@@ -120,6 +123,46 @@ async function startWechat(journal: ConversationJournalService, reply: (requestI
 }
 
 describe("assembled proactive WeChat delivery", () => {
+  it("delivers one follow-up to the bound mobile recipient and retains its consumed identity after a restart", async () => {
+    const repliedAt = Date.parse("2026-12-07T14:00:00+08:00");
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(repliedAt);
+    const journal = createBoundWechatJournal(repliedAt);
+    const user = await journal.appendUser("bound-local-chat", { turnId: "ordinary-user", text: "这段剧情我没看懂", at: repliedAt - 60_000 });
+    await journal.appendPresentationNext("bound-local-chat", user.id, "ordinary-user:channel", { channelSource });
+    const runId = "ordinary-reply";
+    const sink = journal.createRunSink({ conversationId: "bound-local-chat", runId, assistantTurnId: "ordinary-assistant" });
+    const answer = await sink.appendAssistant({ message: { role: "assistant", content: "哪一段呀？" }, roundId: "ordinary" });
+    await journal.appendPresentationNext("bound-local-chat", answer, "ordinary-assistant:channel", { channelSource,
+      runSnapshot: { runId, status: "terminal", terminalStatus: "success", updatedAt: repliedAt } });
+    await journal.appendDeliveryReceipt("bound-local-chat", { assistantTurnId: "ordinary-assistant", channel: "wechat", runId, status: "delivered" });
+    await getRelationshipStore().updatePreferences({ proactiveLifeEnabled: true });
+    vi.setSystemTime(repliedAt + 15 * 60_000);
+    const { sent, modelRequests, composeRequests, service } = await startWechat(journal, () => "忙起来啦？");
+    const history = (await journal.readProjection("bound-local-chat")).messages.map(message => ({
+      role: message.role, content: message.content, at: message.at, messageId: message.id,
+      ...(message.runSnapshot ? { replyComplete: true, replyEndedAt: message.runSnapshot.updatedAt } : {}),
+    }));
+    const opportunity = replyFollowupOpportunity(history, [], "bound-local-chat", { now: Date.now() })!;
+    expect(opportunity).toBeDefined();
+    const file = path.join(fixture.directory, "initiative-opportunities.json");
+    const store = new InitiativeOpportunityStore(file, () => 0.9999);
+    store.select({ now: Date.now(), opportunities: [opportunity], eligible: true });
+    vi.setSystemTime(repliedAt + 16 * 60_000);
+    const selected = store.select({ now: Date.now(), opportunities: [opportunity], eligible: true })!;
+    const candidate = { sceneId: REPLY_FOLLOWUP_SOURCE, score: 88, sceneCooldownMs: 0, opportunityId: selected.key,
+      sourceEventId: selected.sourceEventId, evidenceVersion: "1", replyBurden: "question" as const, momentSummary: selected.summary };
+    await service.evaluateCandidate(candidate);
+    expect(modelRequests).toHaveLength(1); expect(composeRequests).toHaveLength(1);
+    expect(JSON.stringify(composeRequests[0])).toContain("[本轮接话追问]");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].msg).toMatchObject({ to_user_id: "wx-owner", context_token: "restored-context", item_list: [{ text_item: { text: "忙起来啦？" } }] });
+    expect((await journal.readProjection("bound-local-chat")).messages.map(message => message.content)).toEqual(["这段剧情我没看懂", "哪一段呀？", "忙起来啦？"]);
+    expect(loadProactiveState().unansweredCount).toBe(1);
+    expect(new InitiativeOpportunityStore(file).find(selected.key)?.status).toBe("sent");
+    await service.evaluateCandidate(candidate);
+    expect(sent).toHaveLength(1);
+  });
+
   it("uses the saved model and bound chat, drops a repeated world update, and sends new details through iLink", async () => {
     const now = Date.UTC(2026, 9, 14, 6); // user 14:00
     const priorAt = now - 3 * 60 * 60 * 1000;

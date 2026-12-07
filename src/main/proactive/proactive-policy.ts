@@ -5,6 +5,7 @@ import type {
   ProactiveState,
 } from "./proactive-types";
 import { STANDALONE_CARE_MIN_IDLE_MS, STANDALONE_CARE_SCENE } from "./relationship-opportunities";
+import { REPLY_FOLLOWUP_SOURCE, replyFollowupDelayMs } from "./reply-followup";
 
 // These are anti-flood bounds only. Passing them must never create an opportunity.
 // After a chat winds down ("好～", "抱～") a message half an hour later reads
@@ -70,6 +71,7 @@ export function canStartProactiveGeneration(
   candidate: ProactiveCandidate,
 ): ProactiveCommitDecision {
   const standaloneCare = candidate.sceneId === STANDALONE_CARE_SCENE;
+  const replyFollowup = candidate.sceneId === REPLY_FOLLOWUP_SOURCE;
   const active = snapshot.density === "active";
   if (!snapshot.enabled) return block("disabled");
   if (snapshot.screenLocked) return block("screen_locked");
@@ -95,7 +97,8 @@ export function canStartProactiveGeneration(
 
   if (
     state.lastNormalConversationEndedAt !== null &&
-    snapshot.now - state.lastNormalConversationEndedAt < (active ? ACTIVE_NORMAL_QUIET_MS : standaloneCare ? STANDALONE_CARE_MIN_IDLE_MS : NORMAL_QUIET_MS)
+    snapshot.now - state.lastNormalConversationEndedAt < (replyFollowup ? replyFollowupDelayMs(snapshot.density)
+      : active ? ACTIVE_NORMAL_QUIET_MS : standaloneCare ? STANDALONE_CARE_MIN_IDLE_MS : NORMAL_QUIET_MS)
   ) return block("normal_quiet_period");
 
   if (

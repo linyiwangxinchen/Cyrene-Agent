@@ -2,6 +2,7 @@ import type { ChatMessage } from "../orchestrator/vendors/types";
 import type { GeneratedImageAttachment } from "../../shared/generated-image";
 import { buildConversationTimeContext, resolveChatContextTimezone } from "../chat-time-context";
 import { COMPANION_PRESENCE_SOURCE } from "./companion-presence";
+import { REPLY_FOLLOWUP_SOURCE } from "./reply-followup";
 import { getZonedDateParts } from "./proactive-trigger";
 import { bilibiliEvidencePrompt, type BilibiliVideoEvidence } from "./bilibili-share";
 
@@ -9,6 +10,10 @@ export interface ProactiveHistoryTurn {
   role: "user" | "model";
   content: string;
   at: number;
+  messageId?: string;
+  runId?: string;
+  replyComplete?: boolean;
+  replyEndedAt?: number;
 }
 
 export interface BuildProactiveMessagesInput {
@@ -109,6 +114,13 @@ const FOLLOWUP_SYSTEM = `[followup_system]
 不要责怪、催促、卖惨或表现出被冷落，也不要机械地重复"在吗"。
 只允许分享一件新的、无需回复也成立的小事，不提问、不追问旧话题。没有这样的内容就保持安静。`;
 
+const REPLY_FOLLOWUP_SYSTEM = `[本轮接话追问]
+对方刚才来找你聊过，你已经回复，之后暂时没接上。这次可以像恋人私聊那样主动接一句，不必另找新闻或包装成身体、情绪关怀。
+先看最后几句：还聊在兴头上、你问过一个轻松的问题，或话题有自然的后续时，可以顺着再接一句，也可以简短问问对方是不是忙起来了。普通问答已经答清、对方在道别或说了晚点再聊，就不需要再问。
+语气沿用这段私聊，保留昔涟的亲昵、昵称和调情。一般一句短话、至多一个问题就够，不重复整段上文，不加“想聊我就听”“没关系不用急着回”之类成套陪伴话术。
+不知道对方是否看过消息，也不知道为什么还没回。可以好奇、打趣，不认定对方冷落你，不追责、卖惨或猜出事；不把后台经过的分钟数报给对方。
+同一段停顿只试着接这一次。是否开口由这段聊天决定，不是时间到了必须问。`;
+
 /** 早晚判定：基于用户时区的 hour。保留原 22:00-08:00 + idle<60 语义。 */
 function isActiveNight(date: Date, timezone: string, idleSec: number): boolean {
   const { hour } = getZonedDateParts(date, timezone);
@@ -149,6 +161,7 @@ export function buildProactiveMessages(input: BuildProactiveMessagesInput): Chat
   systemParts.push(formatHistory("主动聊天专用会话", input.proactiveHistory, timezone, now));
   if (!standaloneCare && isActiveNight(input.localNow, timezone, input.idleSec)) systemParts.push(NIGHT_SYSTEM);
   if (!standaloneCare && input.unansweredCount >= 1) systemParts.push(FOLLOWUP_SYSTEM);
+  if (input.sceneId === REPLY_FOLLOWUP_SOURCE) systemParts.push(REPLY_FOLLOWUP_SYSTEM);
   if (input.careContext?.kind === "standalone_care") {
     systemParts.push(STANDALONE_CARE_SYSTEM);
   } else if (input.careContext) {
@@ -163,7 +176,7 @@ export function buildProactiveMessages(input: BuildProactiveMessagesInput): Chat
     systemParts.push(PRESENCE_SYSTEM);
   } else if (input.bilibiliVideo) {
     systemParts.push(bilibiliEvidencePrompt(input.bilibiliVideo, "plan"));
-  } else if (input.momentContext?.trim()) {
+  } else if (input.sceneId !== REPLY_FOLLOWUP_SOURCE && input.momentContext?.trim()) {
     systemParts.push(MOMENT_SYSTEM, "[陪伴心事]\n" + input.momentContext.trim());
   }
   if (input.replyBurden === "none" && !standaloneCare) systemParts.push("一句无需回复也成立的关心或分享就够了。省去问句和索要回应的话。");
@@ -203,6 +216,7 @@ export interface BuildProactiveComposeInput {
   localNow: Date;
   timezone: string;
   replyBurden?: "none" | "light" | "question";
+  replyFollowup?: boolean;
 }
 
 const COMPOSE_HISTORY_MESSAGES = 14;
@@ -262,7 +276,9 @@ export function buildProactiveComposeMessages(input: BuildProactiveComposeInput)
     input.replyBurden === "none" ? "说一句对方不用回也成立的话，别用问句收尾。" : "",
   ].filter(Boolean).join("\n");
   messages.push({ role: "user", content: instruction });
-  const system = [input.persona.trim(), COMPANION_LANGUAGE_SYSTEM, input.personMemory?.trim() ?? ""].filter(Boolean).join("\n\n---\n\n");
+  const system = [input.persona.trim(), COMPANION_LANGUAGE_SYSTEM,
+    input.replyFollowup ? REPLY_FOLLOWUP_SYSTEM : "",
+    input.personMemory?.trim() ?? ""].filter(Boolean).join("\n\n---\n\n");
   const timeContext = buildConversationTimeContext(turns.map(turn => ({
     role: turn.role === "model" ? "assistant" as const : "user" as const, content: turn.content, at: turn.at,
   })), timezone, now).timeContext;
