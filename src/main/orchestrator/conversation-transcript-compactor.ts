@@ -64,7 +64,7 @@ export interface TranscriptCompactionModelSettings {
   model: string;
   apiKey: string;
   explicitTransport?: "openai" | "anthropic" | "responses" | "auto";
-  responsesNative?: boolean;
+  responsesNative?: boolean; responsesClient?: import("../../shared/responses-client").ResponsesClientConfig;
   reasoning?: import("../../shared/reasoning").ReasoningPreference;
   manualReasoning?: import("../../shared/manual-reasoning").ManualReasoningConfig;
   contextWindowTokens?: number;
@@ -95,6 +95,7 @@ export function createModelBackedConversationTranscriptCompactor(input: {
           apiKey: settings.apiKey,
           explicitTransport: settings.explicitTransport,
           responsesNative: settings.responsesNative,
+          responsesClient: settings.responsesClient,
           reasoning: settings.reasoning,
           manualReasoning: settings.manualReasoning,
         }),

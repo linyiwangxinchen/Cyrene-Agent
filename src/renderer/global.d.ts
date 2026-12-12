@@ -105,7 +105,7 @@ interface SettingsWindowApi extends Pick<import("./settings/shared/types").Setti
     model: string;
     apiKey: string;
     explicitTransport?: import("../shared/api-endpoint").ApiTransport;
-    responsesNative?: boolean;
+    responsesNative?: boolean; responsesClient?: import("../shared/responses-client").ResponsesClientConfig;
     reasoning?: import("../shared/reasoning").ReasoningPreference;
     imageGeneration?: { enabled: boolean; model: string };
     contextWindowTokens?: number;
@@ -122,7 +122,7 @@ interface SettingsWindowApi extends Pick<import("./settings/shared/types").Setti
     model: string;
     apiKey: string;
     explicitTransport?: import("../shared/api-endpoint").ApiTransport;
-    responsesNative?: boolean;
+    responsesNative?: boolean; responsesClient?: import("../shared/responses-client").ResponsesClientConfig;
     reasoning?: import("../shared/reasoning").ReasoningPreference;
     imageGeneration?: { enabled: boolean; model: string };
     contextWindowTokens?: number;
@@ -146,7 +146,7 @@ interface SettingsWindowApi extends Pick<import("./settings/shared/types").Setti
     model: string;
     apiKey: string;
     explicitTransport?: import("../shared/api-endpoint").ApiTransport;
-    responsesNative?: boolean;
+    responsesNative?: boolean; responsesClient?: import("../shared/responses-client").ResponsesClientConfig;
     reasoning?: import("../shared/reasoning").ReasoningPreference;
     manualReasoning?: import("../shared/manual-reasoning").ManualReasoningConfig;
   }) => Promise<{ ok: boolean; latency?: number; sample?: string; error?: string }>;
@@ -156,7 +156,7 @@ interface SettingsWindowApi extends Pick<import("./settings/shared/types").Setti
     model: string;
     apiKey: string;
     explicitTransport?: import("../shared/api-endpoint").ApiTransport;
-    responsesNative?: boolean;
+    responsesNative?: boolean; responsesClient?: import("../shared/responses-client").ResponsesClientConfig;
     reasoning?: import("../shared/reasoning").ReasoningPreference;
     manualReasoning?: import("../shared/manual-reasoning").ManualReasoningConfig;
   }) => Promise<Record<string, unknown>>;

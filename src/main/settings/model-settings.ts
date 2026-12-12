@@ -18,6 +18,7 @@ import {
 } from "../../shared/session-model";
 import { addModelProfile, resolveDefaultModelProfile, updateModelProfile, type SavedModelProfile } from "./model-catalog";
 import { normalizeMemoryMode, type MemoryMode } from "../memory/memory-mode";
+import { normalizeResponsesClient, type ResponsesClientConfig } from "../../shared/responses-client";
 
 /**
  * 统一模型配置入口：所有模块（包括 Code 模式）必须通过此函数读取。
@@ -58,6 +59,7 @@ export interface ProviderProfile {
    */
   explicitTransport?: "openai" | "anthropic" | "responses" | "auto";
   responsesNative?: boolean;
+  responsesClient?: ResponsesClientConfig;
   /**
    * 用户保存的推理偏好（source of truth）。顶层 ModelSettings.reasoning 是当前厂商镜像。
    * 当前模型不支持某个 effort 时仍保留 user preference，
@@ -141,6 +143,7 @@ export interface ModelSettings {
    */
   explicitTransport?: "openai" | "anthropic" | "responses" | "auto";
   responsesNative?: boolean;
+  responsesClient?: ResponsesClientConfig;
   /**
    * 当前厂商 reasoning 偏好的顶层镜像（与 explicitTransport 同思路）。
    * 真值在 perProvider[currentProvider].reasoning；顶层字段是 view。
@@ -254,6 +257,7 @@ function normalizeProviderProfile(
     ? rawImageGeneration as { enabled?: unknown; model?: unknown }
     : undefined;
   const model = typeof input?.model === "string" ? input.model.trim() : "";
+  const responsesClient = normalizeResponsesClient(input?.responsesClient);
   // 模型清单六步契约（顺序是业务数据，删除当前模型后的顺位 fallback 依赖它）：
   // 1. trim model；2. models 逐项 trim → 去空；3. 稳定去重（保持首现顺序，大小写原样）；
   // 4. 清单为空 → 移除字段、保留 model；5. model ∉ models → 顺位取 models[0]；
@@ -305,6 +309,7 @@ function normalizeProviderProfile(
     displayName: typeof input?.displayName === "string" && input?.displayName.trim() ? input.displayName.trim() : undefined,
     explicitTransport,
     ...(typeof input?.responsesNative === "boolean" ? { responsesNative: input.responsesNative } : {}),
+    ...(responsesClient ? { responsesClient } : {}),
     reasoning: normalizeReasoningPreference((input as { reasoning?: unknown })?.reasoning),
     // 非法值 → undefined（回退全局）；下限 4096，与 UI 输入框 min 一致
     contextWindowTokens: typeof rawContextWindow === "number" && Number.isFinite(rawContextWindow) && rawContextWindow >= 4096
@@ -361,6 +366,7 @@ export function normalizeModelSettings(input: Partial<ModelSettings> | null | un
       apiKey: typeof input?.apiKey === "string" ? input.apiKey : "",
       explicitTransport: input?.explicitTransport,
       responsesNative: input?.responsesNative,
+      responsesClient: input?.responsesClient,
     });
     perProvider[provider] = normalizeProviderProfile(legacyProfile, provider);
     // 如果迁移后这一份完全是空的（用户从来没配过），再给个默认 baseUrl/model（便于 UI 第一次显示）
@@ -432,6 +438,7 @@ export function normalizeModelSettings(input: Partial<ModelSettings> | null | un
     apiKey: profile.apiKey,
     explicitTransport: profile.explicitTransport,
     responsesNative: profile.responsesNative,
+    responsesClient: profile.responsesClient,
     reasoning: profile.reasoning,  // 顶层镜像：与 explicitTransport 同源（perProvider[currentProvider].reasoning）
     perProvider,
     modelProfiles,
@@ -505,6 +512,7 @@ export function resolveModelSettingsProfile(settings: ModelSettings, id?: string
     apiKey: profile.apiKey,
     explicitTransport: profile.explicitTransport,
     responsesNative: profile.responsesNative,
+    responsesClient: profile.responsesClient,
     reasoning: profile.reasoning,
     imageGeneration: profile.imageGeneration,
     manualReasoning: modelOption?.manualReasoning,
@@ -666,6 +674,7 @@ export function saveModelSettings(settings: Partial<ModelSettings>): ModelSettin
       : incomingProfile.displayName,
     explicitTransport: incomingExplicitTransport,
     responsesNative: typeof settings.responsesNative === "boolean" ? settings.responsesNative : incomingProfile.responsesNative,
+    responsesClient: Object.hasOwn(settings, "responsesClient") ? normalizeResponsesClient(settings.responsesClient) : incomingProfile.responsesClient,
     reasoning: foldedReasoning,
   };
 

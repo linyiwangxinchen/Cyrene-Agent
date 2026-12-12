@@ -32,6 +32,31 @@ function call(id: string, args: Record<string, unknown> = { to: "a@example.com" 
 }
 
 describe("dispatchToolCall truthful execution", () => {
+  it.each(['{"to":"private@example.test"', "null", "[]", '"text"', "42", "", "true"])("rejects malformed or non-object JSON before hooks, permissions and dispatch (%s)", async argumentsJson => {
+    const execute = vi.fn(async () => "must not execute");
+    const permission = vi.fn(async () => true);
+    const started = vi.fn();
+    const onEvent = vi.fn();
+    const result = await dispatchToolCall({ id: "invalid", name: "send_email", arguments: argumentsJson }, {
+      state: state(), tools: [tool(execute, "external_side_effect")], checkPermission: permission,
+      onToolStarted: started, onEvent,
+    });
+    expect(result).toMatchObject({ outcome: "failure", category: "invalid_arguments", retryDecision: "no_retry" });
+    expect(execute).not.toHaveBeenCalled();
+    expect(permission).not.toHaveBeenCalled();
+    expect(started).not.toHaveBeenCalled();
+    expect(onEvent).not.toHaveBeenCalled();
+    expect(JSON.stringify(result)).not.toContain("private@example.test");
+  });
+
+  it("does not enter a user-input wait for a malformed ask_user call", async () => {
+    const clarify = vi.fn(() => new Promise(() => {}));
+    const result = await dispatchToolCall({ id: "broken-ask", name: "ask_user", arguments: '{"questions":[' }, {
+      state: state(), tools: [], requestUserClarification: clarify,
+    });
+    expect(result).toMatchObject({ outcome: "failure", category: "invalid_arguments" });
+    expect(clarify).not.toHaveBeenCalled();
+  });
   it.each([
     ["send_conversation_message", "向会话传话", { state: "queued", message: "private report" }, {}, "向会话传话已返回结果"],
     ["send_conversation_message", "向会话传话", { state: "unknown", message: "private report" }, {}, "向会话传话已返回结果"],

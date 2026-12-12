@@ -843,6 +843,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
         const vendorSettings = {
           contextWindowTokens: settings.contextWindowTokens,
           responsesNative: settings.responsesNative,
+          responsesClient: settings.responsesClient,
           provider: settings.provider,
           baseUrl: settings.baseUrl,
           model: settings.model,

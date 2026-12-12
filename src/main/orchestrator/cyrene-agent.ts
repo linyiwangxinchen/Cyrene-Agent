@@ -92,7 +92,7 @@ export interface AgentLoopSettings {
   model: string;
   apiKey: string;
   explicitTransport?: "openai" | "anthropic" | "responses" | "auto";
-  responsesNative?: boolean;
+  responsesNative?: boolean; responsesClient?: import("../../shared/responses-client").ResponsesClientConfig;
   reasoning?: import("../../shared/reasoning").ReasoningPreference;
   manualReasoning?: import("../../shared/manual-reasoning").ManualReasoningConfig;
   imageGeneration?: import("./vendors/types").ImageGenerationRequestConfig;

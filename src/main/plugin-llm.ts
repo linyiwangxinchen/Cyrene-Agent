@@ -106,8 +106,10 @@ export async function pluginGenerateText(
   const timeoutMs = clampInteger(options.timeoutMs, defaultTimeoutMs, 0, 2_147_483_647, "timeoutMs");
   const label = `plugin:${safePurpose(options.purpose)}`;
   const wantsJson = options.responseFormat === "json";
-  const requestMessages = wantsJson ? [...messages, { role: "system" as const,
-    content: "本次调用只返回完整有效的 JSON 对象（或调用方明确要求的 JSON 数组）。遵守原有字段要求，不加 Markdown 围栏、解释、前后缀或思考内容。" }] : messages;
+  // Keep format instructions in the leading system prefix. Anthropic-compatible
+  // relays do not necessarily accept the SDK's mid-conversation system extension.
+  const requestMessages = wantsJson ? [{ role: "system" as const,
+    content: "本次调用只返回完整有效的 JSON 对象（或调用方明确要求的 JSON 数组）。遵守原有字段要求，不加 Markdown 围栏、解释、前后缀或思考内容。" }, ...messages] : messages;
   const structuredOutput = wantsJson ? jsonOutput(settings) : undefined;
   const idleTimeoutMs = resolveModelRequestTimeoutMs(getTimeoutSettings());
 

@@ -176,14 +176,14 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
         for (const value of responsesTerminal.output as unknown[]) {
           const item = asRecord(value);
           if (item?.type !== "function_call") continue;
-          if (!item.call_id || !item.name || item.status === "incomplete" || item.status === "in_progress") {
+          if (!item.call_id || !item.name || typeof item.arguments !== "string" || item.status === "incomplete" || item.status === "in_progress") {
             throw new ModelResponseParseError("Responses 工具调用尚未完成", "invalid_tool_input");
           }
         }
         const terminalMessage = recoverPortableMessage({ role: "assistant", rawAssistant: responsesTerminal.output });
         for (const call of terminalMessage.toolCalls ?? []) {
           if (isGeneratedImageTool(call.name)) continue;
-          const argumentsJson = toolArguments({ input: JSON.parse(call.arguments) });
+          const argumentsJson = serializedToolArguments(call.arguments);
           commit({ type: "tool_call_end", index: toolIndex(call.id), id: call.id, terminalSnapshot: true,
             name: call.name, arguments: argumentsJson });
         }
@@ -358,6 +358,14 @@ function toolArguments(call: { input: unknown; invalid?: boolean; error?: unknow
   if (call.invalid && !NoSuchToolError.isInstance(call.error)) throw new ModelResponseParseError("模型返回了无效的工具参数", "invalid_tool_input");
   if (!asRecord(call.input)) throw new ModelResponseParseError("工具参数必须是 JSON 对象", "invalid_tool_input");
   return JSON.stringify(call.input);
+}
+
+/** Sparse Responses terminals can introduce calls not yet parsed by the SDK. */
+function serializedToolArguments(argumentsJson: string): string {
+  let input: unknown;
+  try { input = JSON.parse(argumentsJson); }
+  catch { throw new ModelResponseParseError("模型返回了无效的工具参数", "invalid_tool_input"); }
+  return toolArguments({ input });
 }
 
 /** 只补 SDK 未覆盖的终态内容，并按完整输出顺序排列；沿用既有兼容端终态补全语义。 */

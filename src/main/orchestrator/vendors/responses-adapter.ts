@@ -19,10 +19,10 @@ import {
 } from "./types";
 import { contentText, recoverPortableMessage } from "./model-history";
 import { authHeaderFor } from "./auth";
+import { buildResponsesClientHeaders } from "./responses-client-headers";
 import { resolveEffectiveReasoning } from "../../../shared/reasoning";
 import { applyManualReasoningBody, normalizeManualReasoningConfig, resolveConfiguredReasoningCapability } from "../../../shared/manual-reasoning";
 import { applyReasoningPreference } from "./reasoning";
-import { DEFAULT_TIMEOUT_SETTINGS } from "../../../shared/timeout-types";
 import { resolveAutomaticToolChoicePolicy, resolveToolChoicePolicy } from "./tool-choice-policy";
 import { getVendorRuntimeSettings } from "./runtime-settings";
 import { applyOutputTokenLimit } from "./output-token-limit";
@@ -30,6 +30,7 @@ import { isDashScopeEndpoint } from "./model-output-bounds";
 import { resolveApiEndpoint } from "../../../shared/api-endpoint";
 import { buildStablePromptCacheKey } from "../prompt-layers";
 import { usesNativeOpenAIResponses } from "../../../shared/openai-responses";
+import { testStreamingModelConnection } from "./streaming-connection-test";
 
 // ── wire 形状（仅声明 adapter 实际读写的字段，与 SDK 类型保持手工对齐） ──
 
@@ -287,6 +288,7 @@ export class ResponsesAdapter implements ChatVendorAdapter {
       headers: {
         "Content-Type": "application/json",
         ...authHeaderFor(this.capability, cfg.apiKey, "responses"),
+        ...buildResponsesClientHeaders(cfg),
       },
       body: JSON.stringify(wireBody),
     };
@@ -448,35 +450,7 @@ export class ResponsesAdapter implements ChatVendorAdapter {
   }
 
   async testConnection(cfg: VendorConfig): Promise<TestConnectionResult> {
-    const start = Date.now();
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), cfg.testTimeoutMs ?? DEFAULT_TIMEOUT_SETTINGS.testTimeout);
-    try {
-      const req: ChatRequest = {
-        model: cfg.model,
-        messages: [{ role: "user", content: "ping，请只回复两个字符：ok" }],
-        stream: false,
-      };
-      const http = this.buildRequest(req, cfg);
-      const res = await fetch(http.url, {
-        method: "POST",
-        signal: controller.signal,
-        headers: http.headers,
-        body: http.body,
-      });
-      const latency = Date.now() - start;
-      if (!res.ok) {
-        const t = await res.text().catch(() => "");
-        return { ok: false, latency, error: `HTTP ${res.status} ${t.slice(0, 200)}` };
-      }
-      const data = await res.json();
-      const parsed = this.parseResponse(data);
-      return { ok: true, latency, sample: parsed.text.slice(0, 80) || "(空回复)" };
-    } catch (e) {
-      return { ok: false, latency: Date.now() - start, error: e instanceof Error ? e.message : String(e) };
-    } finally {
-      clearTimeout(timer);
-    }
+    return testStreamingModelConnection(this, cfg);
   }
 }
 

@@ -384,10 +384,11 @@ export interface HarnessResult {
 
 // ── 辅助类型 ─────────────────────────────────────────────
 
-/** 把 ToolCall 的 arguments JSON 字符串解析为对象 */
+/** 仅供分类和展示使用的保守视图；执行边界必须先通过严格参数校验。 */
 export function parseToolCallArgs(call: ToolCall): Record<string, unknown> {
   try {
-    return JSON.parse(call.arguments) as Record<string, unknown>;
+    const value: unknown = JSON.parse(call.arguments);
+    return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
   } catch {
     return {};
   }

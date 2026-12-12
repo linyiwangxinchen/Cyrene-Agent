@@ -1793,6 +1793,15 @@
       "resetBaseUrl": "恢复服务商默认地址",
       "endpointPreview": "请求地址预览",
       "transport": "接口协议",
+      "responsesClient": "中转请求兼容",
+      "responsesClientHint": "自动模式仅对已适配的中转站补充客户端标识，其余地址使用标准请求。设置只影响此模型档案；可切回标准请求关闭。",
+      "responsesClientVersion": "兼容版本",
+      "responsesClientVersionInvalid": "兼容版本请填写类似 0.177.1 的版本号，或留空使用默认值。",
+      "responsesClientModes": {
+        "auto": "自动",
+        "standard": "标准请求",
+        "codex": "Codex 请求兼容"
+      },
       "responsesNative": "原生 OpenAI Responses 兼容",
       "responsesNativeHint": "GPT 模型默认启用：保留缓存路由提示和加密推理回放。中转需支持原生 Responses；若拒绝这些参数，可关闭。缓存是否命中以服务商返回的数据为准。",
       "transportOpenAI": "chat/completions",

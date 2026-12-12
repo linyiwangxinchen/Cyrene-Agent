@@ -322,7 +322,7 @@ export interface ModelSettingsLite {
   model: string;
   apiKey: string;
   explicitTransport?: "openai" | "anthropic" | "responses" | "auto";
-  responsesNative?: boolean;
+  responsesNative?: boolean; responsesClient?: import("../../shared/responses-client").ResponsesClientConfig;
   imageGeneration?: { enabled: boolean; model: string };
   /** 顶层 reasoning 镜像（来自 perProvider[currentProvider].reasoning）。adapter 直接读。 */
   reasoning?: import("../../shared/reasoning").ReasoningPreference;
@@ -1476,6 +1476,7 @@ export async function buildAgentRunOptions(
         apiKey: settings.apiKey,
         explicitTransport: settings.explicitTransport,
         responsesNative: settings.responsesNative,
+        responsesClient: settings.responsesClient,
         multimodal: settings.multimodal,
         vision: configuredCaptionModel(settings),
         imageGeneration: settings.imageGeneration && selfieTurn

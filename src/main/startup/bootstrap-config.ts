@@ -128,7 +128,7 @@ export function bootstrapConfigGetters(ctx: BootstrapConfigContext): void {
   setCallSettings(
     () => {
       const s = resolveModelSettingsProfile(loadModelSettings());
-      return { provider: s.provider, baseUrl: s.baseUrl, model: s.model, apiKey: s.apiKey, explicitTransport: s.explicitTransport,
+      return { provider: s.provider, baseUrl: s.baseUrl, model: s.model, apiKey: s.apiKey, explicitTransport: s.explicitTransport, responsesClient: s.responsesClient,
         contextWindowTokens: s.contextWindowTokens };
     },
     () => {

@@ -178,6 +178,7 @@ export async function runChatLoop(options: ChatLoopOptions): Promise<AgentLoopRe
     apiKey: options.settings.apiKey,
     explicitTransport: options.settings.explicitTransport,
     responsesNative: options.settings.responsesNative,
+    responsesClient: options.settings.responsesClient,
     reasoning: options.settings.reasoning,
     manualReasoning: options.settings.manualReasoning,
     imageGeneration: options.settings.imageGeneration,

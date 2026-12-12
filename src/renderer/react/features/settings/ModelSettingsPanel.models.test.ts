@@ -135,6 +135,26 @@ async function saveAndGetPayload(settings: { saveModelProfile: ReturnType<typeof
   return calls[calls.length - 1][0] as Record<string, unknown>;
 }
 
+async function selectResponsesClient(host: ParentNode, label: string) {
+  const input = host.querySelector<HTMLElement>('[aria-label="中转请求兼容"]');
+  if (!input) throw new Error("Responses compatibility selector not found");
+  await act(async () => { input.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); });
+  const option = Array.from(document.querySelectorAll<HTMLElement>(".ant-select-dropdown .ant-select-item-option-content"))
+    .find((element) => element.textContent === label);
+  if (!option) throw new Error(`Responses compatibility option not found: ${label}`);
+  await act(async () => { option.click(); });
+}
+
+async function testAndGetPayload(host: ParentNode, settings: { testConnection: ReturnType<typeof vi.fn> }): Promise<Record<string, unknown>> {
+  const button = Array.from(host.querySelectorAll<HTMLButtonElement>(".cy-model-editor__actions button"))
+    .find((item) => item.textContent?.replace(/\s/g, "") === "测试连接");
+  if (!button) throw new Error("connection test button not found");
+  await act(async () => { button.click(); });
+  const calls = settings.testConnection.mock.calls;
+  if (!calls.length) throw new Error("testConnection was not called");
+  return calls[calls.length - 1][0] as Record<string, unknown>;
+}
+
 afterEach(async () => {
   await act(async () => { for (const root of roots) root.unmount(); });
   roots.length = 0;
@@ -236,6 +256,74 @@ describe("模型设置搜索定位", () => {
 });
 
 describe("模型清单编辑组件", () => {
+  it("旧 Responses 档案默认自动兼容，编辑模式和版本后测试与保存使用同一配置", async () => {
+    const profile = { ...LEGACY_PROFILE, model: "gpt-6.1-sol", explicitTransport: "responses" };
+    const settings = installSettings([profile], profile.id);
+    const host = await renderPanel();
+    const initialMode = host.querySelector('[aria-label="中转请求兼容"]')!.closest(".ant-select")!;
+    expect(initialMode.textContent).toContain("自动");
+    const oldPayload = await testAndGetPayload(host, settings);
+    expect(oldPayload.responsesClient).toBeUndefined();
+    expect(host.querySelector<HTMLInputElement>('[aria-label="兼容版本"]')!.value).toBe("");
+
+    await selectResponsesClient(host, "Codex 请求兼容");
+    const version = host.querySelector<HTMLInputElement>('[aria-label="兼容版本"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(version, "0.178.0-beta.1");
+      version.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const testPayload = await testAndGetPayload(host, settings);
+    expect(testPayload).toMatchObject({ explicitTransport: "responses", apiKey: "sk-test",
+      responsesClient: { mode: "codex", version: "0.178.0-beta.1" } });
+    const savePayload = await saveAndGetPayload(settings);
+    expect(savePayload.responsesClient).toEqual(testPayload.responsesClient);
+    expect(savePayload.baseUrl).toBe(testPayload.baseUrl);
+    expect(savePayload.model).toBe(testPayload.model);
+  });
+
+  it("切换 Codex、标准与旧档案时兼容模式和版本互不串档", async () => {
+    const profiles = [
+      { ...LEGACY_PROFILE, id: "compat", displayName: "兼容档案", model: "gpt-6.1-sol", explicitTransport: "responses",
+        responsesClient: { mode: "codex", version: "0.178.0" } },
+      { ...LEGACY_PROFILE, id: "standard", displayName: "标准档案", model: "gpt-6.1-sol", explicitTransport: "responses",
+        responsesClient: { mode: "standard" } },
+      { ...LEGACY_PROFILE, id: "old", displayName: "自动旧档案", model: "gpt-6.1-sol", explicitTransport: "responses" },
+    ];
+    const settings = installSettings(profiles, "compat");
+    const host = await renderPanel();
+    expect(host.querySelector<HTMLInputElement>('[aria-label="兼容版本"]')!.value).toBe("0.178.0");
+    const switchProfile = async (name: string) => {
+      const button = Array.from(host.querySelectorAll<HTMLButtonElement>(".cy-model-profile"))
+        .find((item) => item.querySelector("strong")?.textContent === name)!;
+      await act(async () => { button.click(); });
+    };
+    await switchProfile("标准档案");
+    expect(host.querySelector('[aria-label="兼容版本"]')).toBeNull();
+    expect((await testAndGetPayload(host, settings)).responsesClient).toEqual({ mode: "standard" });
+    await switchProfile("自动旧档案");
+    expect(host.querySelector('[aria-label="中转请求兼容"]')!.closest(".ant-select")!.textContent).toContain("自动");
+    expect(host.querySelector<HTMLInputElement>('[aria-label="兼容版本"]')!.value).toBe("");
+    expect((await testAndGetPayload(host, settings)).responsesClient).toBeUndefined();
+    await switchProfile("兼容档案");
+    expect(host.querySelector<HTMLInputElement>('[aria-label="兼容版本"]')!.value).toBe("0.178.0");
+    expect((await testAndGetPayload(host, settings)).responsesClient).toEqual({ mode: "codex", version: "0.178.0" });
+  });
+
+  it("选择标准请求后隐藏版本输入并将退出兼容的设置保存，重新加载仍关闭", async () => {
+    const profile = { ...LEGACY_PROFILE, model: "gpt-6.1-sol", explicitTransport: "responses",
+      responsesClient: { mode: "codex", version: "0.178.0" } };
+    const settings = installSettings([profile], profile.id);
+    const host = await renderPanel();
+    await selectResponsesClient(host, "标准请求");
+    expect(host.querySelector('[aria-label="兼容版本"]')).toBeNull();
+    const payload = await saveAndGetPayload(settings);
+    expect(payload.responsesClient).toMatchObject({ mode: "standard" });
+    installSettings([{ ...profile, responsesClient: payload.responsesClient }], profile.id);
+    const reloaded = await renderPanel();
+    expect(reloaded.querySelector('[aria-label="中转请求兼容"]')!.closest(".ant-select")!.textContent).toContain("标准请求");
+    expect(reloaded.querySelector('[aria-label="兼容版本"]')).toBeNull();
+  });
+
   it("GPT 中转默认启用原生兼容，关闭后保存并重新加载保持关闭", async () => {
     const profile = { ...LEGACY_PROFILE, model: "gpt-6.1-sol", explicitTransport: "responses" };
     const settings = installSettings([profile], profile.id);

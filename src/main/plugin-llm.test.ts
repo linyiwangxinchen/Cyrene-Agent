@@ -100,7 +100,7 @@ describe("pluginGenerateText", () => {
     const h = harness();
     await pluginGenerateText([{ role: "user", content: "写手记" }], settings({ baseUrl: "https://relay.invalid/v1" }), h.llmClient, h.enqueueTask, { responseFormat: "json" });
     expect(h.chatNonStream.mock.calls[0]?.[6]).toMatchObject({ structuredOutput: { mode: "prompt_json", sendJsonObjectHint: false } });
-    expect(h.chatNonStream.mock.calls[0]?.[1].at(-1)?.content).toContain("JSON");
+    expect(h.chatNonStream.mock.calls[0]?.[1][0]?.content).toContain("JSON");
   });
 
   it.each([{ summary: "已读完", expressions: [] }, []])("完整结构化结果可在无文本时序列化：%o", async value => {

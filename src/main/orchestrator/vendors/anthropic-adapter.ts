@@ -18,6 +18,7 @@ import { resolveAutomaticToolChoicePolicy, resolveToolChoicePolicy } from "./too
 import { applyOutputTokenLimit } from "./output-token-limit";
 import { resolveApiEndpoint } from "../../../shared/api-endpoint";
 import { recoverPortableMessage } from "./model-history";
+import { isDeepSeekMessagesModel, testStreamingModelConnection } from "./streaming-connection-test";
 
 const ANTHROPIC_VERSION = "2023-06-01";
 const DEFAULT_MAX_TOKENS = 4096;
@@ -460,6 +461,7 @@ export class AnthropicAdapter implements ChatVendorAdapter {
   }
 
   async testConnection(cfg: VendorConfig): Promise<TestConnectionResult> {
+    if (isDeepSeekMessagesModel(cfg.model)) return testStreamingModelConnection(this, cfg);
     const start = Date.now();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), cfg.testTimeoutMs ?? DEFAULT_TIMEOUT_SETTINGS.testTimeout);

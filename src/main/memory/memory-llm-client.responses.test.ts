@@ -17,6 +17,21 @@ const options = { operation: "wiki" as const, systemPrompt: "只保存有依据�
   maxOutputTokens: 5000, parseSchema: parseWikiExtractionResult, validateBusiness: validateWikiExtractionBusiness, config };
 
 describe("Memory Responses 的实际 SDK 兼容", () => {
+  it.each(["codex", "standard"] as const)("记忆请求保留档案的 %s 客户端配置", async mode => {
+    let sent = new Headers();
+    vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
+      sent = new Headers(init.headers);
+      return sseResponse(streamEvents("responses", { text: '{"candidates":[]}' }));
+    }));
+    await expect(invokeMemoryStructuredOutput({ ...options, config: { ...config,
+      baseUrl: mode === "codex" ? "https://relay.test/v1" : "https://goupiti.chendahuang.top/v1",
+      responsesClient: { mode, version: "0.178.0" },
+    } })).resolves.toEqual({ candidates: [] });
+    expect(sent.get("originator")).toBe(mode === "codex" ? "codex-tui" : null);
+    expect(sent.get("version")).toBe(mode === "codex" ? "0.178.0" : null);
+    expect(sent.get("authorization")).toBe("Bearer fixture-secret");
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     vi.spyOn(console, "log").mockImplementation(() => {});

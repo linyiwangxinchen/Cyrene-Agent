@@ -195,6 +195,7 @@ function resolveTaskModel(parentVendorConfig: VendorConfig): VendorConfig {
     apiKey: expanded.apiKey,
     explicitTransport: expanded.explicitTransport,
     responsesNative: expanded.responsesNative,
+    responsesClient: expanded.responsesClient,
     reasoning: expanded.reasoning,
     manualReasoning: modelOption?.manualReasoning,
     contextWindowTokens: modelOption?.contextWindowTokens

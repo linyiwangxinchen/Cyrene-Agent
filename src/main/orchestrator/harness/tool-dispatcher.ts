@@ -53,6 +53,7 @@ import { getHookRunner, type HookRunner } from "../../hooks/hook-runner";
 import type { ToolOutputStore } from "./tool-output/tool-output-store";
 import { ToolOutputPersistenceError } from "./tool-output/file-tool-output-store";
 import { CHAT_HISTORY_TOOL_IDS } from "../../memory/memory-scope";
+import { parseToolCallArgumentObject } from "./tool-call-protocol";
 
 const READ_ONLY_BUILTINS = new Set([
   ASK_USER_TOOL_ID,
@@ -203,7 +204,15 @@ export async function dispatchToolCall(
   call: ToolCall,
   ctx: ToolDispatchContext,
 ): Promise<ToolDispatchResult> {
-  let args = parseToolCallArgs(call);
+  let args: Record<string, unknown>;
+  try { args = parseToolCallArgumentObject(call); }
+  catch {
+    return {
+      outcome: "failure", category: "invalid_arguments", retryDecision: "no_retry",
+      tool: call.name,
+      message: "工具参数不是完整的 JSON 对象，未执行。请按工具定义重新生成参数。",
+    };
+  }
   const fingerprint = toolCallFingerprint(call.name, args);
   const failSafeFingerprint = `${call.name}(*)`;
   const blockingEffect = ctx.state.uncertainEffects.find((effect) =>

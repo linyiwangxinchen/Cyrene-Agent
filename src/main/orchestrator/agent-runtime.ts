@@ -588,6 +588,7 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
           multimodal: settings.multimodal,
           vision: configuredCaptionModel(settings),
           responsesNative: settings.responsesNative,
+          responsesClient: settings.responsesClient,
           reasoning: settings.reasoning,
           manualReasoning: settings.manualReasoning,
           contextWindowTokens: settings.contextWindowTokens,

@@ -33,6 +33,8 @@ function builtOptions() {
         baseUrl: "https://example.test",
         model: "test-model",
         apiKey: "test-key",
+        responsesNative: false,
+        responsesClient: { mode: "codex", version: "0.177.1" },
         contextWindowTokens: 128_000,
       },
       messages: [{ role: "user", content: "收集十个木头" }],
@@ -115,6 +117,8 @@ describe("plugin-agent", () => {
     const input = runHarness.mock.calls[0]?.[0];
     expect(input).toEqual(expect.objectContaining({
       runId: "minecraft-goal-2",
+      vendorConfig: expect.objectContaining({ responsesNative: false,
+        responsesClient: { mode: "codex", version: "0.177.1" } }),
       tools: [expect.objectContaining({
         id: "minecraft-bot_goto",
         effectKind: "mutation",

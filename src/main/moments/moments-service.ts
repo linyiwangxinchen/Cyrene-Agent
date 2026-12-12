@@ -768,6 +768,7 @@ function loadMomentsVendorConfig(): VendorConfig | null {
   return {
     contextWindowTokens: settings.contextWindowTokens,
     responsesNative: settings.responsesNative,
+    responsesClient: settings.responsesClient,
     provider: settings.provider,
     baseUrl: settings.baseUrl,
     model: settings.model,

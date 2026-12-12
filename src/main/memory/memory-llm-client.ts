@@ -148,6 +148,7 @@ function buildVendorConfig(config: MemoryModelConfig): VendorConfig {
     model: config.model,
     apiKey: config.apiKey,
     explicitTransport: config.explicitTransport,
+    responsesClient: config.responsesClient,
     contextWindowTokens: config.contextWindowTokens,
   };
 }

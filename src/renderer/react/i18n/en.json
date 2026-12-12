@@ -1793,6 +1793,15 @@
       "resetBaseUrl": "Restore provider default URL",
       "endpointPreview": "Request URL preview",
       "transport": "API protocol",
+      "responsesClient": "Relay request compatibility",
+      "responsesClientHint": "Auto adds client metadata only for supported relays and uses standard requests elsewhere. This applies to this profile; select Standard to disable.",
+      "responsesClientVersion": "Compatibility version",
+      "responsesClientVersionInvalid": "Enter a version such as 0.177.1, or leave it blank to use the default.",
+      "responsesClientModes": {
+        "auto": "Auto",
+        "standard": "Standard requests",
+        "codex": "Codex request compatibility"
+      },
       "responsesNative": "Native OpenAI Responses compatibility",
       "responsesNativeHint": "Enabled by default for GPT models: preserve cache routing hints and encrypted reasoning replay. Disable for relays that reject native Responses parameters. Cache hits depend on provider-reported usage.",
       "transportOpenAI": "chat/completions",

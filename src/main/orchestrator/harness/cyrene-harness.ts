@@ -69,6 +69,7 @@ import {
 import { buildToolCatalog } from "../tools/registry/tool-catalog";
 import { persistGeneratedImages } from "../../chats/generated-image-store";
 import { CHAT_HISTORY_TOOL_IDS } from "../../memory/memory-scope";
+import { ToolCallArgumentsError, validateToolCallArguments } from "./tool-call-protocol";
 
 const LOG_PREFIX = "[CyreneHarness]";
 
@@ -121,6 +122,9 @@ export interface HarnessRun {
  */
 export async function runCyreneHarness(input: HarnessInput): Promise<HarnessResult> {
   const run = createRun(input);
+  // Invalid arguments have not crossed the execution boundary. Give the model
+  // one explicit correction turn, never an unbounded replay of the same output.
+  let toolArgumentCorrections = 0;
   run.clock.startActive();
   materializeInitialContext(run);
 
@@ -185,10 +189,35 @@ export async function runCyreneHarness(input: HarnessInput): Promise<HarnessResu
     let response: ChatResponse;
     try {
       response = await callRoundLLM(run, promptLayers, roundId);
+      validateToolCallArguments(response.toolCalls ?? []);
+      validateToolCallArguments(response.assistantMessage?.toolCalls ?? []);
     } catch (err) {
       // signal abort 属于用户取消：按 cancelled 结算，不归类为 error。
       if (input.signal?.aborted) return cancelledResult(run);
       if (err instanceof TranscriptCompactionRequiredError) return finishCompactionFailure(run, err);
+      const invalidToolArguments = err instanceof ToolCallArgumentsError
+        || err instanceof AgentRuntimeError && err.modelFailure?.responseIssue === "invalid_tool_input";
+      if (invalidToolArguments) {
+        input.onEvent?.({ type: "candidate_text_discard", roundId });
+        input.onEvent?.({ type: "round_end", roundId });
+        // Provider-hosted image tools may already have run while generating the
+        // malformed response. Do not automatically replay that mixed request.
+        if (toolArgumentCorrections >= 1 || input.vendorConfig.imageGeneration?.enabled) {
+          const failed = finishRun(run, toolArgumentCorrections >= 1
+            ? "模型连续返回无效的工具 JSON 参数，已停止本次运行；该批本地工具未执行。"
+            : "模型返回了无效的工具 JSON 参数，已停止本次运行；本地工具未执行，请先核对服务端图片任务结果。", true, "error");
+          return err instanceof AgentRuntimeError && err.modelFailure ? { ...failed, modelFailure: err.modelFailure } : failed;
+        }
+        toolArgumentCorrections++;
+        const feedback = "上一轮工具参数不是完整的 JSON 对象，该轮整个工具批次均未执行。请按当前工具定义重新生成完整、合法的 JSON 对象；不要补猜缺失参数，也不要重复以往已确认执行成功的操作。";
+        const revision = run.messages.reduce((max, message) => Math.max(max, message.internal?.revision ?? 0), 0) + 1;
+        run.messages = appendInternalTranscriptMessage(run.messages, createInternalTranscriptMessage({
+          kind: "recovery", revision, content: feedback, runId: input.runId ?? input.toolContext?.runId ?? "harness-run",
+        }));
+        input.onEvent?.({ type: "runtime_feedback", message: "工具参数格式有误，正在让模型重新生成；尚未执行该批工具。" });
+        run.rounds++;
+        continue;
+      }
       // 失败摘要：模型名 / 请求地址 / 错误码置顶，堆栈跟在后面，定位不用翻设置。
       const errorMsg = err instanceof Error ? err.message : String(err);
       const errCode = (err as { code?: string }).code ?? "无错误码";

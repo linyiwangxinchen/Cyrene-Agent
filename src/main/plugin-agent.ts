@@ -259,6 +259,8 @@ export function createPluginAgentRunner(deps: PluginAgentRunnerDeps): NonNullabl
         model: built.options.settings.model,
         apiKey: built.options.settings.apiKey,
         explicitTransport: built.options.settings.explicitTransport,
+        responsesNative: built.options.settings.responsesNative,
+        responsesClient: built.options.settings.responsesClient,
         reasoning: built.options.settings.reasoning,
         manualReasoning: built.options.settings.manualReasoning,
       },

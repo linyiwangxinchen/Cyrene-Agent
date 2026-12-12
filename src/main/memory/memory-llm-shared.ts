@@ -12,6 +12,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { app } from "electron";
 import { loadModelSettings, resolveModelSettingsProfile } from "../settings/model-settings";
+import { normalizeResponsesClient, type ResponsesClientConfig } from "../../shared/responses-client";
 
 // ── 模型配置 ──
 
@@ -27,6 +28,7 @@ export interface MemoryModelConfig {
   model: string;
   apiKey: string;
   explicitTransport?: "openai" | "anthropic" | "responses" | "auto";
+  responsesClient?: ResponsesClientConfig;
   contextWindowTokens?: number;
 }
 
@@ -49,6 +51,7 @@ interface RawSettings {
   model?: string;
   apiKey?: string;
   explicitTransport?: string;
+  responsesClient?: ResponsesClientConfig;
   memoryProvider?: string;
   memoryBaseUrl?: string;
   memoryModel?: string;
@@ -83,6 +86,7 @@ export function loadMemoryModelConfig(): MemoryModelConfig {
           model: raw.memoryModel ?? "",
           apiKey: raw.memoryApiKey,
           explicitTransport: parseTransport(raw.explicitTransport),
+          responsesClient: normalizeResponsesClient(raw.responsesClient),
           ...(typeof raw.memoryContextWindowTokens === "number" && Number.isFinite(raw.memoryContextWindowTokens)
             && raw.memoryContextWindowTokens > 0 ? { contextWindowTokens: Math.floor(raw.memoryContextWindowTokens) } : {}),
         };
@@ -106,6 +110,7 @@ export function loadMemoryModelConfig(): MemoryModelConfig {
       model: settings.model.trim(),
       apiKey: mainApiKey,
       explicitTransport: parseTransport(settings.explicitTransport),
+      responsesClient: settings.responsesClient,
       contextWindowTokens: settings.contextWindowTokens,
     };
   }

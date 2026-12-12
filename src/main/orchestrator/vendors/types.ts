@@ -11,6 +11,7 @@ import type { GeneratedImageOutput } from "../../../shared/generated-image";
 import type { GeneratedImageAttachment } from "../../../shared/generated-image";
 import type { PendingChatAttachment } from "../../../shared/chat-types";
 import type { VendorRuntimeSettings } from "./runtime-settings";
+import type { ResponsesClientConfig } from "../../../shared/responses-client";
 
 // 厂商能力系类型已迁入 shared/vendor-registry/types（厂商注册表的类型事实源）；
 // 此处 re-export 保持既有 import 路径（./types）不变，调用方零改动。
@@ -39,6 +40,7 @@ export interface VendorConfig extends VendorRuntimeSettings {
   explicitTransport?: Transport | "auto";
   /** Native OpenAI Responses cache hints and encrypted reasoning; undefined = model/endpoint default. */
   responsesNative?: boolean;
+  responsesClient?: ResponsesClientConfig;
   /**
    * 用户保存的推理偏好。adapter buildRequest 必须透传此字段；
    * 不传时 applyReasoningPreference 缺省按 auto 处理。

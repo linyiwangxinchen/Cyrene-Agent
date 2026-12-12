@@ -74,6 +74,7 @@ export function createSocialContextService(deps: SocialContextServiceDeps): Soci
         model: settings.model,
         apiKey: settings.apiKey,
         explicitTransport: settings.explicitTransport,
+        responsesClient: settings.responsesClient,
         reasoning: { mode: "off" },
       };
       const adapter = getAdapterForConfig(config);

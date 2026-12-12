@@ -7,6 +7,7 @@ import type {
 } from "../../orchestrator/vendors";
 import { AgentRuntimeError } from "../../orchestrator/agent-runtime-error";
 import { streamChatWithAiSdk } from "../../orchestrator/vendors/model-runtime";
+import { isDeepSeekMessagesModel } from "../../orchestrator/vendors/streaming-connection-test";
 import { fitModelRequestToWindow } from "../../orchestrator/harness/request-budget";
 import {
   createVisibleStreamFilter,
@@ -63,7 +64,7 @@ export interface LlmClient {
 export type LlmRequestSettings = Pick<
   ModelSettings,
   "provider" | "baseUrl" | "model" | "apiKey" | "explicitTransport" | "reasoning" | "manualReasoning"
-> & Pick<Partial<ModelSettings>, "contextWindowTokens" | "responsesNative" | "thinkingOverride" | "disableMaxToken">;
+> & Pick<Partial<ModelSettings>, "contextWindowTokens" | "responsesNative" | "responsesClient" | "thinkingOverride" | "disableMaxToken">;
 
 function buildVendorConfig(settings: LlmRequestSettings): VendorConfig {
   return {
@@ -76,6 +77,7 @@ function buildVendorConfig(settings: LlmRequestSettings): VendorConfig {
     manualReasoning: settings.manualReasoning,
     contextWindowTokens: settings.contextWindowTokens,
     responsesNative: settings.responsesNative,
+    responsesClient: settings.responsesClient,
     thinkingOverride: settings.thinkingOverride,
     disableMaxToken: settings.disableMaxToken,
   };
@@ -193,11 +195,13 @@ export function createLlmClient(): LlmClient {
       reasoning: reasoningOverride ?? settings.reasoning,
     };
     const adapter = getAdapterForConfig(cfg);
+    const useStream = adapter.transport === "responses"
+      || adapter.transport === "anthropic" && isDeepSeekMessagesModel(cfg.model);
     const chatRequest = {
       model: cfg.model,
       messages,
       ...(temperature !== undefined ? { temperature } : {}),
-      stream: adapter.transport === "responses",
+      stream: useStream,
       ...(options?.structuredOutput ? { structuredOutput: options.structuredOutput } : {}),
       ...(options?.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
       ...(options?.extraBody ? { extraBody: options.extraBody } : {}),
@@ -209,8 +213,9 @@ export function createLlmClient(): LlmClient {
     );
 
     try {
-      // 部分 Responses 服务仅支持流式传输；调用方仍一次拿到经过终态校验的完整结果。
-      const generate = adapter.transport === "responses" ? streamChatWithAiSdk : generateChatWithAiSdk;
+      // 部分 Responses 服务只接受流式；DeepSeek Messages 的非流式 thinking 缺少
+      // Anthropic 签名。使用完整流式协议收集正文，不伪造签名，也不在失败后重复生成。
+      const generate = useStream ? streamChatWithAiSdk : generateChatWithAiSdk;
       const parsed = await generate({
         adapter,
         config: cfg,

@@ -87,6 +87,7 @@ import { ConversationJournalService } from "../conversation-journal-service";
 import { ConversationTranscriptCompactor } from "../conversation-transcript-compactor";
 import { createTranscriptCompactionRequiredError } from "../../../shared/transcript-compaction-error";
 import { closeConversationDatabases } from "../../storage/conversation-database-client";
+import { AgentRuntimeError } from "../agent-runtime-error";
 
 const mockedDispatch = vi.mocked(dispatchToolCall);
 
@@ -241,6 +242,96 @@ describe("CyreneHarness completion", () => {
     mockedDispatch.mockReset();
     fakeStreamChatWithSdk.mockClear();
     recordUsage.mockReset();
+  });
+
+  it("rejects a malformed batch before any tool or transcript write, then executes only a corrected call", async () => {
+    const invalid = { id: "broken", name: "ask_user", arguments: '{"questions":[' };
+    const { fn: fetchMock } = fakeFetchSequencer([
+      assistantResponse({ toolCalls: [mutationToolCall("must-not-execute"), invalid] }),
+      assistantResponse({ toolCalls: [mutationToolCall("corrected")] }),
+      assistantResponse({ text: "已完成。" }),
+    ]);
+    vi.stubGlobal("fetch", fetchMock);
+    mockStartedDispatch(successDispatchResult());
+    const appended: ChatMessage[] = [];
+    const events: HarnessEvent[] = [];
+    const sink = { appendAssistant: vi.fn(async ({ message }) => { appended.push(message); return `a-${appended.length}`; }),
+      appendToolResult: vi.fn(async () => {}), closeInterruption: vi.fn(async () => {}) } as TranscriptSink;
+    const result = await runCyreneHarness({
+      systemPrompt: "test", messages: [{ role: "user", content: "写入文件" }], tools: [mutationTool()], vendorConfig,
+      transcriptSink: sink, onEvent: event => events.push(event),
+    });
+    expect(result.finalAnswer).toBe("已完成。");
+    expect(mockedDispatch).toHaveBeenCalledTimes(1);
+    expect(mockedDispatch.mock.calls[0][0].id).toBe("corrected");
+    expect(appended.flatMap(message => message.toolCalls ?? []).map(call => call.id)).toEqual(["corrected"]);
+    const recoveryRequest = JSON.parse((fetchMock.mock.calls[1][1] as RequestInit).body as string);
+    expect(recoveryRequest.messages.some((message: ChatMessage) => String(message.content).includes("整个工具批次均未执行"))).toBe(true);
+    expect(recoveryRequest.messages.some((message: ChatMessage) => message.toolCalls?.some(call => call.id === "broken"))).toBe(false);
+    expect(events).toContainEqual({ type: "candidate_text_discard", roundId: "round-0" });
+    expect(events).toContainEqual({ type: "round_end", roundId: "round-0" });
+    expect(result.finalState.uncertainEffects).toEqual([]);
+  });
+
+  it("allows one correction for SDK invalid tool JSON and stops promptly if it happens again", async () => {
+    const failure = new AgentRuntimeError("E_MODEL_RESPONSE_PARSE_FAILED", "模型返回了无效的工具参数", {
+      modelFailure: { provider: "fake", model: "m", category: "RESPONSE_FORMAT", status: 200, responseIssue: "invalid_tool_input", retryable: false },
+    });
+    fakeStreamChatWithSdk.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure);
+    const events: HarnessEvent[] = [];
+    const result = await runCyreneHarness({
+      systemPrompt: "test", messages: [{ role: "user", content: "继续" }], tools: [mutationTool()], vendorConfig,
+      config: { totalTimeoutMs: 0, maxRounds: 0 }, onEvent: event => events.push(event),
+    });
+    expect(result.terminateReason).toBe("error");
+    expect(result.finalAnswer).toContain("连续返回无效的工具 JSON");
+    expect(result.modelFailure?.responseIssue).toBe("invalid_tool_input");
+    expect(fakeStreamChatWithSdk).toHaveBeenCalledTimes(2);
+    expect(mockedDispatch).not.toHaveBeenCalled();
+    expect(events.filter(event => event.type === "runtime_feedback")).toHaveLength(1);
+    expect(events.filter(event => event.type === "round_end")).toHaveLength(2);
+    expect(events.at(-1)).toMatchObject({ type: "context_usage", snapshot: { phase: "terminal" } });
+  });
+
+  it("cancels during argument correction without dispatching or making another model call", async () => {
+    fakeStreamChatWithSdk.mockResolvedValueOnce(assistantResponse({ toolCalls: [{ id: "bad", name: "write_file", arguments: "null" }] }));
+    const controller = new AbortController();
+    const result = await runCyreneHarness({
+      systemPrompt: "test", messages: [{ role: "user", content: "继续" }], tools: [mutationTool()], vendorConfig,
+      signal: controller.signal, onEvent: event => { if (event.type === "runtime_feedback") controller.abort(); },
+    });
+    expect(result.terminateReason).toBe("cancelled");
+    expect(fakeStreamChatWithSdk).toHaveBeenCalledTimes(1);
+    expect(mockedDispatch).not.toHaveBeenCalled();
+  });
+
+  it("keeps confirmed earlier tool results during correction without executing them twice", async () => {
+    const { fn: fetchMock } = fakeFetchSequencer([
+      assistantResponse({ toolCalls: [mutationToolCall("already-done")] }),
+      assistantResponse({ toolCalls: [{ id: "bad-next", name: "write_file", arguments: "[]" }] }),
+      assistantResponse({ text: "已完成，后续参数错误已修正。" }),
+    ]);
+    vi.stubGlobal("fetch", fetchMock);
+    mockStartedDispatch(successDispatchResult());
+    const result = await runCyreneHarness({ systemPrompt: "test", messages: [{ role: "user", content: "继续" }], tools: [mutationTool()], vendorConfig });
+    expect(result.terminated).toBe(false);
+    expect(mockedDispatch).toHaveBeenCalledTimes(1);
+    const recovered = JSON.parse((fetchMock.mock.calls[2][1] as RequestInit).body as string);
+    expect(recovered.messages.filter((message: ChatMessage) => message.toolCallId === "already-done")).toHaveLength(1);
+    expect(recovered.messages.some((message: ChatMessage) => String(message.content).includes("不要重复以往已确认执行成功"))).toBe(true);
+  });
+
+  it("does not replay a malformed mixed request when provider-hosted image tools may already have executed", async () => {
+    const failure = new AgentRuntimeError("E_MODEL_RESPONSE_PARSE_FAILED", "bad tool args", {
+      modelFailure: { provider: "fake", model: "m", category: "RESPONSE_FORMAT", status: 200, responseIssue: "invalid_tool_input", retryable: false },
+    });
+    fakeStreamChatWithSdk.mockRejectedValueOnce(failure);
+    const result = await runCyreneHarness({ systemPrompt: "test", messages: [{ role: "user", content: "画一张图" }], tools: [mutationTool()],
+      vendorConfig: { ...vendorConfig, imageGeneration: { enabled: true, model: "gpt-image-2.5-flare" } } });
+    expect(result.terminateReason).toBe("error");
+    expect(result.finalAnswer).toContain("先核对服务端图片任务结果");
+    expect(fakeStreamChatWithSdk).toHaveBeenCalledTimes(1);
+    expect(mockedDispatch).not.toHaveBeenCalled();
   });
 
   it("uses the SDK stream runner with native tools enabled", async () => {

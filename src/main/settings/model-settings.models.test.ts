@@ -26,6 +26,27 @@ function normalizeProfile(profile: Record<string, unknown>) {
 }
 
 describe("normalize 六步契约（档案模型清单）", () => {
+  it("Responses 客户端设置跨保存、重启和会话换档保留，不串到其他档案", () => {
+    const configured = normalizeModelSettings({ ...GLM_BASE,
+      responsesClient: { mode: "codex", version: "0.176.0" },
+      modelProfiles: [
+        { id: "relay", provider: "自定义端点", baseUrl: "https://relay.example/v1", apiKey: "key-relay",
+          model: "gpt-6.1-sol", models: ["gpt-6.1-sol", "gpt-6.2-sol"], explicitTransport: "responses",
+          responsesClient: { mode: "codex", version: " 0.178.0-beta.1 " } },
+        { id: "standard", provider: "自定义端点", baseUrl: "https://goupiti.chendahuang.top/v1", apiKey: "key-standard",
+          model: "gpt-6.1-sol", explicitTransport: "responses", responsesClient: { mode: "standard" } },
+        { id: "old", provider: "自定义端点", baseUrl: "https://api.openai.com/v1", apiKey: "key-old",
+          model: "gpt-6.1-sol", explicitTransport: "responses" },
+      ], defaultModelProfileId: "relay",
+    } as never);
+    const reloaded = normalizeModelSettings(JSON.parse(JSON.stringify(configured)));
+    const relay = resolveSessionModelSettings(reloaded, { modelProfileId: "relay", model: "gpt-6.2-sol" });
+    expect(relay).toMatchObject({ model: "gpt-6.2-sol", apiKey: "key-relay",
+      responsesClient: { mode: "codex", version: "0.178.0-beta.1" } });
+    expect(resolveSessionModelSettings(reloaded, { modelProfileId: "standard" }).responsesClient).toEqual({ mode: "standard" });
+    expect(resolveSessionModelSettings(reloaded, { modelProfileId: "old" }).responsesClient).toBeUndefined();
+  });
+
   it("原生 Responses 开关在保存和会话模型解析时保留，缺省保持自动", () => {
     for (const responsesNative of [undefined, true, false]) {
       const settings = normalizeModelSettings({ ...GLM_BASE, modelProfiles: [{

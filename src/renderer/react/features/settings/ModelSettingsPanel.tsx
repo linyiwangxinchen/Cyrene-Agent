@@ -52,6 +52,7 @@ import type { TimeoutSettings } from "../../../../shared/timeout-types";
 import { DEFAULT_TIMEOUT_SETTINGS } from "../../../../shared/timeout-types";
 import { CUSTOM_ENDPOINT_PROVIDERS, getCustomEndpointMode, type CustomEndpointMode } from "../../../settings/custom-endpoint-state";
 import { usesNativeOpenAIResponses } from "../../../../shared/openai-responses";
+import { DEFAULT_RESPONSES_CLIENT_VERSION, normalizeResponsesClient, type ResponsesClientConfig } from "../../../../shared/responses-client";
 import { MODEL_PRESETS, presetTransportUrl } from "../../../settings/api/presets";
 import type { ModelPreset } from "../../../settings/shared/types";
 import { useTranslation } from "../../i18n";
@@ -74,6 +75,7 @@ interface ModelProfile {
   apiKey: string;
   explicitTransport?: ApiTransport;
   responsesNative?: boolean;
+  responsesClient?: ResponsesClientConfig;
   reasoning?: ReasoningPreference;
   imageGeneration?: { enabled: boolean; model: string };
   contextWindowTokens?: number;
@@ -176,6 +178,7 @@ interface ModelProfileDraft {
   apiKey: string;
   transport: ApiTransport;
   responsesNative?: boolean;
+  responsesClient?: ResponsesClientConfig;
   reasoning?: ReasoningPreference;
   imageGeneration: { enabled: boolean; model: string };
   modelOptions: Record<string, ModelOptionDraft>;
@@ -257,6 +260,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
   const [transport, setTransport] = useState<ApiTransport>(MODEL_PRESETS[0].transport);
   const [reasoning, setReasoning] = useState<ReasoningPreference>();
   const [responsesNative, setResponsesNative] = useState<boolean | undefined>();
+  const [responsesClient, setResponsesClient] = useState<ResponsesClientConfig | undefined>();
   const [imageGenerationEnabled, setImageGenerationEnabled] = useState(false);
   const [imageGenerationModel, setImageGenerationModel] = useState("");
   const [vision, setVision] = useState<VisionModelConfig>({ baseUrl: "", apiKey: "", model: "" });
@@ -287,6 +291,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
     apiKey,
     transport,
     responsesNative,
+    responsesClient,
     reasoning,
     imageGeneration: { enabled: imageGenerationEnabled, model: imageGenerationModel.trim() },
     modelOptions,
@@ -372,6 +377,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
     setTransport(nextTransport);
     setReasoning(profile.reasoning);
     setResponsesNative(profile.responsesNative);
+    setResponsesClient(profile.responsesClient);
     setImageGenerationEnabled(profile.imageGeneration?.enabled ?? false);
     setImageGenerationModel(profile.imageGeneration?.model ?? "");
     setSavedDraftSignature(modelProfileDraftSignature({
@@ -383,6 +389,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
       apiKey: nextApiKey,
       transport: nextTransport,
       responsesNative: profile.responsesNative,
+      responsesClient: profile.responsesClient,
       reasoning: profile.reasoning,
       imageGeneration: profile.imageGeneration ?? { enabled: false, model: "" },
       modelOptions: nextModelOptions,
@@ -404,6 +411,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
     setApiKey("");
     setTransport(nextPreset.transport);
     setResponsesNative(undefined);
+    setResponsesClient(undefined);
     setReasoning(undefined);
     setImageGenerationEnabled(false);
     setImageGenerationModel("");
@@ -423,6 +431,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
     setApiKey("");
     setTransport(nextPreset.transport);
     setResponsesNative(undefined);
+    setResponsesClient(undefined);
     setImageGenerationEnabled(false);
     setImageGenerationModel("");
     setNewModel("");
@@ -515,7 +524,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
     try {
       if (!window.settings) throw new Error("Settings API unavailable");
       const config = currentManualConfig();
-      const request = { provider, baseUrl: baseUrl.trim(), model: modelOptionModelId.trim(), apiKey: currentApiKey(), explicitTransport: transport, responsesNative, reasoning: draftReasoningPreference(), manualReasoning: config };
+      const request = { provider, baseUrl: baseUrl.trim(), model: modelOptionModelId.trim(), apiKey: currentApiKey(), explicitTransport: transport, responsesNative, responsesClient, reasoning: draftReasoningPreference(), manualReasoning: config };
       if (checkConnection) {
         setManualChecking(true);
         const result = await window.settings.testConnection?.(request);
@@ -590,6 +599,8 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
   }
 
   function validateProfile(): string | null {
+    if (transport === "responses" && responsesClient?.mode !== "standard" && responsesClient?.version?.trim()
+      && !normalizeResponsesClient(responsesClient)?.version) return t("settingsPage.modelSettings.responsesClientVersionInvalid");
     if (invalidVisionWindow || models.some((item) => parseContextWindow(modelOptions[item]?.contextWindowTokens ?? "") === undefined)) {
       return t("settingsPage.modelSettings.validationContextWindow");
     }
@@ -644,6 +655,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
         apiKey: currentApiKey(),
         explicitTransport: transport,
         responsesNative,
+        responsesClient,
         reasoning,
         imageGeneration: { enabled: imageGenerationEnabled, model: imageGenerationModel.trim() },
         // 新字段按模型保存；兼容字段镜像默认模型值，确保旧版读取时保持合理行为。
@@ -697,6 +709,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
         apiKey: currentApiKey(),
         explicitTransport: transport,
         responsesNative,
+        responsesClient,
         reasoning,
         manualReasoning: modelOptions[model.trim()]?.manualReasoning,
       });
@@ -959,6 +972,17 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
                     <Radio.Button value="responses"><span className="cy-model-transport-option"><OpenAI size={16} aria-hidden="true" /><code>responses</code></span></Radio.Button>
                   </Radio.Group>
                 </div>
+                {transport === "responses" && <div className="cy-model-field">
+                  <span>{t("settingsPage.modelSettings.responsesClient")}</span>
+                  <Select aria-label={t("settingsPage.modelSettings.responsesClient")} value={responsesClient?.mode ?? "auto"}
+                    onChange={(mode: ResponsesClientConfig["mode"]) => setResponsesClient({ ...responsesClient, mode })}
+                    options={["auto", "standard", "codex"].map((value) => ({ value, label: t(`settingsPage.modelSettings.responsesClientModes.${value}`) }))} />
+                  <small>{t("settingsPage.modelSettings.responsesClientHint")}</small>
+                  {responsesClient?.mode !== "standard" && <Input aria-label={t("settingsPage.modelSettings.responsesClientVersion")}
+                    value={responsesClient?.version ?? ""} placeholder={DEFAULT_RESPONSES_CLIENT_VERSION}
+                    onChange={(event) => setResponsesClient({ mode: responsesClient?.mode ?? "auto", version: event.target.value })}
+                    addonBefore={t("settingsPage.modelSettings.responsesClientVersion")} />}
+                </div>}
                 {transport === "responses" && <div className="cy-model-field">
                   <div className="cy-settings-row">
                     <div><strong>{t("settingsPage.modelSettings.responsesNative")}</strong><small>{t("settingsPage.modelSettings.responsesNativeHint")}</small></div>

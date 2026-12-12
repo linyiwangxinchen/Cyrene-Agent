@@ -229,7 +229,7 @@ export async function callSummarizeModel(
   const runtimeSettings = getVendorRuntimeSettings(settings);
   const vendorConfig = {
     provider: settings.provider, baseUrl: settings.baseUrl, model: settings.model, apiKey: settings.apiKey,
-    explicitTransport: settings.explicitTransport, responsesNative: settings.responsesNative,
+    explicitTransport: settings.explicitTransport, responsesNative: settings.responsesNative, responsesClient: settings.responsesClient,
     reasoning: settings.reasoning, manualReasoning: settings.manualReasoning, ...runtimeSettings,
   };
   const { disableMaxToken } = runtimeSettings;
