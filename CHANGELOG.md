@@ -5,6 +5,12 @@ Cyrene-Agent 的版本变更记录。格式参考 [Keep a Changelog](https://kee
 
 > 本文件由 `pnpm run release` 生成，请勿手工编辑；需要调整措辞请改写对应的提交信息。
 
+## [1.3.7-20](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7-19...v1.3.7-20) (2026-12-12)
+
+### 修复
+
+* **模型调用:** 修复流式中转与客户端兼容配置 ([4561717](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/45617175fda286b572af319098a8644b7c969a9f))
+
 ## [1.3.7-19](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7-18...v1.3.7-19) (2026-12-07)
 
 ### 新增
