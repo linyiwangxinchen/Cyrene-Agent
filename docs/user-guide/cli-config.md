@@ -62,7 +62,7 @@ cyrene config init --file .\cyrene.config.json
 | `explicitTransport` | `openai`、`anthropic` 或 `responses` |
 | `multimodal` | 是否让主模型直接接收图片 |
 | `contextWindowTokens` | 可选上下文窗口，最小 4096 |
-| `imageGeneration` | 可选 `{ "enabled": true, "model": "..." }` |
+| `imageGeneration` | 可选，独立成图配置。启用时填写 `model`、`baseUrl` 和 `apiKeyEnv`，见下文。 |
 
 微信字段：
 
@@ -129,6 +129,25 @@ cyrene config apply \
 ```
 
 直接参数支持 `--provider`、`--base-url`、`--model`、`--api-key` / `--api-key-env`、`--transport`、`--profile-id`、`--multimodal`、`--context-window`，以及 `--wechat-*` 凭据、白名单和工具权限参数。执行 `cyrene config` 可以再次查看完整用法。
+
+## 独立 GPT Image 成图服务
+
+可在配置文件的 `model` 对象内加入以下字段。示例假设成图服务提供 Images API，`GPT_IMAGE_API_KEY` 是存放成图密钥的环境变量名。将示例地址和图片模型 ID 换成服务支持的实际值。
+
+```json
+{
+  "imageGeneration": {
+    "enabled": true,
+    "baseUrl": "https://images.example.com/v1",
+    "apiKeyEnv": "GPT_IMAGE_API_KEY",
+    "model": "gpt-image-2"
+  }
+}
+```
+
+如果服务只提供 Responses 成图工具，请将 `baseUrl` 设为以 `/responses` 结尾的完整地址，并在 `imageGeneration` 内增加 `responsesModel`，指定该服务调用图片工具的模型。
+
+也可以在原有 `cyrene config apply` 模型参数后加上 `--image-base-url URL --image-model ID --image-api-key-env GPT_IMAGE_API_KEY`。使用 Responses 时还要加上 `--image-responses-model ID`。只修改主模型时省略全部成图参数即可保留既有成图配置。应用配置会将解析后的密钥保存到对应的数据目录，请限制该目录的访问权限。
 
 ## 凭据文件示例
 

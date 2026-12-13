@@ -18,6 +18,8 @@
 
 本分支保留 Windows 桌面版，新增 **Linux 无桌面服务 + Web/手机浏览器** 入口。两端共享原 Agent 业务核心；Web 登录后使用服务器的工作区、模型、工具、记忆、渠道和语音能力。原项目与资源版权声明继续适用。
 
+- [1.3.7-21 安装包下载、校验、升级与 GPT Image 配置](./docs/releases/2026-12-13-v1.3.7-21.md)
+- [昔涟的记忆、日常相处与隐私设置](./docs/guides/cyrene-continuity.md)
 - [Linux 构建、运行、停止与异机编译部署](./docs/deployment/linux-operations.md)
 - [Linux/Web 配置与能力说明](./docs/deployment/linux-web.md)
 - [命令行与文件配置模型、微信连接](./docs/user-guide/cli-config.md)
