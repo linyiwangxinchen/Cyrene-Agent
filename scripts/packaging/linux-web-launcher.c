@@ -10,7 +10,7 @@
 #define CYRENE_VERSION "unknown"
 #endif
 
-static void fail(const char *message) {
+static _Noreturn void fail(const char *message) {
   fprintf(stderr, "cyrene-web: %s: %s\n", message, strerror(errno));
   exit(127);
 }
