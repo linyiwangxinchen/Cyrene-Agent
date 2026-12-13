@@ -35,6 +35,7 @@ export function replyFollowupOpportunity(
   const dueAt = endedAt + replyFollowupDelayMs(clock.density);
   if (clock.now < dueAt || clock.now >= endedAt + REPLY_FOLLOWUP_MAX_AGE_MS) return;
   if (REQUESTS_SPACE.test(user.content) || PAUSE_OR_GOODBYE.test(user.content)
+    || /等我(?:自己|主动|想好|准备好|回来|来说|来问|来找你)|我会主动|我自己会说|我想说了再说|暂时不想说|不用追问/u.test(user.content)
     || CLOSING_ACK.test(user.content.trim()) || PAUSE_OR_GOODBYE.test(reply.content)) return;
   if (proactive.some(turn => turn.role === "model" && turn.at >= reply.at
     && !(replayIntentId && turn.runId === replayIntentId))) return;

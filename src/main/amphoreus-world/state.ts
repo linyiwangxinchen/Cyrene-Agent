@@ -96,9 +96,13 @@ export function readAmphoreusState(value: unknown, now: number): AmphoreusState 
       check(["work", "study", "rest", "social", "watch"].includes(a.activity as string));
       check(state.residents.some((resident) => resident.id === a.residentId && resident.goals.some((goal) => goal.id === a.goalId)));
       check(Number.isSafeInteger(a.version) && number(a.version) > 0);
+      const prior = a.revisited === undefined ? undefined : record(a.revisited);
+      if (prior) check(Number.isSafeInteger(prior.version) && number(prior.version) > 0);
       return { id: text(a.id, 160), residentId: text(a.residentId, 80), goalId: text(a.goalId, 160), title: text(a.title, 300), intent: text(a.intent, 400), activity: a.activity as AmphoreusState["personalActions"][number]["activity"], startsAt, endsAt, locationId: place(a.locationId), status: a.status as AmphoreusState["personalActions"][number]["status"], version: a.version as number, stage: text(a.stage, 100),
         ...(typeof a.outcome === "string" ? { outcome: text(a.outcome, 600) } : {}), ...(typeof a.reason === "string" ? { reason: text(a.reason, 400) } : {}), ...(typeof a.artifact === "string" ? { artifact: text(a.artifact, 200) } : {}),
         ...(typeof a.resolvedAt === "number" ? { resolvedAt: number(a.resolvedAt) } : {}),
+        ...(typeof a.artifactDetail === "string" ? { artifactDetail: text(a.artifactDetail, 300) } : {}),
+        ...(prior ? { revisited: { actionId: text(prior.actionId, 160), version: prior.version as number } } : {}),
         ...(["local", "model", "user_suggestion"].includes(String(a.origin)) ? { origin: a.origin as "local" | "model" | "user_suggestion" } : {}), ...(typeof a.conversationId === "string" ? { conversationId: text(a.conversationId, 200) } : {}) };
     });
     check(new Set(state.personalActions.map((a) => a.id)).size === state.personalActions.length);

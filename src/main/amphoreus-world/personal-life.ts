@@ -3,28 +3,9 @@ import { createHash } from "node:crypto";
 import type { AmphoreusState, PersonalAction } from "../../shared/amphoreus-world";
 import { worldClock, worldInstant } from "./clock";
 import { fitsRoutine, remember, travelMinutes } from "./life";
+import { laterProjectResult, projectContent, projectMilestones, projectRevisit } from "./personal-projects";
 
 const stageNames = ["收集线索", "尝试一小段", "回看与调整", "整理成自己的记录"];
-const projectMilestones: Readonly<Record<string, readonly { artifact: string; outcome: string }[]>> = {
-  "cyrene:personal:0": [
-    { artifact: "页边的草稿", outcome: "把手记开头改成了一句话，先写了那天出门时听见的声音。" },
-    { artifact: "两份开头的草稿", outcome: "把两种开头念了一遍，选了更像自己平时说话的那版。" },
-    { artifact: "带删改的手记页", outcome: "划掉了结尾那句解释，读起来顺了些。" },
-    { artifact: "写完的一页手记", outcome: "在手记页脚写上日期，把这一页夹回本子里。" },
-  ],
-  "cyrene:personal:1": [
-    { artifact: "标着出门方向的草图", outcome: "在散步用的草图上标了今天出门的方向。" },
-    { artifact: "标着折返点的散步路线", outcome: "试走了一段近路，在草图上补了折返的位置。" },
-    { artifact: "加了一处停留点的路线图", outcome: "走到一半停下来歇了会儿，回去后顺手把停留的位置画进路线图。" },
-    { artifact: "带有长短两条路线的草图", outcome: "把散步路线分成了长、短两条。下回时间少，也知道可以往哪儿走。" },
-  ],
-  "cyrene:personal:2": [
-    { artifact: "按讲述人分好的故事页", outcome: "把几张故事页按讲述人分开，这回能一眼看出每张是谁讲的了。" },
-    { artifact: "标着原文的故事稿", outcome: "给故事里两句想保留的原话画了线，省得誊写时顺手改掉。" },
-    { artifact: "排好顺序的一叠故事页", outcome: "把同一件事的两份讲述挪到相邻的两页，来回看方便多了。" },
-    { artifact: "有目录的一册故事", outcome: "给这叠故事页补上目录，现在找哪一篇都不用从头翻了。" },
-  ],
-};
 
 /** Old generated filler remains in saved history but has no concrete result to resurface in chat. */
 export function isLegacyPersonalOutcome(text: string): boolean {
@@ -43,6 +24,25 @@ function obstruction(state: AmphoreusState, action: PersonalAction): string | un
     const travel = travelMinutes(person.home, event.locationId, state.places) * 60_000;
     return event.startsAt - travel < action.endsAt && event.endsAt + travel > action.startsAt;
   })) return "有了公共约定，自己的小事留到下次";
+}
+
+/** A later practice session can pick up a real, unfinished idea. A new day alone
+ * is not a completed action. A user suggestion or a skipped session cannot trigger it. */
+function revisitProject(state: AmphoreusState, action: PersonalAction) {
+  if (action.origin !== "local" || action.residentId !== "cyrene" || action.conversationId) return;
+  const [source] = state.personalActions.filter(a => a.origin === "local" && a.residentId === action.residentId
+    && a.goalId === action.goalId && a.status === "completed" && !a.conversationId && a.artifact
+    && a.endsAt <= action.startsAt && a.resolvedAt === a.endsAt).sort((a,b) => b.endsAt - a.endsAt);
+  if (!source || action.startsAt - source.endsAt > 7 * 86_400_000
+    || worldClock(action.startsAt, state.timezone).date === worldClock(source.endsAt, state.timezone).date
+    || state.personalActions.some(a => a.revisited?.actionId === source.id)) return;
+  const memory = state.residents.find(r => r.id === action.residentId)?.memories.find(m => m.eventId === source.id);
+  if (!memory || memory.at !== source.endsAt || memory.sourceVersion !== source.version
+    || memory.conversationId || memory.kind !== "routine" || memory.text !== source.outcome) return;
+  const next = projectRevisit(source);
+  if (!next) return;
+  action.revisited = { actionId:source.id, version:source.version };
+  return next.outcome;
 }
 
 /** Small, rule-verifiable private actions. Public story outcomes remain model-resolved. */
@@ -67,12 +67,16 @@ export function advancePersonalActions(state: AmphoreusState, now: number): void
       } else if (action.origin === "model") {
         action.outcome = `花了一点时间试做「${action.title}」。`;
       } else {
-        // Each prewritten project result belongs to its first pass. Later passes still record practice.
-        const milestone = (goal.cycle ?? 1) === 1 && checkpoint > previousCheckpoint
-          ? projectMilestones[goal.id]?.[checkpoint - 1]
-          : undefined;
-        action.outcome = milestone?.outcome ?? `抽了点时间继续「${goal.title}」。`;
-        if (milestone) action.artifact = milestone.artifact;
+        // Only a completed personal action crossing a checkpoint can produce a new object.
+        const milestone = checkpoint <= previousCheckpoint ? undefined
+          : (goal.cycle ?? 1) === 1 ? projectMilestones[goal.id]?.[checkpoint - 1] : laterProjectResult(goal, checkpoint);
+        action.outcome = milestone?.outcome ?? revisitProject(state, action) ?? `抽了点时间继续「${goal.title}」。`;
+        if (milestone) {
+          action.artifact = milestone.artifact;
+          if (action.origin === "local" && !action.conversationId) {
+            action.artifactDetail = projectContent(action.goalId, milestone.artifact, milestone.outcome);
+          }
+        }
       }
       goal.progress = progress; goal.status = progress === 100 ? "completed" : "active";
       goal.updatedAt = action.endsAt; goal.lastActionId = action.id;

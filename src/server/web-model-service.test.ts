@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebStore } from "./web-store";
+import { WebPersonaRuntime } from "./web-persona-runtime";
+import { RelationshipLogStore } from "../main/relationship/relationship-log-core";
 import { modelConfig, requestSessionModel, resolveWebModel, testModel, testVisionModel } from "./web-model-service";
 import { responseBody, streamEvents } from "../main/orchestrator/vendors/sdk-stream/model-fixtures";
 import type { UnifiedStreamDelta } from "../main/orchestrator/vendors/sdk-stream/types";
@@ -86,6 +88,128 @@ function expectSameBoundedTurn(initial: any, retried: any) {
 }
 
 describe("headless model service", () => {
+  it.each(["draft","edited","cancelled","unconfirmed","off","long","lateToggle","readError"] as const)(
+    "web chat only records the turn that reached the user (%s)", async scenario=>{
+      const response = scenario==="long" ? "这是她认真答应会继续读完的故事。".repeat(45) : "记得呀。";
+      const f=await fixture("openai",{responseTexts:[response]});
+      const persona=new WebPersonaRuntime(f.data);
+      const write=vi.spyOn(RelationshipLogStore.prototype,"recordTurn");
+      const prepare=vi.spyOn(persona,"prepareWebTurn");
+      const warn=vi.spyOn(console,"warn").mockImplementation(()=>{});
+      try {
+        const id=f.session.id, runId="run-success";
+        await f.store.patchMessage(id,"assistant",{runSnapshot:{status:"running",runId,updatedAt:Date.now()}});
+        if (scenario==="off") await f.store.patchSettings("config",{memoryMode:"off"});
+        if (scenario==="readError") prepare.mockImplementationOnce(()=>{throw Error("fixture");});
+        let save:(()=>Promise<void>)|undefined;
+        const result=await requestSessionModel(f.store,id,scenario==="unconfirmed" ? "另外的原文" : "你好",{
+          persona,currentUserText:"你好",webRun:{assistantId:"assistant",runId,afterCommit:hook=>{save=hook;}},
+        });
+        expect(result.text).toBe(response);
+        expect(write).not.toHaveBeenCalled();
+        if(scenario==="lateToggle") await f.store.patchSettings("config",{memoryMode:"off"});
+        if(scenario!=="draft") await f.store.patchMessage(id,"assistant",{
+          content:scenario==="edited" ? response+"变动" : response,runSnapshot:{status:"terminal",runId,
+            terminalStatus:scenario==="cancelled" ? "cancelled" : "success",updatedAt:Date.now()},
+        });
+        await save?.();
+        if(scenario==="long"){
+          expect(write).toHaveBeenCalledOnce();
+          expect(write).toHaveBeenCalledWith(expect.objectContaining({excludeContinuity:true,userText:"你好",assistantText:response}));
+          const saved=await write.mock.results[0].value;
+          expect(saved).toMatchObject({continuity:"off",webUserId:"user"});
+          expect(saved.assistantText).toBe(response.slice(0,500)+"...");
+        } else expect(write).not.toHaveBeenCalled();
+      } finally {write.mockRestore();prepare.mockRestore();warn.mockRestore();}
+    });
+  it.each(["conversation", "recipient"] as const)(
+    "independent Web only recalls an interest across chats with both grants (%s at source)", async original => {
+      const response = "我想学摄影，想从第一张树影开始。";
+      const f = await fixture("openai", { responseTexts:[response] });
+      const source = f.session.id;
+      const runId = "private-web-interest";
+      const persona = new WebPersonaRuntime(f.data, {store:f.store});
+      await persona.updateRelationshipPreferences({conversationContinuity:original});
+      const text = "你想试试摄影吗？";
+      await f.store.patchMessage(source, "user", {content:text, modelContext:text});
+      await f.store.patchMessage(source, "assistant", {runSnapshot:{runId, status:"running", updatedAt:Date.now()}});
+      let commit: (() => Promise<void>) | undefined;
+      const result = await requestSessionModel(f.store, source, text, {
+        persona, currentUserText:text, webRun:{runId, assistantId:"assistant", afterCommit:save => {commit=save;}},
+      });
+      await f.store.patchMessage(source, "assistant", {content:result.text, runSnapshot:{
+        runId, status:"terminal", terminalStatus:"success", updatedAt:Date.now(),
+      }});
+      await commit!();
+      await persona.updateRelationshipPreferences({conversationContinuity:"recipient"});
+      const store = new WebStore(f.data);
+      const next = await store.create({identityId:null, mode:"chat"});
+      await store.updateSession(next.id, {modelProfileId:"chosen", model:"session-model"});
+      // A real request after reopening the store. The original two bubbles must
+      // stay in their chat even when the projected interest may be used.
+      const prompt = "你以前喜欢摄影吗？";
+      const ask = async () => {
+        await requestSessionModel(store, next.id, prompt, {currentUserText:prompt});
+        const request = JSON.stringify(f.requests.at(-1)!.body);
+        expect(request).not.toContain("第一张树影");
+        return request.includes("两人聊到");
+      };
+      expect(await ask()).toBe(original === "recipient");
+      if (original !== "recipient") return;
+      const changed = new WebPersonaRuntime(f.data, {store});
+      await changed.updateRelationshipPreferences({conversationContinuity:"conversation"});
+      expect(await ask()).toBe(false);
+      await changed.updateRelationshipPreferences({conversationContinuity:"recipient"});
+      expect(await ask()).toBe(true);
+      await store.patchMessage(source,"user",{channelSource:{channel:"wechat",chatType:"group"}});
+      expect(await ask()).toBe(false);
+      await store.patchMessage(source,"user",{channelSource:undefined});
+      await store.patchMessage(source,"assistant",{content:"我改主意了。"});
+      expect(await ask()).toBe(false);
+      await store.patchMessage(source,"assistant",{content:result.text});
+      expect(await ask()).toBe(true);
+      await store.patchMessage(next.id,"bound",{role:"user",content:prompt,channelSource:{channel:"wechat",chatType:"private"}});
+      expect(await ask()).toBe(false);
+      await store.patchMessage(next.id,"bound",{channelSource:undefined});
+      expect(await ask()).toBe(true);
+      expect(await store.delete(source)).toBe(true);
+      expect(await ask()).toBe(false);
+    });
+  it("only carries a web exchange across restart after both messages are committed and still agree", async () => {
+    const f = await fixture("openai", { responseTexts: ["现在就开始好奇了。"] });
+    const userText = "我给你准备了个东西，暂时不能告诉你。";
+    const runId = "real-server-run";
+    const id = f.session.id;
+    await f.store.patchMessage(id, "user", { content:userText, modelContext:userText });
+    await f.store.patchMessage(id, "assistant", { runSnapshot:{runId, status:"running", updatedAt:Date.now()} });
+    let commit: (() => Promise<void>) | undefined;
+    const result = await requestSessionModel(f.store, id, userText, { currentUserText:userText,
+      webRun: { runId, assistantId:"assistant", afterCommit: save => { commit = save; } } });
+    const ask = async () => {
+      const persona = new WebPersonaRuntime(f.data);
+      const { config, settings, session } = await resolveWebModel(f.store, {sessionId:id});
+      const built = await persona.build({session:session!, settings, config, prompt:"还好奇吗？", currentUserText:"还好奇吗？"});
+      return JSON.stringify(built.messages);
+    };
+    expect(commit).toBeTypeOf("function");
+    expect(await ask()).not.toContain("【还记挂的一件小事】");
+    const success = {runId, status:"terminal" as const, terminalStatus:"success" as const, updatedAt:Date.now()};
+    await f.store.patchMessage(id, "assistant", {content:result.text, runSnapshot:success});
+    await commit!();
+    expect(await ask()).toContain("【还记挂的一件小事】");
+    await f.store.patchMessage(id, "assistant", {runSnapshot:{...success, terminalStatus:"cancelled"}});
+    expect(await ask()).not.toContain("【还记挂的一件小事】");
+    await f.store.patchMessage(id, "assistant", {runSnapshot:{...success, runId:"different"}});
+    expect(await ask()).not.toContain("【还记挂的一件小事】");
+    await f.store.patchMessage(id, "assistant", {runSnapshot:success, content:"我不想知道了。"});
+    expect(await ask()).not.toContain("【还记挂的一件小事】");
+    await f.store.patchMessage(id, "assistant", {content:result.text});
+    await f.store.patchMessage(id, "user", {content:"今天不聊了。", modelContext:"今天不聊了。"});
+    expect(await ask()).not.toContain("【还记挂的一件小事】");
+    await f.store.patchMessage(id, "user", {content:userText, modelContext:userText});
+    await writeFile(path.join(f.data, "memory.json"), JSON.stringify({forgetting:{sourceKeys:[JSON.stringify([id,"assistant"])]}}));
+    expect(await ask()).not.toContain("【还记挂的一件小事】");
+  });
   it.each(["openai", "anthropic", "responses"] as const)("%s 独立检查后只发送最终重写，不暴露初稿与检查 JSON", async transport => {
     const seen: UnifiedStreamDelta[] = [];
     const f = await fixture(transport, { toneReviewEnabled: true,

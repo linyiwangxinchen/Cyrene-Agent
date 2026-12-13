@@ -5,12 +5,15 @@ import type { MemorySourceLocator } from "../../shared/memory-governance";
 import type { SocialExtractionInput } from "../social-context/types";
 import type { SummaryMemoryTurnLookup } from "../memory/summary-memory-sources";
 import { historyDependentMemoryEntries } from "../memory/memory-source-policy";
-import type { CompanionSourceRef, CompanionSourceState } from "../../shared/companion-sources";
+import { sameCompanionLine, type CompanionPairRef, type CompanionSourceRef, type CompanionSourceState } from "../../shared/companion-sources";
 
-type ActiveSource = { userTurnId: string; userEntryId: string; assistantEntryId: string; historyDependent: boolean };
+type ActiveSource = {
+  userTurnId: string; userEntryId: string; assistantEntryId: string; historyDependent: boolean;
+  userRevision?: number; userText?: string; assistantText?: string; position?: number;
+};
 
 /** Immutable transcript entry IDs are the source version; presentation patches are not evidence. */
-function activeSources(database: ConversationDatabase, id: string, key: "user-turn" | "owner-assistant" = "user-turn") {
+function activeSources(database: ConversationDatabase, id: string, key: "user-turn" | "owner-assistant" | "companion-pair" = "user-turn") {
   const sources = new Map<string, ActiveSource>();
   if (database.db.prepare('SELECT deleted FROM conversations WHERE id=?').get(id)?.deleted) return sources;
   const entries = database.entries(id, true);
@@ -28,18 +31,36 @@ function activeSources(database: ConversationDatabase, id: string, key: "user-tu
     if (turnId) runUsers.set(row.run_id as string, turnId);
   }
   let user: (typeof nodes)[number] | undefined;
+  const positions = key === "companion-pair" ? new Map<string, number>() : undefined;
   for (const node of nodes) {
-    if (node.kind === 'user') user = node;
+    if (node.kind === 'user') {
+      user = node;
+      positions?.set(node.entryId, positions.size);
+    }
     else if (node.kind === 'assistant') {
       // 插话也是 user 条目，但回复仍属于发起该 run 的用户；旧轨迹没有请求回执时沿用相邻关系。
       const origin = runUsers.get(byId.get(node.entryId)?.runId ?? '');
       const source = origin ? users.get(origin) : user;
       if (!source?.turnId) continue;
+      let pair: Partial<ActiveSource> | undefined;
+      if (key === "companion-pair") {
+        const question = byId.get(source.entryId);
+        const userText = question?.kind === "user" ? question.payload.text
+          : question?.kind === "turn_rewind" ? question.payload.replacementUser?.text : undefined;
+        const assistant = byId.get(node.entryId);
+        if (!userText || assistant?.kind !== "assistant" || assistant.roundId === "proactive" || assistant.runId?.startsWith("proactive-intent-")
+          || assistant.payload.visibility === "internal" || assistant.payload.internal
+          || assistant.payload.toolCalls?.length || typeof assistant.payload.content !== "string" || !assistant.payload.content.trim()
+          || historyDependent.has(node.entryId)) continue;
+        pair = { userRevision: question?.revision ?? 1, userText, assistantText: assistant.payload.content,
+          position: positions?.get(source.entryId) };
+      }
       if (localTurnIds && !source.entryId.startsWith('user:v1:') &&
         !(byId.get(source.entryId)?.kind === 'turn_rewind' && localTurnIds.has(source.turnId))) continue;
       sources.set(key === "owner-assistant" ? node.entryId : source.turnId, {
         userTurnId: source.turnId, userEntryId: source.entryId, assistantEntryId: node.entryId,
         historyDependent: historyDependent.has(node.entryId),
+        ...pair,
       });
     }
   }
@@ -84,6 +105,21 @@ function current(database: ConversationDatabase, turns: PendingMemoryTurn[]): bo
 }
 
 export function runMemoryCommand(database: ConversationDatabase, method: string, args: any[]): unknown {
+  if (method === 'memory.companionPairs') {
+    const refs = args[0] as CompanionPairRef[];
+    if (!Array.isArray(refs) || refs.length > 500 || refs.some(ref => !ref || !Number.isSafeInteger(ref.userRevision)
+      || ref.userRevision < 1 || [ref.conversationId, ref.userTurnId, ref.userEntryId, ref.assistantEntryId].some(
+        id => typeof id !== "string" || !id || id.length > 256))) throw new Error("COMPANION_PAIR_LOOKUP_INVALID");
+    const views = new Map<string, ReturnType<typeof activeSources>>();
+    return refs.map(ref => {
+      if (!views.has(ref.conversationId)) views.set(ref.conversationId, activeSources(database, ref.conversationId, "companion-pair"));
+      const pair = views.get(ref.conversationId)?.get(ref.userTurnId);
+      return pair?.userEntryId === ref.userEntryId && pair.userRevision === ref.userRevision && pair.position !== undefined
+        && pair.assistantEntryId === ref.assistantEntryId && !ref.webRunId
+        && sameCompanionLine(pair.userText, ref.userText) && sameCompanionLine(pair.assistantText, ref.assistantText)
+        && { position: pair.position };
+    });
+  }
   if (method === 'memory.companionSources') {
     const lookups = args[0] as CompanionSourceRef[];
     if (!Array.isArray(lookups) || lookups.length > 20000 || lookups.some(source => !source

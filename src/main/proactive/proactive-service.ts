@@ -307,7 +307,11 @@ export function createProactiveChatService(deps: ProactiveChatServiceDeps): Proa
             silentState.globalDesire = 0;
             deps.saveState(silentState);
           }
-          deps.log?.("model_silent", { scene: candidate.sceneId, reason: result.kind === "hold" ? `held_${result.resumeOn}` : result.kind === "drop" ? "model_drop" : "model_silent" });
+          const suppressionReason = result.kind === "silent" ? undefined : result.reason;
+          deps.log?.(suppressionReason ? "generation_suppressed" : "model_silent", {
+            scene: candidate.sceneId,
+            reason: suppressionReason ?? (result.kind === "hold" ? `held_${result.resumeOn}` : result.kind === "drop" ? "model_drop" : "model_silent"),
+          });
           return;
         }
         if (result.kind === "send") {

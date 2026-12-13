@@ -2827,7 +2827,7 @@
       "proactiveRetryAt": "次回の生成再試行",
       "proactiveFailureReason": "生成失敗の原因",
       "proactiveLastOutcome": "最新の処理結果",
-      "proactiveUnanswered": "連続未返信：{{count}} / 2",
+      "proactiveUnanswered": "連続未返信：{{count}} 件",
       "proactiveReasons": {
         "generation_retry": "生成に失敗したため、再試行を待機中",
         "generation_retry_exhausted": "このメッセージの自動再試行は終了しました",
@@ -2835,6 +2835,17 @@
         "held_user_message": "相手が戻るまで話題を保留中",
         "held_evidence_change": "新しい進展があるまで話題を保留中",
         "model_drop": "この話題の送信を見送りました",
+        "source_no_longer_current": "話題や会話の根拠が現在は有効ではありません",
+        "delivery_context_changed": "生成中に送信先または関係の設定が変わりました",
+        "memory_settings_changed": "生成中に記憶の設定が変わりました",
+        "expression_source_changed": "生成中に表現の素材が変わりました",
+        "empty_plan": "使える話題案を生成できませんでした",
+        "selfie_disabled": "現在の設定では自撮りを生成できません",
+        "selfie_unavailable": "自撮りを生成できませんでした",
+        "reply_required": "返信不要の共有のはずが、返信を求める内容になりました",
+        "empty_message": "送信できる本文がありません",
+        "duplicate_proactive": "最近の自発メッセージと内容が重複しました",
+        "restates_recent_reply": "直前の通常の返信と内容が重複しました",
         "model_silent": "今回は送信を見送りました",
         "output_token_limit": "メッセージが完成する前に出力上限に達しました",
         "generation_error": "自発メッセージの生成に失敗しました",
@@ -3277,6 +3288,16 @@
     "clearConfirm": "検索履歴をすべて削除しますか？",
     "clearDescription": "保存された検索履歴はすべて削除され、復元できません。",
     "cancel": "キャンセル"
+  },
+  "companionContinuity": {
+    "story": "個人チャットで原作の出来事を振り返る",
+    "scope": "二人のちょっとした出来事を引き継ぐ",
+    "off": "オフ",
+    "conversation": "このチャットのみ",
+    "recipient": "同じチャンネルの同じ相手との個人チャット",
+    "help": "記憶と関係の記録を有効にすると、キュレネは話の続きや自分の好み、二人の習慣を思い出せます。過去90日間の確認可能なやり取りを最大500往復まで参照します。削除された記録はこの機能では使いません。",
+    "extra": "この設定で新たに記録した内容だけを別のチャットに引き継ぎます。キュレネから続きを尋ねるのは元の個人チャットだけです。",
+    "inactive": "現在は記録を使っていません。関係の記録を有効にし、関係シミュレーションを再開してください。"
   },
   "companionLearning": {
     "active": "使用中",

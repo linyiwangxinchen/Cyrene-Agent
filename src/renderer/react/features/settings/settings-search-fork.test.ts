@@ -29,8 +29,18 @@ describe("共享设置搜索的 Web 与插件适配", () => {
     }
     expect(isSettingsSearchAvailable("settingsPage.preferences.deliveryTarget", {})).toBe(false);
     expect(isSettingsSearchAvailable("settingsPage.preferences.proactiveDensity", {})).toBe(false);
+    expect(isSettingsSearchAvailable("settingsPage.preferences.proactivePresencePreset", {})).toBe(false);
+    expect(isSettingsSearchAvailable("settingsPage.preferences.proactivePresencePreset", { proactiveEnabled: true })).toBe(true);
     expect(isSettingsSearchAvailable("settingsPage.preferences.proactiveDensity", { proactiveEnabled: true })).toBe(true);
     expect(isSettingsSearchAvailable("settingsPage.preferences.proactiveChat", {})).toBe(true);
+  });
+
+  it("原著经历与相处记忆可以分别找到，主动聊天关闭时也可用", () => {
+    for (const [query, id] of [["原著", "companionContinuity.story"], ["共同记忆", "companionContinuity.scope"]]) {
+      const result = searchSettings(query, t).find(item => item.id === id);
+      expect(result?.section).toBe("cyrene");
+      expect(isSettingsSearchAvailable(id, { proactiveEnabled: false })).toBe(true);
+    }
   });
 
   it("本地 ASR 与小花园能被搜索，条件项只在实际可见时出现", () => {

@@ -552,7 +552,7 @@ export function createWebServer(options: WebServerOptions = {}): WebServerHandle
   const auth = new AuthStore(dataDir);
   const store = new WebStore(dataDir);
   const features = new WebFeatureStore(dataDir);
-  const persona = new WebPersonaRuntime(dataDir, { features, promptRoot: options.promptRoot });
+  const persona = new WebPersonaRuntime(dataDir, { features, promptRoot: options.promptRoot, store });
   const media = new WebMediaStore(dataDir);
   const secureCookies = options.secureCookies ?? process.env.CYRENE_SECURE_COOKIES !== "0";
   const setupToken = options.setupToken ?? process.env.CYRENE_SETUP_TOKEN ?? randomSetupToken();
@@ -1209,9 +1209,12 @@ export function createWebServer(options: WebServerOptions = {}): WebServerHandle
         const assistantId = stringValue(body.assistantTurnId, randomBytes(12).toString("hex"));
         const user = body.currentUser && typeof body.currentUser === "object" ? body.currentUser as Record<string, unknown> : {};
         const text = stringValue(user.text, stringValue(user.visibleContent));
-        const currentUserText = body.transcriptRewind ? undefined : stringValue(user.visibleContent);
         const session = await store.get(sessionId);
         if (!session) { writeJson(response, 404, { success: false, error: "SESSION_NOT_FOUND" }); return; }
+        const last = session.messages.at(-1);
+        const visible = last?.role === "user" && (!user.turnId || last.id === user.turnId) && last.content.trim() === text.trim()
+          ? last.content : "";
+        const currentUserText = body.transcriptRewind ? undefined : stringValue(user.visibleContent, visible);
         if (session.messages.some((message) => message.id === assistantId) || [...running.values()].some((run) => run.sessionId === sessionId && run.assistantId === assistantId)) {
           writeJson(response, 409, { success: false, error: "ASSISTANT_TURN_ALREADY_EXISTS" });
           return;
@@ -1251,7 +1254,9 @@ export function createWebServer(options: WebServerOptions = {}): WebServerHandle
           let reasoningStarted = false;
           const state = running.get(runId)!;
           try {
-            const result = await requestSessionModel(store, sessionId, text.trim(), { persona, currentUserText, styleId: body.styleId, legacyStyle: body.style, signal: state.controller.signal, media, onDelta: (delta) => {
+            let recordWebTurn: (() => Promise<void>) | undefined;
+            const result = await requestSessionModel(store, sessionId, text.trim(), { persona, currentUserText, styleId: body.styleId, legacyStyle: body.style, signal: state.controller.signal, media,
+              webRun: { runId, assistantId, afterCommit: record => { recordWebTurn = record; } }, onDelta: (delta) => {
               if (state.cancelled) return;
               if (delta.type === "text_delta") { accumulated += delta.delta; emit({ type: "TEXT_MESSAGE_CONTENT", messageId: assistantId, delta: delta.delta }); }
               if (delta.type === "reasoning_delta") {
@@ -1268,6 +1273,7 @@ export function createWebServer(options: WebServerOptions = {}): WebServerHandle
               threshold: typeof settings.config.stickerSimilarityThreshold === "number" ? settings.config.stickerSimilarityThreshold : undefined,
             });
             await store.patchMessage(sessionId, assistantId, { content: result.text, reasoning: result.thinking ?? reasoning, sticker, ...(result.generatedAttachments?.length ? { attachments: result.generatedAttachments } : {}), runSnapshot: { runId, status: "terminal", terminalStatus, updatedAt: Date.now() } });
+            if (terminalStatus === "success" && !state.cancelled) await recordWebTurn?.();
             emit({ type: "TEXT_MESSAGE_END", messageId: assistantId });
             if (result.generatedAttachments?.length) emit({ type: "CUSTOM", name: "cyrene.image_attachments", value: { messageId: assistantId, attachments: result.generatedAttachments } });
             emit({ type: "CUSTOM", name: "cyrene.sticker", value: sticker });

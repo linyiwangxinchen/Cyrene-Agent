@@ -274,3 +274,6 @@ key.txt
 /resources/bin/mxc/
 /.cache/mxc/
 
+# Private reading notes, isolated conversations and replay checkpoints.
+/artifacts/cyrene-growth-*/
+

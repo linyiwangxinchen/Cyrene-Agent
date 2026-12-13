@@ -35,22 +35,27 @@ describe("proactive messages that read like a person", () => {
 
   it("does not share other residents' public news", () => {
     const change = (id: string, kind: "heard" | "experienced", text: string) => ({
-      id, eventId: `amphoreus:2026-11-20:${id}`, kind, text, version: 1, residentId: "cyrene", knownAt: NOW - 60_000, source: "城邦公开消息",
+      id, eventId: `amphoreus:2026-11-20:${id}`, kind, text, version: 1, residentId: "cyrene",
+      occurredAt: NOW - 2 * 60_000, knownAt: NOW - 60_000, source: "城邦公开消息",
     });
+    const changes = [
+      change("a", "heard", "白厄在村边教一只小羊过独木桥，结果自己先掉进了水沟"),
+      change("b", "experienced", "和风堇一起把晒干的花瓣装进小罐子，罐子上画了一只歪歪的猫"),
+    ];
+    const experiences = changes.map(({ eventId, text, kind, knownAt, version }) =>
+      ({ eventId, kind, text, at: knownAt, sourceVersion: version }));
     const world = {
       personal: {
         residentId: "cyrene",
         actions: [],
-        changes: [
-          change("a", "heard", "白厄在村边教一只小羊过独木桥，结果自己先掉进了水沟"),
-          change("b", "experienced", "和风堇一起把晒干的花瓣装进小罐子，罐子上画了一只歪歪的猫"),
-        ],
-        experiences: [
-          { eventId: "amphoreus:2026-11-20:a", kind: "heard" },
-          { eventId: "amphoreus:2026-11-20:b", kind: "experienced" },
-        ],
+        changes,
+        experiences,
       },
-    } as never;
-    expect(worldInitiativeOpportunities(world, NOW).map(item => item.id)).toEqual(["b"]);
+    };
+    expect(worldInitiativeOpportunities(world as never, NOW).map(item => item.id)).toEqual(["b"]);
+    for (const mismatch of [{ at: NOW - 1 }, { at: undefined }, { text: changes[0].text }, { sourceVersion: 2 }]) {
+      const stale = { ...world.personal, experiences: [experiences[0], { ...experiences[1], ...mismatch }] };
+      expect(worldInitiativeOpportunities({ personal: stale } as never, NOW)).toEqual([]);
+    }
   });
 });

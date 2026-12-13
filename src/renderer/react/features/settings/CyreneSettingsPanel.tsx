@@ -31,7 +31,8 @@ function readValues(config: Partial<Values>): Values {
   };
 }
 
-export function CyreneSettingsPanel() {
+export function CyreneSettingsPanel({ searchTarget }: { searchTarget?: { id: string } } = {}) {
+  const companionTarget = searchTarget?.id.startsWith("companionContinuity.") ? searchTarget : undefined;
   const { t } = useTranslation();
   const [values, setValues] = useState<Values>(defaults);
   const [memoryMode, setMemoryMode] = useState<ModelSettings["memoryMode"]>("vector");
@@ -123,9 +124,9 @@ export function CyreneSettingsPanel() {
   }
 
   return <>
-    <h1 data-settings-search-loading={loading}>{t("settingsPage.cyrene.title")}</h1>
+    <h1 data-settings-search-loading={companionTarget ? undefined : loading}>{t("settingsPage.cyrene.title")}</h1>
     <p className="cy-settings-intro">{t("settingsPage.cyrene.description")}</p>
-    <CompanionSettingsPanel />
+    <CompanionSettingsPanel searchTarget={companionTarget} />
     {notice && <Alert className="cy-settings-alert" showIcon type={notice.type} title={notice.text} closable onClose={() => setNotice(null)} />}
     {loading ? <div className="cy-settings-loading"><Spin /></div> : <>
       <section className="cy-settings-section"><div className="cy-settings-section__heading"><h2 data-settings-search-id="settingsPage.cyrene.runtimeTitle"><Heart size={18} />{t("settingsPage.cyrene.runtimeTitle")}</h2><p>{t("settingsPage.cyrene.runtimeDescription")}</p></div>

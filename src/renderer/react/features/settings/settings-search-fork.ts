@@ -16,7 +16,7 @@ const desktopOnly = new Set([
 
 export function isForkSettingsSearchAvailable(id: string, state: ForkSearchAvailability): boolean {
   if (state.isWeb && desktopOnly.has(id)) return false;
-  if (["deliveryTarget", "proactiveDensity", "proactiveScoreStatus", "proactiveTargetScore", "proactiveQuietHours", "proactiveDailyLimit"].some(key => id === `settingsPage.preferences.${key}`))
+  if (["deliveryTarget", "proactiveDensity", "proactivePresencePreset", "proactiveScoreStatus", "proactiveTargetScore", "proactiveQuietHours", "proactiveDailyLimit"].some(key => id === `settingsPage.preferences.${key}`))
     return state.proactiveEnabled === true;
   if (id === "settingsPage.asr.localTitle") return state.asrEngine === "local";
   return true;
@@ -27,11 +27,20 @@ export function extendSettingsSearchIndex(items: SettingsSearchItem[]): Settings
     ...items.map(item => item.id === "section:plugins"
       ? { ...item, keywords: ["B站", "B 站", "bilibili", "小花园", "bili-garden", "魔搭", "modelscope"] }
       : item),
-    ...["proactiveScoreStatus", "proactiveTargetScore", "proactiveQuietHours", "proactiveDailyLimit"].map(key => ({
+    ...["proactivePresencePreset", "proactiveScoreStatus", "proactiveTargetScore", "proactiveQuietHours", "proactiveDailyLimit"].map(key => ({
       id: `settingsPage.preferences.${key}`, titleKey: `settingsPage.preferences.${key}`,
       section: "preferences" as const, category: "basic" as const,
       sectionKey: "settingsPage.preferencesLabel",
       source: "src/renderer/react/features/settings/PreferencesSettingsPanel.tsx",
+    })),
+    ...[
+      { key: "story", keywords: ["原著", "剧情", "经历", "canon", "物語"] },
+      { key: "scope", keywords: ["共同记忆", "相处记忆", "跨对话", "同一人", "小事", "continuity", "思い出"] },
+    ].map(({key, keywords}) => ({
+      id: `companionContinuity.${key}`, titleKey: `companionContinuity.${key}`, keywords,
+      section: "cyrene" as const, category: "agent" as const,
+      sectionKey: "settingsPage.cyrene.title",
+      source: "src/renderer/react/features/settings/CompanionSettingsPanel.tsx",
     })),
     { id: "settingsPage.asr.localTitle", titleKey: "settingsPage.asr.localTitle",
       section: "asr", category: "voice", sectionKey: "settingsPage.asr.title",

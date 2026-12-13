@@ -2827,7 +2827,7 @@
       "proactiveRetryAt": "Next generation retry",
       "proactiveFailureReason": "Generation failure",
       "proactiveLastOutcome": "Latest outcome",
-      "proactiveUnanswered": "Unanswered: {{count}} / 2",
+      "proactiveUnanswered": "Unanswered messages: {{count}}",
       "proactiveReasons": {
         "generation_retry": "Generation failed; waiting to retry",
         "generation_retry_exhausted": "Automatic retries for this message have ended",
@@ -2835,6 +2835,17 @@
         "held_user_message": "Saving this topic until the user returns",
         "held_evidence_change": "Saving this topic until something changes",
         "model_drop": "This topic was skipped",
+        "source_no_longer_current": "The topic or conversation source is no longer current",
+        "delivery_context_changed": "The recipient or companionship settings changed during generation",
+        "memory_settings_changed": "Memory settings changed during generation",
+        "expression_source_changed": "Expression material changed during generation",
+        "empty_plan": "No usable conversation plan was generated",
+        "selfie_disabled": "Selfie generation is currently unavailable",
+        "selfie_unavailable": "The selfie could not be generated",
+        "reply_required": "The draft asks for a reply when a low-pressure share was required",
+        "empty_message": "No message text was generated",
+        "duplicate_proactive": "The draft repeats a recent proactive message",
+        "restates_recent_reply": "The draft repeats a recent ordinary reply",
         "model_silent": "Chose not to send this time",
         "output_token_limit": "Output budget exhausted before the message was complete",
         "generation_error": "Proactive message generation failed",
@@ -3277,6 +3288,16 @@
     "clearConfirm": "Clear all search history?",
     "clearDescription": "All saved searches will be permanently deleted.",
     "cancel": "Cancel"
+  },
+  "companionContinuity": {
+    "story": "Recall story events in private chats",
+    "scope": "Carry personal details forward",
+    "off": "Off",
+    "conversation": "Only in this chat",
+    "recipient": "Private chats with this person on the same channel",
+    "help": "With memory and relationship history enabled, Cyrene can pick up unfinished conversations and remember her preferences and your shared habits. She uses up to 500 verified exchanges from the past 90 days. Deleting a record removes it from this feature.",
+    "extra": "Only new records made with this option selected can carry over. Proactive follow-ups stay in the original private chat.",
+    "inactive": "These records are currently inactive. Turn on relationship history and resume the relationship simulation to use them."
   },
   "companionLearning": {
     "active": "In use",

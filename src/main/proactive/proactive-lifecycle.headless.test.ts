@@ -143,6 +143,24 @@ describe("proactive lifecycle on a headless host", () => {
     await ctx.lifecycle.getProactiveChatService()!.evaluateCandidate(ctx.candidate);
     expect(ctx.appendAssistant).not.toHaveBeenCalled();
     expect(mocks.loadState().unansweredCount).toBe(0);
+    expect(ctx.lifecycle.getProactiveStatus().lastOutcome).toMatchObject({ state: "blocked", reason: "delivery_context_changed" });
+  });
+
+  it("distinguishes a repeated draft from the model choosing silence", async () => {
+    vi.setSystemTime(Date.UTC(2026, 9, 14, 6));
+    const ctx = setup();
+    mocks.listSessions.mockResolvedValue([{ id: "proactive-session", purpose: "proactive-chat" }]);
+    mocks.getSessionRecord.mockResolvedValue({ id: "proactive-session" });
+    mocks.readProjection.mockResolvedValue({ messages: [{ role: "model", content: "早上好呀♪", at: Date.now() - 3_600_000 }] });
+    await ctx.lifecycle.getProactiveChatService()!.evaluateCandidate(ctx.candidate);
+    expect(mocks.runModel).toHaveBeenCalledTimes(2);
+    expect(ctx.lifecycle.getProactiveStatus().lastOutcome).toMatchObject({ state: "blocked", reason: "duplicate_proactive" });
+    expect(ctx.appendAssistant).not.toHaveBeenCalled();
+    expect(mocks.loadState().unansweredCount).toBe(0);
+
+    mocks.runModel.mockResolvedValue({ kind: "drop" });
+    await ctx.lifecycle.getProactiveChatService()!.evaluateCandidate(ctx.candidate);
+    expect(ctx.lifecycle.getProactiveStatus().lastOutcome).toMatchObject({ state: "silent", reason: "model_drop" });
   });
 
   it("reports protocol readiness, model failure reasons and user-reply reset", async () => {

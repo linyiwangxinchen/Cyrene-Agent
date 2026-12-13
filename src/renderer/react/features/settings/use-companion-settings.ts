@@ -21,6 +21,7 @@ function preferences(snapshot: CompanionSnapshot): RelationshipPreferences {
     style: r.style, affection: r.affection, desireEnabled: r.desireEnabled ?? false, desireInitiative: r.desireInitiative ?? false,
     innerLifeEnabled: r.innerLifeEnabled, proactiveLifeEnabled: r.proactiveLifeEnabled, relationshipMode: r.relationshipMode ?? "companion",
     learnConversationStyle: r.learnConversationStyle ?? true, learnPrivateExpressions: !!r.learnPrivateExpressions,
+    storyRecall: r.storyRecall ?? true, conversationContinuity: r.conversationContinuity ?? "conversation",
     selfieFrequency: r.selfieFrequency ?? "normal" };
 }
 

@@ -4,6 +4,7 @@ import type { XilianTimelineEvent, XilianWorldData } from "../../shared/xilian-w
 import { worldClock, worldInstant } from "./clock";
 import { advanceResidents, createPlaces, createResidents, fitsRoutine, remember, residentActivity, terminalEvent, travelMinutes } from "./life";
 import { advancePersonalActions, isLegacyPersonalOutcome, planPersonalLife } from "./personal-life";
+import { reviewedRevisit } from "./personal-projects";
 import { narrativeRecovery } from "./narrative-recovery";
 export { residentActivity as residentNow } from "./life";
 
@@ -218,11 +219,40 @@ export function personalWorldView(state: AmphoreusState, now: number, timezone: 
     goals: resident.goals.map((goal) => ({ ...goal })), actions: state.personalActions.filter((a) => a.residentId === residentId).slice(-18).map((action) => ({ ...action })),
     experiences: resident.memories.filter((memory) => memory.at <= now).slice(-48).map((memory) => ({ ...memory })), changes: state.changes.filter((change) => change.residentId === residentId && change.knownAt <= now).map((change) => ({ ...change })) };
 }
-export function formatAmphoreusContext(view: AmphoreusView, conversationId?: string): string {
+export function knownPersonalMemories(view: AmphoreusView, conversationId?: string, now = Infinity) {
+  const personal = view.personal;
+  if (personal && personal.residentId !== "cyrene") return [];
+  const actions = new Map((personal?.actions ?? view.personalActions ?? []).map(action => [action.id,action]));
+  const permitted = (scope: string | undefined) => !scope || scope === conversationId;
+  const visible = (personal?.experiences ?? view.residentStates.find(person=>person.id==="cyrene")?.memories ?? [])
+    .filter(memory => {
+      if (!permitted(memory.conversationId) || !Number.isFinite(memory.at) || memory.at > now
+          || (memory.occurredAt ?? memory.at) > now || isLegacyPersonalOutcome(memory.text)) return false;
+      const action = actions.get(memory.eventId);
+      if (memory.eventId.startsWith("amphoreus:personal:") && !action) return false;
+      if (action && (action.residentId !== "cyrene" || !permitted(action.conversationId)
+        || (action.status !== "completed" && action.status !== "interrupted") || (action.resolvedAt ?? action.endsAt) > now
+        || (memory.sourceVersion !== undefined && action.version !== memory.sourceVersion))) return false;
+      return true;
+    });
+  // Revisiting a page is a separate fact. Both the page and its exact later reading
+  // must still belong to this resident, in the same visible slice of the world.
+  return visible.filter(memory => {
+    const action = actions.get(memory.eventId);
+    if (!action?.revisited) return true;
+    const source = actions.get(action.revisited.actionId);
+    return !!source && !!reviewedRevisit(action, source)
+      && memory.kind === "routine" && !memory.conversationId && memory.at === action.endsAt
+      && memory.sourceVersion === action.version && memory.text === action.outcome
+      && visible.some(prior => prior.eventId === source.id && !prior.conversationId && prior.kind === "routine"
+        && prior.sourceVersion === source.version && prior.at === source.endsAt && prior.text === source.outcome);
+  }).sort((a,b)=>a.at-b.at);
+}
+
+export function formatAmphoreusContext(view: AmphoreusView, conversationId?: string, now = Infinity): string {
   const resident = view.residentStates.find((person) => person.id === "cyrene");
   const permitted = (scope: string | undefined) => !scope || scope === conversationId;
-  const memories = (view.personal?.experiences ?? resident?.memories ?? [])
-    .filter((memory) => permitted(memory.conversationId) && !isLegacyPersonalOutcome(memory.text));
+  const memories = knownPersonalMemories(view, conversationId, now);
   const knownIds = new Set(memories.map((memory) => memory.eventId));
   const knownParticipants = view.events.filter((event) => knownIds.has(event.id)).flatMap((event) => event.participants);
   const focusIds = [...new Set(["cyrene", ...knownParticipants])].slice(0, 6);
@@ -238,7 +268,10 @@ export function formatAmphoreusContext(view: AmphoreusView, conversationId?: str
     "以下是有限的相处线索，不是全知旁白；只在当前事件或公开事务允许时使用：",
     ...texture,
     ...memories.slice(-8).map((memory) => `${memory.kind === "experienced" ? "亲历" : memory.kind === "heard" ? `听闻（${memory.source}）` : "自己的日常"}：${memory.text}`),
-    ...(view.personal?.actions.filter((action) => permitted(action.conversationId) && (action.status === "active" || action.status === "planned")).slice(0, 2) ?? []).map((action) => `自己的${action.status === "active" ? "进行中行动" : "打算，尚未完成"}：${action.intent}`),
+    ...(view.personal?.actions.filter((action) => action.residentId === "cyrene" && permitted(action.conversationId)
+      && (action.status === "active" && (now === Infinity || action.startsAt <= now && now < action.endsAt)
+        || action.status === "planned" && (now === Infinity || action.startsAt >= now))).slice(0, 2) ?? [])
+      .map((action) => `自己的${action.status === "active" ? "进行中行动" : "打算，尚未完成"}：${action.intent}`),
   ].filter(Boolean).join("\n");
 }
 export function historyEntries(state: AmphoreusState): WorldHistoryEntry[] {

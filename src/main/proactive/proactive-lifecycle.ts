@@ -1,9 +1,8 @@
 import { canAskAboutRecentWellbeing, relationshipOpportunities, standaloneCareOpportunity, standaloneCareWindowDate, STANDALONE_CARE_SCENE, userCareOpportunity, REQUESTS_SPACE } from "./relationship-opportunities";
 import { followupIdFromScene, followupOpportunities } from "./followup-opportunities";
 import { createCompanionLifeStore, type CompanionDeliveryReviewStatus, type CompanionLifeObservationKind, type CompanionLifeStore, type CompanionMoment } from "./companion-life";
-import { bilibiliShareProse, bilibiliVideoSource, type BilibiliVideoEvidence } from "./bilibili-share";
+import { bilibiliShareProse, bilibiliVideoSource, videoAlreadyShared, type BilibiliVideoEvidence } from "./bilibili-share";
 import { withConversationRun } from "../orchestrator/conversation-run-guard";
-import { buildPersonaContractPrompt } from "../persona/persona-spec";
 import { buildRelationshipContext, getRelationshipStore, recordCompanionEvent } from "../relationship/relationship-log";
 import { app, powerMonitor } from "electron";
 import path from "node:path";
@@ -22,7 +21,7 @@ import {
 } from "../channels/proactive-delivery";
 import { resolveChatContextTimezone } from "../chat-time-context";
 import { buildAlwaysOnContext, buildMemoryInjection } from "../orchestrator";
-import { getMemoryModeVersion, normalizeMemoryMode } from "../memory/memory-mode";
+import { getMemoryModeVersion, isPersonalMemoryEnabled, normalizeMemoryMode } from "../memory/memory-mode";
 import { filterActiveSocialAtoms } from "../memory/memory-owner-recall";
 import { prepareMemoryMentions, stageMemoryMentions, confirmDesktopMemoryMentions, type MemoryMentionFact } from "../memory/memory-mention-policy";
 import type { ProactiveDeliveryTarget } from "../../shared/preferences";
@@ -37,7 +36,7 @@ import type {
   ProactiveCommitResult,
 } from "./proactive-service";
 import { routeProactiveDelivery } from "./proactive-delivery-routing";
-import { buildProactiveComposeMessages, buildProactiveMessages, repeatsRecentProactiveMessage, restatesRecentReply, type ProactiveHistoryTurn } from "./proactive-prompt";
+import { proactivePersona, buildProactiveComposeMessages, buildProactiveMessages, repeatsRecentProactiveMessage, restatesRecentReply, type ProactiveHistoryTurn } from "./proactive-prompt";
 import { canCommitProactiveMessage, canStartProactiveGeneration } from "./proactive-policy";
 import { loadProactiveState, saveProactiveState } from "./proactive-state-store";
 import { createProactiveTrigger, formatLocalDate, getZonedDateParts, type ProactiveOpportunity, type ProactiveTriggerController } from "./proactive-trigger";
@@ -45,6 +44,7 @@ import { runProactiveModel } from "./proactive-model";
 import { DEFAULT_PROACTIVE_DAILY_LIMIT, DEFAULT_PROACTIVE_TARGET_SCORE, normalizeProactiveDensity } from "../../shared/preferences";
 import { COMPANION_PRESENCE_SOURCE, companionPresenceOpportunity } from "./companion-presence";
 import { REPLY_FOLLOWUP_SOURCE, replyFollowupOpportunity } from "./reply-followup";
+import { CONTINUITY_SOURCE, continuityOpportunity, mayRecallThread, type ContinuityHistory } from "./continuity-opportunity";
 import { InitiativeOpportunityStore, type InitiativeOpportunityInput } from "./initiative-opportunities";
 import { worldInitiativeOpportunities, boredomInitiativeOpportunity, relatedConversationOpportunity } from "./world-initiative";
 import type { ProactiveCandidate, ProactiveCommitIntent, ProactiveEvaluationStatus, ProactiveRuntimeSnapshot, ProactiveDeliveryContext } from "./proactive-types";
@@ -133,6 +133,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
   let generationMemoryVersion: number | undefined;
   let generationShares: {
     history: ProactiveHistoryTurn[]; ordinary: ProactiveHistoryTurn[]; worldShare: boolean; careStale?: boolean;
+    continuityCandidate?: ProactiveCandidate;
     /** Material for the compose step, frozen with the decision prompt. */
     compose?: { persona: string; personMemory: string; history: ProactiveHistoryTurn[]; timezone: string; replyBurden?: ProactiveCandidate["replyBurden"]; replyFollowup?: boolean; bilibiliVideo?: BilibiliVideoEvidence; sourceContext?: string };
     /** 主动自拍：先生成图片，再写配文。 */
@@ -207,7 +208,9 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
       if (!opportunity.conversationId || isGroupBoundConversation(opportunity.conversationId)) return "care_source_private_chat_required";
       if (normalizeProactiveDensity(options.loadGeneralSettings().proactiveDensity) !== "active") return "disabled";
     }
-    if (opportunity.source === REPLY_FOLLOWUP_SOURCE
+    if (opportunity.source === CONTINUITY_SOURCE
+      && (!isPersonalMemoryEnabled() || normalizeMemoryMode(loadModelSettings().memoryMode) === "off")) return "memory_mode_changed";
+    if ((opportunity.source === REPLY_FOLLOWUP_SOURCE || opportunity.source === CONTINUITY_SOURCE)
       && (!opportunity.conversationId || isGroupBoundConversation(opportunity.conversationId))) return "followup_private_chat_required";
     if (opportunity.source === "amphoreus") {
       const personal = worldStore.worldView().amphoreus?.personal;
@@ -232,15 +235,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
   }
 
   function buildProactivePersonaPrompt(): string {
-    const parts: string[] = [buildPersonaContractPrompt()];
-    const soul = loadPromptFile("soul.md");
-    if (soul) {
-      // 主动轮完全不携带工具说明；Soul 尾部的 Live2D/联网章节由正常聊天使用。
-      parts.push(soul.split("\n## Live2D 与聊天文字的分工")[0].trim());
-    }
-    const style = loadPromptFile("styles/01_default.md");
-    if (style) parts.push(style);
-    return parts.join("\n\n---\n\n");
+    return proactivePersona(loadPromptFile);
   }
 
   function toProactiveHistory(
@@ -264,7 +259,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
     return message.role === "model" && /^proactive-intent-\d+$/.test(message.runSnapshot?.runId ?? "");
   }
 
-  async function getProactiveHistories(recipient?: RecentProactiveChannelRecipient, target: ProactiveDeliveryTarget = "local"): Promise<{ ordinary: ProactiveHistoryTurn[]; proactive: ProactiveHistoryTurn[]; conversationId?: string; careAllowed: boolean }> {
+  async function getProactiveHistories(recipient?: RecentProactiveChannelRecipient, target: ProactiveDeliveryTarget = "local") {
     if (recipient) {
       const conversationId = recipient.conversationId ?? recipient.sessionId;
       const { messages } = await conversationJournal.readProjection(conversationId);
@@ -272,6 +267,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
         : messages.filter(message => !!recipient.recipientScope && message.channelSource?.channel === target
           && message.channelSource.chatType === "private" && message.channelSource.recipientScope === recipient.recipientScope);
       return {
+        visibleUserIds: scopedMessages.filter(m=>m.role === "user").slice(-500).map(m=>m.id),
         ordinary: toProactiveHistory(scopedMessages.filter(message => !isProactiveMessage(message))),
         proactive: toProactiveHistory(scopedMessages.filter(isProactiveMessage)),
         careAllowed: (target === "local" || !!recipient.recipientScope)
@@ -292,6 +288,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
       proactiveMeta ? conversationJournal.readProjection(proactiveMeta.id) : Promise.resolve(null),
     ]);
     return {
+      visibleUserIds: (ordinaryProjection?.messages ?? []).filter(m=>!m.channelSource && m.role === "user").slice(-500).map(m=>m.id),
       ordinary: toProactiveHistory(ordinaryProjection?.messages.filter(message => !message.channelSource && !isProactiveMessage(message)) ?? []),
       proactive: toProactiveHistory([
         ...(ordinaryProjection?.messages.filter(message => !message.channelSource && isProactiveMessage(message)) ?? []),
@@ -303,10 +300,25 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
     };
   }
 
+  async function readConversationThread(history: ContinuityHistory, target: ProactiveDeliveryTarget,
+    recipient: RecentProactiveChannelRecipient | undefined, now: number, timeZone: string, replayIntentId?:string) {
+    const conversationId = history.conversationId;
+    const scope = target === "local" ? "owner" : recipient?.recipientScope;
+    const channel = target === "local" ? "desktop" : target;
+    const localHour = getZonedDateParts(new Date(now),timeZone).hour;
+    if (!conversationId || !scope || !mayRecallThread(history,now,localHour,replayIntentId)
+      || normalizeMemoryMode(loadModelSettings().memoryMode) === "off" || !isPersonalMemoryEnabled()
+      || (target !== "local" && (!recipient || hasOtherFollowupRecipients(conversationId,recipient.sessionId)))) return;
+    try {
+      const view = await getRelationshipStore().getContinuity({ conversationId, channel, scope, now, memory:true, localOnly:true });
+      return continuityOpportunity({history,view,scope,channel,now,timeZone,localHour,replayIntentId});
+    } catch { return; }
+  }
+
   async function hasCurrentReplyFollowupSource(candidate: ProactiveCandidate, target: ProactiveDeliveryTarget, replayIntentId?: string): Promise<boolean> {
-    if (candidate.sceneId !== REPLY_FOLLOWUP_SOURCE) return true;
+    if (candidate.sceneId !== REPLY_FOLLOWUP_SOURCE && candidate.sceneId !== CONTINUITY_SOURCE) return true;
     const opportunity = candidate.opportunityId ? initiativeStore.find(candidate.opportunityId) : undefined;
-    if (opportunity?.source !== REPLY_FOLLOWUP_SOURCE || !opportunity.conversationId) return false;
+    if (opportunity?.source !== candidate.sceneId || !opportunity.conversationId) return false;
     if (target === "local") {
       const session = await chatsStore.getSessionRecord(opportunity.conversationId);
       if (!session || session.mode !== "chat" || session.purpose) return false;
@@ -316,6 +328,12 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
     const recipient = route?.available ? route.recipient
       : { conversationId: opportunity.conversationId, sessionId: opportunity.conversationId, targetId: "", updatedAt: 0 };
     const histories = await getProactiveHistories(recipient, target);
+    if (opportunity.source === CONTINUITY_SOURCE) {
+      if (histories.conversationId !== opportunity.conversationId || loadProactiveState().unansweredCount > 0) return false;
+      const thread = await readConversationThread(histories, target, route?.available ? route.recipient : undefined,
+        Date.now(), resolveChatContextTimezone(loadUserProfile().timezone), replayIntentId);
+      return thread?.opportunity.sourceEventId === opportunity.sourceEventId;
+    }
     const current = histories.careAllowed ? replyFollowupOpportunity(histories.ordinary, histories.proactive,
       histories.conversationId, { now: Date.now(), density: normalizeProactiveDensity(options.loadGeneralSettings().proactiveDensity) }, replayIntentId) : undefined;
     return current?.sourceEventId === opportunity.sourceEventId;
@@ -439,6 +457,14 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
     const state = loadProactiveState();
     const snapshot = getProactiveRuntimeSnapshot();
     generationDeliveryContext.composedAt = snapshot.now;
+    const continuity = initiative?.source === CONTINUITY_SOURCE;
+    const thread = continuity && !state.unansweredCount
+      ? await readConversationThread(histories, target, generationRecipient, snapshot.now, snapshot.timezone) : undefined;
+    if (continuity) {
+      generationShares.continuityCandidate = candidate;
+      if (!thread || initiative.sourceEventId !== thread.opportunity.sourceEventId) generationShares.careStale = true;
+    }
+    const sourceContext = thread?.context ?? moment?.summary ?? candidate.momentSummary;
     generationDeliveryContext.timezone = snapshot.timezone;
     const memoryConversationId = histories.conversationId ?? historyTarget?.conversationId;
     const memoryScope = target === "local" ? "owner" : generationRecipient?.recipientScope;
@@ -476,7 +502,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
       replyBurden: candidate.replyBurden,
       replyFollowup: initiative?.source === REPLY_FOLLOWUP_SOURCE,
       bilibiliVideo: moment?.bilibiliVideo,
-      sourceContext: moment?.summary ?? candidate.momentSummary,
+      sourceContext,
     };
     if (initiative?.source === SELFIE_SOURCE) {
       const life = currentLifeSnapshot(snapshot.now);
@@ -524,7 +550,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
       timezone: snapshot.timezone,
       careContext,
       bilibiliVideo: moment?.bilibiliVideo,
-      ...((moment?.summary ?? candidate.momentSummary) ? { momentContext: moment?.summary ?? candidate.momentSummary } : {}),
+      ...(sourceContext ? { momentContext:sourceContext } : {}),
     });
   }
 
@@ -823,11 +849,19 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
       },
       buildMessages: async (candidate) => buildProactiveAgentMessages(candidate),
       runModel: async (messages, deliveryTarget) => {
-        if (generationShares.careStale) return { kind: "drop" };
+        if (generationShares.careStale) return { kind: "drop", reason: "source_no_longer_current" };
+        const pendingVideo = generationShares.compose?.bilibiliVideo;
+        if (pendingVideo && videoAlreadyShared(pendingVideo, generationShares.ordinary
+          .filter(t=>t.role === "model" && t.at <= Date.now() && t.at >= Date.now()-48*3_600_000).map(t=>t.content))) {
+          return { kind:"drop", reason:"restates_recent_reply" };
+        }
         // Resolve the delivery conversation, not whichever ordinary chat is open.
         // Use the route frozen by the service before building messages.
         const target = deliveryTarget ?? options.loadGeneralSettings().proactiveDeliveryTarget;
-        if (deliveryContextChanged(generationDeliveryContext, target) || memorySettingsChanged()) return { kind: "drop" };
+        const changedContextReason = () => deliveryContextChanged(generationDeliveryContext, target)
+          ? "delivery_context_changed" as const : memorySettingsChanged() ? "memory_settings_changed" as const : undefined;
+        const initialContextChange = changedContextReason();
+        if (initialContextChange) return { kind: "drop", reason: initialContextChange };
         const sessionId = target === "local"
           ? generationDeliveryContext?.conversationId ?? (await chatsStore.listSessions()).find((session) => session.purpose === "proactive-chat")?.id
           : undefined;
@@ -858,15 +892,16 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
         const decision = await runProactiveModel({ settings: vendorSettings, messages, timeoutMs });
         const compose = generationShares.compose;
         if (decision.kind !== "send" || !compose) return decision;
-        if (deliveryContextChanged(generationDeliveryContext, target) || memorySettingsChanged()) return { kind: "drop" };
+        const plannedContextChange = changedContextReason();
+        if (plannedContextChange) return { kind: "drop", reason: plannedContextChange };
         const video = compose.bilibiliVideo;
         const plan = video ? bilibiliShareProse(decision.text) : decision.text;
-        if (!plan) return { kind: "drop" };
+        if (!plan) return { kind: "drop", reason: "empty_plan" };
         const selfie = generationShares.selfie;
         let attachments: import("../../shared/generated-image").GeneratedImageAttachment[] | undefined;
         if (selfie) {
           const image = settings.imageGeneration?.enabled && settings.imageGeneration.model.trim() ? settings.imageGeneration : undefined;
-          if (!image) return { kind: "drop" };
+          if (!image) return { kind: "drop", reason: "selfie_disabled" };
           try {
             const saved = await generateProactiveSelfie({
               config: vendorSettings, imageModel: image.model, conversationId: selfie.conversationId, store: generatedImageStore,
@@ -877,7 +912,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
                 path.join(process.cwd(), "resources"),
               ]),
             });
-            if (!saved) return { kind: "drop" };
+            if (!saved) return { kind: "drop", reason: "selfie_unavailable" };
             attachments = [saved];
             console.log("[XilianSelfie] 主动自拍已生成");
           } catch (error) {
@@ -886,8 +921,11 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
           }
         }
         // Step two: write the message as an ordinary turn of this private chat.
-        if (!await frozenExpressionIsCurrent(generationDeliveryContext, target)
-          || deliveryContextChanged(generationDeliveryContext, target) || memorySettingsChanged()) return { kind: "drop" };
+        if (generationShares.continuityCandidate && !await hasCurrentReplyFollowupSource(generationShares.continuityCandidate, target))
+          return { kind:"drop",reason:"source_no_longer_current" };
+        if (!await frozenExpressionIsCurrent(generationDeliveryContext, target)) return { kind: "drop", reason: "expression_source_changed" };
+        const composingContextChange = changedContextReason();
+        if (composingContextChange) return { kind: "drop", reason: composingContextChange };
         const result = await runProactiveModel({
           settings: vendorSettings,
           messages: buildProactiveComposeMessages({
@@ -895,6 +933,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
             plan: selfie ? `${plan}\n${SELFIE_CAPTION_NOTE}` : plan,
             localNow: new Date(), timezone: compose.timezone, replyBurden: compose.replyBurden,
             replyFollowup: compose.replyFollowup,
+            continuity: !!generationShares.continuityCandidate,
             bilibiliVideo: compose.bilibiliVideo,
             sourceContext: compose.sourceContext,
           }),
@@ -903,13 +942,13 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
         });
         if (result.kind === "invalid") return { kind: "error", reason: `compose_${result.reason}` };
         if (result.kind !== "send") return result;
-        if (deliveryContextChanged(generationDeliveryContext, target) || memorySettingsChanged()) return { kind: "drop" };
+        const composedContextChange = changedContextReason();
+        if (composedContextChange) return { kind: "drop", reason: composedContextChange };
         const prose = video ? bilibiliShareProse(result.text) : result.text;
-        if (compose.replyBurden === "none" && /[?？]|(?:请|记得|记着|一定要)(?:你)?(?:回我|回复|告诉我|说一声)/u.test(prose)) return { kind: "hold", resumeOn: "user_message" };
-        if (!prose || repeatsRecentProactiveMessage(prose, generationShares.history, Date.now(), generationShares.worldShare)
-          || restatesRecentReply(prose, generationShares.ordinary, Date.now())) {
-          return { kind: "drop" };
-        }
+        if (compose.replyBurden === "none" && /[?？]|(?:请|记得|记着|一定要)(?:你)?(?:回我|回复|告诉我|说一声)/u.test(prose)) return { kind: "hold", resumeOn: "user_message", reason: "reply_required" };
+        if (!prose) return { kind: "drop", reason: "empty_message" };
+        if (repeatsRecentProactiveMessage(prose, generationShares.history, Date.now(), generationShares.worldShare)) return { kind: "drop", reason: "duplicate_proactive" };
+        if (restatesRecentReply(prose, generationShares.ordinary, Date.now())) return { kind: "drop", reason: "restates_recent_reply" };
         const text = video ? prose + "\n\n" + bilibiliVideoSource(video) : prose;
         return { ...result, text, ...(attachments ? { attachments } : {}) };
       },
@@ -930,7 +969,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
         const state = event === "message_committed" ? "sent"
           : event === "model_silent" ? "silent"
           : event === "fallback_unavailable" || event === "evaluation_failed" || event === "message_delivery_incomplete" ? "failed"
-          : event.endsWith("blocked") || event === "commit_cancelled" || event === "generation_discarded" ? "blocked" : null;
+          : event.endsWith("blocked") || event === "commit_cancelled" || event === "generation_discarded" || event === "generation_suppressed" ? "blocked" : null;
         if (state) lastOutcome = { state, ...(info?.reason ? { reason: info.reason } : {}), at: Date.now(), sceneId: info?.scene ?? null };
         console.log(`[Proactive] ${event}`, detail ?? "");
       },
@@ -1037,7 +1076,10 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
             if (histories.careAllowed && ctx.state.unansweredCount === 0) {
               const replyFollowup = replyFollowupOpportunity(histories.ordinary, histories.proactive, histories.conversationId,
                 { now: ctx.now, density: normalizeProactiveDensity(settings.proactiveDensity) });
-              if (replyFollowup) opportunities.push(replyFollowup);
+              const thread = companion.relationship.recordHistory && companion.relationship.conversationContinuity !== "off"
+                ? await readConversationThread(histories, target, route?.available ? route.recipient : undefined, ctx.now, ctx.timezone) : undefined;
+              if (thread) opportunities.push(thread.opportunity);
+              else if (replyFollowup) opportunities.push(replyFollowup);
               const care = userCareOpportunity(lastUser, histories.conversationId, ctx.now);
               if (care) opportunities.push(care);
               if (normalizeProactiveDensity(settings.proactiveDensity) !== "active"

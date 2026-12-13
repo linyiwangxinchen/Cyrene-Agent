@@ -5,6 +5,7 @@ import type { ChatSession, ConversationMode } from "../shared/chat-types";
 import { normalizeStyleId, STYLE_IDS, STYLE_FILE_BY_ID, resolveStylePreference, type StyleId } from "../shared/style-sampling";
 import { composeModePrompt, MODE_PROMPT_FILES } from "../main/orchestrator/mode-prompt-profile-core";
 import { buildChannelSystem, buildCompanionSpeakingContext, buildStylePromptBlock, PRIVATE_CHAT_EXPRESSION, SHARED_CHAT_EXPRESSION, TASK_EXPRESSION } from "../main/orchestrator/expression-context-core";
+import { privateConversationAttention } from "../main/orchestrator/conversation-attention";
 import { formatToneRules } from "../main/orchestrator/tone-rules-core";
 import { composePromptLayers } from "../main/orchestrator/prompt-layers";
 import { buildConversationTimeContext, normalizeChatMessagesWithTime, resolveChatContextTimezone, type ChatContextMessage } from "../main/chat-time-context";
@@ -16,7 +17,7 @@ import { getCapabilityOrOpenAI } from "../main/orchestrator/vendors/capabilities
 import { resolveApprovedStyleSampling } from "../main/orchestrator/vendors/style-sampling";
 import type { VendorConfig } from "../main/orchestrator/vendors/types";
 import { WebFeatureStore, type WebFeatureData } from "./web-feature-store";
-import type { WebSettings } from "./web-store";
+import type { WebSettings, WebStore } from "./web-store";
 import { XILIAN_PERSONA_SPEC } from "../main/persona/persona-spec";
 import { XILIAN_IMAGE_GENERATION_PROMPT } from "../main/persona/xilian-image-prompt";
 import { getSharedXilianWorldStore as createXilianWorldStore } from "../main/xilian-world/world-store";
@@ -24,6 +25,7 @@ import { buildXilianLifeSnapshot, buildXilianPromptFingerprint, buildXilianSelfi
 import type { XilianLifeSnapshot } from "../shared/xilian-world";
 import type { RelationshipPreferencesPatch } from "../main/relationship/relationship-log-core";
 import { createCompanionSourceAuthority } from "../main/relationship/companion-source-authority";
+import { pendingWebUser, webPairVerifier, webTurnCommitted, type WebRunSource } from "./web-continuity";
 
 /** Source and compiled entry points both resolve shipped content independently of cwd. */
 export function shippedPromptRoot(): string {
@@ -97,11 +99,13 @@ export class WebPersonaRuntime {
   private readonly promptRoot: string;
   private readonly features: WebFeatureStore;
   private readonly relationship: RelationshipLogStore;
+  private readonly ownerChats?: WebStore;
   private readonly world: ReturnType<typeof createXilianWorldStore>;
   private worldbookSignature = "";
   private worldbookEntries: WorldbookEntry[] = [];
 
-  constructor(private readonly dataDir: string, options: { features?: WebFeatureStore; promptRoot?: string } = {}) {
+  constructor(private readonly dataDir: string, options: { features?: WebFeatureStore; promptRoot?: string; store?: WebStore } = {}) {
+    if (options.store && path.resolve(options.store.getDataDir()) === path.resolve(dataDir)) this.ownerChats = options.store;
     this.promptRoot = path.resolve(options.promptRoot ?? process.env.CYRENE_PROMPTS_DIR ?? shippedPromptRoot());
     this.features = options.features ?? new WebFeatureStore(dataDir);
     this.relationship = new RelationshipLogStore(path.join(dataDir, "relationship-log.json"), { sourceAuthority: createCompanionSourceAuthority(dataDir) });
@@ -185,10 +189,15 @@ export class WebPersonaRuntime {
     const worldNow = Date.now();
     const time = buildConversationTimeContext(history.slice(-48), timezone, worldNow);
     let worldSnapshot: XilianLifeSnapshot | undefined;
+    let conversationLife: import("../main/xilian-world/life-idea").ConversationLife | undefined;
     if (privateContext) {
       const state = this.world.advance({ now: worldNow, timezone });
       const timeline = this.world.queryTimeline({ dateKey: state.worldDate, order: "desc", limit: 8 });
-      worldSnapshot = buildXilianLifeSnapshot({ state, timeline, now: worldNow, timezone, world: this.world.worldView().amphoreus, conversationId: session.id });
+      const world = this.world.worldView().amphoreus;
+      worldSnapshot = buildXilianLifeSnapshot({ state, timeline, now: worldNow, timezone, world, conversationId: session.id });
+      if ((!input.channel || input.channel==="web") && !session.messages.some(m=>m.channelSource)) {
+        conversationLife = {now:worldNow,world,conversation:session.id};
+      }
     }
     const selfieContext = worldSnapshot && config.imageGeneration?.enabled && isXilianSelfieRequest(input.prompt)
       ? buildXilianSelfiePrompt(worldSnapshot)
@@ -199,6 +208,11 @@ export class WebPersonaRuntime {
       Boolean(input.currentUserText) && !session.purpose, mode !== "chat", "owner", undefined,
       { mode, channel: input.channel ?? "web", currentUserText: input.currentUserText }) : "";
     const worldbook = await this.worldbookContext(history);
+    const attention = privateContext && currentUserMoodText ? await this.relationship.getContinuity({
+      conversationId:session.id, scope:"owner", channel:input.channel ?? "web", now:worldNow, memory:memoryEnabled,
+      webPair: this.ownerChats?.verifyWebPairs(session) ?? webPairVerifier(session),
+    }).then(view => privateConversationAttention({ text:currentUserMoodText, messages:history },
+      { view, life:conversationLife, conversationId:session.id, now:worldNow, timeZone:timezone, memory:memoryEnabled })).catch(() => "") : "";
     const style = taskMode ? "" : buildStylePromptBlock(this.readStyle(styleId));
     const sampling = taskMode || styleId === "native" || styleId === "default" ? {} : resolveApprovedStyleSampling({
       providerId: getCapabilityOrOpenAI(config.provider).id, model: config.model, reasoning: config.reasoning ?? { mode: "auto" },
@@ -222,6 +236,7 @@ export class WebPersonaRuntime {
       worldbook, memory && memoryEnabled ? savedMemoryContext(memory) : "", relationship,
       privateContext && currentUserMoodText ? buildCompanionSpeakingContext({ text: currentUserMoodText,
         messages: history, owner: true, channel: input.channel, nickname: field(profile.nickname) || undefined }) : "",
+      attention,
       summary && (summary.sessionContent || summary.workspaceContent) ? summary.runtimeContext : "",
       config.imageGeneration?.enabled ? XILIAN_IMAGE_GENERATION_PROMPT : "",
     ].filter(Boolean).join("\n\n---\n\n");
@@ -231,6 +246,28 @@ export class WebPersonaRuntime {
     composed.messages.push(time.timestampedMessages.at(-1)!);
     return { ...composed, historyCount: time.timestampedMessages.length - 1, sampling, styleId, mode, timezone,
       promptFiles: MODE_PROMPT_FILES[mode], worldSnapshot };
+  }
+
+  prepareWebTurn(session: ChatSession, run: WebRunSource, visible?: string) {
+    const userId = pendingWebUser(session, run, visible);
+    if (!userId || !visible) return;
+    const { learningRevision, paused } = this.relationship.getControls();
+    if (paused) return;
+    return async (current: ChatSession, reply: string) => {
+      const userText = visible.replace(/\s+/gu, " ").trim();
+      const assistantText = reply.replace(/\s+/gu, " ").trim();
+      if (!webTurnCommitted(current,{
+        conversationId: session.id, userEntryId: userId, userTurnId: userId, userRevision: 1,
+        assistantEntryId: run.assistantId, webRunId: run.runId, userText, assistantText,
+      })) return;
+      if (this.relationship.getControls().learningRevision !== learningRevision) return;
+      await this.relationship.recordTurn({
+        userText, assistantText, cyreneFeeling: "", channel: "web", mode: "chat", privateContext: true,
+        speechScope: "owner", conversationId: session.id, runId: run.runId, sourceEventId: run.assistantId,
+        excludeContinuity: userText.length > 500 || assistantText.length > 500,
+        webTurn: { userId, learningRevision },
+      });
+    };
   }
 
   async recordTurn(userText: string, assistantText: string, channel: RelationshipChannel = "web", mode: ConversationMode = "chat"): Promise<void> {

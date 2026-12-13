@@ -137,6 +137,27 @@ describe("proactive prompt", () => {
     expect(system).toContain("不提问、不追问旧话题");
   });
 
+  it("lets active presence choose a conversation topic without applying an event-only veto", () => {
+    const input = {
+      basePersona: "P", ordinaryHistory: [{ role: "user" as const, content: "我喜欢科幻电影", at: Date.UTC(2026, 6, 13, 2) }],
+      proactiveHistory: [], sceneId: "companion_presence", localNow: new Date(Date.UTC(2026, 6, 13, 6)),
+      idleSec: 900, unansweredCount: 1, timezone: TIMEZONE, replyBurden: "none" as const,
+      momentContext: "想主动联系的机会，不是外部事件",
+    };
+    const system = String(buildProactiveMessages(input)[0].content);
+    expect(system).toContain("[本轮主动亲近]");
+    expect(system).toContain("允许换话题");
+    expect(system).toContain("我喜欢科幻电影");
+    expect(system).not.toContain("不要从历史里另找一个借口填补频率");
+    expect(system).not.toContain("[moment_system]");
+    expect(system).toContain("[followup_system]");
+    expect(system).toContain("省去问句和索要回应的话");
+    const specificEvent = String(buildProactiveMessages({ ...input, sceneId: "life:source" })[0].content);
+    expect(specificEvent).toContain("[本轮具体事项]");
+    expect(specificEvent).toContain("不要从历史里另找一个借口填补频率");
+    expect(specificEvent).toContain("[moment_system]");
+  });
+
   it("allows a short private message and uses the local date after midnight", () => {
     const localNow = new Date("2026-07-21T16:30:00.000Z");
     const at = localNow.getTime() - 30 * 60_000;
@@ -398,6 +419,7 @@ describe("parseProactiveDecision", () => {
     { decision: "hold", resumeOn: 3 }, { decision: "hold", resumeOn: "user_message", text: "仍然发送" },
     { decision: "send", text: 42 }, { decision: "send", text: "消息", resumeOn: "user_message" },
     { decision: "drop", text: "仍然发送" }, { decision: "drop", resumeOn: "evidence_change" },
+    { decision: "drop", reason: "delivery_context_changed" },
     { decision: "silent", text: "不可发送的内容" }, { decision: "silent", text: null },
     { decision: "send", text: "消息", tools: [] }, { decision: "hold", resumeOn: "user_message", retryAt: 1800 },
   ])("rejects malformed, contradictory or unrecognized fields: %j", (value) => {

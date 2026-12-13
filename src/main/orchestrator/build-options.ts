@@ -1,5 +1,7 @@
 import { buildStylePromptBlock } from "./expression-context-core";
 import { buildConversationExpressionLayers } from "./conversation-expression-core";
+import type { ContinuityRequest, ContinuityView } from "../relationship/continuity/view";
+import type { ConversationLife } from "../xilian-world/life-idea";
 import { XILIAN_REFERENCE_NOTE } from "../persona/xilian-reference-images";
 import type { CompanionPreferenceContext } from "../../shared/companion";
 import type { IdentitySharingResolution } from "../../shared/channel-identity";
@@ -148,7 +150,7 @@ export interface BuildOptionsDeps {
   memoryExpressionSourceKeys?: (scopes: readonly string[]) => Promise<ReadonlySet<string>>;
   buildMemoryCompatibilityContext?: typeof import("../memory/memory-compatibility-context").buildMemoryCompatibilityContext;
   /** 只读的昔涟虚拟生活上下文；失败时由调用方降级为空。 */
-  buildXilianLifeContext?: (userText: string) => string | Promise<string>;
+  buildXilianLifeContext?: (userText: string, offer?: (life: ConversationLife) => void) => string | Promise<string>;
   buildProactiveContext?: (input: { conversationId: string; channel?: ChannelId; recipientScope?: string }) => string;
   /** 昔涟外貌参考图的本地路径（自拍/合影时随请求发送）；没有时返回空数组。 */
   listXilianReferenceImages?: () => string[];
@@ -161,6 +163,7 @@ export interface BuildOptionsDeps {
   buildRelationshipContext: (conversationId?: string, privateContext?: boolean, currentUserText?: string, useLearnedStyle?: boolean,
     includeTaskLedger?: boolean, speechScope?: string, onReference?: (item: CompanionReference) => void,
     preferenceContext?: CompanionPreferenceContext, identityScopes?: Pick<IdentitySharingResolution["scopes"], "relationship" | "addressing" | "expression">) => Promise<string>;
+  getContinuity?: (request: ContinuityRequest) => Promise<ContinuityView>;
   resolveIdentitySharing?: (sourceScope: string) => IdentitySharingResolution;
   isIdentitySharingCurrent?: (snapshot: IdentitySharingResolution) => boolean;
   /** 明确按模式构建基础人设，不再通过 style 文件名猜模式。 */
@@ -586,7 +589,7 @@ async function withCaptionedImageAttachments(
 }
 
 function buildImageCaptionFallbackMessages(
-  systemContent: () => string,
+  systemContent: () => Promise<string>,
   messages: ChatMessage[],
   input: AguiRunInput,
   deps: BuildOptionsDeps,
@@ -602,7 +605,7 @@ function buildImageCaptionFallbackMessages(
     const historical = await withHistoricalImageAttachments(source, input, deps, { mode: "caption" });
     const captioned = await withCaptionedImageAttachments(historical, input, deps);
     return [
-      { role: "system", content: systemContent() },
+      { role: "system", content: await systemContent() },
       ...captioned,
     ];
   };
@@ -829,7 +832,7 @@ export async function buildAgentRunOptions(
   const factsOwner = Boolean(identitySharing?.scopes.facts.includes("owner"));
   const ownerContext = isOwnerMemoryScope(relationshipScope);
   // 微信/QQ 私聊开放工具后以 Work 执行，但这仍是私聊：人设、表达、记忆按聊天处理。
-  const companionChannelChat = !isChatMode && Boolean(input.currentUser)
+  const companionChannelChat = executionMode === "work" && Boolean(input.currentUser)
     && (input.channel === "wechat" || input.channel === "qq" || input.channel === "qqbot")
     && privateContext;
   const companionChat = isChatMode || companionChannelChat;
@@ -1219,7 +1222,7 @@ export async function buildAgentRunOptions(
   const baseSoulSystemPrompt = deps.buildModePrompt?.(companionChannelChat ? "chat" : resolvedMode)
     ?? deps.buildSoulSystemBasePrompt(companionChannelChat ? "chat" : basePromptMode);
   // 语气准备只看已按当前会话与接收人过滤的消息。原文继续放在原消息角色中。
-  const { stablePersona, speakingContext: companionSpeakingContext } = buildConversationExpressionLayers({
+  const { stablePersona, speakingContext: companionSpeakingContext, attention } = buildConversationExpressionLayers({
       mode: resolvedMode,
       basePrompt: baseSoulSystemPrompt,
       privateContext,
@@ -1336,11 +1339,25 @@ export async function buildAgentRunOptions(
     ? await deps.prepareMemoryMentions({ recipientScope: memoryMentionScope, facts: mentionCandidates.filter(fact =>
       visibleMemoryContexts.includes(fact.text) || visibleMemoryContexts.includes(JSON.stringify(fact.text))) }).catch(() => undefined)
     : undefined;
-  const lifeContext = privateContext ? await deps.buildXilianLifeContext?.(latestUserText) : "";
+  let life: ConversationLife | undefined;
+  const lifeContext = privateContext ? await deps.buildXilianLifeContext?.(latestUserText, value => { life = value; }) : "";
   const proactiveContext = privateContext ? deps.buildProactiveContext?.({ conversationId,
     channel: input.channel === "desktop" || input.channel === "web" ? undefined : input.channel, recipientScope: relationshipScope }) : "";
   const memoryStillAvailable = () => getMemoryModeVersion() === memoryModeVersion && isPersonalMemoryEnabled();
-  function assemblePrompts(memoryIsCurrent: boolean) {
+  const allowAttention = Boolean(companionChat && currentUserMoodText && relationshipScope
+    && !input.skipLearnedCompanionStyle && !input.transcriptRewind);
+  // null marks an unavailable or revoked view. Undefined is a dependency-free host.
+  const readContinuity = async (): Promise<ContinuityView | null | undefined> => {
+    const read = deps.getContinuity;
+    if (!allowAttention || !relationshipScope || !read) return;
+    try {
+      return await perf.track("conversation_continuity", () => read({
+        conversationId, channel:input.channel ?? "desktop", scope:relationshipScope, now:Date.now(),
+        memory:Boolean(memoryScope) && memoryStillAvailable(),
+      })) ?? null;
+    } catch { return null; }
+  };
+  function assemblePrompts(memoryIsCurrent: boolean, continuity: ContinuityView | null | undefined) {
     const finalTools = memoryIsCurrent ? capabilities.tools : capabilities.tools.filter(tool =>
       !OWNER_MEMORY_TOOL_IDS.has(tool.id) && !PERSON_MEMORY_TOOL_IDS.has(tool.id));
     const finalCapabilities = finalTools.length === capabilities.tools.length ? capabilities
@@ -1391,6 +1408,8 @@ export async function buildAgentRunOptions(
       lifeContext,
       proactiveContext,
       companionSpeakingContext,
+      allowAttention && continuity !== null ? attention({ view:continuity, life, conversationId, timeZone:resolveChatContextTimezone(profile.timezone),
+        now:Date.now(), memory:memoryIsCurrent && !!memoryScope }) : "",
       imageGenerationPersonaContext,
       attachmentContext,
       pluginPromptContext,
@@ -1435,6 +1454,7 @@ export async function buildAgentRunOptions(
       ? await withCaptionedImageAttachments(historicalCleanMessages, imageInput, deps)
       : withImageRejectNotice(historicalCleanMessages, imageInput, imageRoute.reason), xilianReferences);
   // 视觉转写可能耗时数秒。提交选项前才用最终设置决策，降级重试也在转写后复查。
+  const continuity = await readContinuity();
   const memoryIsCurrent = memoryStillAvailable();
   const assertIdentitySharingCurrent = () => {
     const readsSharedScope = identitySharing && Object.values(identitySharing.scopes)
@@ -1444,14 +1464,25 @@ export async function buildAgentRunOptions(
     }
   };
   assertIdentitySharingCurrent();
-  const frozenPrompts = assemblePrompts(memoryIsCurrent);
+  const frozenPrompts = assemblePrompts(memoryIsCurrent, continuity);
   const { finalTools, finalCapabilities, finalDeferredToolIds, historyToolContext, toolSystemContent, soulSystemBaseContent, soulRuntimeContext } = frozenPrompts;
   if (requiresToolDispatch && isChatMode && finalTools.length === 0) throw requiresToolDispatch;
   const imageCaptionFallback = directVisionOk
     ? buildImageCaptionFallbackMessages(
-        () => {
+        async () => {
+          // A rewind or a forget marker does not have to change the relationship
+          // revision. Re-verify the original sources after the caption request.
+          let retry = continuity;
+          if (continuity?.turns.length && memoryIsCurrent && memoryStillAvailable()) {
+            const refreshed = await readContinuity();
+            const original = new Set(continuity.turns.map(t => t.id));
+            retry = refreshed ? { ...refreshed, turns:refreshed.turns.filter(t => original.has(t.id)) } : null;
+          }
+          if (continuity?.current?.() === false) retry = null;
           assertIdentitySharingCurrent();
-          const prompt = memoryIsCurrent && !memoryStillAvailable() ? assemblePrompts(false) : frozenPrompts;
+          const available = memoryIsCurrent && memoryStillAvailable();
+          const prompt = life?.pending || life?.held || (memoryIsCurrent && !available) || retry !== continuity
+            ? assemblePrompts(available, retry) : frozenPrompts;
           return [isChatMode ? "" : prompt.toolSystemContent, prompt.soulSystemBaseContent, prompt.soulRuntimeContext]
             .filter(Boolean).join("\n\n---\n\n");
         },
@@ -1706,6 +1737,7 @@ export async function onAgentRunFinished(
     await deps.recordRelationshipTurn({
       mode: relationshipMode,
       ...(finishedContext?.companionTurnId && { companionTurnId: finishedContext.companionTurnId }),
+      ...(!memoryScope && finishedContext?.companionTurnId && { excludeContinuity: true }),
       ...(personalScope && channel && { speechScope: personalScope }),
       ...(!channel && finishedContext?.speechScope && { speechScope: finishedContext.speechScope }),
       userText: sideEffectUserText,

@@ -93,6 +93,35 @@ async function buildAgentRunOptions(
 }
 
 describe("build-options", () => {
+  it("keeps personal threads out of the cache, memory-off requests, retry, public and plugin contexts", async () => {
+    const deps = createBuildDeps();
+    const id = "chat-a", text = "你还好奇吗？";
+    const input = {mode:"chat",executionMode:"chat",sessionId:id,currentUser:{turnId:"check",text},
+      modelContext:{ messages:[{role:"user",content:text}], uncertainEffects:[], throughSeq:1 }};
+    const quote = "我给你准备了个青柠味的惊喜。";
+    const reader = vi.fn(async () => ({enabled:true,storyRecall:true,spontaneous:true,tastes:[],habits:true,
+      turns:[{id:"sample", conversation:id,at:Date.now()-3600000,user:quote,assistant:"有点好奇了！"}]}));
+    deps.getContinuity = reader;
+    const allowed = (await buildAgentRunOptions(input,deps)).options;
+    expect(reader).toHaveBeenCalledWith(expect.objectContaining({memory:true,scope:"owner",channel:"desktop",conversationId:id}));
+    expect(allowed.soulRuntimeContext).toContain(quote);
+    expect(allowed.soulSystemBaseContent).not.toContain(quote);
+    for(const patch of [{skipCurrentUserMood:true},{skipLearnedCompanionStyle:true},{privateRelationshipContext:false},{promptSource:"plugin-agent"},
+      {executionMode:"work",mode:"work"}]){
+      expect((await buildAgentRunOptions({...input,...patch},deps)).options.soulRuntimeContext).not.toContain(quote);
+    }
+    expect(reader).toHaveBeenCalledTimes(1);
+    const settings=deps.loadModelSettings();
+    deps.loadModelSettings = () => ({...settings,memoryMode:"off"});
+    expect((await buildAgentRunOptions(input,deps)).options.soulRuntimeContext).not.toContain(quote);
+    const story="从哀丽秘榭出发时带的行李里有什么？";
+    const lore = {...input,currentUser:{turnId:"story",text:story},modelContext:{...input.modelContext,messages:[{role:"user",content:story}]}};
+    const historical=(await buildAgentRunOptions(lore,deps)).options;
+    expect(historical.soulRuntimeContext).toContain("羽毛笔");
+    expect(historical.soulSystemBaseContent).toBe(allowed.soulSystemBaseContent);
+    deps.getContinuity = async () => ({...await reader(),storyRecall:false});
+    expect((await buildAgentRunOptions(lore,deps)).options.soulRuntimeContext).not.toContain("羽毛笔");
+  });
   it.each(["wechat", "qq", "qqbot"].flatMap(channel => [true, false].map(enabled => ({ channel, enabled }))))
     ("honours the tone switch for private $channel even with Work tools: $enabled", async ({ channel, enabled }) => {
     const deps = createBuildDeps();
@@ -2235,6 +2264,29 @@ describe("本轮图片附件回归", () => {
     expect(fallback.at(-1)?.content).toContain("current.png：画面是一张安装截图")
     expect(imageBlocks(fallback.at(-1)?.content)).toHaveLength(0)
   })
+  it.each(["removed", "unavailable", "retained"] as const)("转述重试重新检查相处原话且不扩大来源 %s", async state => {
+    const {input} = createImageInput();
+    const text = "你还记得之前那份惊喜吗？";
+    input.currentUser.text = input.currentUser.visibleContent = input.modelContext.messages[0].content = text;
+    const deps = createBuildDeps();
+    const source = { id:"original", conversation:input.sessionId, at:Date.now()-3600000,
+      user:"给你准备了个雨过天青的小惊喜。", assistant:"好好奇呀。" };
+    const fresh = {...source, id:"fresh", user:"给你准备了个金灿灿的惊喜。"};
+    const initial = {enabled:true,storyRecall:true,spontaneous:true,tastes:[],habits:true,turns:[source],current:()=>true};
+    let afterCaption = false;
+    deps.getContinuity = vi.fn(async () => {
+      if (!afterCaption) return initial;
+      if (state === "unavailable") throw Error("read failed");
+      return {...initial,turns:state === "retained" ? [source,fresh] : [fresh]};
+    });
+    deps.captionImageForFallback = async () => { afterCaption = true; return {ok:true,caption:"转述"}; };
+    const {options} = await buildAgentRunOptions(input,deps);
+    expect(options.soulRuntimeContext).toContain(source.user);
+    const retry = JSON.stringify(await options.imageCaptionFallback!());
+    expect(deps.getContinuity).toHaveBeenCalledTimes(2);
+    expect(retry).not.toContain(fresh.user);
+    expect(retry.includes(source.user)).toBe(state === "retained");
+  });
 
   it.each([false, true])("转述期间关闭记忆会在请求前移除旧资料与工具，直发失败后重试=%s", async (fallback) => {
     const { input } = createImageInput();

@@ -6,6 +6,7 @@ import { getAdapterForConfig, generateChatWithAiSdk, streamChatWithSdk } from ".
 import { findPromptPath } from "../../src/main/external-content-paths";
 import { composeModePrompt } from "../../src/main/orchestrator/mode-prompt-profile-core";
 import { buildConversationExpressionLayers } from "../../src/main/orchestrator/conversation-expression-core";
+import type { ConversationAttention } from "../../src/main/orchestrator/conversation-attention";
 import { buildHarnessPromptLayers, materializeHarnessStartTranscript } from "../../src/main/orchestrator/harness/adapter/prompt-builder";
 import { composePromptLayers } from "../../src/main/orchestrator/prompt-layers";
 import { formatToneRules } from "../../src/main/orchestrator/tone-rules-core";
@@ -38,7 +39,8 @@ export function createEvaluationPromptLoader(root: string, overrides?: string) {
 /** Uses the production expression builder and the actual Harness message boundary. */
 export function buildEvaluationPrompt(input: { load: (filename: string) => string; mode: ConversationMode;
   text: string; history: ChatMessage[]; variant: string; memoryContext?: string; relationshipContext?: string;
-  privateContext?: boolean; channel?: "desktop" | "wechat" | "qq" | "feishu"; day?: string }) {
+  privateContext?: boolean; channel?: "desktop" | "wechat" | "qq" | "feishu"; day?: string;
+  attention?: ConversationAttention | false }) {
   const privateContext = input.privateContext !== false;
   const expression = buildConversationExpressionLayers({ mode: input.mode,
     basePrompt: composeModePrompt(input.mode, input.load), privateContext, hasCurrentUser: true,
@@ -51,6 +53,7 @@ export function buildEvaluationPrompt(input: { load: (filename: string) => strin
       : "【评测公开会话】只根据当前公开对话交流，没有私聊关系、称呼或用户档案可供使用。当前没有工具。"),
     input.day ? `【合成情境日期】${input.day}，仅用于本次合成对话的日期衔接。` : "",
     expression.speakingContext,
+    input.attention === false ? "" : expression.attention(input.attention),
     input.memoryContext,
   ].filter(Boolean).join("\n\n---\n\n");
   const layers = buildHarnessPromptLayers({ conversationMode: input.mode,

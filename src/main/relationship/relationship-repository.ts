@@ -28,6 +28,16 @@ export class RelationshipRepository<T> {
     try { return this.normalize(JSON.parse((db.prepare("SELECT body FROM companion_state WHERE id=1").get() as { body: string }).body)); }
     finally { db.close(); }
   }
+  /** A late consistency check must not recreate a deleted profile or normalize every old row. */
+  hasRevision(revision: number): boolean {
+    let db: DatabaseSync | undefined;
+    try {
+      db = new DatabaseSync(this.legacyPath.replace(/\.json$/i, "") + ".sqlite", {readOnly:true});
+      const row = db.prepare("SELECT json_extract(body,'$.revision') AS revision FROM companion_state WHERE id=1").get();
+      return row?.revision === revision;
+    } catch { return false; }
+    finally { db?.close(); }
+  }
   write(data: T): void {
     const db = this.open();
     try {

@@ -6,6 +6,7 @@ import { isValidContextWindowTokens } from "../shared/vision-model";
 import { assertChatToneReviewPatch, normalizeChatToneReviewEnabled } from "../shared/preferences";
 import { applyPresentationCheckpointToMessage } from "../main/orchestrator/conversation-transcript-projection";
 import { assertValidPresentationPatch } from "../main/orchestrator/conversation-transcript-types";
+import { webPairVerifier } from "./web-continuity";
 import type {
   ChatMessage,
   ChatSession,
@@ -154,6 +155,11 @@ export class WebStore {
 
   /** Internal runtime path; never included in public settings. */
   getDataDir(): string { return this.dataDir; }
+
+  /** Host-only, after load(). No mutable sessions or private text leave the store. */
+  verifyWebPairs(session: ChatSession) {
+    return webPairVerifier(session, () => this.data.sessions);
+  }
 
   private get filePath(): string { return path.join(this.dataDir, STORE_FILE); }
 

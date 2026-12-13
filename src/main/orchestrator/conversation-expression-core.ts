@@ -4,6 +4,7 @@ import type { RelationshipChannel } from "../relationship/relationship-log-core"
 import type { SpeakingMessage } from "./conversation-evidence-core";
 import { buildChannelSystem, buildCompanionSpeakingContext, PRIVATE_CHAT_EXPRESSION, SHARED_CHAT_EXPRESSION, TASK_EXPRESSION } from "./expression-context-core";
 import { buildVoiceReferenceContext } from "./voice-reference-core";
+import { privateConversationAttention, type ConversationAttention } from "./conversation-attention";
 
 /** Production and offline/live synthetic evaluation share exactly this expression layer. */
 export function buildConversationExpressionLayers(input: {
@@ -20,7 +21,7 @@ export function buildConversationExpressionLayers(input: {
   replyMode?: CompanionReplyMode;
   /** Evaluation ablation only; production uses the default true. */
   voiceReferences?: boolean;
-}): { stablePersona: string; speakingContext: string } {
+}): { stablePersona: string; speakingContext: string; attention: (options?: ConversationAttention) => string } {
   const chat = input.mode === "chat" || input.companionChannelChat;
   const expression = chat
     ? input.privateContext && input.hasCurrentUser ? PRIVATE_CHAT_EXPRESSION : input.channel && !input.privateContext ? SHARED_CHAT_EXPRESSION : ""
@@ -34,5 +35,7 @@ export function buildConversationExpressionLayers(input: {
   const speakingContext = expression === PRIVATE_CHAT_EXPRESSION && input.text
     ? buildCompanionSpeakingContext({ text: input.text, messages: input.messages, owner: input.owner,
       nickname: input.nickname, channel: input.channel, mode: input.replyMode }) : "";
-  return { stablePersona, speakingContext };
+  const attention = (options?: ConversationAttention) => expression === PRIVATE_CHAT_EXPRESSION && input.text
+    ? privateConversationAttention({ text:input.text, messages:input.messages, replyMode:input.replyMode }, options) : "";
+  return { stablePersona, speakingContext, attention };
 }

@@ -378,7 +378,7 @@ export function PreferencesSettingsPanel() {
               )}
               {values.proactiveChatMode === "on" && <>
                 <div className="cy-settings-row">
-                  <div className="cy-settings-row__copy"><strong>{t("settingsPage.preferences.proactivePresencePreset")}</strong><span>{t("settingsPage.preferences.proactivePresencePresetDescription")}</span></div>
+                  <div className="cy-settings-row__copy"><strong data-settings-search-id="settingsPage.preferences.proactivePresencePreset">{t("settingsPage.preferences.proactivePresencePreset")}</strong><span>{t("settingsPage.preferences.proactivePresencePresetDescription")}</span></div>
                   <Button onClick={() => {
                     setValues(current => ({ ...current, proactiveDensity: "active", proactiveDailyLimit: DEFAULT_PROACTIVE_DAILY_LIMIT, proactiveTargetScore: DEFAULT_PROACTIVE_TARGET_SCORE }));
                     setStatus(t("settingsPage.preferences.unsaved"));

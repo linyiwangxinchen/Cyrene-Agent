@@ -52,6 +52,10 @@ export interface RelationshipState {
   recordHistory: boolean;
   learnConversationStyle?: boolean;
   learnPrivateExpressions?: boolean;
+  /** Use the reviewed story impressions in private chat, independently of personal memory. */
+  storyRecall?: boolean;
+  /** A recipient is an exact private identity on one channel. It never follows identity links. */
+  conversationContinuity?: "off" | "conversation" | "recipient";
   learnTaskMethods?: boolean;
   style: CompanionStyle;
   affection: boolean;
@@ -250,6 +254,7 @@ export interface CompanionSnapshot {
   learningSourceStatus?: "unavailable" | "unknown";
 }
 export type RelationshipPreferences = Pick<RelationshipState,
+  "storyRecall" | "conversationContinuity" |
   "userLabel" | "sharedGoals" | "milestones" | "boundaries" | "tasteNotes" | "closeness" | "paused" | "recordHistory" | "learnConversationStyle" | "learnPrivateExpressions" | "learnTaskMethods" | "style" | "affection" | "desireEnabled" | "desireInitiative" | "innerLifeEnabled" | "proactiveLifeEnabled" | "relationshipMode" | "selfieFrequency">;
 export type CompanionCommand = { expectedRevision: number } & (
   | { type: "preferences"; patch: Partial<RelationshipPreferences> }

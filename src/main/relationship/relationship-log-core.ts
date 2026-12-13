@@ -49,6 +49,7 @@ import { checkpointDesire, configureDesire, createDesireState, desireStateSnapsh
 import type { DesireSample } from "../../shared/companion";
 import type { CompanionReference } from "../../shared/companion-references";
 import { companionSourceKey, type CompanionSourceAuthority, type CompanionSourceRef, type CompanionSourceState } from "../../shared/companion-sources";
+import { collectContinuity, type ContinuityRequest, type ContinuityView } from "./continuity/view";
 
 export interface RelationshipTurnInput {
   mode?: "chat" | "work" | "code" | "learn";
@@ -64,9 +65,17 @@ export interface RelationshipTurnInput {
   /** Group/social sessions must never write the owner's private relationship view. */
   privateContext?: boolean
   companionFeedback?: CompanionFeedbackInput
+  /** Host-only. A turn made while memory is disabled must not be reactivated later. */
+  excludeContinuity?: boolean
+  /** Only the standalone web host has a mutable session instead of a CTA receipt. */
+  webTurn?: { userId: string; learningRevision: number }
 }
 
-export interface RelationshipLogEntry extends Omit<RelationshipTurnInput, "companionFeedback"> {
+export interface RelationshipLogEntry extends Omit<RelationshipTurnInput, "companionFeedback" | "webTurn"> {
+  webUserId?: string;
+  continuity?: RelationshipState["conversationContinuity"];
+  continuityContact?: true;
+  continuityStyle?: RelationshipState["conversationContinuity"];
   userEntryId?: string;
   userRevision?: number;
   learnedExpressions?: boolean;
@@ -543,7 +552,7 @@ function normalizeData(value: unknown): RelationshipLogData {
   const bondProgress = normalizeBondProgress(raw.bondProgress);
   // Validate migrated/persisted values as well as incoming IPC patches. Do not
   // silently reset damaged user data or accidentally disable a saved restriction.
-  validatePatch(Object.fromEntries(["userLabel", "sharedGoals", "milestones", "boundaries", "tasteNotes", "closeness", "paused", "recordHistory", "learnConversationStyle", "learnPrivateExpressions", "learnTaskMethods", "style", "affection", "desireEnabled", "desireInitiative", "innerLifeEnabled", "proactiveLifeEnabled", "relationshipMode", "selfieFrequency"]
+  validatePatch(Object.fromEntries(["userLabel", "sharedGoals", "milestones", "boundaries", "tasteNotes", "closeness", "paused", "recordHistory", "learnConversationStyle", "learnPrivateExpressions", "learnTaskMethods", "style", "affection", "desireEnabled", "desireInitiative", "innerLifeEnabled", "proactiveLifeEnabled", "relationshipMode", "selfieFrequency", "conversationContinuity", "storyRecall"]
     .filter(key => (relationship as unknown as Record<string, unknown>)[key] !== undefined)
     .map(key => [key, (relationship as unknown as Record<string, unknown>)[key]])));
   const permissions = { ...EMPTY_DATA.permissions, ...raw.permissions };
@@ -648,7 +657,7 @@ function validatePatch(patch: unknown): RelationshipPreferencesPatch {
     } else if (key === "closeness") {
       if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) throw new Error("相处程度必须在 0 到 1 之间");
       result[key] = value;
-    } else if (["paused", "recordHistory", "learnConversationStyle", "learnPrivateExpressions", "learnTaskMethods", "affection", "desireEnabled", "desireInitiative", "innerLifeEnabled", "proactiveLifeEnabled"].includes(key)) {
+    } else if (["paused", "recordHistory", "learnConversationStyle", "learnPrivateExpressions", "learnTaskMethods", "affection", "desireEnabled", "desireInitiative", "innerLifeEnabled", "proactiveLifeEnabled", "storyRecall"].includes(key)) {
       if (typeof value !== "boolean") throw new Error(`${key} 必须是开关值`);
       result[key] = value;
     } else if (key === "style") {
@@ -657,6 +666,9 @@ function validatePatch(patch: unknown): RelationshipPreferencesPatch {
     } else if (key === "relationshipMode") {
       if (!["assistant", "friend", "companion", "partner"].includes(String(value))) throw new Error("未知关系模式");
       result[key] = value as RelationshipMode;
+    } else if (key === "conversationContinuity") {
+      if (value !== "off" && value !== "conversation" && value !== "recipient") throw new Error("未知私聊延续范围");
+      result[key] = value;
     } else if (key === "selfieFrequency") {
       if (!["off", "low", "normal", "high"].includes(String(value))) throw new Error("未知自拍频率");
       result[key] = value as SelfieFrequency;
@@ -773,6 +785,17 @@ export class RelationshipLogStore {
     const data = this.readData();
     return { revision: data.revision, learningRevision: data.learningRevision, paused: data.relationshipState.paused, permissions: data.permissions };
   }
+  async getContinuity(request: ContinuityRequest): Promise<ContinuityView> {
+    const data = this.readData();
+    const { revision, relationshipState, entries } = data;
+    const view = await collectContinuity(request, relationshipState, entries, this.options.sourceAuthority);
+    const current = () => this.repository.hasRevision(revision);
+    if (!current()) return { enabled:false, storyRecall:false, spontaneous:false, habits:false, tastes:[], turns:[] };
+    const blocked = view.habits && view.turns.length && !request.localOnly
+      ? this.blockedExpressionsFrom(data, request.conversationId, "", request.scope) : [];
+    return { ...view, current, phraseAllowed: word => !blocked.some(s=>s.includes(word) || word.includes(s)) };
+  }
+
   /** Exact typed expression provenance only; never infer a label from arbitrary conversation text. */
   async expressionSourceKeys(scopes: readonly string[]): Promise<ReadonlySet<string>> {
     const allowed = new Set(scopes.filter(scope => typeof scope === "string" && scope.length > 0));
@@ -1026,7 +1049,9 @@ export class RelationshipLogStore {
       data.desireModel = checkpointDesire(data.desireModel, data.relationshipState, now);
       const learningAvailabilityChanged = beforePreferences.paused !== data.relationshipState.paused
         || beforePreferences.recordHistory !== data.relationshipState.recordHistory;
-      if (learningAvailabilityChanged || beforePreferences.learnPrivateExpressions !== data.relationshipState.learnPrivateExpressions || beforePreferences.learnConversationStyle !== data.relationshipState.learnConversationStyle) {
+      if (learningAvailabilityChanged || beforePreferences.conversationContinuity !== data.relationshipState.conversationContinuity
+        || beforePreferences.storyRecall !== data.relationshipState.storyRecall
+        || beforePreferences.learnPrivateExpressions !== data.relationshipState.learnPrivateExpressions || beforePreferences.learnConversationStyle !== data.relationshipState.learnConversationStyle) {
         data.learningRevision++;
       }
       if (learningAvailabilityChanged || beforePreferences.learnTaskMethods !== data.relationshipState.learnTaskMethods) {
@@ -1275,9 +1300,19 @@ export class RelationshipLogStore {
     }
     const userMood = detectUserMood(userText)
     const cue = deriveSignal(userText, userMood)
-    const { companionFeedback, ...turn } = input;
+    const { companionFeedback, excludeContinuity, webTurn, ...turn } = input;
+    const revisionMatches = !companionFeedback || companionFeedback.revision === data.learningRevision;
+    const webUserId = input.channel === "web" && input.privateContext === true && input.mode === "chat"
+      && input.runId && input.sourceEventId && !input.companionTurnId && webTurn?.learningRevision === data.learningRevision
+      ? webTurn.userId : undefined;
+    const continuity = excludeContinuity || !revisionMatches ? "off" : data.relationshipState.conversationContinuity ?? "conversation";
     const entry: RelationshipLogEntry = {
       ...turn,
+      ...(webUserId && { webUserId }),
+      ...((input.companionTurnId || webUserId) && { continuity, continuityStyle:
+        continuity === "off" || data.relationshipState.learnConversationStyle === false ? "off" as const
+          : data.relationshipState.learnPrivateExpressions ? continuity : "conversation" as const }),
+      ...(input.companionTurnId && continuity !== "off" && data.relationshipState.proactiveLifeEnabled && {continuityContact:true}),
       ...(checkedSource?.userEntryId ? { userEntryId: checkedSource.userEntryId, userRevision: checkedSource.userRevision } : companionFeedback?.source ?? {}),
       ...(input.companionTurnId && data.relationshipState.learnPrivateExpressions && { learnedExpressions: true }),
       userText: compact(userText, 500),
@@ -1291,7 +1326,6 @@ export class RelationshipLogStore {
       nextCareCue: cue.nextCareCue,
     }
 
-    const revisionMatches = !companionFeedback || companionFeedback.revision === data.learningRevision;
     if (entry.companionTurnId && revisionMatches) {
       const text = companionFeedback?.text ?? userText;
       const previous = /(?:这么|这样)(?:说|叫|开头|收尾)/u.test(text)

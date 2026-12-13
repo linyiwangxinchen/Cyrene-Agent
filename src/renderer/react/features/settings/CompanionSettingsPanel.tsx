@@ -68,10 +68,13 @@ type ConfirmCommand = Extract<Command, { type: keyof typeof confirmationCopy }>;
 type Tool = { id: string; name: string; risk?: string; effectKind?: string };
 const lines = (text: string) => text.split("\n").map(line => line.trim()).filter(Boolean);
 
-export function CompanionSettingsPanel() {
+export function CompanionSettingsPanel({ searchTarget }: { searchTarget?: { id: string } } = {}) {
   const { t } = useTranslation();
   const [isNarrowScreen, setIsNarrowScreen] = useState(false);
   const [activeTab, setActiveTab] = useState("relationship");
+  useEffect(() => {
+    if (searchTarget) setActiveTab("relationship");
+  }, [searchTarget]);
   const { snapshot, draft, permissions, taskLearningDraft, busy, error, notice, setBusy, setError, setNotice,
     field, setPermissions, setTaskLearningDraft, reload, command: runCommand, conflictGroups, resolveConflicts } = useCompanionSettings();
   const [tools, setTools] = useState<Tool[]>([]);
@@ -132,7 +135,9 @@ export function CompanionSettingsPanel() {
       setFollowup({ topic: "", conversationId: followup.conversationId, time: localTime(Date.now() + 3_600_000) });
     }
   }
-  return <ConfigProvider componentDisabled={busy}><section className="cy-settings-section cy-companion" aria-label="同一个昔涟">
+  return <ConfigProvider componentDisabled={busy}><section className="cy-settings-section cy-companion"
+    data-settings-search-loading={searchTarget ? !error && (!snapshot || !draft || !permissions || activeTab !== "relationship") : undefined}
+    aria-label="同一个昔涟">
     <div className="cy-settings-section__heading"><h2>同一个昔涟</h2><p>陪你聊天、一起工作、写代码或学习，都是昔涟。相处偏好跨模式共享，工具授权独立控制。</p></div>
     {error && <Alert type="error" showIcon title={error} action={<Button onClick={() => void reload()} disabled={busy}>重新加载</Button>} />}
     {notice && <Alert type="success" title={notice} closable onClose={() => setNotice("")} />}
@@ -165,6 +170,17 @@ export function CompanionSettingsPanel() {
           <label className="cy-companion__switch">记录本轮关系线索<Switch aria-label="记录本轮关系线索" checked={draft.recordHistory} onChange={value => field("recordHistory", value)} /></label>
           <label className="cy-companion__switch">跨对话学习说话习惯<Switch aria-label="跨对话学习说话习惯" checked={!!draft.learnPrivateExpressions} onChange={v=>field("learnPrivateExpressions",v)} /></label>
           <label className="cy-companion__switch">记住聊天偏好<Switch aria-label="记住聊天偏好" checked={draft.learnConversationStyle ?? true} onChange={value => field("learnConversationStyle", value)} /></label>
+          <label data-settings-search-id="companionContinuity.story" className="cy-companion__switch">{t("companionContinuity.story")}
+            <Switch aria-label={t("companionContinuity.story")} checked={draft.storyRecall ?? true} onChange={value => field("storyRecall", value)} />
+          </label>
+          <label data-settings-search-id="companionContinuity.scope" className="cy-companion__wide">{t("companionContinuity.scope")}
+            <Select aria-label={t("companionContinuity.scope")} value={draft.conversationContinuity ?? "conversation"}
+              onChange={value => field("conversationContinuity", value)}
+              options={([ "off", "conversation", "recipient" ] as const).map(value => ({ value, label: t(`companionContinuity.${value}`) }))} />
+            <span>{t("companionContinuity.help")}</span>
+            {draft.conversationContinuity === "recipient" && <span>{t("companionContinuity.extra")}</span>}
+            {draft.conversationContinuity !== "off" && (!draft.recordHistory || draft.paused) && <span>{t("companionContinuity.inactive")}</span>}
+          </label>
           <label className="cy-companion__switch">虚构角色小记<Switch aria-label="虚构角色小记" checked={draft.innerLifeEnabled} onChange={value => field("innerLifeEnabled", value)} /></label>
           <label className="cy-companion__switch">主动关怀<Switch aria-label="主动关怀" checked={draft.proactiveLifeEnabled} onChange={value => field("proactiveLifeEnabled", value)} /></label>
           <label>主动发自拍<Select aria-label="主动发自拍" value={draft.selfieFrequency ?? "normal"} onChange={value => field("selfieFrequency", value)} options={[{ value: "off", label: "关闭" }, { value: "low", label: "偶尔（每周一两次）" }, { value: "normal", label: "适中（每天最多一次主动）" }, { value: "high", label: "多一点（每天最多两次主动）" }]} /><span>微信私聊里，聊到想念、开心或需要打气时，昔涟会挑合适的时候发自拍。需要在模型设置里开启图片生成；仅限陪伴者和亲密伴侣，且开启亲昵表达。</span></label>

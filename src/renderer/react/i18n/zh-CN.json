@@ -2827,7 +2827,7 @@
       "proactiveRetryAt": "下次生成重试",
       "proactiveFailureReason": "生成失败原因",
       "proactiveLastOutcome": "最近处理结果",
-      "proactiveUnanswered": "连续未回复：{{count}} / 2",
+      "proactiveUnanswered": "连续未回复：{{count}} 条",
       "proactiveReasons": {
         "generation_retry": "生成失败，等待自动重试",
         "generation_retry_exhausted": "本条消息的自动重试已结束",
@@ -2835,6 +2835,17 @@
         "held_user_message": "这条话题暂留，等对方回来再聊",
         "held_evidence_change": "这条话题暂留，等待新进展",
         "model_drop": "本条话题不适合发送，已略过",
+        "source_no_longer_current": "本次话题或聊天依据已失效",
+        "delivery_context_changed": "生成期间接收对象或陪伴设置发生变化",
+        "memory_settings_changed": "生成期间记忆设置发生变化",
+        "expression_source_changed": "生成期间表达素材发生变化",
+        "empty_plan": "没有得到可用的聊天内容计划",
+        "selfie_disabled": "自拍生成配置当前不可用",
+        "selfie_unavailable": "自拍未能生成",
+        "reply_required": "本次应轻松分享，但生成内容要求对方回复",
+        "empty_message": "没有得到可发送的正文",
+        "duplicate_proactive": "生成内容重复了最近的主动消息",
+        "restates_recent_reply": "生成内容重复了刚才的普通回复",
         "model_silent": "本次选择暂不发送",
         "output_token_limit": "模型输出额度耗尽，未生成完整消息",
         "generation_error": "主动消息生成出错",
@@ -3277,6 +3288,16 @@
     "clearConfirm": "清空全部搜索历史？",
     "clearDescription": "此操作将删除所有已保存的搜索记录，无法恢复。",
     "cancel": "取消"
+  },
+  "companionContinuity": {
+    "story": "私聊时回想原著经历",
+    "scope": "延续相处中的小事",
+    "off": "关闭",
+    "conversation": "仅当前对话",
+    "recipient": "同一渠道、同一人的私聊",
+    "help": "开启记忆和关系记录后，昔涟可以接着聊没说完的事，记起自己的喜好和你们相处的小习惯。她会参考近 90 天内最多 500 轮可核验的私聊。删除相应记录后，这里就不再引用。",
+    "extra": "只有选择这项后新记录的内容才能跨对话使用。主动跟进仍限于原来的私聊。",
+    "inactive": "当前不会使用这些记录。请确认关系记录已开启，关系模拟未暂停。"
   },
   "companionLearning": {
     "active": "使用中",

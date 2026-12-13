@@ -39,6 +39,9 @@ export interface PersonalAction {
   id: string; residentId: string; goalId: string; title: string; intent: string; activity: ResidentActivity;
   startsAt: number; endsAt: number; locationId: string; status: "planned" | "active" | "completed" | "interrupted";
   version: number; stage: string; outcome?: string; artifact?: string; reason?: string; resolvedAt?: number;
+  /** Content fixed at completion in the simulated world. Legacy objects have no recoverable text. */
+  artifactDetail?: string;
+  revisited?: { actionId: string; version: number };
   origin?: "local" | "model" | "user_suggestion"; conversationId?: string;
 }
 /** A durable committed change, not an instruction to send a message. */

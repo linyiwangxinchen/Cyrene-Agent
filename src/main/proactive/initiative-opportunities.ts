@@ -90,6 +90,7 @@ function carePriority(source: string): number {
   switch (source) {
     case "followup": return 3;
     case "reply_followup": return 2;
+    case "shared_conversation": return 2;
     case "user_care": return 2;
     case "relationship":
     case "standalone_care": return 1;

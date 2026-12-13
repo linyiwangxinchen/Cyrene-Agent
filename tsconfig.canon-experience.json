@@ -1,0 +1,20 @@
+{
+  "extends": "./tsconfig.main.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "allowImportingTsExtensions": true,
+    "noEmit": true
+  },
+  "include": [
+    "scripts/verify/canon-experience.ts",
+    "scripts/verify/canon-experience-cases.ts",
+    "scripts/verify/cyrene-continuity-cases.ts",
+    "scripts/verify/cyrene-dialogue-review.ts",
+    "scripts/verify/cyrene-transfer-cases.ts",
+    "scripts/verify/cyrene-everyday-cases.ts",
+    "scripts/verify/cyrene-study.ts",
+    "scripts/verify/cyrene-reaction-study.ts",
+    "scripts/verify/cyrene-life-study.ts"
+  ],
+  "exclude": ["**/*.test.ts"]
+}

@@ -622,6 +622,100 @@ it("分别向两个已验证私聊发送各自习惯，并保留公开人设、�
   }
 });
 
+// The wire fixture only supplies the words. All journalling, source checks,
+// persistence and prompt composition here are the production paths.
+it.each([
+  {channel:undefined,mode:"chat"},
+  {channel:"wechat",mode:"chat"},
+  {channel:"qq",mode:"work"},
+  {channel:"qqbot",mode:"work"},
+] as const)("重启后私聊从完整往返接回原话，撤回后立即停止使用 $channel / $mode", async ({channel,mode})=>{
+  const root=mkdtempSync(path.join(os.tmpdir(),"cyrene-continuity-wire-"));
+  electronMocks.userDataRoot=root;
+  const conversationId="private-fixture";
+  const scope=channel ? resolveChannelMemoryScope({channel,accountId:"fixture",senderId:"person-a",chatType:"private"})! : "owner";
+  const other=channel ? resolveChannelMemoryScope({channel,accountId:"fixture",senderId:"person-b",chatType:"private"})! : undefined;
+  const requests:string[]=[];
+  const responses=["偏心藏青的那条，我想选它。","你最后选了松绿色。"];
+  const server=createServer(async(request,response)=>{
+    const chunks:Buffer[]=[];
+    for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    const {messages}=JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    requests.push(JSON.stringify(messages));
+    response.writeHead(200,{"Content-Type":"text/event-stream"});
+    const part={id:"local",choices:[{index:0,delta:{content:responses[requests.length-1] ?? "收到。"},finish_reason:null}]};
+    const end={id:"local",choices:[{index:0,delta:{},finish_reason:"stop"}]};
+    response.end("data: "+JSON.stringify(part)+"\n\ndata: "+JSON.stringify(end)+"\n\ndata: [DONE]\n\n");
+  });
+  await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));
+  try {
+    const actual=await vi.importActual<typeof import("./build-options")>("./build-options");
+    mocks.onAgentRunFinished.mockImplementation((r,t,deps,c,id,context)=>actual.onAgentRunFinished(r,t,{
+      ...deps, loadStickerSettings:()=>({}), scheduleMomentsTurn:undefined, observeRuntimeState:async()=>{},
+    },c,id,context));
+    const model={provider:"ChatGPT",model:"gpt-fixture",baseUrl:"http://127.0.0.1:"+(server.address() as AddressInfo).port+"/v1",
+      apiKey:"local-fixture",explicitTransport:"openai",memoryMode:"vector",modelRequestMaxRetries:0,runtimeSync:"off"} as const;
+    const boot=()=>createAgentRuntime(createFullDeps({
+      loadGeneralSettings:()=>({chatToolsEnabled:false,chatToneReviewEnabled:false}) as never,
+      loadModelSettings:()=>({...modelSettingsFixture(),...model,modelProfiles:[]}) as never,
+    }));
+    let runtime=boot(), journal=new ConversationJournalService(new ConversationTranscriptStore(root));
+    const input=(text:string,turnId:string,memoryScope=scope)=>({
+      sessionId:conversationId,mode,executionMode:mode,workspaceBindingSessionId:null,sessionModelSettings:model,
+      ...(channel ? {channel} : {}),speechScope:memoryScope,memoryScope,privateRelationshipContext:true,
+      currentUser:{text,visibleContent:text,turnId},
+      // Simulate a compacted-away seed. No old text is in the live window.
+      modelContext:{messages:[{role:"user" as const,content:text}],uncertainEffects:[],throughSeq:1},
+    });
+    await getRelationshipStore().updatePreferences({recordHistory:true,relationshipMode:"partner",conversationContinuity:"conversation"});
+    const exchange=async(turnId:string,text:string)=>{
+      const runId="run-"+turnId;
+      const user=await journal.appendUser(conversationId,{turnId,id:"user:v1:"+turnId,text});
+      const feedback={text,userTurnId:turnId,revision:getRelationshipStore().getControls().learningRevision,
+        source:{userEntryId:user.id,userRevision:1}};
+      const {options,latestUserText}=await runtime.buildOptions(input(text,turnId));
+      const sink=journal.createRunSink({conversationId,runId});
+      options.transcriptSink=sink;
+      const agent=new CyreneAgent({threadId:conversationId});
+      await new Promise<void>((resolve,reject)=>agent.runWithEvents(options).subscribe({complete:resolve,error:reject}));
+      const assistantEntryId=sink.getLastAssistantEntryId?.();
+      expect(assistantEntryId).toBeTruthy();
+      expect(agent.lastResult?.reply).toBe(responses[requests.length-1]);
+      await runtime.onRunFinished(agent.lastResult!,latestUserText,{
+        source:channel ? "channel" : "desktop",conversationId,channel,speechScope:scope,memoryScope:scope,mode,runId,
+        privateRelationshipContext:true,userTurnId:turnId,assistantEntryId,...(mode==="chat" ? {companionFeedback:feedback}:{}),
+      });
+    };
+    const first="选条围巾吧，藏青还是松绿色？", answer="我最后选了松绿色的围巾。";
+    await exchange("t1",first);
+    await exchange("t2",answer);
+    await closeConversationDatabases();
+    electronMocks.userDataRoot=path.join(root,"empty"); getRelationshipStore();
+    electronMocks.userDataRoot=root;
+    runtime=boot();
+    journal=new ConversationJournalService(new ConversationTranscriptStore(root));
+    const query="上次说的围巾，我最后选了什么？";
+    const context=async(recipient=scope)=> (await runtime.buildOptions(input(query,"question",recipient))).options;
+    const built=await context();
+    expect(built.soulRuntimeContext).toContain(answer);
+    expect(built.soulSystemBaseContent).not.toContain(answer);
+    if(other) expect((await context(other)).soulRuntimeContext).not.toContain(answer);
+    const agent=new CyreneAgent({threadId:conversationId});
+    await new Promise<void>((resolve,reject)=>agent.runWithEvents(built).subscribe({complete:resolve,error:reject}));
+    expect(requests).toHaveLength(3);
+    expect(requests[2]).toContain(answer);
+    await journal.appendRewind(conversationId,{anchorUserTurnId:"t2",disposition:"keep_user",runId:"regenerate"});
+    expect((await context()).soulRuntimeContext).not.toContain(answer);
+  } finally {
+    mocks.onAgentRunFinished.mockReset().mockResolvedValue({sticker:null});
+    server.closeAllConnections();
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+    await closeConversationDatabases();
+    electronMocks.userDataRoot="";
+    rmSync(root,{recursive:true,force:true});
+  }
+},30_000);
+
 describe("AgentRuntime 暂存念头的会话边界", () => {
   let root: string;
   const localThought = "本地私聊留下的念头：刚刚整理好一张书签";

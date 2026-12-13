@@ -1,5 +1,6 @@
 import type { AmphoreusView } from "../../shared/amphoreus-world";
 import { isLegacyPersonalOutcome } from "../amphoreus-world/personal-life";
+import { knownPersonalMemories } from "../amphoreus-world/engine";
 import type { CompanionLifeState } from "./companion-life";
 import type { InitiativeOpportunityInput } from "./initiative-opportunities";
 
@@ -18,7 +19,8 @@ export function isShareableWorldDetail(text: string): boolean {
 /** Only committed facts that Cyrene has actually lived through become possible shares. */
 export function worldInitiativeOpportunities(world: AmphoreusView | undefined, now: number, conversationId?: string): InitiativeOpportunityInput[] {
   const personal = world?.personal;
-  if (!personal) return [];
+  if (!world || !personal) return [];
+  const known = knownPersonalMemories(world, conversationId, now);
   const personalActions = new Map(personal.actions.map(action => [action.id, action]));
   return personal.changes.filter(change => change.residentId === personal.residentId && change.knownAt <= now
     && change.knownAt > now - 6 * 3_600_000 && !change.id.startsWith("routine:")
@@ -26,14 +28,18 @@ export function worldInitiativeOpportunities(world: AmphoreusView | undefined, n
     // Other residents' public news is hearsay about strangers to the user.
     && change.kind !== "heard"
     && isShareableWorldDetail(change.text)
-    && personal.experiences.some(memory => memory.eventId === change.eventId && memory.kind === change.kind))
+    && change.occurredAt <= now
+    && known.some(memory => memory.eventId === change.eventId && memory.kind === change.kind
+      && memory.text === change.text && memory.at === change.knownAt
+      && (memory.sourceVersion === undefined || memory.sourceVersion === change.version)))
     .filter(change => {
       const action = personalActions.get(change.eventId);
       const scope = change.conversationId ?? action?.conversationId;
       if (scope && scope !== conversationId) return false;
       if (change.kind !== "routine") return true;
       // Completing a routine slot is not itself a new detail to share.
-      return action?.status === "completed" && !!action.artifact && !isLegacyPersonalOutcome(change.text);
+      return action?.status === "completed" && (!!action.artifact || !!action.revisited)
+        && action.outcome === change.text && !isLegacyPersonalOutcome(change.text);
     })
     .map(change => ({
       id: change.id, source: "amphoreus", sourceEventId: change.eventId, evidenceVersion: change.version,

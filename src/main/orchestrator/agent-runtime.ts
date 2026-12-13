@@ -3,6 +3,8 @@ import { resolveIdentitySharing, isIdentitySharingCurrent } from "../channels/ow
 import { app } from "electron";
 import path from "node:path";
 import { InitiativeOpportunityStore } from "../proactive/initiative-opportunities";
+import { createCompanionLifeStore } from "../proactive/companion-life";
+import { asksForShare, type ConversationLife } from "../xilian-world/life-idea";
 import { buildProactiveChatContext } from "../proactive/proactive-chat-context";
 import { getProactiveChannelAvailability } from "../channels/proactive-delivery";
 import { channelManager } from "../channels/manager";
@@ -177,6 +179,7 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
   const runtimeStateService = rawDeps.runtimeStateService;
   const xilianWorldStore = getSharedXilianWorldStore(path.join(app.getPath("userData"), "xilian-world.json"));
   const initiativeStore = new InitiativeOpportunityStore(path.join(app.getPath("userData"), "initiative-opportunities.json"));
+  const pendingLife = createCompanionLifeStore(path.join(app.getPath("userData"), "companion-life.json"));
   const transcriptStore = getConversationTranscriptStore(app.getPath("userData"));
   const generatedImageStoreBase = createGeneratedImageStore({
     rootDirectory: path.join(app.getPath("userData"), "chat-media", "generated-images"),
@@ -321,22 +324,34 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
           return "【主动联系的运行事实】应用支持后台主动联系，但本轮未读到当前投递状态。不能因此断言没有主动消息能力，也不能编造未发送的原因。";
         }
       },
-      buildXilianLifeContext: async (userText) => {
+      buildXilianLifeContext: async (userText, offer) => {
         if (!scope) return "";
         try {
           const now = Date.now();
           const timezone = resolveChatContextTimezone(rawDeps.loadUserProfile().timezone);
           const state = xilianWorldStore.advance({ now, timezone });
           const timeline = xilianWorldStore.queryTimeline({ dateKey: state.worldDate, order: "desc", limit: 8 });
+          const world = ownerContext ? xilianWorldStore.worldView().amphoreus : undefined;
           const life = formatXilianLifeContext(buildXilianLifeSnapshot(ownerContext
-            ? { state, timeline, now, timezone, world: xilianWorldStore.worldView().amphoreus, conversationId: sessionId }
+            ? { state, timeline, now, timezone, world, conversationId: sessionId }
             : publicLifeSnapshotInput(state, timeline, now, timezone)));
           if (!ownerContext) return life;
-          if (!/(?:什么|有没有|有没|有什么|还有|之前|刚才).{0,12}(?:想.{0,4}(?:说|分享)|没说)|想.{0,4}(?:说|分享).{0,10}什么/u.test(userText)
-            || getRelationshipStore().getControls().paused) return life;
+          const pluginEnabled = () => rawDeps.loadGeneralSettings().companionPluginSharingEnabled === true;
+          const available = () => !getRelationshipStore().getControls().paused;
+          const source: ConversationLife = {
+            conversation:sessionId, now, world, available,
+            pending: () => pluginEnabled() ? pendingLife.listPending(Date.now()) : [],
+          };
+          if (!asksForShare.test(userText) || !available()) {
+            offer?.(source);
+            return life;
+          }
+          // A new opportunity's summary is for the planner. Reconstruct it from the
+          // verified exchange, project or pending media instead of quoting the summary.
           const held = initiativeStore.readThoughts({ now, limit: 20 })
-            .filter(thought => thought.source !== "user_care")
-            .filter(thought => thought.source !== "moment:plugin" || rawDeps.loadGeneralSettings().companionPluginSharingEnabled)
+            .filter(thought => thought.occurredAt <= now && (thought.source === MEMORY_FOLLOWUP_SOURCE
+              || (!thought.sceneId && !thought.momentId && ["followup","amphoreus","moment:plugin"].includes(thought.source))))
+            .filter(thought => thought.source !== "moment:plugin" || pluginEnabled())
             .filter(thought => thought.conversationId ? thought.conversationId === sessionId : !sessionId?.startsWith("channel:"));
           const memoryVersion = getMemoryModeVersion();
           const memoryIds = new Set(held.filter(thought => thought.source === MEMORY_FOLLOWUP_SOURCE
@@ -349,9 +364,18 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
           const memoryThoughts = getMemoryModeVersion() === memoryVersion
             ? new Map(active.filter(atom => isMemoryFollowupAtomOpen(atom, checkedAt)).map(atom => [atom.id, socialAtomDisplayText(atom)]))
             : new Map<string, string>();
-          const thoughts = held.map(thought => thought.source === MEMORY_FOLLOWUP_SOURCE
-            ? memoryThoughts.get(thought.sourceEventId) : thought.summary)
-            .filter((text): text is string => text !== undefined).slice(0, 3);
+          source.held = () => {
+            if (!held.length || getMemoryModeVersion() !== memoryVersion || !isPersonalMemoryEnabled()) return [];
+            const current = new Set(initiativeStore.readThoughts({now:Date.now(),limit:20}).map(t=>t.id));
+            return held.filter(t=>current.has(t.id) && (t.source !== "moment:plugin" || pluginEnabled()))
+              .map(t => t.source === MEMORY_FOLLOWUP_SOURCE ? memoryThoughts.get(t.sourceEventId) : t.summary)
+              .filter((text): text is string => text !== undefined);
+          };
+          if (offer) {
+            offer(source);
+            return life;
+          }
+          const thoughts = available() ? source.held().slice(0,3) : [];
           return thoughts.length ? `${life}\n\n【此前留着没有主动说的念头】\n挑一件和对方问的事有关的说。\n${thoughts.join("\n")}` : life;
         } catch (error) {
           console.warn("[XilianWorld] 构建桌面生活上下文失败，已降级为空", error);
@@ -393,6 +417,7 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
         }
       },
       buildRelationshipContext,
+      getContinuity: request => getRelationshipStore().getContinuity(request),
       buildModePrompt,
       buildToolSystemPrompt: ((mode, enabledTools, deferredToolIds) =>
         buildToolSystemPrompt(mode, enabledTools as ToolDefinition[], deferredToolIds)) as BuildOptionsDeps["buildToolSystemPrompt"],
@@ -516,7 +541,9 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
         context.conversationId,
         { runId: context.runId, source: context.source, mode: context.mode,
           speechScope: context.speechScope,
-          companionTurnId: context.speechScope && (terminalStatus === undefined || terminalStatus === "success") && (context.mode === "chat" || (context.source === "channel" && ["wechat","qq"].includes(context.channel ?? ""))) && context.privateRelationshipContext !== false ? context.userTurnId : undefined,
+          companionTurnId: context.speechScope && (terminalStatus === undefined || terminalStatus === "success")
+            && (context.mode === "chat" || (context.mode === "work" && context.source === "channel" && ["wechat","qq","qqbot"].includes(context.channel ?? "")))
+            && context.privateRelationshipContext !== false ? context.userTurnId : undefined,
           privateRelationshipContext: context.privateRelationshipContext,
           memoryScope: context.memoryScope,
           globalVectorMemoryScope: context.globalVectorMemoryScope,

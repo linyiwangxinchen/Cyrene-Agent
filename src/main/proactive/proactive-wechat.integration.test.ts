@@ -207,7 +207,8 @@ describe("assembled proactive WeChat delivery", () => {
     expect(sent).toHaveLength(0);
     expect(loadProactiveState().pendingCommitIntent).toBeUndefined();
     expect((await journal.readProjection("bound-local-chat")).messages.map(message => message.content)).toEqual([userText, priorText]);
-    expect(lifecycle.getProactiveStatus()).toMatchObject({ unansweredCount: 0, lastOutcome: { state: "silent" } });
+    expect(lifecycle.getProactiveStatus()).toMatchObject({ unansweredCount: 0,
+      lastOutcome: { state: "blocked", reason: "duplicate_proactive" } });
 
     const candidate = {
       sceneId: "world:leaf", ...worldCandidate, sourceEventId: "world-leaf", evidenceVersion: "1", replyBurden: "none" as const,

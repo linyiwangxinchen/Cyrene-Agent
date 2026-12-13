@@ -20,20 +20,21 @@ const mocks = vi.hoisted(() => ({
   deps: null as unknown as ProactiveTriggerDependencies,
   controller: null as unknown as ProactiveTriggerController,
   route: { available: false, reason: "channel_offline" } as any,
-  history: [] as Array<{ role: "user" | "model"; at: number; content: string; channelSource?: ChatMessageChannelSource; runSnapshot?: ChatMessage["runSnapshot"] }>,
+  history: [] as Array<{ id?:string; role: "user" | "model"; at: number; content: string; channelSource?: ChatMessageChannelSource; runSnapshot?: ChatMessage["runSnapshot"] }>,
+  continuity: vi.fn(), sendThread:vi.fn(), receiveThread:vi.fn(),
 }));
 vi.mock("electron", () => ({ app: { getPath: () => mocks.root }, get powerMonitor() { return mocks.power; } }));
 vi.mock("../chats/chats-store", () => ({ listSessions: async () => [], getSessionRecord: async () => null, getOrCreateSessionByPurpose: async () => ({ id: "fixture-proactive" }) }));
 vi.mock("../chats/chats-ipc", () => ({ broadcastChatsChanged: vi.fn() }));
 vi.mock("../channels/init", () => ({ setChannelsConversationLifecycle: vi.fn() }));
 vi.mock("../channels/manager", () => ({ channelManager: {} }));
-vi.mock("../channels/proactive-delivery", () => ({ getProactiveChannelAvailability: () => mocks.route, sendProactiveChannelMessage: vi.fn() }));
+vi.mock("../channels/proactive-delivery", () => ({ getProactiveChannelAvailability: () => mocks.route, sendProactiveChannelMessage: mocks.sendThread }));
 vi.mock("../orchestrator", () => ({ buildAlwaysOnContext: async () => "", buildMemoryInjection: async () => "" }));
 vi.mock("../prompts/prompt-loader", () => ({ loadPromptFile: () => "" }));
 vi.mock("../persona/persona-spec", () => ({ buildPersonaContractPrompt: () => "测试人格" }));
 vi.mock("../relationship/relationship-log", () => ({
-  getRelationshipStore: () => ({ getControls: () => ({ revision: 1, paused: mocks.paused }),
-    snapshot: async () => ({ revision: 1, relationship: { paused: mocks.paused, innerLifeEnabled: true, proactiveLifeEnabled: true,
+  getRelationshipStore: () => ({ getControls: () => ({ revision: 1, paused: mocks.paused }), getContinuity:mocks.continuity,
+    snapshot: async () => ({ revision: 1, relationship: { paused: mocks.paused, innerLifeEnabled: true, proactiveLifeEnabled: true, recordHistory:true,
       sharedGoals: [], milestones: [] }, followups: [] }) }),
   buildRelationshipContext: async () => "", recordCompanionEvent: async () => undefined,
 }));
@@ -65,6 +66,7 @@ import { getConversationDatabase } from "../storage/conversation-database-client
 import type { SocialAtom } from "../social-context/types";
 import { memoryFollowupOpportunities } from "./memory-initiative";
 import { REPLY_FOLLOWUP_SOURCE } from "./reply-followup";
+import { CONTINUITY_SOURCE } from "./continuity-opportunity";
 
 const NOW = Date.UTC(2026, 10, 17, 2);
 const minute = 60_000;
@@ -82,9 +84,11 @@ beforeEach(() => {
   let state = createDefaultProactiveState();
   mocks.loadState.mockImplementation(() => structuredClone(state));
   mocks.saveState.mockImplementation(next => { state = structuredClone(next); });
-  mocks.runModel.mockResolvedValue({ kind: "hold", resumeOn: "evidence_change" });
+  mocks.sendThread.mockReset();
   mocks.route = { available: false, reason: "channel_offline" };
   mocks.history = [];
+  mocks.continuity.mockReset();
+  mocks.runModel.mockReset().mockResolvedValue({kind:"hold",resumeOn:"evidence_change"});
   random = vi.spyOn(Math, "random").mockReturnValue(0.5);
 });
 afterEach(async () => {
@@ -101,6 +105,7 @@ function setup(patch: Partial<GeneralSettings> = {}, listPersonMemory?: () => So
     conversationJournal: {
       readProjection: async (id: string) => ({ messages: id === "bound" ? mocks.history : [] }),
       createRunSink: () => ({ appendAssistant }),
+      appendDeliveryReceipt:mocks.receiveThread,
       appendPresentationNext,
     } as unknown as ConversationJournalService });
   lifecycle.initializeProactiveChatService(); lifecycle.initializeProactiveTrigger();
@@ -110,7 +115,7 @@ function addKnownStory(at = NOW) {
   const change = { id: "knowledge:cyrene:story:1", eventId: "story", version: 1, residentId: "cyrene", kind: "experienced" as const,
     occurredAt: at, knownAt: at, text: "整理书页时找到一张旧书签", source: "事件结算", locationId: "okhema" };
   mocks.world.personal!.changes = [change];
-  mocks.world.personal!.experiences = [{ id: "memory:story", eventId: change.eventId, at: NOW, kind: change.kind,
+  mocks.world.personal!.experiences = [{ id: "memory:story", eventId: change.eventId, at: change.knownAt, kind: change.kind,
     text: change.text, source: change.source, locationId: change.locationId }];
 }
 function entries(): InitiativeOpportunity[] {
@@ -139,6 +144,82 @@ it("recovers a failed proactive generation after cooldown without requiring an i
   expect(appendAssistant).not.toHaveBeenCalled();
 });
 async function tick(now: number) { vi.setSystemTime(now); await mocks.controller.evaluateNow("integration"); }
+
+describe("an older shared topic in the live proactive pipeline", () => {
+  const scope = "peer:active-user";
+  const source = {channel:"wechat",chatType:"private",recipientScope:scope} as const;
+  const note = "我特地给你准备了个惊喜，晚点再说。";
+  const turns = [
+    { conversation:"bound",id:"pair1",userEntryId:"u1",at:NOW-5*60*minute,user:note,assistant:"好好奇啊，会不会是你画的？" },
+    { conversation:"bound",id:"pair2",userEntryId:"u2",at:NOW-4*60*minute,user:"有只猫在看我。",assistant:"它在等你开门吗？" },
+    { conversation:"bound",id:"pair3",userEntryId:"u3",at:NOW-2*60*minute,user:"它跑掉啦。",assistant:"怕你也跟着跑呢。" },
+  ];
+  const active = { enabled:true,allowContact:true,spontaneous:true,storyRecall:true,habits:true,tastes:[],turns };
+  function prepare(){
+    mocks.route = { available:true, recipient:{ conversationId:"bound",sessionId:"session-wechat",targetId:"fixture",
+      updatedAt:NOW,recipientScope:scope,bindingUpdatedAt:NOW } };
+    mocks.continuity.mockResolvedValue(active);
+    mocks.history = turns.flatMap(t=>[
+      {id:t.userEntryId,role:"user" as const,at:t.at-minute,content:t.user,channelSource:source},
+      {id:t.id,role:"model" as const,at:t.at,content:t.assistant,channelSource:source},
+    ]);
+    random.mockReturnValue(0.9999);
+    setup({proactiveDeliveryTarget:"wechat"});
+  }
+  it("identifies the exact conversation again and never persists the quote in its candidate",async()=>{
+    prepare();
+    await tick(NOW); await tick(NOW+minute);
+    expect(mocks.continuity).toHaveBeenCalledWith(expect.objectContaining({scope,conversationId:"bound",channel:"wechat",memory:true,localOnly:true}));
+    const row=entries().find(e=>e.source===CONTINUITY_SOURCE);
+    expect(row).toMatchObject({status:"held",conversationId:"bound"});
+    expect(JSON.stringify(entries())).not.toContain(note);
+    expect(mocks.runModel).toHaveBeenCalledOnce();
+    expect(JSON.stringify(mocks.runModel.mock.calls[0][0].messages)).toContain("[还惦记着的那件小事]");
+    expect(appendAssistant).not.toHaveBeenCalled();
+    lifecycle.stopProactiveTrigger();
+    setup({proactiveDeliveryTarget:"wechat"});
+    await tick(NOW+2*minute); await tick(NOW+3*minute);
+    expect(mocks.runModel.mock.calls.filter(([req])=>JSON.stringify(req.messages).includes("[还惦记着的那件小事]"))).toHaveLength(1);
+    expect(entries().filter(e=>e.source===CONTINUITY_SOURCE)).toHaveLength(1);
+  });
+  it.each(["after-plan","after-compose","changed-recipient","revocation"])("drops the question at %s, even without a lifecycle event",async phase=>{
+    prepare();
+    const clear = () => mocks.history.push({id:"u4",role:"user",at:Date.now(),content:"不问了。",channelSource:source});
+    mocks.runModel.mockImplementationOnce(async()=>{
+      if(phase==="after-plan")clear();
+      if(phase==="changed-recipient")mocks.route.recipient.recipientScope="peer:other-user";
+      if(phase==="revocation")mocks.continuity.mockResolvedValue({...active,turns:[]});
+      return {kind:"send",text:"提提之前那个惊喜"};
+    }).mockImplementationOnce(async()=>{
+      if(phase==="after-compose")clear();
+      return {kind:"send",text:"现在可以揭晓了吗？"};
+    });
+    await tick(NOW); await tick(NOW+minute);
+    expect(mocks.runModel).toHaveBeenCalledTimes(phase==="after-compose"?2:1);
+    if(phase==="after-compose") expect(JSON.stringify(mocks.runModel.mock.calls[1][0].messages)).toContain("[还惦记着的那件小事]");
+    expect(appendAssistant).not.toHaveBeenCalled();
+    expect(mocks.sendThread).not.toHaveBeenCalled();
+    expect(mocks.loadState().unansweredCount).toBe(0);
+  });
+  it("commits at most once in the bound chat and stores no quote in the opportunity",async()=>{
+    prepare();
+    mocks.runModel.mockResolvedValueOnce({kind:"send",text:"想问那件没揭晓的小事。"})
+      .mockResolvedValueOnce({kind:"send",text:"那个……现在可以看了吗？"});
+    mocks.sendThread.mockImplementation(async input => input.canContinue()
+      ? {kind:"committed",deliveredParts:1,totalParts:1} : {kind:"cancelled",reason:"stale_epoch"});
+    await tick(NOW);await tick(NOW+minute);
+    expect(mocks.sendThread).toHaveBeenCalledWith(expect.objectContaining({channel:"wechat",
+      recipient:expect.objectContaining({conversationId:"bound"}),text:"那个……现在可以看了吗？"}));
+    expect(mocks.receiveThread).toHaveBeenCalledWith("bound",expect.objectContaining({status:"delivered"}));
+    expect(entries().find(e=>e.source===CONTINUITY_SOURCE)?.status).toBe("sent");
+    expect(JSON.stringify(entries())).not.toContain(note);
+    expect(mocks.loadState().unansweredCount).toBe(1);
+    lifecycle.stopProactiveTrigger();
+    setup({proactiveDeliveryTarget:"wechat"});
+    await tick(NOW+2*minute);await tick(NOW+3*minute);
+    expect(mocks.sendThread).toHaveBeenCalledOnce();
+  });
+});
 
 describe("ordinary private reply follow-ups through the production trigger", () => {
   const source = { channel: "wechat", chatType: "private", recipientScope: "wechat:followup-owner" } as const;
@@ -266,6 +347,22 @@ describe("Bilibili video shares in the shared lifecycle", () => {
   const summary = "剪辑把字幕从一行拆成两行。片尾又把字幕缩成一行，接着说了配色。";
   const clip = { text: "这句停一下再出下一行。", from: 30 };
   const say = "它还特意停了一拍，像在憋包袱。";
+
+  it("does not initiate a second share after the detail already came up in the same chat", async ()=>{
+    random.mockReturnValue(0.99);
+    setup({companionPluginSharingEnabled:true});
+    mocks.history = [
+      {role:"user",at:NOW-30*minute,content:"你有什么想说的？"},
+      {role:"model",at:NOW-29*minute,content:"那条《一段字幕剪辑》里，字幕也能卖关子呀。"},
+    ];
+    lifecycle.enqueueCompanionMoment(normalizePluginObservation("bili-garden","interesting-item",{
+      eventId:run+":"+bvid,occurredAt:NOW-40*minute,bvid,title,summary,clip,conversationId:"bound",
+    })!);
+    mocks.runModel.mockResolvedValue({kind:"send",text:"倒着再读一读♪"});
+    for (let n=0;n<6;n++) await tick(NOW+n*minute);
+    expect(mocks.runModel).not.toHaveBeenCalled();
+    expect(appendAssistant).not.toHaveBeenCalled();
+  });
 
   it.each(["current", "legacy"] as const)("composes and persists the canonical link for a %s queued video", async mode => {
     random.mockReturnValue(0.99);
@@ -488,6 +585,24 @@ describe("world initiative in the shared lifecycle", () => {
       expect(entries().find(entry => entry.source === "companion_presence")).toMatchObject({ conversationId: "bound" });
       expect(entries().some(entry => entry.conversationId === "recent-work")).toBe(false);
     } finally { listing.mockRestore(); }
+  });
+
+  it("keeps offering later contact windows after a model declines an earlier one", async () => {
+    mocks.route = boundChannel();
+    mocks.history = [{ role: "user", at: NOW - 180 * minute, content: "我最近在看星际旅行", channelSource }];
+    random.mockReturnValue(0.9999);
+    mocks.runModel.mockResolvedValue({ kind: "drop" });
+    setup({ proactiveDeliveryTarget: "wechat", proactiveDensity: "active", proactiveDailyLimit: 20 });
+    for (const offset of [0, 1, 60, 61, 120, 121]) await tick(NOW + offset * minute);
+    const attempts = mocks.runModel.mock.calls.filter(([call]) => JSON.stringify(call.messages).includes("候选场景：companion_presence"));
+    expect(attempts).toHaveLength(3);
+    for (const [call] of attempts) {
+      expect(JSON.stringify(call.messages)).not.toContain("不要从历史里另找一个借口填补频率");
+      expect(JSON.stringify(call.messages)).toContain("星际旅行");
+    }
+    expect(entries().filter(entry => entry.source === "companion_presence" && entry.status === "dropped")).toHaveLength(3);
+    expect(mocks.loadState().dailyMessageCount ?? 0).toBe(0);
+    expect(appendAssistant).not.toHaveBeenCalled();
   });
 
   it("considers a low-pressure check-in once the private chat has been quiet for thirty minutes", async () => {

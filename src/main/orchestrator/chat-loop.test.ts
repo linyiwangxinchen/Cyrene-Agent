@@ -1056,7 +1056,7 @@ describe("ChatLoop transcript cross-loop continuity", () => {
       const snapshot = await store.read(conversationId);
       const materialized = materializeTranscript(snapshot.entries, { get: () => null });
       expect(materialized.messages).toEqual([
-        { role: "user", content: "在吗" },
+        { role: "user", content: "在吗", at: 1 },
         expect.objectContaining({ role: "assistant", content: "你好呀", thinking: "reasoning" }),
       ]);
 
@@ -1129,7 +1129,7 @@ describe("ChatLoop transcript cross-loop continuity", () => {
       const snapshot = await store.read(conversationId);
       const materialized = materializeTranscript(snapshot.entries, { get: () => null });
       expect(materialized.messages).toEqual([
-        { role: "user", content: "查一下天气" },
+        { role: "user", content: "查一下天气", at: 1 },
         expect.objectContaining({
           role: "assistant",
           toolCalls: [expect.objectContaining({ id: "call-1", name: "get_weather" })],

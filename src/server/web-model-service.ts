@@ -20,6 +20,7 @@ import type { ChatMessage } from "../main/orchestrator/vendors/types";
 import { formatChannelAttachmentContext } from "../main/channels/agent-input";
 import type { WebStore } from "./web-store";
 import { WebPersonaRuntime } from "./web-persona-runtime";
+import type { WebRunSource } from "./web-continuity";
 import type { WebMediaStore } from "./web-media-store";
 import type { GeneratedImageAttachment } from "../shared/generated-image";
 import { isXilianSelfieRequest } from "../main/xilian-world/life-context";
@@ -29,7 +30,7 @@ import { reviewToneResponse } from "../main/orchestrator/tone-review-runtime";
 const personaRuntimes = new WeakMap<WebStore, WebPersonaRuntime>();
 function personaForStore(store: WebStore): WebPersonaRuntime {
   let persona = personaRuntimes.get(store);
-  if (!persona) { persona = new WebPersonaRuntime(store.getDataDir()); personaRuntimes.set(store, persona); }
+  if (!persona) { persona = new WebPersonaRuntime(store.getDataDir(), { store }); personaRuntimes.set(store, persona); }
   return persona;
 }
 
@@ -116,6 +117,8 @@ export async function requestSessionModel(store: WebStore, sessionId: string, pr
   signal?: AbortSignal; onDelta?: (delta: UnifiedStreamDelta) => void;
   persona?: WebPersonaRuntime; styleId?: unknown; legacyStyle?: unknown; channel?: RelationshipChannel; media?: WebMediaStore;
   currentUserText?: string;
+  /** Only index.ts can confirm that the final bubble was actually committed. */
+  webRun?: WebRunSource & { afterCommit: (record: () => Promise<void>) => void };
   /** Headless channel inputs are transient and must never be persisted as model history. */
   attachments?: Array<{ name: string; text: string }>;
   imageAttachments?: Array<{ name: string; filePath: string; mime?: string }>;
@@ -123,6 +126,13 @@ export async function requestSessionModel(store: WebStore, sessionId: string, pr
   const { settings, session, config } = await resolveWebModel(store, { sessionId });
   if (!session) throw new Error("对话不存在");
   const persona = options.persona ?? personaForStore(store);
+  const shouldRecord = settings.config.memoryMode !== "off" && !session.messages.some(m => m.channelSource?.chatType === "group");
+  const localChat = !!options.webRun && session.mode === "chat" && !options.channel;
+  let webTurn: ReturnType<WebPersonaRuntime["prepareWebTurn"]>;
+  if (localChat && options.webRun && shouldRecord && prompt.trim() === options.currentUserText?.trim()) {
+    try { webTurn = persona.prepareWebTurn(session, options.webRun, options.currentUserText); }
+    catch { console.warn("[WebPersona] 无法确认关系设置，本轮跳过记录"); }
+  }
   const attachmentContext = formatChannelAttachmentContext(options.attachments);
   const modelPrompt = attachmentContext ? `${prompt}\n\n${attachmentContext}` : prompt;
   const built = await persona.build({ session, settings, config, prompt: modelPrompt, currentUserText: options.currentUserText, styleId: options.styleId, legacyStyle: options.legacyStyle, channel: options.channel });
@@ -219,10 +229,20 @@ export async function requestSessionModel(store: WebStore, sessionId: string, pr
         console.warn("[XilianWorld] Web 自拍 artifact 状态写入失败", error);
       }
     }
-    if (!options.signal?.aborted && result.text.trim() && settings.config.memoryMode !== "off") {
-      // A persistence failure must not turn a successfully generated reply into a runtime error.
-      try { await persona.recordTurn(prompt, result.text, options.channel, built.mode); }
-      catch { console.warn("[WebPersona] 无法保存关系线索，请检查数据目录写入权限"); }
+    if (!options.signal?.aborted && result.text.trim() && shouldRecord && (!localChat || webTurn)) {
+      const record = async () => {
+        try {
+          if (options.signal?.aborted || (await store.getSettings()).config.memoryMode === "off") return;
+          if (webTurn) {
+            const current = await store.get(sessionId);
+            if (current && !options.signal?.aborted) await webTurn(current, result.text);
+          } else {
+            await persona.recordTurn(prompt, result.text, options.channel, built.mode);
+          }
+        } catch { console.warn("[WebPersona] 无法保存关系线索，请检查数据目录写入权限"); }
+      };
+      if (options.webRun) options.webRun.afterCommit(record);
+      else await record();
     }
     return {
       ...result,

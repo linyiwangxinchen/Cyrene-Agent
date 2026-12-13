@@ -55,6 +55,8 @@ export function createDefaultRelationshipState(now = Date.now()): RelationshipSt
     paused: false,
     recordHistory: true,
     learnConversationStyle: true,
+    storyRecall: true,
+    conversationContinuity: "conversation",
     learnTaskMethods: true,
     style: "natural",
     affection: true,

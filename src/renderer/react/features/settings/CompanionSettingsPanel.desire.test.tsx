@@ -152,6 +152,43 @@ it("merges refreshed clean fields and saves only the dirty relationship field at
   expect(saved.relationship.sharedGoals).toEqual(["另一个窗口新增的目标"]);
 });
 
+it("reopens the relationship tab for each search without losing the draft", async () => {
+  await mount();
+  await enter("对你的称呼", "还没保存");
+  for (const id of ["companionContinuity.story", "companionContinuity.scope", "companionContinuity.scope"]) {
+    await tab("能力与权限");
+    await act(async () => { root!.render(createElement(CompanionSettingsPanel, { searchTarget: { id } })); });
+    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("相处与形象");
+    expect(host.querySelector(`[data-settings-search-id="${id}"]`)).toBeTruthy();
+    expect(input("对你的称呼").value).toBe("还没保存");
+  }
+  expect(update).not.toHaveBeenCalled();
+});
+
+it("saves the story and conversation scope independently of consent for proactive messages", async () => {
+  saved.relationship.storyRecall=undefined;
+  saved.relationship.conversationContinuity=undefined;
+  await mount();
+  const story=host.querySelector<HTMLButtonElement>('[aria-label="私聊时回想原著经历"]')!;
+  expect(story.getAttribute("aria-checked")).toBe("true");
+  expect(host.textContent).toContain("仅当前对话");
+  await act(async()=>{story.click();});
+  const list=host.querySelector<HTMLInputElement>('[aria-label="延续相处中的小事"]')!;
+  await act(async()=>{list.dispatchEvent(new MouseEvent("mousedown",{bubbles:true}));});
+  const recipient=[...document.querySelectorAll<HTMLElement>(".ant-select-item-option-content")]
+    .find(element=>element.textContent==="同一渠道、同一人的私聊");
+  expect(recipient).toBeDefined();
+  await act(async()=>{recipient!.click();});
+  expect(host.textContent).toContain("新记录的内容");
+  saved.revision=6;
+  await poll();
+  await click("保存相处偏好");
+  expect(update).toHaveBeenLastCalledWith({type:"preferences",expectedRevision:6,
+    patch:{storyRecall:false,conversationContinuity:"recipient"}});
+  expect(saved.relationship.proactiveLifeEnabled).toBe(false);
+  expect(saved.relationship.learnPrivateExpressions).toBeFalsy();
+});
+
 it("preserves unsaved permission and learning switches through background polling", async () => {
   await mount();
   await tab("能力与权限");

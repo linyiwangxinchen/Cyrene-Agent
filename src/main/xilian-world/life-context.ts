@@ -6,7 +6,7 @@ import {
   type XilianWorldState,
 } from "../../shared/xilian-world";
 import { getXilianDateKey, getZonedDateParts, xilianStableHash } from "./schedule";
-import { formatAmphoreusContext } from "../amphoreus-world/engine";
+import { formatAmphoreusContext, knownPersonalMemories } from "../amphoreus-world/engine";
 import { isLegacyPersonalOutcome } from "../amphoreus-world/personal-life";
 import { XILIAN_APPEARANCE_ANCHORS, XILIAN_DEFAULT_OUTFIT } from "../persona/xilian-image-prompt";
 
@@ -59,40 +59,43 @@ function selfieReason(event: XilianTimelineEvent | undefined): string {
 }
 
 function currentEvent(input: XilianLifeContextInput): XilianTimelineEvent | undefined {
-  return input.state.currentActivity
-    ?? input.timeline.find((event) => event.status === "active")
-    ?? [...input.timeline].filter((event) => event.status === "completed").sort((a, b) => b.occurredAt - a.occurredAt)[0];
+  return [input.state.currentActivity, ...input.timeline]
+    .find(event => event?.status === "active" && event.occurredAt <= input.now);
 }
 
 export function buildXilianLifeSnapshot(input: XilianLifeContextInput): XilianLifeSnapshot {
   const restricted = (event: XilianTimelineEvent | undefined): boolean => {
-    if (!event?.id.startsWith("amphoreus:personal:user:")) return false;
+    if (!event) return false;
     const action = (input.world?.personal?.actions ?? input.world?.personalActions ?? []).find((action) => action.id === event.id);
-    return !action || !!action.conversationId && action.conversationId !== input.conversationId;
+    return action ? (!!action.conversationId && action.conversationId !== input.conversationId) || action.residentId !== "cyrene"
+      : event.id.startsWith("amphoreus:personal:user:");
   };
   const rawCurrent = currentEvent(input);
   const privateCurrent = restricted(rawCurrent);
   const current = privateCurrent && rawCurrent ? { ...rawCurrent, activityTitle: "留一点自己的时间，做一件私人的小事", summary: "正在照顾自己的安排" } : rawCurrent;
   const recent = input.timeline
-    .filter((event) => event.status === "completed" && event.id !== current?.id
+    .filter((event) => event.status === "completed" && event.occurredAt <= input.now && event.id !== current?.id
+      && !(input.world && event.slotId === "amphoreus")
       && !restricted(event) && !isLegacyPersonalOutcome(event.outcome ?? event.summary))
     .sort((a, b) => b.occurredAt - a.occurredAt)[0];
-  const rawNext = input.state.nextPlannedEvent;
+  const planned = input.state.nextPlannedEvent;
+  const rawNext = planned?.status === "planned" && planned.occurredAt >= input.now ? planned : undefined;
   const next = restricted(rawNext) && rawNext ? { ...rawNext, activityTitle: "为自己的私事留一点时间" } : rawNext;
   const location = eventLocation(current);
   const arc = XILIAN_WORLD_ARCS[input.state.activeArcId];
   const personal = input.world?.personal;
-  const knownExperiences = personal?.experiences.filter((memory) => (!memory.conversationId || memory.conversationId === input.conversationId)
-    && !isLegacyPersonalOutcome(memory.text));
+  const knownExperiences = input.world && knownPersonalMemories(input.world, input.conversationId, input.now)
+    .filter(memory => memory.kind !== "heard" && !personal?.actions.some(action =>
+      action.id === memory.eventId && action.status !== "completed"));
   return {
     worldDate: getXilianDateKey(new Date(input.now), input.timezone),
     localTime: localTime(input.now, input.timezone),
     season: input.state.seasonId.startsWith("翁法罗斯") ? input.state.seasonId : arc?.title ?? input.state.seasonId,
-    ...(input.world ? { worldContext: formatAmphoreusContext(input.world, input.conversationId) } : {}),
+    ...(input.world ? { worldContext: formatAmphoreusContext(input.world, input.conversationId, input.now) } : {}),
     location,
     currentActivity: current?.activityTitle ?? "还在决定今天先从哪一页开始",
     recentEvent: knownExperiences?.at(-1)?.text ?? recent?.outcome ?? recent?.summary ?? "今天还没有完成可以回看的生活事件",
-    nextPlan: next?.activityTitle ?? "晚上留一点安静时间整理心情",
+    nextPlan: next?.activityTitle ?? "还没有定下接下来的安排",
     mood: personal?.mood ?? current?.mood ?? "平稳，带着一点期待",
     energy: Math.max(0, Math.min(100, Math.floor((personal?.energy ?? (input.world ? input.world.residentStates.find((r) => r.id === "cyrene")?.energy : input.energy)) ?? current?.energyAfter ?? 70))),
     outfit: chooseOutfit(input, current),
@@ -115,8 +118,8 @@ export function formatXilianLifeContext(snapshot: XilianLifeSnapshot): string {
     `阶段：${snapshot.season}`,
     `地点：${snapshot.location}`,
     `正在做：${snapshot.currentActivity}`,
-    `最近完成：${snapshot.recentEvent}`,
-    `下一计划：${snapshot.nextPlan}`,
+    `最近亲历：${snapshot.recentEvent}`,
+    `下一计划（还没做）：${snapshot.nextPlan}`,
     `心情：${snapshot.mood}`,
     `精力参考：${snapshot.energy}/100（不要直接向用户报告数值）`,
   ].join("\n");

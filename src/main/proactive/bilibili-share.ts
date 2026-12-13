@@ -1,4 +1,5 @@
 import type { CompanionMoment } from "./companion-life";
+import { alreadyShared } from "../relationship/continuity/shared";
 
 const VIDEO_ID = /^BV[A-Za-z0-9]{10}$/u;
 const LEGACY_MOMENT = /^plugin:bili-garden:[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}:(BV[A-Za-z0-9]{10})$/u;
@@ -47,6 +48,12 @@ export function normalizeBilibiliVideoEvidence(input: unknown): BilibiliVideoEvi
 
 export function bilibiliVideoSource(video: BilibiliVideoEvidence): string {
   return "https://www.bilibili.com/video/" + video.bvid;
+}
+
+/** Match a prior remark to its source, even if the new draft would use different phrasing. */
+export function videoAlreadyShared(video: BilibiliVideoEvidence, replies: readonly string[]): boolean {
+  return replies.some(t => t.includes(video.bvid)) ||
+    [video.title, video.summary, video.clip?.text].some(part=>!!part && part.length >= 4 && alreadyShared(part,replies));
 }
 
 export function bilibiliMomentEvidence(moment: Pick<CompanionMoment, "id" | "pluginId" | "source" | "kind" | "summary" | "bilibiliVideo">): BilibiliVideoEvidence | undefined {
