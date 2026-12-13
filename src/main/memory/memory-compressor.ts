@@ -96,7 +96,6 @@ async function compressMemories(assertGeneration: () => void): Promise<number> {
           { role: "system", content: "你是一个简洁的记忆总结助手。" },
           { role: "user", content: prompt },
         ],
-        maxOutputTokens: 300,
       });
 
       const cleanSummary = result.text.replace(/^["「『]|["」』]$/g, "").trim();

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildProactiveSelfieMessages, generateProactiveSelfie, selfieOpportunity, selfieSlot } from "./proactive-selfie";
+import { generateProactiveSelfie, selfieOpportunity, selfieSlot } from "./proactive-selfie";
 
-const config = { provider: "openai", baseUrl: "https://api.openai.com/v1", model: "gpt-test", apiKey: "k", explicitTransport: "responses" as const };
+const service = { enabled: true, model: "gpt-image-2.5-flare", baseUrl: "https://images.test/v1", apiKey: "separate" };
 
 describe("selfie opportunity", () => {
   it("only opens in daytime slots", () => {
@@ -23,44 +23,33 @@ describe("selfie opportunity", () => {
 });
 
 describe("generateProactiveSelfie", () => {
-  it("自拍场景超过配置窗口时不调用模型或保存图片", async () => {
-    const generate = vi.fn();
-    const save = vi.fn();
-    await expect(generateProactiveSelfie({ config: { ...config, contextWindowTokens: 4096 }, imageModel: "gpt-image-2", scene: "🪐".repeat(1500),
-      referencePaths: [], conversationId: "c", store: { save }, generate })).rejects.toMatchObject({ reason: "post_compaction_over_budget" });
-    expect(generate).not.toHaveBeenCalled();
-    expect(save).not.toHaveBeenCalled();
-  });
-  it("asks for a medium quality image and saves the first result", async () => {
+  it("sends only the scene, appearance and references to the independent image service", async () => {
     const image = { id: "img", toolCallId: "img", base64: "AA==", mime: "image/png" as const };
-    const generate = vi.fn(async () => ({ text: "", toolCalls: [], generatedImages: [image] }) as never);
-    const save = vi.fn(async () => ({ id: "a", kind: "image", source: "model", status: "done", name: "x.png", filePath: "/x.png", byteLength: 1 }) as never);
-    const saved = await generateProactiveSelfie({ config, imageModel: "gpt-image-2", scene: "在花园里", referencePaths: [], conversationId: "wx",
-      store: { save }, generate });
+    const generate = vi.fn(async () => image);
+    const save = vi.fn(async () => ({ filePath: "/x.png" }) as never);
+    const saved = await generateProactiveSelfie({ image: service, scene: "在花园里", referencePaths: ["/missing/ref.png"],
+      conversationId: "wx", store: { save }, generate });
     expect(saved).toMatchObject({ filePath: "/x.png" });
     expect(save).toHaveBeenCalledWith({ conversationId: "wx", image });
-    const request = (generate.mock.calls[0] as unknown as [{ request: { imageGeneration: unknown } }])[0].request;
-    expect(request.imageGeneration).toEqual({ enabled: true, model: "gpt-image-2", quality: "medium" });
+    expect(generate).toHaveBeenCalledWith({
+      image: { ...service, quality: "medium" }, signal: expect.any(AbortSignal), references: [],
+      prompt: expect.stringMatching(/精灵耳[\s\S]*在花园里/),
+    });
   });
 
-  it("returns nothing when the model produced no image", async () => {
-    const generate = vi.fn(async () => ({ text: "好呀", toolCalls: [] }) as never);
+  it("does not use chat credentials when the image key is missing", async () => {
+    const generate = vi.fn();
     const save = vi.fn();
-    expect(await generateProactiveSelfie({ config, imageModel: "gpt-image-2", scene: "x", referencePaths: [], conversationId: "wx", store: { save }, generate })).toBeUndefined();
+    expect(await generateProactiveSelfie({ image: { ...service, apiKey: "" }, scene: "自拍",
+      referencePaths: [], conversationId: "wx", store: { save }, generate })).toBeUndefined();
+    expect(generate).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();
   });
 
-  it("skips providers without the Responses protocol", async () => {
+  it("rejects an oversized image description before calling the service", async () => {
     const generate = vi.fn();
-    expect(await generateProactiveSelfie({ config: { ...config, explicitTransport: "anthropic" as const, provider: "anthropic" }, imageModel: "gpt-image-2",
-      scene: "x", referencePaths: [], conversationId: "wx", store: { save: vi.fn() }, generate })).toBeUndefined();
+    await expect(generateProactiveSelfie({ image: service, scene: "🪐".repeat(17000), referencePaths: [],
+      conversationId: "c", store: { save: vi.fn() }, generate })).rejects.toThrow("过长");
     expect(generate).not.toHaveBeenCalled();
-  });
-
-  it("keeps the appearance constraints and ignores unreadable references", () => {
-    const messages = buildProactiveSelfieMessages("在花园里", ["/missing/ref.png"]);
-    expect(String(messages[0].content)).toContain("精灵耳");
-    expect(JSON.stringify(messages[1].content)).toContain("在花园里");
-    expect(JSON.stringify(messages[1].content)).not.toContain("image_url");
   });
 });

@@ -80,7 +80,7 @@ describe("Memory Responses 的实际 SDK 兼容", () => {
     expect(sent.stream).toBe(true);
   });
 
-  it("显式 Chat Completions 仍使用非流式 JSON schema 和相同预算", async () => {
+  it("显式 Chat Completions 请求流式 JSON schema 并兼容直接返回 JSON 的网关", async () => {
     let sent: Record<string, unknown> = {};
     vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
       sent = JSON.parse(init.body as string);
@@ -89,7 +89,8 @@ describe("Memory Responses 的实际 SDK 兼容", () => {
     await expect(invokeMemoryStructuredOutput({ ...options, config: { ...config, model: "gpt-5-sol",
       baseUrl: "https://api.openai.com/v1", explicitTransport: "openai" } })).resolves.toEqual({ candidates: [] });
     expect(sent).not.toHaveProperty("max_tokens");
-    expect(sent.stream).not.toBe(true);
+    expect(sent.stream).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(1);
     expect(sent).toMatchObject({ max_completion_tokens: 5000,
       response_format: { type: "json_schema", json_schema: { name: "memory_wiki", strict: true, schema: WIKI_MEMORY_JSON_SCHEMA } } });
   });
@@ -199,15 +200,15 @@ describe("Memory Judge 的真实 HTTP 协议协商", () => {
         config: { ...config, model: "fixture-model", explicitTransport: transport, baseUrl: `http://127.0.0.1:${address.port}/v1` },
         parseSchema: parseMemoryJudgeResult, validateBusiness: validateMemoryJudgeBusiness,
       })).resolves.toEqual({ candidates: [], entities: [] });
-      expect(sent.map(body => body.stream === true)).toEqual([!streaming, streaming, streaming]);
-      expect(JSON.stringify(sent[2])).toContain("NO_JSON_OBJECT");
+      expect(sent.map(body => body.stream === true)).toEqual(streaming ? [true, true] : [true, false, false]);
+      expect(JSON.stringify(sent.at(-1))).toContain("NO_JSON_OBJECT");
       expect(generations).toBe(2);
       expect(recordRequest).toHaveBeenCalledTimes(2);
       expect(recordUsage).toHaveBeenCalledTimes(2);
       await expect(invokeMemoryLlm({ operation: "compress", messages: [{ role: "user", content: "test" }], maxOutputTokens: 500,
         config: { ...config, model: "fixture-model", explicitTransport: transport, baseUrl: `http://127.0.0.1:${address.port}/v1` },
       })).resolves.toMatchObject({ text: '{"candidates":[],"entities":[]}' });
-      expect(sent.map(body => body.stream === true)).toEqual([!streaming, streaming, streaming, !streaming, streaming]);
+      expect(sent.map(body => body.stream === true)).toEqual(streaming ? [true, true, true] : [true, false, false, true, false]);
       expect(generations).toBe(3);
     } finally {
       await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

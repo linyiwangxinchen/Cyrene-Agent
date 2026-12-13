@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { imageEndpoint, type ImageGenerationSettings } from "../../../../shared/image-generation";
 import { isValidContextWindowTokens, type VisionModelConfig } from "../../../../shared/vision-model";
 import {
   Alert,
@@ -77,7 +78,7 @@ interface ModelProfile {
   responsesNative?: boolean;
   responsesClient?: ResponsesClientConfig;
   reasoning?: ReasoningPreference;
-  imageGeneration?: { enabled: boolean; model: string };
+  imageGeneration?: ImageGenerationSettings;
   contextWindowTokens?: number;
   multimodal?: boolean;
   modelOptions?: Record<string, { contextWindowTokens?: number; multimodal?: boolean; manualReasoning?: ManualReasoningConfig }>;
@@ -180,9 +181,11 @@ interface ModelProfileDraft {
   responsesNative?: boolean;
   responsesClient?: ResponsesClientConfig;
   reasoning?: ReasoningPreference;
-  imageGeneration: { enabled: boolean; model: string };
+  imageGeneration: ImageGenerationSettings;
   modelOptions: Record<string, ModelOptionDraft>;
 }
+
+const emptyImageSettings: ImageGenerationSettings = { enabled: false, baseUrl: "", apiKey: "", model: "" };
 
 function modelProfileDraftSignature(draft: ModelProfileDraft): string {
   return JSON.stringify({
@@ -261,8 +264,8 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
   const [reasoning, setReasoning] = useState<ReasoningPreference>();
   const [responsesNative, setResponsesNative] = useState<boolean | undefined>();
   const [responsesClient, setResponsesClient] = useState<ResponsesClientConfig | undefined>();
-  const [imageGenerationEnabled, setImageGenerationEnabled] = useState(false);
-  const [imageGenerationModel, setImageGenerationModel] = useState("");
+  const [image, setImage] = useState<ImageGenerationSettings>(emptyImageSettings);
+  const imageTarget = imageEndpoint(image.baseUrl);
   const [vision, setVision] = useState<VisionModelConfig>({ baseUrl: "", apiKey: "", model: "" });
   const [visionContextWindow, setVisionContextWindow] = useState("");
   const visionTokens = parseContextWindow(visionContextWindow);
@@ -293,7 +296,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
     responsesNative,
     responsesClient,
     reasoning,
-    imageGeneration: { enabled: imageGenerationEnabled, model: imageGenerationModel.trim() },
+    imageGeneration: image,
     modelOptions,
   });
   const hasUnsavedProfileChanges = !activeId || (savedDraftSignature !== undefined && currentDraftSignature !== savedDraftSignature);
@@ -378,8 +381,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
     setReasoning(profile.reasoning);
     setResponsesNative(profile.responsesNative);
     setResponsesClient(profile.responsesClient);
-    setImageGenerationEnabled(profile.imageGeneration?.enabled ?? false);
-    setImageGenerationModel(profile.imageGeneration?.model ?? "");
+    setImage(profile.imageGeneration ?? emptyImageSettings);
     setSavedDraftSignature(modelProfileDraftSignature({
       provider: profile.provider,
       displayName: nextDisplayName,
@@ -391,7 +393,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
       responsesNative: profile.responsesNative,
       responsesClient: profile.responsesClient,
       reasoning: profile.reasoning,
-      imageGeneration: profile.imageGeneration ?? { enabled: false, model: "" },
+      imageGeneration: profile.imageGeneration ?? emptyImageSettings,
       modelOptions: nextModelOptions,
     }));
     setNewModel("");
@@ -413,8 +415,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
     setResponsesNative(undefined);
     setResponsesClient(undefined);
     setReasoning(undefined);
-    setImageGenerationEnabled(false);
-    setImageGenerationModel("");
+    setImage(emptyImageSettings);
     setNewModel("");
     setStatus(undefined);
   }
@@ -432,8 +433,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
     setTransport(nextPreset.transport);
     setResponsesNative(undefined);
     setResponsesClient(undefined);
-    setImageGenerationEnabled(false);
-    setImageGenerationModel("");
+    setImage(emptyImageSettings);
     setNewModel("");
     if (nextMode === "local") setApiKey("");
     setStatus(undefined);
@@ -598,7 +598,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
       ...(visionTokens !== undefined ? { contextWindowTokens: visionTokens } : {}) };
   }
 
-  function validateProfile(): string | null {
+  function validateProfile(includeImage = true): string | null {
     if (transport === "responses" && responsesClient?.mode !== "standard" && responsesClient?.version?.trim()
       && !normalizeResponsesClient(responsesClient)?.version) return t("settingsPage.modelSettings.responsesClientVersionInvalid");
     if (invalidVisionWindow || models.some((item) => parseContextWindow(modelOptions[item]?.contextWindowTokens ?? "") === undefined)) {
@@ -618,11 +618,13 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
       if (!baseUrl.trim()) return t("settingsPage.modelSettings.validationUrl");
       if (!model.trim()) return t("settingsPage.modelSettings.validationModel");
     }
-    if (imageGenerationEnabled && transport !== "responses") {
-      return t("settingsPage.modelSettings.imageGenerationResponsesOnly");
-    }
-    if (imageGenerationEnabled && !imageGenerationModel.trim()) {
-      return t("settingsPage.modelSettings.imageGenerationModelRequired");
+    if (includeImage && image.enabled) {
+      if (!imageTarget) return t("settingsPage.modelSettings.imageGenerationUrlRequired");
+      if (!image.apiKey?.trim() && !image.hasApiKey) return t("settingsPage.modelSettings.imageGenerationKeyRequired");
+      if (!image.model.trim()) return t("settingsPage.modelSettings.imageGenerationModelRequired");
+      if (imageTarget.kind === "responses" && !image.responsesModel?.trim()) {
+        return t("settingsPage.modelSettings.imageGenerationResponsesModelRequired");
+      }
     }
     return null;
   }
@@ -657,7 +659,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
         responsesNative,
         responsesClient,
         reasoning,
-        imageGeneration: { enabled: imageGenerationEnabled, model: imageGenerationModel.trim() },
+        imageGeneration: image,
         // 新字段按模型保存；兼容字段镜像默认模型值，确保旧版读取时保持合理行为。
         modelOptions: savedModelOptions,
         contextWindowTokens: defaultOption.contextWindowTokens,
@@ -692,7 +694,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
   }
 
   async function testConnection() {
-    const validationMessage = validateProfile();
+    const validationMessage = validateProfile(false);
     if (validationMessage) {
       setStatus({ kind: "error", text: validationMessage });
       return;
@@ -1074,21 +1076,40 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
                 <div><strong data-settings-search-id="settingsPage.modelSettings.imageGenerationEnable">{t("settingsPage.modelSettings.imageGenerationEnable")}</strong><small>{t("settingsPage.modelSettings.imageGenerationEnableHint")}</small></div>
                 <SettingsSwitch
                   ariaLabel={t("settingsPage.modelSettings.imageGenerationEnable")}
-                  checked={imageGenerationEnabled}
-                  onChange={setImageGenerationEnabled}
-                  disabled={transport !== "responses"}
+                  checked={image.enabled}
+                  onChange={(enabled) => setImage(current => ({ ...current, enabled }))}
                 />
               </div>
-              <label className="cy-model-field">
-                <span data-settings-search-id="settingsPage.modelSettings.imageGenerationModel">{t("settingsPage.modelSettings.imageGenerationModel")}</span>
-                <SettingsInput
-                  value={imageGenerationModel}
-                  onChange={(event) => setImageGenerationModel(event.target.value)}
-                  placeholder="gpt-image-2.5-flare"
-                  disabled={transport !== "responses" || !imageGenerationEnabled}
-                />
-                {transport !== "responses" && <small>{t("settingsPage.modelSettings.imageGenerationResponsesOnly")}</small>}
-              </label>
+              <div className="cy-model-fields cy-model-fields--two">
+                <label className="cy-model-field">
+                  <span data-settings-search-id="settingsPage.modelSettings.imageGenerationUrl">{t("settingsPage.modelSettings.imageGenerationUrl")}</span>
+                  <SettingsInput value={image.baseUrl ?? ""} placeholder="https://api.openai.com/v1" disabled={!image.enabled}
+                    onChange={({ target: { value } }) => setImage(current => current.baseUrl?.trim() === value.trim()
+                      ? { ...current, baseUrl: value }
+                      : { ...current, baseUrl: value, apiKey: "", hasApiKey: false, responsesClient: undefined })} />
+                  {imageTarget && <small>{imageTarget.url}</small>}
+                </label>
+                <div className="cy-model-field">
+                  <span data-settings-search-id="settingsPage.modelSettings.imageGenerationKey">{t("settingsPage.modelSettings.imageGenerationKey")}</span>
+                  <SettingsPasswordInput showLabel={t("settingsPage.asr.showSecret")} hideLabel={t("settingsPage.asr.hideSecret")}
+                    aria-label={t("settingsPage.modelSettings.imageGenerationKey")} disabled={!image.enabled} autoComplete="new-password"
+                    placeholder={image.hasApiKey ? t("settingsPage.modelSettings.imageGenerationKeySaved") : "sk-…"}
+                    value={image.apiKey ?? ""} onChange={({ target: { value } }) => setImage(current =>
+                      ({ ...current, apiKey: value, clearApiKey: false }))} />
+                  {image.hasApiKey && <Button type="link" size="small" onClick={() => setImage(current =>
+                    ({ ...current, enabled: false, apiKey: "", hasApiKey: false, clearApiKey: true }))}>{t("settingsPage.modelSettings.imageGenerationKeyClear")}</Button>}
+                </div>
+                <label className="cy-model-field">
+                  <span data-settings-search-id="settingsPage.modelSettings.imageGenerationModel">{t("settingsPage.modelSettings.imageGenerationModel")}</span>
+                  <SettingsInput value={image.model} placeholder="gpt-image-2.5-flare" disabled={!image.enabled}
+                    onChange={({ target: { value } }) => setImage(current => ({ ...current, model: value }))} />
+                </label>
+                {imageTarget?.kind === "responses" && <label className="cy-model-field">
+                  <span>{t("settingsPage.modelSettings.imageGenerationResponsesModel")}</span>
+                  <SettingsInput value={image.responsesModel ?? ""} disabled={!image.enabled}
+                    onChange={({ target: { value } }) => setImage(current => ({ ...current, responsesModel: value }))} />
+                </label>}
+              </div>
             </div>
 
             <div className="cy-model-card__section">

@@ -10,6 +10,18 @@ export const XILIAN_REFERENCE_DIR = path.join("character-references", "xilian");
 const MAX_REFERENCES = 3;
 const IMAGE_FILE = /\.(?:png|jpe?g|webp)$/iu;
 
+/** Read only the host-selected character art. Never pass file paths to a model. */
+export function readXilianReferenceImages(paths: readonly string[]): string[] {
+  return paths.slice(0, MAX_REFERENCES).flatMap(file => {
+    try {
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile() || !IMAGE_FILE.test(file) || !stat.size || stat.size > 20 * 1024 * 1024) return [];
+      const type = path.extname(file).slice(1).toLowerCase().replace(/^jpg$/, "jpeg");
+      return ["data:image/" + type + ";base64," + fs.readFileSync(file).toString("base64")];
+    } catch { return []; }
+  });
+}
+
 export function listXilianReferenceImages(roots: readonly (string | undefined)[]): string[] {
   for (const root of roots) {
     if (!root) continue;

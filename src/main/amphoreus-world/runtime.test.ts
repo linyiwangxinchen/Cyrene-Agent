@@ -79,7 +79,7 @@ describe("shared Amphoreus model runtime", () => {
     expect(timeout).toBe(180_000);
     expect(timeout).toBe(AMPHOREUS_REQUEST_TIMEOUT_MS);
     expect(label).toBe("amphoreus-plan");
-    expect(options).toEqual({ maxTokens: 6000 });
+    expect(options).toBeUndefined();
     expect(signal).toBeInstanceOf(AbortSignal);
     expect(signal?.aborted).toBe(false);
     expect(store.readDataSnapshot().amphoreus!.days[0].date).toBe("2026-11-17");

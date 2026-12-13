@@ -2,7 +2,6 @@ import { CitaService, ContextStore, RemoteSemanticEngine } from "../../cita";
 import { loadGeneralSettings } from "../../settings/settings-facade";
 import { loadModelSettings, resolveModelSettingsProfile } from "../../settings/model-settings";
 import { getAdapterForConfig } from "../../orchestrator/vendors";
-import type { VendorConfig } from "../../orchestrator/vendors";
 import {
   classifyStructuredOutputEndpoint,
   resolveStructuredOutputProfile,
@@ -31,39 +30,29 @@ export function createCitaService(deps: CitaServiceDeps): CitaService {
             { role: "user", content: request.userPrompt },
           ],
           citaTemp,
-          6_000,
+          30_000,
           "CITA understandTurn",
-          { mode: "off" as const },
+          undefined,
           {
             structuredOutput: request.structuredOutput,
-            maxTokens: request.maxTokens,
             extraBody: request.extraBody,
           },
           signal,
         );
       },
       {
-        timeoutMs: 8_000,
+        timeoutMs: 30_000,
         systemPrompt: loadPromptFile("cita_system.md"),
         getProfile: () => {
           const settings = resolveModelSettingsProfile(loadModelSettings());
-          const cfg: VendorConfig = {
-            provider: settings.provider,
-            baseUrl: settings.baseUrl,
-            model: settings.model,
-            apiKey: settings.apiKey,
-            explicitTransport: settings.explicitTransport,
-            responsesClient: settings.responsesClient,
-            reasoning: { mode: "off" },
-          };
-          const adapter = getAdapterForConfig(cfg);
+          const adapter = getAdapterForConfig(settings);
           return resolveStructuredOutputProfile({
             provider: adapter.id,
-            model: cfg.model,
+            model: settings.model,
             transport: adapter.transport,
             endpointKind: classifyStructuredOutputEndpoint({
               providerId: adapter.id,
-              configuredBaseUrl: cfg.baseUrl,
+              configuredBaseUrl: settings.baseUrl,
               officialBaseUrl: adapter.capability.baseUrl,
             }),
           });

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { imageGenerationReady, migrateImageGeneration, type ImageGenerationSettings } from "../../shared/image-generation";
 import os from "node:os";
 import path from "node:path";
 
@@ -18,7 +19,7 @@ export interface ModelConfigFile {
   explicitTransport?: ModelTransport;
   multimodal?: boolean;
   contextWindowTokens?: number;
-  imageGeneration?: { enabled: boolean; model: string };
+  imageGeneration?: ImageGenerationSettings & { apiKeyEnv?: string };
 }
 
 export interface WechatCredentialsFile {
@@ -58,7 +59,7 @@ export interface ResolvedModelConfig {
   explicitTransport: ModelTransport;
   multimodal?: boolean;
   contextWindowTokens?: number;
-  imageGeneration?: { enabled: boolean; model: string };
+  imageGeneration?: ImageGenerationSettings;
 }
 
 export interface WechatCredentials {
@@ -182,10 +183,17 @@ function resolveModel(input: ModelConfigFile): ResolvedModelConfig {
     ? undefined
     : (() => {
       const value = asRecord(input.imageGeneration, "model.imageGeneration");
-      return {
+      const config = {
         enabled: optionalBoolean(value.enabled, "model.imageGeneration.enabled") ?? false,
         model: requiredString(value.model, "model.imageGeneration.model"),
+        baseUrl: optionalString(value.baseUrl, "model.imageGeneration.baseUrl") ?? "",
+        apiKey: resolveSecret(value.apiKey, value.apiKeyEnv, "model.imageGeneration.apiKey"),
+        responsesModel: optionalString(value.responsesModel, "model.imageGeneration.responsesModel"),
       };
+      if (config.enabled && !imageGenerationReady(config)) {
+        throw new Error("启用 GPT Image 需要独立的成图地址和密钥，使用 /responses 时还需填写 responsesModel");
+      }
+      return config;
     })();
   const apiKeyProvided = input.apiKey !== undefined || input.apiKeyEnv !== undefined;
   return {
@@ -342,6 +350,7 @@ function profileForWeb(model: ResolvedModelConfig): Record<string, unknown> {
 
 function mergeProfile(profiles: unknown, profile: Record<string, unknown>): Record<string, unknown>[] {
   const list = Array.isArray(profiles) ? profiles.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object" && !Array.isArray(item))) : [];
+  for (const item of list) if (item.imageGeneration) item.imageGeneration = migrateImageGeneration(item);
   const index = list.findIndex((item) => item.id === profile.id);
   if (index >= 0) list[index] = { ...list[index], ...profile };
   else list.push(profile);
@@ -359,11 +368,16 @@ function applyModelDesktop(dataDir: string, model: ResolvedModelConfig): void {
     ...(model.apiKeyProvided ? { apiKey: model.apiKey } : {}),
   };
   const perProvider = asRecord(current.perProvider ?? {}, "model-settings.perProvider");
+  for (const value of Object.values(perProvider)) {
+    const item = asRecord(value, "model-settings.perProvider");
+    if (item.imageGeneration) item.imageGeneration = migrateImageGeneration(item);
+  }
   perProvider[model.provider] = { ...asRecord(perProvider[model.provider] ?? {}, `model-settings.perProvider.${model.provider}`), ...profile };
   const next = {
     ...current,
     mode: "manual",
-    schemaVersion: 5,
+    schemaVersion: Math.max(Number(current.schemaVersion) || 0, 6),
+    imageGeneration: asRecord(perProvider[model.provider], "model-settings.perProvider").imageGeneration,
     provider: model.provider,
     displayName: model.displayName,
     baseUrl: model.baseUrl,
@@ -455,6 +469,8 @@ export function redactDocument(document: CyreneConfigFile): Record<string, unkno
   const clone = JSON.parse(JSON.stringify(document)) as Record<string, unknown>;
   const model = clone.model as Record<string, unknown> | undefined;
   if (model?.apiKey) model.apiKey = "<redacted>";
+  const image = model?.imageGeneration as Record<string, unknown> | undefined;
+  if (image?.apiKey) image.apiKey = "<redacted>";
   const wechat = clone.wechat as Record<string, unknown> | undefined;
   const credentials = wechat?.credentials as Record<string, unknown> | undefined;
   if (credentials?.botToken) credentials.botToken = "<redacted>";

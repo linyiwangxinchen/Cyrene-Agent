@@ -1,3 +1,5 @@
+import { maskImageKey } from "../../shared/image-generation";
+import { maskImageSettings, mergeImageSettings } from "./image-settings-ipc";
 import { registerSurfaceSettingsIpc } from "./surface-settings-ipc";
 import { app, BrowserWindow, shell } from "electron";
 import { IPC } from "../../shared/ipc-channels";
@@ -104,7 +106,7 @@ export function registerSettingsIpc(deps: SettingsIpcDependencies): void {
     if (saved.added) {
       broadcastModelConfigChanged(saved.settings);
     }
-    return { added: saved.added, profiles: listSavedModelProfiles(saved.settings), defaultModelProfileId: saved.settings.defaultModelProfileId };
+    return { added: saved.added, profiles: listSavedModelProfiles(saved.settings).map(maskImageKey), defaultModelProfileId: saved.settings.defaultModelProfileId };
   });
   ipc.handle(IPC.SETTINGS_MODEL_PROFILE_DELETE, (_event, id: unknown) => {
     if (typeof id !== "string") return null;
@@ -113,13 +115,13 @@ export function registerSettingsIpc(deps: SettingsIpcDependencies): void {
     const defaultModelProfileId = settings.defaultModelProfileId === id ? profiles[0]?.id : settings.defaultModelProfileId;
     const saved = saveModelSettings({ modelProfiles: profiles, defaultModelProfileId });
     broadcastModelConfigChanged(saved);
-    return { profiles: listSavedModelProfiles(saved), defaultModelProfileId: saved.defaultModelProfileId };
+    return { profiles: listSavedModelProfiles(saved).map(maskImageKey), defaultModelProfileId: saved.defaultModelProfileId };
   });
   ipc.handle(IPC.SETTINGS_MODEL_PROFILE_SET_DEFAULT, (_event, id: unknown) => {
     if (typeof id !== "string") return null;
     const saved = setDefaultModelProfile(id);
     broadcastModelConfigChanged(saved);
-    return { profiles: listSavedModelProfiles(saved), defaultModelProfileId: saved.defaultModelProfileId };
+    return { profiles: listSavedModelProfiles(saved).map(maskImageKey), defaultModelProfileId: saved.defaultModelProfileId };
   });
 
   ipc.handle(IPC.SETTINGS_GET_PROACTIVE_STATUS, () => deps.proactiveLifecycle.getProactiveStatus?.() ?? ({
@@ -208,7 +210,7 @@ export function registerSettingsIpc(deps: SettingsIpcDependencies): void {
     let saved: ModelSettings;
     try {
       if (modeChanged) await switchMemoryMode?.(nextMode);
-      saved = saveModelSettings({ ...settings, memoryMode: nextMode });
+      saved = saveModelSettings({ ...mergeImageSettings(settings, getModelSettings()), memoryMode: nextMode });
     } catch (error) {
       if (modeChanged) {
         try {
@@ -220,7 +222,7 @@ export function registerSettingsIpc(deps: SettingsIpcDependencies): void {
       throw error;
     }
     broadcastModelConfigChanged(saved);
-    return saved;
+    return maskImageSettings(saved);
   });
 
   ipc.handle(IPC.SETTINGS_TEST_CONNECTION, async (_event, cfg: VendorConfig) => testVendorConnection({ ...cfg, testTimeoutMs: getTimeoutSettings().testTimeout }));

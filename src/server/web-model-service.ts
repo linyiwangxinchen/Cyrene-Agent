@@ -1,3 +1,5 @@
+import path from "node:path";
+import { listXilianReferenceImages, readXilianReferenceImages } from "../main/persona/xilian-reference-images";
 import { getAdapterForConfig } from "../main/orchestrator/vendors";
 import { fitModelRequestToWindow } from "../main/orchestrator/harness/request-budget";
 import { buildCompactionCheckpoint } from "../main/orchestrator/harness/compaction";
@@ -14,7 +16,8 @@ import { isValidContextWindowTokens, resolveVisionWindow, type VisionWindowProfi
 import { normalizeReasoningPreference } from "../shared/reasoning";
 import { normalizeManualReasoningConfig } from "../shared/manual-reasoning";
 import { getCapabilityOrOpenAI } from "../main/orchestrator/vendors/capabilities";
-import { normalizeImageGenerationModel } from "../main/orchestrator/vendors/model-factory";
+import { imageGenerationReady, normalizeImageGeneration } from "../shared/image-generation";
+import { normalizeResponsesClient } from "../shared/responses-client";
 import { validateCaptionImagePath } from "../main/chat/image-caption";
 import type { ChatMessage } from "../main/orchestrator/vendors/types";
 import { formatChannelAttachmentContext } from "../main/channels/agent-input";
@@ -43,19 +46,15 @@ export function modelConfig(input: Record<string, unknown>, runtime: Record<stri
   if (!baseUrl || !model) throw new Error("请配置模型服务地址和模型名称");
   const url = new URL(baseUrl);
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error("模型服务地址必须是 HTTP 或 HTTPS URL");
-  const rawImageGeneration = input.imageGeneration;
-  const imageGeneration = rawImageGeneration && typeof rawImageGeneration === "object" && !Array.isArray(rawImageGeneration)
-    ? rawImageGeneration as { enabled?: unknown; model?: unknown }
-    : undefined;
-  const normalizedImageGeneration = typeof imageGeneration?.enabled === "boolean" && typeof imageGeneration.model === "string"
-    ? { enabled: imageGeneration.enabled, model: normalizeImageGenerationModel(imageGeneration.model) }
-    : undefined;
+  const normalizedImageGeneration = normalizeImageGeneration(input.imageGeneration);
+  const responsesClient = normalizeResponsesClient(input.responsesClient);
   return { provider, baseUrl, model, apiKey: String(input.apiKey ?? ""), explicitTransport,
     ...(typeof runtime.disableMaxToken === "boolean" ? { disableMaxToken: runtime.disableMaxToken } : {}),
     ...(runtime.thinkingOverride === -1 || runtime.thinkingOverride === 0 || runtime.thinkingOverride === 1 ? { thinkingOverride: runtime.thinkingOverride } : {}),
     ...(typeof input.contextWindowTokens === "number" && Number.isFinite(input.contextWindowTokens) && input.contextWindowTokens > 0
       ? { contextWindowTokens: Math.floor(input.contextWindowTokens) } : {}),
-    ...(normalizedImageGeneration ? { imageGeneration: normalizedImageGeneration } : {}),
+    ...(imageGenerationReady(normalizedImageGeneration) ? { imageGeneration: normalizedImageGeneration } : {}),
+    ...(responsesClient ? { responsesClient } : {}),
     ...(typeof input.responsesNative === "boolean" ? { responsesNative: input.responsesNative } : {}),
     reasoning: normalizeReasoningPreference(input.reasoning), manualReasoning: normalizeManualReasoningConfig(input.manualReasoning) };
 }
@@ -139,8 +138,12 @@ export async function requestSessionModel(store: WebStore, sessionId: string, pr
   const messages = addWebImageAttachments(built.messages, options.imageAttachments);
   const timeoutMs = Number(settings.timeout.chatRequestTimeout ?? settings.timeout.requestTimeout) || 300_000;
   const reviewEnabled = built.mode === "chat" && settings.general.chatToneReviewEnabled === true;
+  const imageGeneration = config.imageGeneration?.enabled && built.worldSnapshot && isXilianSelfieRequest(prompt)
+    ? { ...config.imageGeneration, quality: "medium" as const, referenceImages: readXilianReferenceImages(
+      listXilianReferenceImages([store.getDataDir(), path.join(process.cwd(), "resources")])) }
+    : config.imageGeneration;
   const request = { model: config.model, messages, promptLayers: built.metadata, ...built.sampling, stream: Boolean(options.onDelta),
-    ...(config.imageGeneration?.enabled ? { imageGeneration: config.imageGeneration } : {}) };
+    ...(imageGeneration?.enabled ? { imageGeneration } : {}) };
   try {
     const adapter = getAdapterForConfig(config);
     let outgoing;

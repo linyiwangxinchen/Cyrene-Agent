@@ -56,10 +56,8 @@ export function createConversationTitleService(
           { role: "user", content: input.text.trim() },
         ],
         undefined,
-        15_000,
+        90_000,
         "ConversationTitle",
-        { mode: "off" },
-        { maxTokens: 32 },
       );
       const title = normalizeGeneratedTitle(response.text);
       if (title && (await deps.setGeneratedTitle(input.sessionId, input.userMessageId, title))) {

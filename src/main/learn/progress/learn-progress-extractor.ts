@@ -1,15 +1,10 @@
-/**
- * Learn 进度提取器 — 轻量结构化模型调用，从对话中提取学习进度增量。
- *
- * 策略：用最小的 budget（少量 messages + 低 maxTokens）调用模型，
- * 通过 json_schema structured output 直接返回结构化的进度更新。
- *
- * 不阻塞主回复，失败仅 log warn。
- */
+/** 学习结束后由主模型提取本轮进度。提取失败不阻塞对话。 */
 
 import type { ChatMessage, ChatVendorAdapter } from "../../orchestrator/vendors/types";
 import type { VendorConfig } from "../../orchestrator/vendors/types";
-import { fitModelRequestToWindow } from "../../orchestrator/harness/request-budget";
+import { requestText } from "../../orchestrator/vendors/text-request";
+import { resolveModelRequestTimeoutMs } from "../../orchestrator/config/model-timeout";
+import { getTimeoutSettings } from "../../timeout-manager";
 import { extractJsonCandidates } from "../../orchestrator/structured-output/json-candidates";
 import type { QuizAnswerResult } from "../../../shared/pop-quiz";
 import type { LearnProgressUpdate } from "./learn-progress-types";
@@ -98,57 +93,11 @@ export async function extractProgress(
       },
     ];
 
-    const request = deps.adapter.buildRequest(
-      fitModelRequestToWindow(deps.adapter, deps.cfg, {
-        model: deps.cfg.model,
-        messages,
-        maxTokens: 1024,
-        temperature: 0.1,
-        stream: false,
-      }),
-      deps.cfg,
-    );
-
-    // 通过 HTTP 发起非流式调用
-    const httpModule = require("http") as typeof import("http");
-    const httpsModule = require("https") as typeof import("https");
-
-    // adapter.buildRequest 已经把 body 序列化成 JSON 字符串，直接发送即可。
-    const body = request.body;
-    const url = new URL(request.url);
-    const fetcher = url.protocol === "https:" ? httpsModule.request : httpModule.request;
-
-    const response = await new Promise<{ status: number; data: string }>(
-      (resolve, reject) => {
-        const req = fetcher(
-          {
-            method: request.method,
-            hostname: url.hostname,
-            port: url.port,
-            path: url.pathname + url.search,
-            headers: request.headers,
-          },
-          (res: import("http").IncomingMessage) => {
-            let data = "";
-            res.on("data", (chunk: Buffer) => (data += chunk.toString()));
-            res.on("end", () => resolve({ status: res.statusCode ?? 500, data }));
-          },
-        );
-        req.on("error", reject);
-        req.write(body);
-        req.end();
-      },
-    );
-
-    if (response.status !== 200) {
-      console.warn(
-        `[LearnProgress] 模型调用失败 HTTP ${response.status}: ${response.data.slice(0, 200)}`,
-      );
-      return null;
-    }
-
-    const parsed = deps.adapter.parseResponse(JSON.parse(response.data));
-    if (!parsed.text?.trim()) return null;
+    const parsed = await requestText({
+      adapter: deps.adapter, config: deps.cfg, request: { messages },
+      timeoutMs: resolveModelRequestTimeoutMs(getTimeoutSettings()),
+    });
+    if (parsed.refusal || parsed.finishReason === "length" || !parsed.text?.trim()) return null;
 
     // 优先尝试 structuredValue，失败则从 text 提取 JSON
     if (parsed.structuredValue) {
@@ -162,7 +111,7 @@ export async function extractProgress(
 
     return null;
   } catch (err) {
-    console.warn("[LearnProgress] 进度提取失败：", err);
+    console.warn("[LearnProgress] 进度提取失败", err instanceof Error ? err.name : "request_failed");
     return null;
   }
 }

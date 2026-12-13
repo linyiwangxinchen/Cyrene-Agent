@@ -1,7 +1,7 @@
 // Moments（动态 / 朋友圈）的 LLM 调用：评价用户动态 + 生成评论回复 + 主动发帖。
 //
 // 后台调用规范（照 runProactiveModel 的约束）：
-// - 非流式、maxTokens 600，消息里不得含 tool 内容；
+// - 使用主模型和主请求的输出预算，消息里不得含 tool 内容；
 // - JSON 决策输出 + 容错解析，解析失败一律静默放弃，不影响主流程；
 // - 由 moments-service 经后台串行队列调度，本模块不做排队；
 // - 记录 token 用量。
@@ -11,7 +11,8 @@
 // 由调用方决定重试、放弃或落库——决策与副作用分离后才能做崩溃续接。
 
 import { recordUsage, recordRequest } from "../token-usage-store";
-import { fitModelRequestToWindow } from "../orchestrator/harness/request-budget";
+import { requestText } from "../orchestrator/vendors/text-request";
+import { getModelRequestDiagnostics } from "../../shared/model-request-diagnostics";
 import { TranscriptCompactionRequiredError } from "../../shared/transcript-compaction-error";
 import {
   getAdapterForConfig,
@@ -32,7 +33,6 @@ import { buildMomentImageQuery } from "./moment-media-matcher";
 import { MOMENTS_CYRENE_POST_TEXT_MAX } from "./moments-policy";
 import type { ReactionDecision, ReactionDecideOutcome } from "./reaction-queue";
 
-export const MOMENTS_MODEL_MAX_TOKENS = 600;
 
 // ── 决策类型 ────────────────────────────────────────────────────
 
@@ -423,35 +423,17 @@ function containsToolContent(messages: ChatMessage[]): boolean {
   ));
 }
 
-/** 非流式后台调用，返回模型原始文本，由调用方做决策解析。 */
+/** 通过主接口获取完整正文，由调用方做决策解析。 */
 export async function runMomentsModel(input: RunMomentsModelInput): Promise<MomentsModelOutput> {
   if (containsToolContent(input.messages)) {
     return { kind: "error", reason: "tool_content_forbidden" };
   }
 
-  const adapter = getAdapterForConfig(input.settings);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(1, input.timeoutMs));
   try {
-    const request = adapter.buildRequest(fitModelRequestToWindow(adapter, input.settings, {
-      model: input.settings.model, messages: input.messages, stream: false,
-      maxTokens: MOMENTS_MODEL_MAX_TOKENS,
-    }), input.settings);
-    const response = await (input.fetchFn ?? fetch)(request.url, {
-      method: "POST",
-      headers: request.headers,
-      body: request.body,
-      signal: controller.signal,
+    const parsedResponse = await requestText({
+      adapter: getAdapterForConfig(input.settings), config: input.settings,
+      request: { messages: input.messages }, timeoutMs: input.timeoutMs, fetchFn: input.fetchFn,
     });
-    if (!response.ok) return { kind: "error", reason: `http_${response.status}` };
-
-    const raw = await response.json();
-    let parsedResponse;
-    try {
-      parsedResponse = adapter.parseResponse(raw);
-    } catch {
-      return { kind: "error", reason: "invalid_provider_response" };
-    }
     recordRequest(input.settings.model);
     if (parsedResponse.usage) {
       recordUsage(parsedResponse.usage.input, parsedResponse.usage.output, 1, parsedResponse.usage.cachedInput, input.settings.model, parsedResponse.usage.cacheCreation);
@@ -459,10 +441,12 @@ export async function runMomentsModel(input: RunMomentsModelInput): Promise<Mome
     return { kind: "text", text: parsedResponse.text ?? "" };
   } catch (error) {
     if (error instanceof TranscriptCompactionRequiredError) return { kind: "error", reason: error.reason };
-    const name = error instanceof Error ? error.name : "";
-    return { kind: "error", reason: name === "AbortError" ? "timeout" : "network_error" };
-  } finally {
-    clearTimeout(timer);
+    const { category, httpStatus } = getModelRequestDiagnostics(error);
+    if (category === "TIMEOUT" || category === "CANCELLED") return { kind: "error", reason: "timeout" };
+    if (category === "OUTPUT_LIMIT") return { kind: "error", reason: "output_token_limit" };
+    if (httpStatus && httpStatus >= 400) return { kind: "error", reason: "http_" + httpStatus };
+    if (category === "RESPONSE_FORMAT" || httpStatus === 200) return { kind: "error", reason: "invalid_provider_response" };
+    return { kind: "error", reason: "network_error" };
   }
 }
 

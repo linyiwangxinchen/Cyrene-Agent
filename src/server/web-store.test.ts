@@ -91,6 +91,22 @@ it("limits pending queue growth and deep-clones settings", async () => {
   } finally { await rm(dataDir, { recursive: true, force: true }); }
 });
 
+it("masks and preserves the separate image key and never carries it to a new URL", async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "cyrene-store-image-"));
+  try {
+    const store = new WebStore(dataDir);
+    const imageGeneration = { enabled: true, model: "gpt-image-2", apiKey: "image-test-private", baseUrl: "https://image.test/v1" };
+    await store.setModelProfiles([{ id: "p", apiKey: "chat-key", model: "m", imageGeneration }], "p");
+    const [masked] = await store.getPublicModelProfiles();
+    expect(masked.imageGeneration).toMatchObject({ apiKey: "", hasApiKey: true });
+    expect(JSON.stringify(await store.getPublicSettings())).not.toContain("image-test-private");
+    await store.setModelProfiles([{ ...masked, model: "m2", apiKey: "new-chat" }]);
+    expect((await store.getSettings()).modelProfiles[0]?.imageGeneration).toEqual(imageGeneration);
+    await store.setModelProfiles([{ ...masked, imageGeneration: { ...imageGeneration, apiKey: "", baseUrl: "https://other.test" } }]);
+    expect((await store.getSettings()).modelProfiles[0]?.imageGeneration).toMatchObject({ apiKey: "" });
+  } finally { await rm(dataDir, { recursive: true, force: true }); }
+});
+
 it("redacts model credentials while allowing blank browser edits to retain them", async () => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "cyrene-store-secrets-"));
   try {

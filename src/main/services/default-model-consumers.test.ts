@@ -94,7 +94,10 @@ function assertSelectedRequest(network: ReturnType<typeof installApi>, model = "
   expect(String(network.mock.calls[0][0])).toBe("https://selected.example.test/v1/chat/completions");
   const body = JSON.parse(network.mock.calls[0][1]?.body as string);
   expect(body.model).toBe(model);
-  expect(body.stream).not.toBe(true);
+  // The selected relay accepts a streaming request and sends a single JSON response.
+  expect(body.stream).toBe(true);
+  expect(body.tools).toBeUndefined();
+  expect(new Headers(network.mock.calls[0][1]?.headers).get("authorization")).toBe("Bearer fixture-only");
 }
 
 beforeEach(() => {

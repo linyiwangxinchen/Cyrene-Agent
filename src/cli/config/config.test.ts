@@ -30,6 +30,24 @@ function temp(): string {
 }
 
 describe("CLI config file", () => {
+  it.each(["desktop", "web"] as const)("keeps the %s image key separate when rotating the text key", target => {
+    const root = temp();
+    process.env.CYRENE_CONFIG_TEST_KEY = "image-only";
+    const model = { provider: "Test", model: "chat", baseUrl: "https://chat.test/v1", apiKey: "chat-only" };
+    const imageGeneration = { enabled: true, model: "image", baseUrl: "https://image.test/v1", apiKeyEnv: "CYRENE_CONFIG_TEST_KEY" };
+    const config = resolveConfigDocument({ model: { ...model, imageGeneration } }, "test.json");
+    const result = applyConfig(config, target, root);
+    const safe = redactDocument({ model: { ...model, imageGeneration: { ...imageGeneration, apiKey: "image-only" } } });
+    expect(JSON.stringify({ safe, result })).not.toMatch(/image-only|chat-only/);
+    applyConfig(resolveConfigDocument({ model: { ...model, apiKey: "rotated" } }, "test.json"), target, root);
+    const file = target === "desktop" ? "model-settings.json" : "web-data.json";
+    const saved = JSON.parse(readFileSync(path.join(root, file), "utf8"));
+    const settings = target === "desktop" ? saved : saved.settings;
+    expect(settings.modelProfiles[0]).toMatchObject({ apiKey: "rotated",
+      imageGeneration: { enabled: true, apiKey: "image-only", baseUrl: imageGeneration.baseUrl } });
+    expect(() => resolveConfigDocument({ model: { ...model, imageGeneration: { ...imageGeneration, apiKeyEnv: undefined } } }, "test.json")).toThrow();
+  });
+
   it("creates a template without inline secrets", () => {
     const template = createTemplate("web");
     expect(template.target).toBe("web");

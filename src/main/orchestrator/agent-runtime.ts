@@ -35,6 +35,7 @@ import { matchSticker } from "../sticker-text-matcher";
 import type { StickerTextEntry } from "../sticker-text-matcher";
 import { buildRelationshipContext, recordRelationshipTurn, getRelationshipStore, type CompanionFeedbackInput } from "../relationship/relationship-log";
 import { buildPersonMemoryContext, socialAtomDisplayText } from "../social-context/context";
+import { imageGenerationReady } from "../../shared/image-generation";
 import { listXilianReferenceImages } from "../persona/xilian-reference-images";
 import { buildSelfieOfferHint, getSharedSelfieLog, normalizeSelfieFrequency, relationshipAllowsSelfie } from "../persona/xilian-selfie-moments";
 import * as momentsStore from "../moments/moments-store";
@@ -204,7 +205,7 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
   });
 
   function prepareXilianSelfieArtifact(userText: string, settings?: ModelSettingsLite): CyreneRunOptions["xilianSelfieArtifact"] {
-    if (!settings?.imageGeneration?.enabled || !isXilianSelfieRequest(userText)) return undefined;
+    if (!imageGenerationReady(settings?.imageGeneration) || !isXilianSelfieRequest(userText)) return undefined;
     try {
       const now = Date.now();
       const timezone = resolveChatContextTimezone(rawDeps.loadUserProfile().timezone);

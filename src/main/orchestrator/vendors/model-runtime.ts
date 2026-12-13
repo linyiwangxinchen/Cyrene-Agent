@@ -11,6 +11,7 @@ import type { ChatRequest, ChatResponse, ChatVendorAdapter, VendorConfig } from 
 import { CyreneStreamAccumulator } from "./sdk-stream/accumulator";
 import { ResponsesOutputTracker } from "./sdk-stream/responses-output";
 import type { StreamDiagnostic, UnifiedStreamDelta } from "./sdk-stream/types";
+import { generateImage, IMAGE_TOOL, ImageServiceError, imageToolInput } from "./image-service";
 import { collectGeneratedImages, sanitizeGeneratedImageRaw, stripGeneratedImageReplay } from "./generated-image-output";
 import type { GeneratedImageOutput } from "../../../shared/generated-image";
 import { normalizeToolSpecsForCache } from "../prompt-layers";
@@ -29,6 +30,8 @@ export interface ModelRunInput {
   timeoutMs: number;
   signal?: AbortSignal;
   onStreamActivity?: () => void;
+  onImageStart?: () => void;
+  fetchFn?: typeof fetch;
   onDelta?: (delta: UnifiedStreamDelta) => void;
   onDiagnostic?: (diagnostic: StreamDiagnostic) => void;
   onHistoryDiagnostic?: (diagnostic: HistoryProjectionDiagnostic) => void;
@@ -59,10 +62,15 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
   let traceId = "";
   let httpStatus = 0;
   let receivedDelta = false;
+  let generatingImage = false;
+  const imageCalls = new Set<number>();
   const accumulator = new CyreneStreamAccumulator();
   const filter = createThinkFilter("leading-only");
   const commit = (delta: UnifiedStreamDelta) => {
     accumulator.apply(delta);
+    if (delta.type === "tool_call_start" && delta.nameDelta === IMAGE_TOOL.name
+      || delta.type === "tool_call_end" && delta.name === IMAGE_TOOL.name) imageCalls.add(delta.index);
+    if ("index" in delta && imageCalls.has(delta.index)) return;
     if (streaming) { receivedDelta = true; input.onDelta?.(delta); }
   };
   const text = (value: string) => {
@@ -144,7 +152,7 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
           case "tool-input-start": flush(); commit({ type: "tool_call_start", index: toolIndex(part.id), id: part.id, nameDelta: part.toolName }); break;
           case "tool-input-delta": commit({ type: "tool_call_arguments_delta", index: toolIndex(part.id), id: part.id, delta: part.delta }); break;
           case "tool-call": {
-            if (isGeneratedImageTool(part.toolName)) break;
+            if (part.providerExecuted && isGeneratedImageTool(part.toolName)) break;
             const argumentsJson = toolArguments(part);
             flush();
             commit({ type: "tool_call_end", index: toolIndex(part.toolCallId), id: part.toolCallId,
@@ -152,6 +160,7 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
             break;
           }
           case "tool-result":
+            // A compatible relay may return a legacy native result without a requested function call.
             generatedImages = collectGeneratedImages([part], generatedImages);
             break;
           case "error": throw part.error;
@@ -182,7 +191,6 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
         }
         const terminalMessage = recoverPortableMessage({ role: "assistant", rawAssistant: responsesTerminal.output });
         for (const call of terminalMessage.toolCalls ?? []) {
-          if (isGeneratedImageTool(call.name)) continue;
           const argumentsJson = serializedToolArguments(call.arguments);
           commit({ type: "tool_call_end", index: toolIndex(call.id), id: call.id, terminalSnapshot: true,
             name: call.name, arguments: argumentsJson });
@@ -209,13 +217,13 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
         }
       }
       result.toolCalls.forEach((call, index) => {
-        if (isGeneratedImageTool(call.toolName)) return;
+        if (call.providerExecuted && isGeneratedImageTool(call.toolName)) return;
         const argumentsJson = toolArguments(call);
         commit({ type: "tool_call_end", index, id: call.toolCallId, terminalSnapshot: true,
           name: call.toolName, arguments: argumentsJson });
       });
-      generatedImages = collectGeneratedImages(result.staticToolResults);
       flush();
+      generatedImages = collectGeneratedImages(result.toolResults);
       commit(usageDelta(result.usage));
       commit(finishDelta(result.finishReason));
       responseMessages = result.responseMessages;
@@ -224,6 +232,24 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
     }
     if (controller.signal.aborted) throw controller.signal.reason;
     const finalized = accumulator.finalize(raw);
+    const imageCall = finalized.toolCalls.find(call => call.name === IMAGE_TOOL.name);
+    if (imageCall) {
+      const image = input.request.imageGeneration;
+      if (!image?.enabled || finalized.refusal || finalized.finishReason === "length") {
+        throw new ModelResponseParseError("本轮图片工具不可用或请求不完整", "invalid_tool_input");
+      }
+      // Resolve the local call once, after a valid text terminal event. It is an attachment, not a pending harness tool.
+      generatingImage = true;
+      input.onImageStart?.();
+      generatedImages = [await generateImage({ ...imageToolInput(imageCall, input.request.messages), image,
+        signal: controller.signal, onStreamActivity: input.onStreamActivity })];
+      finalized.toolCalls = finalized.toolCalls.filter(call => call.name !== IMAGE_TOOL.name);
+      if (finalized.toolCalls.length) finalized.assistantMessage.toolCalls = finalized.toolCalls;
+      else {
+        delete finalized.assistantMessage.toolCalls;
+        finalized.finishReason = "stop";
+      }
+    }
     // max_tokens / length 是有效终态。推理耗尽输出预算时不能误报解析失败，
     // 也不能把没有正文或工具调用的结果当作成功历史保存。
     if (finalized.finishReason === "length" && !finalized.text && !finalized.toolCalls.length && !generatedImages.length && !finalized.refusal) {
@@ -254,6 +280,14 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
       error: error instanceof AgentRuntimeError && error.modelFailure?.category === "OUTPUT_LIMIT" ? "OUTPUT_LIMIT"
         : responseIssue(error) ?? (error instanceof Error ? error.name : "ModelError") });
     if (input.signal?.aborted) throw input.signal.reason instanceof Error ? input.signal.reason : new DOMException("模型请求已取消", "AbortError");
+    if (generatingImage) {
+      // Replaying the successful text request after a failed image call could generate and bill a second image.
+      const message = timedOut ? "GPT Image 成图超时" : error instanceof ImageServiceError ? error.message : "GPT Image 成图未完成";
+      throw new AgentRuntimeError("E_MODEL_REQUEST_FAILED", message, {
+        modelFailure: { provider: "GPT Image", model: input.request.imageGeneration?.model ?? "", category: "UNKNOWN",
+          runtimeCode: "E_MODEL_REQUEST_FAILED", retryable: false },
+      });
+    }
     if (error instanceof TranscriptCompactionRequiredError) throw error;
     if (!timedOut && error instanceof AgentRuntimeError && error.modelFailure?.category === "OUTPUT_LIMIT") throw error;
     // Responses SDK 会给 HTTP 200 中的无效输出、SSE 错误帧补一个 400 或 500。

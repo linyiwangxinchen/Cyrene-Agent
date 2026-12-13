@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { mergeImageGeneration, migrateImageGeneration, normalizeImageGeneration, type ImageGenerationSettings } from "../../shared/image-generation";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { DEFAULT_CONTEXT_WINDOW_TOKENS } from "../orchestrator/model-config";
@@ -77,7 +78,7 @@ export interface ProviderProfile {
    */
   multimodal?: boolean;
   /** Responses 主对话可启用的图片生成工具；旧档案不含此字段时保持关闭。 */
-  imageGeneration?: { enabled: boolean; model: string };
+  imageGeneration?: ImageGenerationSettings;
 }
 
 /**
@@ -151,7 +152,7 @@ export interface ModelSettings {
    */
   reasoning?: ReasoningPreference;
   /** 当前有效模型档案的 Responses 图片生成配置；旧配置缺省为关闭。 */
-  imageGeneration?: { enabled: boolean; model: string };
+  imageGeneration?: ImageGenerationSettings;
   /** 当前实际模型的手动推理规则；由档案展开，仅用于运行时。 */
   manualReasoning?: ManualReasoningConfig;
   // 按厂商缓存：currentProvider 之外的厂商配置也保留在这里，切回来时回填。
@@ -189,8 +190,8 @@ export interface ModelSettings {
   contextWindowTokens: number;
 }
 
-/** 当前配置文件 schema：2 = multimodal 迁移，3 = MiniMax Responses 端点迁移，4 = 兼容旧 MiniMax 厂商名，5 = 记忆模式设置。 */
-const MODEL_SETTINGS_SCHEMA_VERSION = 5;
+/** 当前配置文件 schema：2 = multimodal 迁移，3 = MiniMax Responses 端点迁移，4 = 兼容旧 MiniMax 厂商名，5 = 记忆模式设置，6 = 独立的成图接口。 */
+const MODEL_SETTINGS_SCHEMA_VERSION = 6;
 
 const DEFAULT_MODEL_SETTINGS: ModelSettings = {
   mode: "auto",
@@ -241,6 +242,7 @@ function migrateLegacyExplicitTransport(
 function normalizeProviderProfile(
   input: Partial<ProviderProfile> | null | undefined,
   provider = DEFAULT_MODEL_SETTINGS.provider,
+  migrateImages = false,
 ): ProviderProfile {
   const normalizedProvider = PROVIDER_RENAMES[provider] ?? provider;
   const explicitTransport: ProviderProfile["explicitTransport"] =
@@ -252,10 +254,9 @@ function normalizeProviderProfile(
     ? "https://api.minimax.cn/v1"
     : baseUrl;
   const rawContextWindow = (input as { contextWindowTokens?: unknown })?.contextWindowTokens;
-  const rawImageGeneration = (input as { imageGeneration?: unknown })?.imageGeneration;
-  const imageGeneration = rawImageGeneration && typeof rawImageGeneration === "object" && !Array.isArray(rawImageGeneration)
-    ? rawImageGeneration as { enabled?: unknown; model?: unknown }
-    : undefined;
+  const imageGeneration = migrateImages
+    ? migrateImageGeneration({ ...input, baseUrl: normalizedBaseUrl, explicitTransport })
+    : normalizeImageGeneration(input?.imageGeneration);
   const model = typeof input?.model === "string" ? input.model.trim() : "";
   const responsesClient = normalizeResponsesClient(input?.responsesClient);
   // 模型清单六步契约（顺序是业务数据，删除当前模型后的顺位 fallback 依赖它）：
@@ -319,9 +320,7 @@ function normalizeProviderProfile(
     multimodal: (input as { multimodal?: unknown })?.multimodal === true || (input as { multimodal?: unknown })?.multimodal === false
       ? (input as { multimodal: boolean }).multimodal
       : undefined,
-    ...(typeof imageGeneration?.enabled === "boolean" && typeof imageGeneration.model === "string"
-      ? { imageGeneration: { enabled: imageGeneration.enabled, model: imageGeneration.model.trim() } }
-      : {}),
+    ...(imageGeneration ? { imageGeneration } : {}),
   };
 }
 
@@ -342,6 +341,7 @@ export function normalizeModelSettings(input: Partial<ModelSettings> | null | un
     ? input.provider.trim()
     : DEFAULT_MODEL_SETTINGS.provider;
 
+  const migrateImages = (input?.schemaVersion ?? 1) < 6;
   // perProvider 清洗：跳过非对象、非法键
   const rawPerProvider = (input as ModelSettings | undefined)?.perProvider;
   let perProvider: Record<string, ProviderProfile> = {};
@@ -350,7 +350,7 @@ export function normalizeModelSettings(input: Partial<ModelSettings> | null | un
       if (typeof key !== "string" || !key.trim()) continue;
       const providerName = key.trim();
       const migrated = migrateLegacyMinimaxDefaults(providerName, value as Partial<ProviderProfile> & { baseUrl: string });
-      perProvider[providerName] = normalizeProviderProfile(migrated, providerName);
+      perProvider[providerName] = normalizeProviderProfile(migrated, providerName, migrateImages);
     }
   }
 
@@ -368,7 +368,7 @@ export function normalizeModelSettings(input: Partial<ModelSettings> | null | un
       responsesNative: input?.responsesNative,
       responsesClient: input?.responsesClient,
     });
-    perProvider[provider] = normalizeProviderProfile(legacyProfile, provider);
+    perProvider[provider] = normalizeProviderProfile({ ...legacyProfile, imageGeneration: input?.imageGeneration }, provider, migrateImages);
     // 如果迁移后这一份完全是空的（用户从来没配过），再给个默认 baseUrl/model（便于 UI 第一次显示）
     if (!perProvider[provider].baseUrl) perProvider[provider].baseUrl = DEFAULT_MODEL_SETTINGS.baseUrl;
     if (!perProvider[provider].model) perProvider[provider].model = DEFAULT_MODEL_SETTINGS.model;
@@ -403,7 +403,7 @@ export function normalizeModelSettings(input: Partial<ModelSettings> | null | un
     ? input!.modelProfiles!.filter((item): item is SavedModelProfile => Boolean(item && typeof item === "object" && typeof item.id === "string" && typeof item.provider === "string"))
       .map((item) => {
         const normalizedProvider = PROVIDER_RENAMES[item.provider] ?? item.provider;
-        return { ...normalizeProviderProfile(item, normalizedProvider), id: item.id, provider: normalizedProvider };
+        return { ...normalizeProviderProfile(item, normalizedProvider, migrateImages), id: item.id, provider: normalizedProvider };
       })
     : [];
 
@@ -439,6 +439,7 @@ export function normalizeModelSettings(input: Partial<ModelSettings> | null | un
     explicitTransport: profile.explicitTransport,
     responsesNative: profile.responsesNative,
     responsesClient: profile.responsesClient,
+    imageGeneration: profile.imageGeneration,
     reasoning: profile.reasoning,  // 顶层镜像：与 explicitTransport 同源（perProvider[currentProvider].reasoning）
     perProvider,
     modelProfiles,
@@ -552,7 +553,10 @@ export function resolveSessionModelSettings(
 
 export function saveModelProfile(input: Omit<SavedModelProfile, "id"> & { id?: string }): { settings: ModelSettings; added: boolean } {
   const existing = loadModelSettings();
-  const profile: SavedModelProfile = { ...normalizeProviderProfile(input, input.provider), id: input.id ?? randomUUID(), provider: input.provider };
+  const old = input.id ? listSavedModelProfiles(existing).find(profile => profile.id === input.id) : undefined;
+  const imageGeneration = mergeImageGeneration(input.imageGeneration, old?.imageGeneration);
+  const profile: SavedModelProfile = { ...normalizeProviderProfile({ ...input, imageGeneration }, input.provider),
+    id: input.id ?? randomUUID(), provider: input.provider };
 
   // 带 id 且档案存在 → 更新（字段全量覆盖，表单即全量，不走去重）
   if (input.id) {
@@ -595,7 +599,9 @@ function loadModelSettings0(): ModelSettings {
     // 一次性迁移落盘：旧文件迁移后立即写回 + 备份原文件；schemaVersion 记录最新迁移批次。
     if ((parsed?.schemaVersion ?? 1) < MODEL_SETTINGS_SCHEMA_VERSION) {
       try {
-        fs.copyFileSync(filePath, `${filePath}.bak`);
+        const backup = `${filePath}.bak`;
+        const destination = fs.existsSync(backup) ? `${filePath}.v${Number(parsed.schemaVersion) || 1}.${Date.now()}.bak` : backup;
+        fs.copyFileSync(filePath, destination, fs.constants.COPYFILE_EXCL);
         fs.writeFileSync(filePath, JSON.stringify(normalized, null, 2), "utf8");
       } catch (writeErr) {
         // 写盘失败不阻塞启动：内存里已是迁移后的配置，下次启动会再试一次
@@ -675,6 +681,7 @@ export function saveModelSettings(settings: Partial<ModelSettings>): ModelSettin
     explicitTransport: incomingExplicitTransport,
     responsesNative: typeof settings.responsesNative === "boolean" ? settings.responsesNative : incomingProfile.responsesNative,
     responsesClient: Object.hasOwn(settings, "responsesClient") ? normalizeResponsesClient(settings.responsesClient) : incomingProfile.responsesClient,
+    imageGeneration: Object.hasOwn(settings, "imageGeneration") ? normalizeImageGeneration(settings.imageGeneration) : incomingProfile.imageGeneration,
     reasoning: foldedReasoning,
   };
 

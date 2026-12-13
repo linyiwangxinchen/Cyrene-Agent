@@ -2,7 +2,7 @@ import path from "node:path";
 import { app } from "electron";
 import { loadModelSettings, resolveModelSettingsProfile } from "../../settings/model-settings";
 import { getAdapterForConfig } from "../../orchestrator/vendors";
-import type { StructuredOutputRequest, VendorConfig } from "../../orchestrator/vendors";
+import type { StructuredOutputRequest } from "../../orchestrator/vendors";
 import {
   classifyStructuredOutputEndpoint,
   resolveStructuredOutputProfile,
@@ -68,23 +68,14 @@ export function createSocialContextService(deps: SocialContextServiceDeps): Soci
       }),
     generate: async (input, repair) => {
       const settings = resolveModelSettingsProfile(loadModelSettings());
-      const config: VendorConfig = {
-        provider: settings.provider,
-        baseUrl: settings.baseUrl,
-        model: settings.model,
-        apiKey: settings.apiKey,
-        explicitTransport: settings.explicitTransport,
-        responsesClient: settings.responsesClient,
-        reasoning: { mode: "off" },
-      };
-      const adapter = getAdapterForConfig(config);
+      const adapter = getAdapterForConfig(settings);
       const profile = resolveStructuredOutputProfile({
         provider: adapter.id,
-        model: config.model,
+        model: settings.model,
         transport: adapter.transport,
         endpointKind: classifyStructuredOutputEndpoint({
           providerId: adapter.id,
-          configuredBaseUrl: config.baseUrl,
+          configuredBaseUrl: settings.baseUrl,
           officialBaseUrl: adapter.capability.baseUrl,
         }),
       });
@@ -119,12 +110,11 @@ export function createSocialContextService(deps: SocialContextServiceDeps): Soci
           { role: "user", content: buildSocialExtractionPrompt(input, repair) },
         ],
         settings.model.match(/^kimi-k2\.6(?:$|-)/i) ? undefined : 0,
-        12_000,
+        90_000,
         "Chat social context extraction",
-        { mode: "off" },
+        undefined,
         {
           structuredOutput,
-          maxTokens: 1_000,
           ...(profile.requestHints.reasoningSplit ? { extraBody: { reasoning_split: true } } : {}),
         },
       );

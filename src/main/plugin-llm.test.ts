@@ -276,20 +276,22 @@ describe("插件复用现有模型档案", () => {
         modelOptions: { "gpt-6.1-sol": { contextWindowTokens: 98_304 } } },
     ] });
   }
-  it("默认实时跟随主模型，手选档案覆盖全部配置且不改变默认", async () => {
+  it("实时跟随主模型，旧插件指定其他档案也不能改变接口", async () => {
     const h = harness();
     let current = profiles();
     const service = createPluginLlmService({ loadModelSettings: () => current, llmClient: h.llmClient, enqueueTask: h.enqueueTask });
-    expect(service.supportsModelProfileSelection).toBe(true);
+    expect(service.supportsModelProfileSelection).toBe(false);
+    expect((await service.listProfiles!()).map(p => p.id)).toEqual(["a"]);
     const messages = [{ role: "user" as const, content: "写手记" }];
     await service.generateText(messages, { responseFormat: "json" });
     expect(h.chatNonStream.mock.calls[0]?.[0]).toMatchObject({ model: "gpt-6-sol", baseUrl: "https://a.invalid/v1", apiKey: "a-secret", explicitTransport: "responses", responsesNative: true, reasoning: { mode: "on", effort: "high" }, contextWindowTokens: 65_536 });
     await service.generateText(messages, { modelProfileId: "b", responseFormat: "json" });
-    expect(h.chatNonStream.mock.calls[1]?.[0]).toMatchObject({ model: "gpt-6.1-sol", apiKey: "b-secret", explicitTransport: "openai", reasoning: { mode: "on", effort: "medium" }, contextWindowTokens: 98_304 });
+    expect(h.chatNonStream.mock.calls[1]?.[0]).toEqual(h.chatNonStream.mock.calls[0]?.[0]);
     expect(current.defaultModelProfileId).toBe("a");
     current = { ...current, defaultModelProfileId: "b" };
     await service.generateText(messages);
-    expect(h.chatNonStream.mock.calls[2]?.[0].model).toBe("gpt-6.1-sol");
+    expect(h.chatNonStream.mock.calls[2]?.[0]).toMatchObject({ model: "gpt-6.1-sol", apiKey: "b-secret",
+      explicitTransport: "openai", reasoning: { mode: "on", effort: "medium" }, contextWindowTokens: 98_304 });
     const publicProfiles = await service.listProfiles!();
     expect(publicProfiles.find(profile => profile.id === "b")?.isDefault).toBe(true);
     expect(JSON.stringify(publicProfiles)).not.toMatch(/secret|baseUrl|apiKey/);
@@ -297,16 +299,15 @@ describe("插件复用现有模型档案", () => {
     expect((await service.listProfiles!()).find(profile => profile.id === "a")?.isDefault).toBe(true);
   });
 
-  it("已选档案删除后明确失败，不能回退到另一付费模型", async () => {
+  it("旧档案被删除后仍由主模型处理请求", async () => {
     const h = harness();
     let current = profiles();
     const service = createPluginLlmService({ loadModelSettings: () => current, llmClient: h.llmClient, enqueueTask: h.enqueueTask });
     const messages = [{ role: "user" as const, content: "写手记" }];
     await service.generateText(messages, { modelProfileId: "b" });
     current = { ...current, modelProfiles: current.modelProfiles?.filter(profile => profile.id !== "b") };
-    await expect(service.generateText(messages, { modelProfileId: "b" })).rejects.toMatchObject({ code: "PLUGIN_LLM_PROFILE_NOT_FOUND" });
-    expect(h.chatNonStream).toHaveBeenCalledTimes(1);
-    await service.generateText(messages);
+    await service.generateText(messages, { modelProfileId: "b" });
+    expect(h.chatNonStream).toHaveBeenCalledTimes(2);
     expect(h.chatNonStream.mock.calls[1]?.[0].model).toBe("gpt-6-sol");
   });
 });

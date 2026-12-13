@@ -80,7 +80,7 @@ describe("AI SDK 厂商策略兼容", () => {
       request: { model: config.model, messages: [], extraBody: { input: [] } } })).toThrow("额外参数不能覆盖会话结构");
   });
 
-  it("仅在启用的 Responses 主请求中注册 OpenAI 图片生成工具", async () => {
+  it("主模型只拿到成图函数定义，不接收成图服务凭据或原生工具", async () => {
     const config: VendorConfig = { provider: "ChatGPT", model: "gpt-test", explicitTransport: "responses",
       baseUrl: "https://proxy.test/v1", apiKey: "key" };
     let sent: any;
@@ -92,15 +92,14 @@ describe("AI SDK 厂商策略兼容", () => {
     await generateChatWithAiSdk({ adapter: getAdapterForConfig(config), config, timeoutMs: 2000, request: {
       model: config.model,
       messages: [{ role: "user", content: "画一只猫" }],
-      imageGeneration: { enabled: true, model: "gpt-image-2.5-flare" },
+      imageGeneration: { enabled: true, model: "gpt-image-2.5-flare", baseUrl: "https://image.test/v1", apiKey: "image-only" },
     } });
 
-    const imageTool = sent.tools.find((tool: any) => tool.type === "image_generation");
-    expect(imageTool).toMatchObject({ type: "image_generation", model: "gpt-image-2.5-flare",
-      output_format: "png", size: "1024x1024", quality: "low", partial_images: 0 });
+    expect(sent.tools).toContainEqual(expect.objectContaining({ type: "function", name: "image_generation" }));
+    expect(JSON.stringify(sent)).not.toMatch(/image-only|image\.test|gpt-image-2.5-flare/);
   });
 
-  it("把旧图片模型别名迁移到当前 Responses 图片模型", async () => {
+  it("旧图片模型别名只在成图服务兼容层处理", async () => {
     expect(normalizeImageGenerationModel("gpt-image-2")).toBe("gpt-image-2.5-flare");
     expect(normalizeImageGenerationModel("gpt-image-2.5-sunburst")).toBe("gpt-image-2.5-sunburst");
     const config: VendorConfig = { provider: "ChatGPT", model: "gpt-test", explicitTransport: "responses",
@@ -115,10 +114,10 @@ describe("AI SDK 厂商策略兼容", () => {
       messages: [{ role: "user", content: "给我一张自拍" }],
       imageGeneration: { enabled: true, model: "gpt-image-2" },
     } });
-    expect(sent.tools).toContainEqual(expect.objectContaining({ type: "image_generation", model: "gpt-image-2.5-flare" }));
+    expect(sent.tools ?? []).toHaveLength(0);
   });
 
-  it("图片工具请求不继承主模型的推理档位", async () => {
+  it("启用成图仍保留主模型推理档位", async () => {
     const config: VendorConfig = { provider: "ChatGPT", model: "gpt-6-astra", explicitTransport: "responses",
       baseUrl: "https://proxy.test/v1", apiKey: "key", reasoning: { mode: "on", effort: "medium" } };
     let sent: any;
@@ -128,9 +127,9 @@ describe("AI SDK 厂商策略兼容", () => {
     }));
     await generateChatWithAiSdk({ adapter: getAdapterForConfig(config), config, timeoutMs: 2000, request: {
       model: config.model, messages: [{ role: "user", content: "给我一张自拍" }],
-      imageGeneration: { enabled: true, model: "gpt-image-2.5-flare" },
+      imageGeneration: { enabled: true, model: "gpt-image-2.5-flare", baseUrl: "https://image.test/v1", apiKey: "image-only" },
     } });
-    expect(sent.reasoning).toBeUndefined();
+    expect(sent.reasoning.effort).toBe("medium");
     expect(sent.reasoning_effort).toBeUndefined();
   });
 
@@ -148,14 +147,14 @@ describe("AI SDK 厂商策略兼容", () => {
         request: { model: config.model, messages: [{ role: "user", content: "你好" }], imageGeneration } });
     }
 
-    expect(sent.every(body => !body.tools?.some((tool: any) => tool.type === "image_generation"))).toBe(true);
+    expect(sent.every(body => !body.tools?.some((tool: any) => tool.type === "image_generation" || tool.name === "image_generation"))).toBe(true);
   });
 
   it("拒绝图片生成工具名与本地工具冲突", () => {
     const config: VendorConfig = { provider: "ChatGPT", model: "gpt-test", explicitTransport: "responses",
       baseUrl: "https://proxy.test/v1", apiKey: "key" };
     expect(() => prepareModelCall({ adapter: getAdapterForConfig(config), config, stream: false, request: {
-      model: config.model, messages: [], imageGeneration: { enabled: true, model: "gpt-image-2.5-flare" },
+      model: config.model, messages: [], imageGeneration: { enabled: true, model: "gpt-image-2.5-flare", baseUrl: "https://image.test/v1", apiKey: "image-only" },
       tools: [{ ...weatherTool, name: "image_generation" }],
     } })).toThrow("image_generation");
   });

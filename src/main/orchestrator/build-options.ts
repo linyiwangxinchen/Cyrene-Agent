@@ -2,7 +2,8 @@ import { buildStylePromptBlock } from "./expression-context-core";
 import { buildConversationExpressionLayers } from "./conversation-expression-core";
 import type { ContinuityRequest, ContinuityView } from "../relationship/continuity/view";
 import type { ConversationLife } from "../xilian-world/life-idea";
-import { XILIAN_REFERENCE_NOTE } from "../persona/xilian-reference-images";
+import { imageGenerationReady } from "../../shared/image-generation";
+import { readXilianReferenceImages, XILIAN_REFERENCE_NOTE } from "../persona/xilian-reference-images";
 import type { CompanionPreferenceContext } from "../../shared/companion";
 import type { IdentitySharingResolution } from "../../shared/channel-identity";
 import { getAdapterForConfig } from "./vendors";
@@ -326,7 +327,7 @@ export interface ModelSettingsLite {
   apiKey: string;
   explicitTransport?: "openai" | "anthropic" | "responses" | "auto";
   responsesNative?: boolean; responsesClient?: import("../../shared/responses-client").ResponsesClientConfig;
-  imageGeneration?: { enabled: boolean; model: string };
+  imageGeneration?: import("../../shared/image-generation").ImageGenerationSettings;
   /** 顶层 reasoning 镜像（来自 perProvider[currentProvider].reasoning）。adapter 直接读。 */
   reasoning?: import("../../shared/reasoning").ReasoningPreference;
   manualReasoning?: import("../../shared/manual-reasoning").ManualReasoningConfig;
@@ -481,30 +482,6 @@ async function withHistoricalImageAttachments(
         : withImageRejectNotice([message], historyInput, route.reason);
     next[index] = hydrated[0];
   }
-  return next;
-}
-
-/** 自拍/合影时把昔涟外貌参考图挂到本轮用户消息后面，只进本次请求，不写入会话记录。 */
-function withCharacterReferenceImages(messages: ChatMessage[], referencePaths: readonly string[]): ChatMessage[] {
-  if (referencePaths.length === 0) return messages;
-  const latestUserIndex = messages.map((message) => message.role).lastIndexOf("user");
-  if (latestUserIndex < 0) return messages;
-  const references: OpenAIContentBlock[] = [];
-  for (const filePath of referencePaths) {
-    const validated = validateCaptionImagePath(filePath);
-    if (!validated.ok) {
-      console.warn(`[image-send] 昔涟参考图读取失败 ${filePath}: ${validated.error}`);
-      continue;
-    }
-    references.push({ type: "image_url", image_url: { url: `data:${validated.mime};base64,${validated.buffer.toString("base64")}` } });
-  }
-  if (references.length === 0) return messages;
-  const current = messages[latestUserIndex];
-  const existing: OpenAIContentBlock[] = Array.isArray(current.content)
-    ? current.content as OpenAIContentBlock[]
-    : [{ type: "text", text: contentToText(current.content) }];
-  const next = messages.slice();
-  next[latestUserIndex] = { ...current, content: [...existing, { type: "text", text: XILIAN_REFERENCE_NOTE }, ...references] };
   return next;
 }
 
@@ -1292,18 +1269,19 @@ export async function buildAgentRunOptions(
     }
   }
 
+  const image = imageGenerationReady(settings.imageGeneration) ? settings.imageGeneration : undefined;
   const selfieRequested = isXilianSelfieRequest(latestUserText);
   // 合适的时刻（想念、庆祝、打气、问在干嘛、早晚安）由本地规则决定这一轮“可以发”，发不发由模型决定。
-  const selfieOffer = !selfieRequested && settings.imageGeneration?.enabled && privateContext && companionChat
+  const selfieOffer = !selfieRequested && image?.enabled && privateContext && companionChat
     && input.currentUser && !input.transcriptRewind && deps.offerXilianSelfie
     ? await deps.offerXilianSelfie({ conversationId, userText: currentUserMoodText ?? latestUserText }).catch((error) => {
       console.warn("[XilianSelfie] 自拍时机判断失败，本轮不提议", error);
       return undefined;
     })
     : undefined;
-  if (selfieRequested && privateContext && settings.imageGeneration?.enabled) deps.noteXilianSelfieRequested?.(conversationId);
+  if (selfieRequested && privateContext && image?.enabled) deps.noteXilianSelfieRequested?.(conversationId);
   const selfieTurn = privateContext && Boolean(selfieRequested || selfieOffer);
-  const imageGenerationPersonaContext = settings.imageGeneration?.enabled
+  const imageGenerationPersonaContext = image?.enabled
     ? [XILIAN_IMAGE_GENERATION_PROMPT, selfieTurn ? deps.buildXilianSelfieContext?.(latestUserText) : "", selfieOffer?.hint ?? ""].filter(Boolean).join("\n\n")
     : "";
   const memoryMentionCandidates: MemoryMentionFact[] = [...summaryMemoryContext?.mentionFacts ?? []];
@@ -1443,16 +1421,14 @@ export async function buildAgentRunOptions(
     : imageRoute.mode === "caption"
       ? await withCaptionedImageAttachments(historicalMessages, imageInput, deps)
       : withImageRejectNotice(historicalMessages, imageInput, imageRoute.reason);
-  // 参考图只在能直接发图、开启了生图、且本轮是自拍/合影请求时挂上。
-  const xilianReferences = directVisionOk && settings.imageGeneration?.enabled && selfieTurn
-    ? deps.listXilianReferenceImages?.() ?? []
-    : [];
-  const fcMessages = withCharacterReferenceImages(directFcMessages, xilianReferences);
-  const cleanFcMessages: ChatMessage[] = withCharacterReferenceImages(directVisionOk
+  // Character art belongs to the dedicated image request, even with a text-only main model.
+  const referenceImages = image && selfieTurn ? readXilianReferenceImages(deps.listXilianReferenceImages?.() ?? []) : [];
+  const fcMessages = directFcMessages;
+  const cleanFcMessages: ChatMessage[] = directVisionOk
     ? withDirectImageAttachments(historicalCleanMessages, imageInput)
     : imageRoute.mode === "caption"
       ? await withCaptionedImageAttachments(historicalCleanMessages, imageInput, deps)
-      : withImageRejectNotice(historicalCleanMessages, imageInput, imageRoute.reason), xilianReferences);
+      : withImageRejectNotice(historicalCleanMessages, imageInput, imageRoute.reason);
   // 视觉转写可能耗时数秒。提交选项前才用最终设置决策，降级重试也在转写后复查。
   const continuity = await readContinuity();
   const memoryIsCurrent = memoryStillAvailable();
@@ -1510,9 +1486,7 @@ export async function buildAgentRunOptions(
         responsesClient: settings.responsesClient,
         multimodal: settings.multimodal,
         vision: configuredCaptionModel(settings),
-        imageGeneration: settings.imageGeneration && selfieTurn
-          ? { ...settings.imageGeneration, quality: "medium" as const }
-          : settings.imageGeneration,
+        imageGeneration: image && selfieTurn ? { ...image, quality: "medium" as const, referenceImages } : image,
         reasoning: settings.reasoning,
         manualReasoning: settings.manualReasoning,
         contextWindowTokens,
@@ -1562,7 +1536,7 @@ export async function buildAgentRunOptions(
           const route = chatImageMode === "caption" ? { mode: "caption" as const } : imageRoute;
           const historical = await withHistoricalImageAttachments(rebuilt, compactedInput, deps, route);
           return route.mode === "direct"
-            ? withCharacterReferenceImages(withDirectImageAttachments(historical, compactedInput), chatImageMode ? xilianReferences : [])
+            ? withDirectImageAttachments(historical, compactedInput)
             : route.mode === "caption"
               ? await withCaptionedImageAttachments(historical, compactedInput, deps)
               : withImageRejectNotice(historical, compactedInput, route.reason);

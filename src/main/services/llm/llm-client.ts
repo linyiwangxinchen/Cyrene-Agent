@@ -1,13 +1,13 @@
 import type { ModelSettings } from "../../settings/model-settings";
-import { getAdapterForConfig, generateChatWithAiSdk, streamChatWithSdk } from "../../orchestrator/vendors";
+import { getAdapterForConfig, streamChatWithSdk } from "../../orchestrator/vendors";
 import type {
   ChatResponse,
   StructuredOutputRequest,
   VendorConfig,
 } from "../../orchestrator/vendors";
 import { AgentRuntimeError } from "../../orchestrator/agent-runtime-error";
-import { streamChatWithAiSdk } from "../../orchestrator/vendors/model-runtime";
-import { isDeepSeekMessagesModel } from "../../orchestrator/vendors/streaming-connection-test";
+import { requestText } from "../../orchestrator/vendors/text-request";
+import { textVendorConfig } from "../../orchestrator/vendors/text-config";
 import { fitModelRequestToWindow } from "../../orchestrator/harness/request-budget";
 import {
   createVisibleStreamFilter,
@@ -66,23 +66,6 @@ export type LlmRequestSettings = Pick<
   "provider" | "baseUrl" | "model" | "apiKey" | "explicitTransport" | "reasoning" | "manualReasoning"
 > & Pick<Partial<ModelSettings>, "contextWindowTokens" | "responsesNative" | "responsesClient" | "thinkingOverride" | "disableMaxToken">;
 
-function buildVendorConfig(settings: LlmRequestSettings): VendorConfig {
-  return {
-    provider: settings.provider,
-    baseUrl: settings.baseUrl,
-    model: settings.model,
-    apiKey: settings.apiKey,
-    explicitTransport: settings.explicitTransport,
-    reasoning: settings.reasoning,
-    manualReasoning: settings.manualReasoning,
-    contextWindowTokens: settings.contextWindowTokens,
-    responsesNative: settings.responsesNative,
-    responsesClient: settings.responsesClient,
-    thinkingOverride: settings.thinkingOverride,
-    disableMaxToken: settings.disableMaxToken,
-  };
-}
-
 function recordModelUsage(model: string, response: ChatResponse): void {
   recordRequest(model);
   if (response.usage) {
@@ -118,7 +101,7 @@ export function createLlmClient(): LlmClient {
       );
     }
 
-    const cfg = buildVendorConfig(settings);
+    const cfg = textVendorConfig(settings);
 
     try {
       const adapter = getAdapterForConfig(cfg);
@@ -191,17 +174,13 @@ export function createLlmClient(): LlmClient {
     structuredValue?: unknown;
   }> {
     const cfg: VendorConfig = {
-      ...buildVendorConfig(settings),
+      ...textVendorConfig(settings),
       reasoning: reasoningOverride ?? settings.reasoning,
     };
     const adapter = getAdapterForConfig(cfg);
-    const useStream = adapter.transport === "responses"
-      || adapter.transport === "anthropic" && isDeepSeekMessagesModel(cfg.model);
     const chatRequest = {
-      model: cfg.model,
       messages,
       ...(temperature !== undefined ? { temperature } : {}),
-      stream: useStream,
       ...(options?.structuredOutput ? { structuredOutput: options.structuredOutput } : {}),
       ...(options?.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
       ...(options?.extraBody ? { extraBody: options.extraBody } : {}),
@@ -209,17 +188,14 @@ export function createLlmClient(): LlmClient {
 
     const startTime = Date.now();
     console.log(
-      `[TIMING] ${label} START (non-stream) model=${JSON.stringify(settings.model)} timeout=${timeoutMs}ms msgLen=${messages.length} sysLen=${messages[0]?.content?.length ?? 0}`,
+      `[TIMING] ${label} START (text) model=${JSON.stringify(settings.model)} timeout=${timeoutMs}ms msgLen=${messages.length} sysLen=${messages[0]?.content?.length ?? 0}`,
     );
 
     try {
-      // 部分 Responses 服务只接受流式；DeepSeek Messages 的非流式 thinking 缺少
-      // Anthropic 签名。使用完整流式协议收集正文，不伪造签名，也不在失败后重复生成。
-      const generate = useStream ? streamChatWithAiSdk : generateChatWithAiSdk;
-      const parsed = await generate({
+      const parsed = await requestText({
         adapter,
         config: cfg,
-        request: fitModelRequestToWindow(adapter, cfg, chatRequest),
+        request: chatRequest,
         timeoutMs,
         signal,
         onStreamActivity: options?.onStreamActivity,

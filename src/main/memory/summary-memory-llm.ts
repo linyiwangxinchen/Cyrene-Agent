@@ -37,7 +37,6 @@ export async function summarizeMemory(input: {
     operation: "summary",
     systemPrompt,
     userPrompt,
-    maxOutputTokens: 3000,
     signal: input.signal,
     parseSchema: parseSummaryMemoryResult,
     validateBusiness: (value) => validateSummaryMemoryBusiness(value, {

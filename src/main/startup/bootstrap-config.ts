@@ -1,3 +1,4 @@
+import { textVendorConfig } from "../orchestrator/vendors/text-config";
 import type { BrowserWindow } from "electron";
 import { IPC } from "../../shared/ipc-channels";
 import type { GeneralSettings } from "../settings/general-settings";
@@ -128,8 +129,7 @@ export function bootstrapConfigGetters(ctx: BootstrapConfigContext): void {
   setCallSettings(
     () => {
       const s = resolveModelSettingsProfile(loadModelSettings());
-      return { provider: s.provider, baseUrl: s.baseUrl, model: s.model, apiKey: s.apiKey, explicitTransport: s.explicitTransport, responsesClient: s.responsesClient,
-        contextWindowTokens: s.contextWindowTokens };
+      return textVendorConfig(s);
     },
     () => {
       const s = loadGeneralSettings();

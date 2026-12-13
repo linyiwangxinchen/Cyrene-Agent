@@ -3,7 +3,9 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { jsonSchema, tool, type ModelMessage, type ToolSet } from "ai";
 import { AgentRuntimeError } from "../agent-runtime-error";
-import { checkResponsesTotalOutputLimit, fitAnthropicThinking } from "./output-token-limit";
+import { fitAnthropicThinking } from "./output-token-limit";
+import { imageGenerationReady } from "../../../shared/image-generation";
+import { IMAGE_TOOL } from "./image-service";
 import { modelMessageOrigin, projectModelHistory, type HistoryProjectionDiagnostic } from "./model-history";
 import { dumpRequest } from "./prompt-dump";
 import { createStreamActivityFetch } from "./sdk-stream/stream-activity-fetch";
@@ -15,35 +17,22 @@ const STRUCTURAL_FIELDS = new Set(["model", "messages", "input", "system", "inst
 const POLICY_FIELDS = ["temperature", "top_p", "frequency_penalty", "repetition_penalty", "max_tokens",
   "max_completion_tokens", "max_output_tokens", "tool_choice", "thinking", "enable_thinking", "reasoning_effort", "reasoning", "include"];
 
-/**
- * `gpt-image-2` was used by older local profiles. Responses image generation
- * currently exposes the GPT Image 2.5 model IDs; normalize the old alias at
- * the wire boundary so an existing profile does not fail with invalid_value.
- */
-export function normalizeImageGenerationModel(model: string): string {
-  const value = model.trim();
-  return /^gpt-image-2$/i.test(value) ? "gpt-image-2.5-flare" : value;
-}
+export { normalizeImageGenerationModel } from "./image-service";
 
 /** 复用现有厂商策略；消息与工具的编解码始终交给 SDK。 */
 export function prepareModelCall(input: {
   adapter: ChatVendorAdapter; config: VendorConfig; request: ChatRequest; stream: boolean;
   onStreamActivity?: () => void;
+  fetchFn?: typeof fetch;
   onHistoryDiagnostic?: (diagnostic: HistoryProjectionDiagnostic) => void;
   onRequest?: (traceId: string) => void;
   onResponseStatus?: (status: number) => void;
   onRefusal?: (reason: string) => void;
 }) {
   const { adapter, config, request } = input;
-  const imageGeneration = request.imageGeneration?.enabled ? request.imageGeneration : undefined;
-  if (imageGeneration && adapter.transport !== "responses") {
-    throw new AgentRuntimeError("E_MODEL_RESPONSE_PARSE_FAILED", "图片生成当前只支持 Responses 协议");
-  }
-  if (imageGeneration && !normalizeImageGenerationModel(imageGeneration.model)) {
-    throw new AgentRuntimeError("E_MODEL_RESPONSE_PARSE_FAILED", "图片生成模型不能为空");
-  }
+  const imageGeneration = imageGenerationReady(request.imageGeneration);
   if ((request.tools ?? []).some(spec => spec.name === "image_generation")) {
-    throw new AgentRuntimeError("E_MODEL_RESPONSE_PARSE_FAILED", "本地工具名 image_generation 与原生图片生成工具冲突");
+    throw new AgentRuntimeError("E_MODEL_RESPONSE_PARSE_FAILED", "本地工具名 image_generation 与内置图片生成工具冲突");
   }
   for (const key of Object.keys(request.extraBody ?? {})) {
     if (STRUCTURAL_FIELDS.has(key)) throw new AgentRuntimeError("E_MODEL_RESPONSE_PARSE_FAILED", `额外参数不能覆盖会话结构：${key}`);
@@ -52,15 +41,8 @@ export function prepareModelCall(input: {
   const policyHttp = adapter.buildRequest({ ...request, messages: [], stream: input.stream }, config);
   const policy = JSON.parse(policyHttp.body) as Record<string, unknown>;
   const controls = Object.fromEntries(Object.entries(policy).filter(([key]) => !STRUCTURAL_FIELDS.has(key)));
-  if (imageGeneration) {
-    // Image-capable relays may map the main model's reasoning effort to an
-    // image `complexity` field. GPT Image 2.5 relays commonly reject values
-    // such as `medium`; image generation has its own quality control, so do
-    // not inherit the conversation reasoning knob into this tool call.
-    for (const key of ["reasoning", "reasoning_effort", "thinking", "enable_thinking"]) delete controls[key];
-    checkResponsesTotalOutputLimit(controls, request, policyHttp.url);
-  }
-  const delegate = input.onStreamActivity ? createStreamActivityFetch(input.onStreamActivity, fetch) : fetch;
+  const transportFetch = input.fetchFn ?? fetch;
+  const delegate = input.onStreamActivity ? createStreamActivityFetch(input.onStreamActivity, transportFetch) : transportFetch;
   const toolImageData = new Set<string>();
   const compatibilityFetch: typeof fetch = async (url, init) => {
     const original = new Request(url, init);
@@ -128,17 +110,11 @@ export function prepareModelCall(input: {
         ? createOpenAI({ baseURL, apiKey: config.apiKey, fetch: compatibilityFetch }).chat(request.model)
         : createOpenAICompatible({ name: "cyrene", baseURL, apiKey: config.apiKey, fetch: compatibilityFetch,
           includeUsage: true, supportedUrls: () => ({ "image/*": [/^https?:\/\//] }) })(request.model);
-  const tools: ToolSet = Object.fromEntries((request.tools ?? []).map(spec => [spec.name, tool({
+  const specs = imageGeneration ? [...request.tools ?? [], IMAGE_TOOL] : request.tools ?? [];
+  const tools: ToolSet = Object.fromEntries(specs.map(spec => [spec.name, tool({
     description: spec.description, inputSchema: jsonSchema<Record<string, unknown>>(spec.parameters),
     ...(adapter.transport !== "anthropic" ? { strict: false } : {}),
   })]));
-  if (imageGeneration) {
-    tools.image_generation = openai!.tools.imageGeneration({ model: normalizeImageGenerationModel(imageGeneration.model), outputFormat: "png",
-      // Some OpenAI-compatible Responses gateways reject the documented
-      // `auto` enum even though the upstream API accepts it. Use a concrete
-      // baseline that works for both the official API and configured relays.
-      size: "1024x1024", quality: imageGeneration.quality ?? "low", partialImages: 0 });
-  }
   const choice = policy.tool_choice;
   const named = typeof choice === "object" && choice !== null
     ? (choice as { name?: string; function?: { name?: string } }).name ?? (choice as { function?: { name?: string } }).function?.name

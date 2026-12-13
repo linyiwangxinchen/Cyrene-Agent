@@ -11,6 +11,8 @@ export interface ModelRetryAttemptInput {
   onStreamActivity: () => void;
   /** 用户可见文本或推理开始输出后禁止重发。 */
   onVisibleDelta: () => void;
+  /** 成图可能已计费。切换到成图空闲时间，任何错误均不得重放文本或图片。 */
+  onImageStart: () => void;
   retryNumber: number;
 }
 
@@ -61,7 +63,7 @@ export async function runModelRequestWithRetry<T>(
     : 5;
   let activeRetryNumber = 0;
   let statusActive = false;
-  let visibleOutput = false;
+  let committed = false;
 
   const emitStatus = (status: ModelRetryStatus): void => {
     statusActive = status.phase !== "cleared";
@@ -88,28 +90,34 @@ export async function runModelRequestWithRetry<T>(
       const controller = new AbortController();
       let idleTimer: ReturnType<typeof setTimeout> | undefined;
       let idleTimedOut = false;
+      let idleTimeoutMs = options.idleTimeoutMs;
       const onCallerAbort = () => controller.abort();
       const resetIdleTimer = () => {
         if (idleTimer !== undefined) clearTimeout(idleTimer);
-        if (options.idleTimeoutMs > 0) {
+        if (idleTimeoutMs > 0) {
           idleTimer = setTimeout(() => {
             idleTimedOut = true;
             controller.abort();
-          }, options.idleTimeoutMs);
+          }, idleTimeoutMs);
         }
       };
       const onStreamActivity = () => resetIdleTimer();
       const onVisibleDelta = () => {
-        visibleOutput = true;
+        committed = true;
         onStreamActivity();
         clearStatus();
+      };
+      const onImageStart = () => {
+        // Images API can be silent until the complete PNG is ready. The caller's whole-turn deadline still applies.
+        if (idleTimeoutMs > 0) idleTimeoutMs = Math.max(idleTimeoutMs, 180_000);
+        onVisibleDelta();
       };
       options.signal?.addEventListener("abort", onCallerAbort, { once: true });
       if (options.signal?.aborted) onCallerAbort();
       resetIdleTimer();
 
       try {
-        return await attempt({ signal: controller.signal, onStreamActivity, onVisibleDelta, retryNumber });
+        return await attempt({ signal: controller.signal, onStreamActivity, onVisibleDelta, onImageStart, retryNumber });
       } catch (originalError) {
         if (options.signal?.aborted) throw originalError;
         if (originalError instanceof TranscriptCompactionRequiredError) throw originalError;
@@ -119,7 +127,7 @@ export async function runModelRequestWithRetry<T>(
         const failure = findModelFailure(error);
         // 重发相同的输入无法解除上下文或请求体大小限制。
         const acceptedProtocolFailure = failure?.retryable === false && failure.status !== undefined && failure.status >= 200 && failure.status < 300;
-        if (visibleOutput || acceptedProtocolFailure || failure?.category === "CONTEXT_LIMIT" || failure?.category === "PAYLOAD_TOO_LARGE"
+        if (committed || acceptedProtocolFailure || failure?.category === "CONTEXT_LIMIT" || failure?.category === "PAYLOAD_TOO_LARGE"
           || failure?.status === 413) throw error;
 
         if (retryNumber >= maxRetries) throw error;

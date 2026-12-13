@@ -151,7 +151,6 @@ export async function extractWikiClaims(input: {
       operation: "wiki",
       systemPrompt: SYSTEM_PROMPT,
       userPrompt,
-      maxOutputTokens: 5000,
       signal,
       parseSchema: parseWikiExtractionResult,
       validateBusiness: validateWikiExtractionBusiness,

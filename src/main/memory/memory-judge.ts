@@ -1,5 +1,5 @@
 import { MemoryCandidate, L0_FIELD_DESCRIPTIONS, MemoryJudgeTurn } from "./memory-types"
-import { invokeMemoryStructuredOutput, getDefaultMaxOutputTokens } from "./memory-llm-client"
+import { invokeMemoryStructuredOutput } from "./memory-llm-client"
 import { loadMemoryModelConfig } from "./memory-llm-shared"
 import { parseMemoryJudgeResult, validateMemoryJudgeBusiness, MemoryJudgeResult } from "./memory-schemas"
 import { MEMORY_MENTION_KIND_GUIDANCE } from "./memory-mention-types"
@@ -159,7 +159,6 @@ export class MemoryJudge {
         operation: "judge",
         systemPrompt,
         userPrompt,
-        maxOutputTokens: getDefaultMaxOutputTokens("judge"),
         parseSchema: parseMemoryJudgeResult,
         validateBusiness: validateMemoryJudgeBusiness,
         config,

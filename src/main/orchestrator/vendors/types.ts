@@ -7,6 +7,7 @@ import type { ManualReasoningConfig } from "../../../shared/manual-reasoning";
 import type { PromptLayerMetadata } from "../prompt-layers";
 import type { ProviderCapability, Transport } from "../../../shared/vendor-registry/types";
 import type { AssistantContent } from "ai";
+import type { ImageGenerationSettings } from "../../../shared/image-generation";
 import type { GeneratedImageOutput } from "../../../shared/generated-image";
 import type { GeneratedImageAttachment } from "../../../shared/generated-image";
 import type { PendingChatAttachment } from "../../../shared/chat-types";
@@ -185,9 +186,9 @@ export interface ChatRequest {
   imageGeneration?: ImageGenerationRequestConfig;
 }
 
-export interface ImageGenerationRequestConfig {
-  enabled: boolean;
-  model: string;
+export interface ImageGenerationRequestConfig extends ImageGenerationSettings {
+  /** Host-only inline character references for this turn. Never written to a profile. */
+  referenceImages?: readonly string[];
   /** 缺省 low；昔涟自拍用 medium，细节（耳朵、角饰）更清楚。 */
   quality?: "low" | "medium" | "high";
 }

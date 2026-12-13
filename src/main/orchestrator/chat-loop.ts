@@ -200,10 +200,11 @@ export async function runChatLoop(options: ChatLoopOptions): Promise<AgentLoopRe
     return options.adapter.applyCacheHints?.(request, vendorConfig) ?? request;
   };
 
-  const invokeNonStreaming = async (request: ChatRequest, signal: AbortSignal): Promise<ChatResponse> => {
+  const invokeNonStreaming = async (request: ChatRequest, attempt: ModelRetryAttemptInput): Promise<ChatResponse> => {
     return (options.generateChat ?? generateChatWithAiSdk)({
       adapter: options.adapter, request: { ...request, stream: false }, config: vendorConfig,
-      timeoutMs: remainingBudget(), signal,
+      timeoutMs: remainingBudget(), signal: attempt.signal,
+      onImageStart: attempt.onImageStart, onStreamActivity: attempt.onStreamActivity,
     });
   };
 
@@ -276,6 +277,7 @@ export async function runChatLoop(options: ChatLoopOptions): Promise<AgentLoopRe
         timeoutMs: remainingBudget(),
         signal: attempt.signal,
         onStreamActivity: attempt.onStreamActivity,
+        onImageStart: attempt.onImageStart,
         onDelta,
       });
       emitTextDelta(timePrefixFilter.finish());
@@ -316,14 +318,14 @@ export async function runChatLoop(options: ChatLoopOptions): Promise<AgentLoopRe
   let forceNonStreaming = false;
   const invokeWithStreamFallback = async (request: ChatRequest, attempt: ModelRetryAttemptInput) => {
     if (forceNonStreaming) {
-      return { response: await invokeNonStreaming(request, attempt.signal), needsReveal: true };
+      return { response: await invokeNonStreaming(request, attempt), needsReveal: true };
     }
     try {
       return await invokeStreaming(request, attempt);
     } catch (error) {
       if (!(error instanceof StreamUnavailableError) || emittedStreamContent) throw error;
       forceNonStreaming = true;
-      return { response: await invokeNonStreaming(request, attempt.signal), needsReveal: true };
+      return { response: await invokeNonStreaming(request, attempt), needsReveal: true };
     }
   };
 

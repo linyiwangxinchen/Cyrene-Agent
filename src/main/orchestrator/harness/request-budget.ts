@@ -1,3 +1,5 @@
+import { imageGenerationReady } from "../../../shared/image-generation";
+import { IMAGE_TOOL } from "../vendors/image-service";
 import { composePromptLayers, type PromptLayers } from "../prompt-layers";
 import { getAdapterForConfig } from "../vendors";
 import { modelMessageOrigin, projectModelHistory } from "../vendors/model-history";
@@ -58,7 +60,9 @@ export function resolveRequestOutputLimits(
     throw createTranscriptCompactionRequiredError(undefined, "output_limit_disabled");
   }
   // 未声明上限的老中转可能仅接受 4096。已知服务有足够空间时沿用厂商默认。
-  const automaticLimit = bounds?.automaticLimit ?? bounds?.fieldMaximum ?? 4096;
+  // 推理模型的上限还包括思考内容。已开启推理的 GPT 中转与主对话共享预算，保留显式的小上限。
+  const gptReasoning = transport !== "anthropic" && /^gpt-[56](?:[.-]|$)/i.test(vendor.model.trim()) && vendor.reasoning?.mode === "on";
+  const automaticLimit = bounds?.automaticLimit ?? bounds?.fieldMaximum ?? (gptReasoning ? 32_768 : 4096);
   const desired = requested ?? (transport === "anthropic" ? anthropicDefault : needsLimit ? automaticLimit : undefined);
   const maxTokens = desired !== undefined ? Math.min(desired, output, bounds?.fieldMaximum ?? Infinity) : undefined;
   return { ...(maxTokens !== undefined ? { maxTokens } : {}),
@@ -89,16 +93,12 @@ export function computeComposedRequestBudget(
 }
 
 function requestToolSchemas(adapter: ChatVendorAdapter, vendorConfig: VendorConfig, tools: ToolSpec[]): object[] {
-  const schemas: object[] = tools.map(({ name, description, parameters }) => {
+  const specs = imageGenerationReady(vendorConfig.imageGeneration) ? [...tools, IMAGE_TOOL] : tools;
+  return specs.map(({ name, description, parameters }) => {
     if (adapter.transport === "anthropic") return { name, description, input_schema: parameters };
     const fn = { name, description, parameters, strict: false };
     return adapter.transport === "responses" ? { type: "function", ...fn } : { type: "function", function: fn };
   });
-  if (adapter.transport === "responses" && vendorConfig.imageGeneration?.enabled) {
-    schemas.push({ type: "image_generation", model: vendorConfig.imageGeneration.model, output_format: "png",
-      size: "1024x1024", quality: vendorConfig.imageGeneration.quality ?? "low", partial_images: 0 });
-  }
-  return schemas;
 }
 
 /** 输出需要借用预留以外的空间时，用实际消息投影的文本字节数及图片成本保守估算。 */

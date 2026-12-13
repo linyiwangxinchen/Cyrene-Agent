@@ -389,7 +389,7 @@
     el("discover-bar").disabled = !config.bars.length;
     el("discover").disabled = !state || busy || !config.bars.length;
     el("save").disabled = !state || busy;
-    el("model-profile").disabled = !state || busy;
+    el("model-profile").disabled = !state || busy || !profileCatalog.available;
     el("read").disabled = !state || busy;
     const canEditAuth = state?.auth?.available && !busy;
     el("auth-cookie").disabled = !state?.auth?.available || actionBusy;

@@ -4,7 +4,7 @@ import { candidateSources } from "./memory-source-policy"
 import { appendMemoryTrace } from "./memory-trace"
 import { memoryStore } from "./memory-store"
 import type { ConflictLog, L2Memory, MemoryEvidence } from "./memory-types"
-import { invokeMemoryStructuredOutput, getDefaultMaxOutputTokens } from "./memory-llm-client"
+import { invokeMemoryStructuredOutput } from "./memory-llm-client"
 import { parseMemoryResolveResult, validateMemoryResolveBusiness } from "./memory-schemas"
 
 export type MemoryConflictResolutionType =
@@ -126,7 +126,6 @@ export async function resolvePayload(
     operation: "resolve",
     systemPrompt,
     userPrompt,
-    maxOutputTokens: getDefaultMaxOutputTokens("resolve"),
     parseSchema: parseMemoryResolveResult,
     validateBusiness: validateMemoryResolveBusiness,
   })

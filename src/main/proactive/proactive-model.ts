@@ -1,5 +1,6 @@
 import { recordUsage, recordRequest } from "../token-usage-store";
-import { fitModelRequestToWindow } from "../orchestrator/harness/request-budget";
+import { requestText } from "../orchestrator/vendors/text-request";
+import { getModelRequestDiagnostics } from "../../shared/model-request-diagnostics";
 import { TranscriptCompactionRequiredError } from "../../shared/transcript-compaction-error";
 import {
   getAdapterForConfig,
@@ -7,8 +8,6 @@ import {
   type VendorConfig,
 } from "../orchestrator/vendors";
 import { parseComposedMessage, parseProactiveDecision, type ProactiveModelDecision } from "./proactive-prompt";
-import { resolveConfiguredReasoningCapability } from "../../shared/manual-reasoning";
-import { isExplicitStreamRequired } from "../orchestrator/vendors/stream-support";
 
 export type ProactiveModelResult =
   | ProactiveModelDecision
@@ -36,43 +35,11 @@ export async function runProactiveModel(input: RunProactiveModelInput): Promise<
     return { kind: "error", reason: "tool_content_forbidden" };
   }
 
-  const adapter = getAdapterForConfig(input.settings);
-  const reasoning = resolveConfiguredReasoningCapability(adapter.capability.id, input.settings.model, input.settings.manualReasoning);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(1, input.timeoutMs));
   try {
-    const bounded = fitModelRequestToWindow(adapter, input.settings, {
-      model: input.settings.model, messages: input.messages, stream: false,
-      // 推理和正文共享输出额度，预留与主请求相同的 8192 基础预算，再按窗口约束缩小。
-      maxTokens: reasoning.control !== "none" && input.settings.reasoning?.mode !== "off" ? 8192 : 600,
+    const parsedResponse = await requestText({
+      adapter: getAdapterForConfig(input.settings), config: input.settings,
+      request: { messages: input.messages }, timeoutMs: input.timeoutMs, fetchFn: input.fetchFn,
     });
-    const request = adapter.buildRequest(bounded, input.settings);
-    const response = await (input.fetchFn ?? fetch)(request.url, {
-      method: "POST",
-      headers: request.headers,
-      body: request.body,
-      signal: controller.signal,
-    });
-    let parsedResponse;
-    if (!response.ok) {
-      // Same explicit refusal rule as chat. Never retry a generation, a partial
-      // response, a network error or a caller-supplied HTTP transport elsewhere.
-      if (input.fetchFn || ![400, 422].includes(response.status) || !isExplicitStreamRequired({
-        status:response.status, responseBody:(await response.text()).slice(0,8192),
-      })) return { kind: "error", reason: `http_${response.status}` };
-      controller.signal.throwIfAborted();
-      const { streamChatWithAiSdk } = await import("../orchestrator/vendors/model-runtime.js");
-      parsedResponse = await streamChatWithAiSdk({ adapter, config:input.settings,
-        request:{...bounded,stream:true}, timeoutMs:input.timeoutMs, signal:controller.signal });
-    } else {
-      try {
-        parsedResponse = adapter.parseResponse(await response.json());
-      } catch {
-        if (controller.signal.aborted) return { kind:"error", reason:"timeout" };
-        return { kind: "invalid", reason: "invalid_provider_response" };
-      }
-    }
-    controller.signal.throwIfAborted();
     recordRequest(input.settings.model);
     if (parsedResponse.usage) {
       recordUsage(parsedResponse.usage.input, parsedResponse.usage.output, 1, parsedResponse.usage.cachedInput, input.settings.model, parsedResponse.usage.cacheCreation);
@@ -84,9 +51,11 @@ export async function runProactiveModel(input: RunProactiveModelInput): Promise<
       : parseProactiveDecision(parsedResponse.text ?? "");
   } catch (error) {
     if (error instanceof TranscriptCompactionRequiredError) return { kind: "error", reason: error.reason };
-    const name = error instanceof Error ? error.name : "";
-    return { kind: "error", reason: controller.signal.aborted || name === "AbortError" ? "timeout" : "network_error" };
-  } finally {
-    clearTimeout(timer);
+    const { category, httpStatus } = getModelRequestDiagnostics(error);
+    if (category === "TIMEOUT" || category === "CANCELLED") return { kind: "error", reason: "timeout" };
+    if (category === "OUTPUT_LIMIT") return { kind: "invalid", reason: "output_token_limit" };
+    if (httpStatus && httpStatus >= 400) return { kind: "error", reason: "http_" + httpStatus };
+    if (category === "RESPONSE_FORMAT" || httpStatus === 200) return { kind: "invalid", reason: "invalid_provider_response" };
+    return { kind: "error", reason: "network_error" };
   }
 }

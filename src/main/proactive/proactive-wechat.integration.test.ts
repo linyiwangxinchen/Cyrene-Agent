@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
+import { sseResponse, streamEvents } from "../orchestrator/vendors/sdk-stream/model-fixtures";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -101,11 +102,8 @@ async function startWechat(journal: ConversationJournalService, reply: (requestI
       const requestIndex = compose ? modelRequests.length - 1 : modelRequests.push(JSON.parse(body)) - 1;
       if (compose) composeRequests.push(JSON.parse(body));
       const text = compose ? reply(requestIndex) : JSON.stringify({ decision: "send", plan: `plan-${requestIndex}` });
-      return new Response(JSON.stringify({
-        id: "fixture-response", status: "completed",
-        output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text }] }],
-        usage: { input_tokens: 100, output_tokens: 30 },
-      }));
+      expect(JSON.parse(body).stream).toBe(true);
+      return sseResponse(streamEvents("responses", { text }));
     }
     throw new Error("Unexpected network destination");
   }));
@@ -197,7 +195,8 @@ describe("assembled proactive WeChat delivery", () => {
 
     expect(modelRequests).toHaveLength(1);
     expect(modelRequests[0].model).toBe("gpt-6.1-sol");
-    expect(modelRequests[0].max_output_tokens).toBe(8192);
+    expect(modelRequests[0].max_output_tokens).toBe(32_768);
+    expect(modelRequests[0].reasoning).toMatchObject({ effort: "high" });
     const firstPrompt = JSON.stringify(modelRequests[0]);
     expect(firstPrompt).toContain(userText);
     expect(firstPrompt).toContain(priorText);

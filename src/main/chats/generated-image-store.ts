@@ -126,7 +126,7 @@ function decodePng(image: GeneratedImageOutput): Buffer {
   }
   const maxEncodedLength = Math.ceil(GENERATED_IMAGE_MAX_BYTES / 3) * 4;
   if (image.base64.length === 0 || image.base64.length > maxEncodedLength
-    || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(image.base64)) {
+    || image.base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(image.base64)) {
     throw new Error("生成图片编码无效或超过 20 MiB");
   }
   const bytes = Buffer.from(image.base64, "base64");

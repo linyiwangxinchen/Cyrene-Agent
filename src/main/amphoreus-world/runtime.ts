@@ -22,7 +22,7 @@ export function createAmphoreusRuntime(store: XilianWorldStore) {
     timezone: () => resolveChatContextTimezone(loadUserProfile().timezone),
     configured: () => { const config = settings(); return Boolean(config.model?.trim() && config.apiKey?.trim()); },
     generate: async (messages, signal) => {
-      const result = await client.chatNonStream(settings(), messages, 0.7, AMPHOREUS_REQUEST_TIMEOUT_MS, requestLabel(messages), undefined, { maxTokens: 6000 }, signal);
+      const result = await client.chatNonStream(settings(), messages, 0.7, AMPHOREUS_REQUEST_TIMEOUT_MS, requestLabel(messages), undefined, undefined, signal);
       return result.refusal ? "" : result.text;
     },
   });

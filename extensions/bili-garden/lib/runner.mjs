@@ -393,7 +393,7 @@ export class GardenRunner {
       goal,
       context,
       personaMode: "chat",
-      ...(cfg.modelProfileId ? { modelProfileId: cfg.modelProfileId } : {}),
+      ...(cfg.modelProfileId && this.llm.supportsModelProfileSelection !== false ? { modelProfileId: cfg.modelProfileId } : {}),
       tools,
       purpose: `bili-${run.kind}`,
       maxRounds: cfg.maxRounds,

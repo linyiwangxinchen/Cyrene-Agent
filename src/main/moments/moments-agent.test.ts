@@ -1,4 +1,5 @@
 // moments-agent 契约测试：prompt 构建、决策解析、后台模型调用与决策产出（不落库）。
+import { jsonResponse, sseResponse, streamEvents } from "../orchestrator/vendors/sdk-stream/model-fixtures";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MOMENT_MAX_COMMENT_TEXT_LENGTH,
@@ -9,24 +10,14 @@ import {
 } from "../../shared/moments-types";
 
 const mocks = vi.hoisted(() => ({
-  buildRequest: vi.fn(),
-  parseResponse: vi.fn(),
   recordUsage: vi.fn(),
   recordRequest: vi.fn(),
 }));
 
-vi.mock("../orchestrator/vendors", () => ({
-  getAdapterForConfig: () => ({
-    id: "openai", transport: "openai",
-    buildRequest: mocks.buildRequest,
-    parseResponse: mocks.parseResponse,
-  }),
-}));
 
 vi.mock("../token-usage-store", () => ({ recordUsage: mocks.recordUsage, recordRequest: mocks.recordRequest }));
 
 import {
-  MOMENTS_MODEL_MAX_TOKENS,
   buildPostGenerationMessages,
   buildReactionMessages,
   buildReplyMessages,
@@ -207,16 +198,11 @@ describe("runMomentsModel", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.buildRequest.mockImplementation((request: unknown) => ({
-      url: "https://example.test/chat",
-      headers: { Authorization: "Bearer secret" },
-      body: JSON.stringify(request),
-    }));
   });
 
-  it("发出非流式、限长、无工具的请求并记录 token 用量", async () => {
-    mocks.parseResponse.mockReturnValue({ text: '{"like":true}', usage: { input: 12, output: 8 } });
-    const fetchFn = vi.fn(async () => new Response("{}", { status: 200 }));
+  it("沿用主接口流式预算、禁用工具并记录 token 用量", async () => {
+    const fetchFn = vi.fn(async (_url: string, _init?: RequestInit) =>
+      sseResponse(streamEvents("openai", { text: '{"like":true}' }), true));
 
     const result = await runMomentsModel({
       settings: SETTINGS,
@@ -228,12 +214,13 @@ describe("runMomentsModel", () => {
       fetchFn,
     });
 
-    const request = mocks.buildRequest.mock.calls[0][0] as Record<string, unknown>;
-    expect(request.stream).toBe(false);
-    expect(request.maxTokens).toBe(MOMENTS_MODEL_MAX_TOKENS);
+    const request = JSON.parse(String(fetchFn.mock.calls[0][1]?.body));
+    expect(request.stream).toBe(true);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(request.max_tokens ?? Infinity).toBeGreaterThan(600);
     expect(request).not.toHaveProperty("tools");
     expect(result).toEqual({ kind: "text", text: '{"like":true}' });
-    expect(mocks.recordUsage).toHaveBeenCalledWith(12, 8, 1, undefined, "model", undefined);
+    expect(mocks.recordUsage).toHaveBeenCalledWith(3, 2, 1, 0, "model", undefined);
   });
 
   it("含 tool 内容的消息直接拒绝，不发起网络请求", async () => {
@@ -264,14 +251,11 @@ describe("runMomentsModel", () => {
       fetchFn: vi.fn(async () => new Response("bad", { status: 503 })),
     })).resolves.toEqual({ kind: "error", reason: "http_503" });
 
-    mocks.parseResponse.mockImplementation(() => {
-      throw new Error("unexpected shape");
-    });
     await expect(runMomentsModel({
       settings: SETTINGS,
       messages: [{ role: "system", content: "system" }],
       timeoutMs: 1_000,
-      fetchFn: vi.fn(async () => new Response("{}", { status: 200 })),
+      fetchFn: vi.fn(async () => jsonResponse({})),
     })).resolves.toEqual({ kind: "error", reason: "invalid_provider_response" });
   });
 

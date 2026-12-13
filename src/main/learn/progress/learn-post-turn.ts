@@ -5,7 +5,7 @@
  *
  * 策略：
  * - 非阻塞异步执行
- * - 调用轻量模型提取进度增量
+ * - 调用主模型提取进度增量
  * - 应用到 progress.md
  * - 失败仅 log warn，永不抛出异常上浮
  */
@@ -58,7 +58,7 @@ export async function runLearnPostTurnHook(deps: LearnPostTurnDeps): Promise<voi
 }
 
 async function updateProgressAsync(deps: LearnPostTurnDeps, workspace: ObsidianWorkspaceService): Promise<void> {
-  // 1. 轻量模型提取（quizEvidence 为本轮抽查实测作答，作为客观事实优先采信）
+  // 1. 主模型提取（quizEvidence 为本轮抽查实测作答，作为客观事实优先采信）
   const update = await extractProgress({
     adapter: deps.adapter,
     cfg: deps.cfg,

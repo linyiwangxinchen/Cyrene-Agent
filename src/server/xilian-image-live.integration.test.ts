@@ -9,6 +9,8 @@ import { createWebServer, type WebServerHandle } from "./index";
 const live = process.env.CYRENE_RUN_LIVE_IMAGE_TEST === "1";
 const liveUpstream = process.env.CYRENE_LIVE_IMAGE_UPSTREAM;
 const liveApiKey = process.env.CYRENE_LIVE_IMAGE_API_KEY;
+const liveTextUpstream = process.env.CYRENE_LIVE_TEXT_UPSTREAM;
+const liveTextApiKey = process.env.CYRENE_LIVE_TEXT_API_KEY;
 const LIVE_IMAGE = "给昔涟生成一张自拍图片，请实际调用图片生成工具并把图片返回到当前会话。";
 const ORDINARY_IMAGE = "请生成一张普通的海边日落风景图片，请实际调用图片生成工具并把图片返回到当前会话。";
 const resources: Array<{ close: () => Promise<void> }> = [];
@@ -35,7 +37,6 @@ function summarizeUpstreamResponse(raw: string): string {
           error: error ? {
             type: error.type,
             code: error.code,
-            message: error.message,
             param: error.param,
           } : undefined,
         });
@@ -70,7 +71,7 @@ async function startForwarder(upstreamBase: string): Promise<{ base: string; tra
       else if (Array.isArray(value)) headers.set(key, value.join(","));
     }
     try {
-      const upstream = await fetch(target, { method: request.method, headers, body: raw || undefined });
+      const upstream = await fetch(target, { method: request.method, headers, body: raw || undefined, redirect: "error" });
       const responseHeaders: Record<string, string> = {};
       upstream.headers.forEach((value, key) => { if (!['content-length', 'content-encoding', 'transfer-encoding'].includes(key)) responseHeaders[key] = value; });
       response.writeHead(upstream.status, responseHeaders);
@@ -108,21 +109,23 @@ async function json(response: Response): Promise<any> {
   try { return JSON.parse(text); } catch { return { raw: text }; }
 }
 
-const testLive = live && liveUpstream && liveApiKey ? it : it.skip;
+const testLive = live && liveUpstream && liveApiKey && liveTextUpstream && liveTextApiKey ? it : it.skip;
 
 describe("Linux Web real Xilian image request", () => {
   afterEach(async () => {
     for (const resource of resources.splice(0).reverse()) await resource.close();
   });
 
-  testLive("runs ordinary image generation and Xilian selfie through the same isolated Responses upstream", async () => {
+  testLive("routes chat and both image scenarios through independently configured Responses services", async () => {
     // These variables are test-only inputs. The Web runtime receives its model
     // profile through /api/model-profiles and never reads the host Codex config.
     const upstreamBase = liveUpstream!;
-    const apiKey = liveApiKey!;
+    const apiKey = liveTextApiKey!;
     const dataDir = await mkdtemp(path.join(os.tmpdir(), "cyrene-live-image-web-"));
     resources.push({ close: () => rm(dataDir, { recursive: true, force: true }) });
-    const forwarder = await startForwarder(upstreamBase);
+    const forwarder = await startForwarder(liveTextUpstream!);
+    const pictures = await startForwarder(upstreamBase);
+    resources.push({ close: () => closeServer(pictures.server) });
     resources.push({ close: () => closeServer(forwarder.server) });
     const handle: WebServerHandle = createWebServer({
       sharedCore: false,
@@ -152,7 +155,8 @@ describe("Linux Web real Xilian image request", () => {
       models: ["gpt-6-astra"],
       apiKey,
       explicitTransport: "responses",
-      imageGeneration: { enabled: true, model: "gpt-image-2.5-flare" },
+      imageGeneration: { enabled: true, model: "gpt-image-2.5-flare", baseUrl: pictures.base + "/responses",
+        responsesModel: "gpt-6-astra", apiKey: liveApiKey },
     };
     const profileResponse = await fetch(`${base}/api/model-profiles`, { method: "PUT", headers: auth, body: JSON.stringify({ profiles: [profile], defaultModelProfileId: profile.id }) });
     expect(profileResponse.status).toBeLessThan(300);
@@ -168,6 +172,7 @@ describe("Linux Web real Xilian image request", () => {
     await new Promise<void>((resolve, reject) => { socket.once("message", () => resolve()); socket.once("error", reject); });
     socket.on("message", value => events.push(JSON.parse(String(value))));
     for (const [index, prompt] of [ORDINARY_IMAGE, LIVE_IMAGE].entries()) {
+      pictures.trace.request = undefined;
       const start = events.length;
       const runResponse = await fetch(`${base}/api/agui/run`, { method: "POST", headers: auth, body: JSON.stringify({ sessionId: session.id, assistantTurnId: `live-assistant-${index}`, currentUser: { text: prompt } }) });
       expect((await json(runResponse)).success).toBe(true);
@@ -180,10 +185,11 @@ describe("Linux Web real Xilian image request", () => {
         check();
       });
       const error = events.slice(start).find(event => event.type === "RUN_ERROR");
-      if (error) throw new Error(`真实 Web 生图失败：${JSON.stringify({ prompt, error, trace: forwarder.trace })}`);
+      if (error) throw new Error(`Web 生图失败 ${JSON.stringify({ text: forwarder.trace.response?.status, image: pictures.trace.response?.status })}`);
+      expect(pictures.trace.request).toMatchObject({ url: "/v1/responses", tools: [{ type: "image_generation" }] });
       const persisted = await json(await fetch(`${base}/api/chat/sessions/${session.id}`, { headers: { cookie } })) as { messages?: Array<{ id?: string; attachments?: unknown[] }> };
       const assistant = persisted.messages?.find(message => message.id === `live-assistant-${index}`);
       expect(assistant?.attachments?.length, `场景未产生图片附件：${prompt}`).toBeGreaterThan(0);
     }
-  }, 300_000);
+  }, 500_000);
 });

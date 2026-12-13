@@ -3,7 +3,7 @@ import { memoryStore, type L0WritableField } from "./memory-store";
 import { selectOwnerL2Memories, selectOwnerProfileFields } from "./memory-owner-recall";
 import { candidateSources, memorySourceKey, normalizeMemorySources } from "./memory-source-policy";
 import { captureConsolidationSources } from "./memory-consolidation-sources";
-import { invokeMemoryStructuredOutput, getDefaultMaxOutputTokens } from "./memory-llm-client";
+import { invokeMemoryStructuredOutput } from "./memory-llm-client";
 import { parseMemoryReflectionResult, validateMemoryReflectionBusiness, type MemoryReflectionItem } from "./memory-schemas";
 
 const L1_FIELDS = new Set(["recentGoals", "recentPreferences", "currentProject"]);
@@ -47,7 +47,6 @@ export async function runMemoryReflection(assertGeneration: () => void): Promise
       fields: { L0: L0_FIELD_DESCRIPTIONS, L1: [...L1_FIELDS] },
       evidence: evidence.map(({ id, text }) => ({ sourceId: id, text })),
     }),
-    maxOutputTokens: getDefaultMaxOutputTokens("reflect"),
     parseSchema: parseMemoryReflectionResult,
     validateBusiness: validateMemoryReflectionBusiness,
   });

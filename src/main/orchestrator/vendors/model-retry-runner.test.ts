@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AgentRuntimeError } from "../agent-runtime-error";
 
 async function loadRunner() {
@@ -82,6 +82,31 @@ describe("runModelRequestWithRetry", () => {
       throw transientError();
     }, { provider: "test", model: "m", maxRetries: 2, idleTimeoutMs: 1_000 })).rejects.toThrow("模型暂不可用");
     expect(calls).toBe(3);
+  });
+
+  it("成图一旦开始就不重发，独立等待图片时仍可取消", async () => {
+    const { runModelRequestWithRetry } = await loadRunner();
+    const caller = new AbortController();
+    let count = 0;
+    vi.useFakeTimers();
+    try {
+      await expect(runModelRequestWithRetry(async ({ onImageStart, signal }) => {
+        count += 1;
+        onImageStart();
+        await vi.advanceTimersByTimeAsync(75_000);
+        expect(signal.aborted).toBe(false);
+        throw transientError();
+      }, { provider: "test", model: "m", maxRetries: 5, idleTimeoutMs: 60_000 })).rejects.toThrow("模型暂不可用");
+      expect(count).toBe(1);
+      await expect(runModelRequestWithRetry(async ({ onImageStart, signal }) => {
+        onImageStart();
+        caller.abort();
+        signal.throwIfAborted();
+      }, { provider: "test", model: "m", maxRetries: 5, idleTimeoutMs: 60_000, signal: caller.signal }))
+        .rejects.toMatchObject({ name: "AbortError" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("首次请求收到可见增量后不重发", async () => {

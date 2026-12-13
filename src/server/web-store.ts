@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { maskImageKey, mergeImageGeneration, migrateImageGeneration } from "../shared/image-generation";
 import { alignPresetApiBase } from "../shared/api-endpoint";
 import { isValidContextWindowTokens } from "../shared/vision-model";
 import { assertChatToneReviewPatch, normalizeChatToneReviewEnabled } from "../shared/preferences";
@@ -185,7 +186,8 @@ export class WebStore {
             chatToneReviewEnabled: normalizeChatToneReviewEnabled(parsed.settings?.general?.chatToneReviewEnabled) },
           config: { ...DEFAULT_CONFIG, ...(parsed.settings?.config ?? {}) },
           timeout: { testTimeout: 30_000, requestTimeout: 120_000, ...(parsed.settings?.timeout ?? {}) },
-          modelProfiles: (parsed.settings?.modelProfiles ?? []).map(normalizeWebProfile),
+          modelProfiles: (parsed.settings?.modelProfiles ?? []).map((profile: Record<string, unknown>) =>
+            normalizeWebProfile(profile.imageGeneration ? { ...profile, imageGeneration: migrateImageGeneration(profile) } : profile)),
         },
         sessions,
         sidebar: parsed.sidebar ?? emptySidebar(),
@@ -378,6 +380,7 @@ export class WebStore {
       const old = existing.get(String(profile.id ?? ""));
       if (profile.clearApiKey === true) profile.apiKey = "";
       else if (profile.apiKey === "" && typeof old?.apiKey === "string" && old.apiKey) profile.apiKey = old.apiKey;
+      if (profile.imageGeneration) profile.imageGeneration = mergeImageGeneration(profile.imageGeneration, old?.imageGeneration);
       delete profile.clearApiKey;
       delete profile.hasApiKey;
       return normalizeWebProfile(profile);
@@ -397,7 +400,7 @@ function normalizeWebProfile(profile: Record<string, unknown>): Record<string, u
 }
 
 function publicModelProfile(profile: Record<string, unknown>): Record<string, unknown> {
-  const copy = structuredClone(profile);
+  const copy = maskImageKey(structuredClone(profile) as Record<string, unknown> & { imageGeneration?: unknown });
   if (typeof copy.apiKey === "string") {
     copy.hasApiKey = copy.apiKey.length > 0;
     copy.apiKey = "";
@@ -409,6 +412,7 @@ function publicModelProfile(profile: Record<string, unknown>): Record<string, un
 function publicSettings(settings: WebSettings): WebSettings {
   const copy = structuredClone(settings);
   copy.modelProfiles = copy.modelProfiles.map(publicModelProfile);
+  copy.config = maskImageKey(copy.config);
   const vision = copy.config.vision;
   if (vision && typeof vision === "object" && !Array.isArray(vision)) {
     const value = vision as Record<string, unknown>;

@@ -145,8 +145,8 @@ describe("统一模型客户端的 SDK 集成", () => {
     const body = requestBody(network);
     expect(result.text).toBe('{"title":"标题"}');
     expect(body).toMatchObject({ custom_flag: "透传", temperature: 0.1 });
-    if (transport === "responses") expect(body.stream).toBe(true);
-    else expect(body.stream).not.toBe(true);
+    expect(body.stream).toBe(true);
+    expect(network).toHaveBeenCalledTimes(1);
     if (transport === "responses") {
       expect(body.max_output_tokens).toBe(321);
       expect(body.text).toMatchObject({ format: { type: "json_schema", name: "title", schema, strict: true } });

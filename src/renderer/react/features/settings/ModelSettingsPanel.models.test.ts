@@ -163,6 +163,35 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+describe("独立成图配置", () => {
+  it("切换成图地址清除旧密钥，主模型连接测试不发送图片配置", async () => {
+    const profile = { ...MULTI_PROFILE, imageGeneration: { enabled: true, baseUrl: "https://old.test/v1",
+      model: "gpt-image-2", hasApiKey: true, apiKey: "" } };
+    const settings = installSettings([profile], profile.id);
+    const host = await renderPanel();
+    const key = host.querySelector<HTMLInputElement>('input[aria-label="成图 API Key"]')!;
+    const url = host.querySelector<HTMLInputElement>('[data-settings-search-id$=".imageGenerationUrl"] + input')!;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    const edit = async (input: HTMLInputElement, value: string) => act(async () => {
+      setValue.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(key.type).toBe("password");
+    expect(key.value).toBe("");
+    expect(key.placeholder).toContain("已保存");
+    await edit(key, "discard-on-address-change");
+    await edit(url, "https://pictures.test/v1");
+    expect(key.value).toBe("");
+    expect(key.placeholder).not.toContain("已保存");
+    const textTest = await testAndGetPayload(host, settings);
+    expect(textTest).not.toHaveProperty("imageGeneration");
+    expect(textTest).toMatchObject({ baseUrl: profile.baseUrl, apiKey: profile.apiKey });
+    await edit(key, "new-image-key");
+    expect(await saveAndGetPayload(settings)).toMatchObject({ apiKey: profile.apiKey,
+      imageGeneration: { apiKey: "new-image-key", baseUrl: "https://pictures.test/v1", enabled: true } });
+  });
+});
+
 describe("模型设置搜索定位", () => {
   it("加载、检查和保存独立视觉窗口，清空时移除覆盖值", async () => {
     const settings = installSettings([LEGACY_PROFILE], LEGACY_PROFILE.id);

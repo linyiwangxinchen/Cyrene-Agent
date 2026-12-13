@@ -84,7 +84,7 @@ describe("conversation title service", () => {
     expect(requests[0]?.map((message) => message.content).join("\n")).not.toContain("reference.png");
     expect(requests[0]?.map((message) => message.content).join("\n")).not.toContain("sticker:wave");
     expect(temperatures).toEqual([undefined]);
-    expect(reasoningOverrides).toEqual([{ mode: "off" }]);
+    expect(reasoningOverrides).toEqual([undefined]);
     expect(stored.title).toBe("待办应用设计");
   });
 

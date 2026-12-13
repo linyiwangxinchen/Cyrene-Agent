@@ -239,17 +239,17 @@ it("Work 将本地厂商限制及可行的处理方法送到终态，无重试�
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("启用生图后重新校验清理后的控制字段，保留普通 OpenAI Responses 生图能力", async () => {
+it("启用成图不会破坏主接口推理偏好和输出上限", async () => {
   const cfg = config("responses", "qwen3.7-plus", "https://dashscope.aliyuncs.com");
-  const request = { maxTokens: 512, requireTotalOutputLimit: true, imageGeneration: { enabled: true, model: "gpt-image-2.5-flare" } };
+  const request = { maxTokens: 512, requireTotalOutputLimit: true, imageGeneration: { enabled: true, model: "gpt-image-2.5-flare", baseUrl: "https://image.test/v1", apiKey: "image-only" } };
   const posted = capture("responses");
-  await expect(run({ ...cfg, reasoning: { mode: "off" } }, request)).rejects.toMatchObject({ reason: "provider_reasoning_limit" });
-  expect(posted).toHaveLength(0);
+  await run({ ...cfg, reasoning: { mode: "off" } }, request);
+  expect(posted[0]).toMatchObject({ max_output_tokens: 512 });
   const openai = config("responses", "gpt-5", "https://api.openai.com/v1");
   await run({ ...openai, reasoning: { mode: "on", effort: "medium" } }, request);
-  expect(posted).toHaveLength(1);
-  expect(posted[0]).toMatchObject({ max_output_tokens: 512, tools: [expect.objectContaining({ type: "image_generation" })] });
-  expect(posted[0]).not.toHaveProperty("reasoning");
+  expect(posted).toHaveLength(2);
+  expect(posted[1]).toMatchObject({ max_output_tokens: 512, reasoning: { effort: "medium" },
+    tools: [expect.objectContaining({ type: "function", name: "image_generation" })] });
 });
 
 it.each(["deepseek", "kimi", "openai", "unknown"])("%s 的标准超限错误码保留容量分类，供重试层停止重发", provider => {

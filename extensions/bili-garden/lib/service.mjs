@@ -108,7 +108,7 @@ export class GardenService {
       this.store.config().timezone,
     ).day;
     return {
-      config: this.store.config(),
+      config: this.ctx.deps.llm.supportsModelProfileSelection === false ? { ...this.store.config(), modelProfileId: "" } : this.store.config(),
       account,
       environment: this.runtime.status(),
       run: this.active ? this.store.run(this.active.id) : null,
@@ -130,7 +130,7 @@ export class GardenService {
         likes: this.store.countActions("like", day),
         favs: this.store.countActions("fav", day),
       },
-      profiles: (await this.ctx.deps.llm.listProfiles?.()) ?? [],
+      profiles: this.ctx.deps.llm.supportsModelProfileSelection === false ? [] : (await this.ctx.deps.llm.listProfiles?.()) ?? [],
       charter: this.charter(),
     };
   }
@@ -167,7 +167,7 @@ export class GardenService {
     if (this.active || this.historyLearning.running || this.closed) throw new Error("已有任务运行或插件已停止");
     const cfg = this.store.config();
     if (
-      cfg.modelProfileId &&
+      cfg.modelProfileId && this.ctx.deps.llm.supportsModelProfileSelection !== false &&
       this.ctx.deps.llm.listProfiles &&
       !(await this.ctx.deps.llm.listProfiles()).some(
         (p) => p.id === cfg.modelProfileId,
@@ -394,6 +394,7 @@ export class GardenService {
         this.historyLearning.cancel();
         return { cancelled: true };
       case "config": {
+        if (this.ctx.deps.llm.supportsModelProfileSelection === false) args = { ...args, modelProfileId: "" };
         if (
           args.modelProfileId &&
           this.ctx.deps.llm.listProfiles &&

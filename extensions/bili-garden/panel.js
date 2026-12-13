@@ -882,6 +882,7 @@
         let input;
         if (type === "select" || type === "profiles") {
           input = h("select", { name: key });
+          if (type === "profiles" && d.profiles.length === 0) input.disabled = true;
           const choices =
             type === "profiles"
               ? [

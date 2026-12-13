@@ -1,3 +1,5 @@
+import { maskImageSettings } from "./image-settings-ipc";
+import { maskImageKey } from "../../shared/image-generation";
 import { IPC } from "../../shared/ipc-channels";
 import type { IpcScope } from "../application/ipc-scope";
 import { getEffectiveUiTheme } from "../system-ui-theme";
@@ -8,9 +10,9 @@ export function registerSurfaceSettingsIpc(ipc: IpcScope, { getGeneralSettings, 
   getGeneralSettings(): GeneralSettings;
   getModelSettings(): ModelSettings;
 }): void {
-  ipc.handle(IPC.SETTINGS_GET_CONFIG, () => getModelSettings());
+  ipc.handle(IPC.SETTINGS_GET_CONFIG, () => maskImageSettings(getModelSettings()));
   ipc.handle(IPC.SETTINGS_MODEL_PROFILES_LIST, () => ({
-    profiles: listSavedModelProfiles(getModelSettings()),
+    profiles: listSavedModelProfiles(getModelSettings()).map(maskImageKey),
     defaultModelProfileId: getModelSettings().defaultModelProfileId,
   }));
   ipc.handle(IPC.SETTINGS_GET_GENERAL, () => getGeneralSettings());

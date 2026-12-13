@@ -13,6 +13,7 @@ import { FileToolOutputStore } from "./orchestrator/harness/tool-output/file-too
 import type { HarnessEvent } from "./orchestrator/harness/types";
 import { ExecutionLedgerStore } from "./orchestrator/execution-ledger";
 import { buildToolSystemPrompt } from "./orchestrator/system-prompt-builder";
+import { textVendorConfig } from "./orchestrator/vendors/text-config";
 import { resolveEffectKind, type ToolDefinition } from "./orchestrator/tools/registry/tool-registry";
 import { checkPermission } from "./permission";
 import type { ConversationJournalService } from "./orchestrator/conversation-journal-service";
@@ -173,7 +174,6 @@ export function createPluginAgentRunner(deps: PluginAgentRunnerDeps): NonNullabl
     if (options.context !== undefined && (typeof options.context !== "string" || options.context.length > 64_000)) {
       throw new Error("context 必须是最多 64000 字符的文本");
     }
-    if (options.modelProfileId !== undefined) requireText(options.modelProfileId, "modelProfileId", 128);
     const maxRounds = positiveInteger(options.maxRounds, DEFAULT_MAX_ROUNDS, "maxRounds", 1_000);
     const maxWallMs = positiveInteger(options.maxWallMs, DEFAULT_MAX_WALL_MS, "maxWallMs", 24 * 60 * 60_000);
     const tools = validateAndMapTools(deps.pluginId, options.tools);
@@ -219,7 +219,7 @@ export function createPluginAgentRunner(deps: PluginAgentRunnerDeps): NonNullabl
       mode,
       promptSource: "plugin-agent",
       promptChannel: deps.pluginId === "minecraft-bot" ? "minecraft" : `plugin:${deps.pluginId}`,
-      ...(options.modelProfileId ? { modelProfileId: options.modelProfileId } : {}),
+      // Plugin goals, like generateText, always use the default chat profile.
       currentUser: { turnId: `plugin:${runId}`, text: goal, visibleContent: goal },
     }, []);
       await waitForStartupTask(building, signals.signal);
@@ -253,17 +253,7 @@ export function createPluginAgentRunner(deps: PluginAgentRunnerDeps): NonNullabl
       runId,
       tools,
       ...(deps.journal ? { transcriptSink: deps.journal.createRunSink({ conversationId, runId }) } : {}),
-      vendorConfig: {
-        provider: built.options.settings.provider,
-        baseUrl: built.options.settings.baseUrl,
-        model: built.options.settings.model,
-        apiKey: built.options.settings.apiKey,
-        explicitTransport: built.options.settings.explicitTransport,
-        responsesNative: built.options.settings.responsesNative,
-        responsesClient: built.options.settings.responsesClient,
-        reasoning: built.options.settings.reasoning,
-        manualReasoning: built.options.settings.manualReasoning,
-      },
+      vendorConfig: textVendorConfig(built.options.settings),
       config: {
         maxRounds,
         maxParallelToolCalls: 1,

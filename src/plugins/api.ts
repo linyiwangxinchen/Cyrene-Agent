@@ -198,7 +198,7 @@ export interface PluginLlmMessage {
 export interface PluginLlmGenerateOptions {
   /** Request JSON with capability-aware provider hints; preserves the selected model's reasoning settings. */
   responseFormat?: "text" | "json";
-  /** Saved model profile ID; omitted follows the current default. A missing explicit ID fails without fallback. */
+  /** @deprecated Ignored by hosts with supportsModelProfileSelection=false. Cyrene uses the current main profile. */
   modelProfileId?: string;
   /** Optional positive integer override; omitted uses the same output budgeting as the main chat model. */
   maxTokens?: number;
@@ -226,7 +226,7 @@ export interface PluginAgentRunOptions {
   personaMode?: "chat" | "work";
   /** 本轮任务资料，放入动态上下文；不改写稳定人格前缀，最多 64000 字符。 */
   context?: string;
-  /** 可选已保存档案 id；不向插件提供模型密钥。 */
+  /** @deprecated 保留旧插件的参数兼容性，当前宿主统一使用主模型。 */
   modelProfileId?: string;
   /** 插件自有策略的最后一道工具门；拒绝或异常均不执行。 */
   checkTool?: (toolId: string, args: Record<string, unknown>) => Promise<boolean>;

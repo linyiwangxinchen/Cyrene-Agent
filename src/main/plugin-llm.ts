@@ -1,6 +1,6 @@
 import type { PluginLlmGenerateOptions, PluginLlmMessage, PluginLlmService } from "../plugins/api";
 import type { LlmClient } from "./services/llm/llm-client";
-import { getDefaultModelProfile, listSavedModelProfiles, resolveModelSettingsProfile, type ModelSettings } from "./settings/model-settings";
+import { getDefaultModelProfile, resolveModelSettingsProfile, type ModelSettings } from "./settings/model-settings";
 import { getTimeoutSettings } from "./timeout-manager";
 import { resolveModelRequestTimeoutMs } from "./orchestrator/config/model-timeout";
 import { runModelRequestWithRetry } from "./orchestrator/vendors/model-retry-runner";
@@ -21,14 +21,11 @@ export function createPluginLlmService(deps: {
   enqueueTask: EnqueuePluginLlmTask;
 }): PluginLlmService {
   return {
-    supportsModelProfileSelection: true,
+    supportsModelProfileSelection: false,
     listProfiles: async () => {
-      const settings = deps.loadModelSettings();
-      const defaultId = getDefaultModelProfile(settings)?.id;
-      return listSavedModelProfiles(settings).map((profile) => ({
-        id: profile.id, name: profile.displayName || profile.model || profile.provider, model: profile.model,
-        isDefault: defaultId === profile.id,
-      }));
+      const profile = getDefaultModelProfile(deps.loadModelSettings());
+      return profile ? [{ id: profile.id, name: profile.displayName || profile.model || profile.provider,
+        model: profile.model, isDefault: true }] : [];
     },
     generateText: (messages, options) => pluginGenerateText(messages, deps.loadModelSettings(), deps.llmClient, deps.enqueueTask, options),
   };
@@ -82,12 +79,8 @@ export async function pluginGenerateText(
   defaultTimeoutMs = getTimeoutSettings().chatRequestTimeout,
 ): Promise<string> {
   options.signal?.throwIfAborted();
-  const profileId = options.modelProfileId;
-  if (profileId !== undefined && (typeof profileId !== "string" || !profileId.trim()
-    || !listSavedModelProfiles(settings).some(profile => profile.id === profileId))) {
-    throw Object.assign(new Error("所选模型配置已不存在，请重新选择或改为跟随主模型"), { code: "PLUGIN_LLM_PROFILE_NOT_FOUND" });
-  }
-  settings = resolveModelSettingsProfile(settings, profileId);
+  // Old plugins may still send a saved ID. The host always owns the route and uses the current default.
+  settings = resolveModelSettingsProfile(settings);
   if (!settings.apiKey.trim()) {
     throw new Error("未配置 API Key，请先在设置页配置主聊天模型");
   }

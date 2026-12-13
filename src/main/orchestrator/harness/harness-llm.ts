@@ -25,7 +25,7 @@ import { callSummarizeModel } from "../context-manager";
 import { AGENT_COMPACTION_PROMPT } from "./compaction";
 import { isExplicitStreamUnsupported } from "../vendors/stream-support";
 import { completedSummary, createSummaryRequester } from "../vendors/summary-request";
-import { runModelRequestWithRetry } from "../vendors/model-retry-runner";
+import { runModelRequestWithRetry, type ModelRetryAttemptInput } from "../vendors/model-retry-runner";
 import { reviewToneResponse, toneReviewUserText } from "../tone-review-runtime";
 import type { ModelRetryStatus } from "../../../shared/model-retry";
 import {
@@ -87,13 +87,14 @@ export async function callLLM(
     return response;
   };
   const fallbackRequest: ChatRequest = { ...chatRequest, stream: false };
-  const requestNonStreaming = (attemptSignal: AbortSignal): Promise<ChatResponse> => generateChatWithAiSdk({
-    adapter, request: fallbackRequest, config: vendorConfig, timeoutMs: config.totalTimeoutMs, signal: attemptSignal,
+  const requestNonStreaming = (attempt: ModelRetryAttemptInput): Promise<ChatResponse> => generateChatWithAiSdk({
+    adapter, request: fallbackRequest, config: vendorConfig, timeoutMs: config.totalTimeoutMs, signal: attempt.signal,
+    onImageStart: attempt.onImageStart, onStreamActivity: attempt.onStreamActivity,
   });
 
   let forceNonStreaming = false;
   const response = await runModelRequestWithRetry(async (attempt) => {
-    if (forceNonStreaming) return requestNonStreaming(attempt.signal);
+    if (forceNonStreaming) return requestNonStreaming(attempt);
     let receivedStreamDelta = false;
     try {
       return await streamChatWithSdk({
@@ -103,6 +104,7 @@ export async function callLLM(
         timeoutMs: config.totalTimeoutMs,
         signal: attempt.signal,
         onStreamActivity: attempt.onStreamActivity,
+        onImageStart: attempt.onImageStart,
         onDelta: (delta) => {
           receivedStreamDelta = true;
           attempt.onStreamActivity();
@@ -121,7 +123,7 @@ export async function callLLM(
     } catch (error) {
       if (receivedStreamDelta || !isExplicitStreamUnsupported(error)) throw error;
       forceNonStreaming = true;
-      return requestNonStreaming(attempt.signal);
+      return requestNonStreaming(attempt);
     }
   }, {
     provider: adapter.id,

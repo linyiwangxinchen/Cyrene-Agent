@@ -107,7 +107,7 @@ interface SettingsWindowApi extends Pick<import("./settings/shared/types").Setti
     explicitTransport?: import("../shared/api-endpoint").ApiTransport;
     responsesNative?: boolean; responsesClient?: import("../shared/responses-client").ResponsesClientConfig;
     reasoning?: import("../shared/reasoning").ReasoningPreference;
-    imageGeneration?: { enabled: boolean; model: string };
+    imageGeneration?: import("../shared/image-generation").ImageGenerationSettings;
     contextWindowTokens?: number;
     multimodal?: boolean;
     modelOptions?: Record<string, { contextWindowTokens?: number; multimodal?: boolean }>;
@@ -124,7 +124,7 @@ interface SettingsWindowApi extends Pick<import("./settings/shared/types").Setti
     explicitTransport?: import("../shared/api-endpoint").ApiTransport;
     responsesNative?: boolean; responsesClient?: import("../shared/responses-client").ResponsesClientConfig;
     reasoning?: import("../shared/reasoning").ReasoningPreference;
-    imageGeneration?: { enabled: boolean; model: string };
+    imageGeneration?: import("../shared/image-generation").ImageGenerationSettings;
     contextWindowTokens?: number;
     multimodal?: boolean;
     modelOptions?: Record<string, { contextWindowTokens?: number; multimodal?: boolean }>;

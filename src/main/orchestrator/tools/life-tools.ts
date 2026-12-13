@@ -276,41 +276,23 @@ function registerTranslateTool(): void {
 
       // 动态 import 避免循环依赖；协议跟随档案配置（explicitTransport），与主链路同源
       const { getAdapterForConfig } = await import("../vendors/index.js");
-      const { fitModelRequestToWindow } = await import("../harness/request-budget.js");
+      const { requestText } = await import("../vendors/text-request.js");
+      const { resolveModelRequestTimeoutMs } = await import("../config/model-timeout.js");
+      const { getTimeoutSettings } = await import("../../timeout-manager.js");
       const fromHint = args.from ? `（源语言：${args.from}）` : "（自动检测源语言）";
       const sysPrompt = `你是翻译器${fromHint}。把以下文本翻译成${to}，只输出译文，不要任何解释或额外文字。`;
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), resolveTimeoutPolicy({ stage: "external-http" }).totalMs);
       try {
-        const adapter = getAdapterForConfig(settings);
-        const http = adapter.buildRequest(
-          fitModelRequestToWindow(adapter, settings, {
-            model: settings.model,
-            messages: [
-              { role: "system", content: sysPrompt },
-              { role: "user", content: text },
-            ],
-            maxTokens: 2000,
-            stream: false,
-          }),
-          settings,
-        );
-        const resp = await fetch(http.url, {
-          method: "POST",
-          signal: ctrl.signal,
-          headers: http.headers,
-          body: http.body,
+        const response = await requestText({
+          adapter: getAdapterForConfig(settings), config: settings,
+          request: { messages: [{ role: "system", content: sysPrompt }, { role: "user", content: text }] },
+          timeoutMs: resolveModelRequestTimeoutMs(getTimeoutSettings()),
         });
-        if (!resp.ok) return `[错误] 翻译失败：HTTP ${resp.status}`;
-        const data = await resp.json();
-        const result = adapter.parseResponse(data).text.trim();
+        const result = response.text.trim();
         if (!result) return "[错误] 翻译返回空";
         return `[translate] ${result}`;
       } catch (e) {
         if (e instanceof TranscriptCompactionRequiredError) return `[错误] 翻译失败：${e.displayMessage}`;
         return "[错误] 翻译失败：" + (e instanceof Error ? e.message : String(e));
-      } finally {
-        clearTimeout(timer);
       }
     },
   });

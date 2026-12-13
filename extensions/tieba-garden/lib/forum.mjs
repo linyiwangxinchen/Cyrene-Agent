@@ -69,7 +69,11 @@ function recoveryVisits(visits, now) {
 }
 
 export function createForum(ctx, { page, postReply = submitThreadReply, now = Date.now, randomIndex, historyPaceMs = 500 } = {}) {
-  const config = () => configFrom(ctx.storage.get("config"));
+  const config = () => {
+    const value = configFrom(ctx.storage.get("config"));
+    if (ctx.deps.llm?.supportsModelProfileSelection === false) value.modelProfileId = "";
+    return value;
+  };
   async function modelProfiles() {
     const list = ctx.deps.llm?.listProfiles;
     if (ctx.deps.llm?.supportsModelProfileSelection !== true || typeof list !== "function") return { available: false, profiles: [] };
@@ -558,6 +562,7 @@ export function createForum(ctx, { page, postReply = submitThreadReply, now = Da
         ctx.signal.throwIfAborted();
         const old = config();
         const next = { ...old, ...args };
+        if (ctx.deps.llm?.supportsModelProfileSelection === false) next.modelProfileId = "";
         if (Object.hasOwn(args, "modelProfileId") && (typeof args.modelProfileId !== "string" || args.modelProfileId.length > 200)) throw new Error("请选择有效的模型档案");
         await validateModelProfile(typeof next.modelProfileId === "string" ? next.modelProfileId.trim() : "");
         if (Object.hasOwn(args, "bar") && !Object.hasOwn(args, "bars")) next.bars = [args.bar];

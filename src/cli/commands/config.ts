@@ -50,6 +50,7 @@ function parseConfigArgs(args: readonly string[]): ParsedConfigArgs {
     const valueFlags = new Set([
       "--file", "--target", "--data-dir", "--provider", "--display-name", "--base-url", "--model", "--models",
       "--api-key", "--api-key-env", "--transport", "--profile-id", "--context-window", "--image-model",
+      "--image-base-url", "--image-api-key", "--image-api-key-env", "--image-responses-model",
       "--wechat-credentials-file", "--wechat-bot-token", "--wechat-bot-token-env", "--wechat-bot-id", "--wechat-user-id",
       "--wechat-base-url", "--wechat-tool-sandbox", "--wechat-allowed-users",
     ]);
@@ -99,7 +100,10 @@ function buildInlineDocument(parsed: ParsedConfigArgs): CyreneConfigFile {
   const noMultimodal = boolFlag(flags, "no-multimodal");
   if (multimodal !== undefined) modelFields.multimodal = multimodal;
   if (noMultimodal) modelFields.multimodal = false;
-  if (flags["image-model"] !== undefined) modelFields.imageGeneration = { enabled: true, model: String(flags["image-model"]) };
+  if (Object.keys(flags).some(key => key.startsWith("image-"))) modelFields.imageGeneration = {
+    enabled: true, model: flags["image-model"], baseUrl: flags["image-base-url"], apiKey: flags["image-api-key"],
+    apiKeyEnv: flags["image-api-key-env"], responsesModel: flags["image-responses-model"],
+  };
 
   const wechatFields: Record<string, unknown> = {};
   const wechatMap: Array<[string, string]> = [
@@ -218,6 +222,8 @@ Inline apply options:
   --api-key VALUE | --api-key-env ENV_NAME
   --transport openai|anthropic|responses --profile-id ID
   --multimodal | --no-multimodal --context-window TOKENS
+  --image-model NAME --image-base-url URL --image-api-key-env ENV_NAME
+  --image-responses-model NAME  Required for image URLs ending in /responses
   --wechat-enabled | --no-wechat
   --wechat-credentials-file PATH
   --wechat-bot-token VALUE | --wechat-bot-token-env ENV_NAME

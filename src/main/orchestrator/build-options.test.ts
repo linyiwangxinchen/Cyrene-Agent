@@ -707,7 +707,7 @@ describe("build-options", () => {
     deps.buildXilianSelfieContext = () => "地点：星炉台；正在做：维护一盏小灯；拍摄原因：想留下完成感";
     deps.loadModelSettings = () => ({
       provider: "ChatGPT", baseUrl: "https://proxy.test/v1", model: "gpt-6-astra", apiKey: "k",
-      explicitTransport: "responses", imageGeneration: { enabled: true, model: "gpt-image-2.5-flare" },
+      explicitTransport: "responses", imageGeneration: { enabled: true, model: "gpt-image-2.5-flare", baseUrl: "https://image.test/v1", apiKey: "image-only" },
     });
     const result = await buildAgentRunOptions({
       sessionId: "xilian-image-prompt",
@@ -730,18 +730,15 @@ describe("build-options", () => {
       deps.listXilianReferenceImages = vi.fn(() => [reference]);
       deps.loadModelSettings = () => ({
         provider: "ChatGPT", baseUrl: "https://proxy.test/v1", model: "gpt-6-astra", apiKey: "k",
-        explicitTransport: "responses", imageGeneration: { enabled: true, model: "gpt-image-2.5-flare" },
+        explicitTransport: "responses", imageGeneration: { enabled: true, model: "gpt-image-2.5-flare", baseUrl: "https://image.test/v1", apiKey: "image-only" },
       });
       const run = (text: string) => buildAgentRunOptions({
         sessionId: "xilian-reference", mode: "chat", executionMode: "chat", messages: [{ role: "user", content: text }],
       }, deps);
       const selfie = await run("来合个影～");
       const last = selfie.options.messages.at(-1)!;
-      expect(Array.isArray(last.content)).toBe(true);
-      const blocks = last.content as Array<{ type: string; text?: string }>;
-      expect(blocks[0]).toMatchObject({ type: "text", text: "来合个影～" });
-      expect(blocks.some(block => block.type === "text" && block.text?.includes("官方外貌参考图"))).toBe(true);
-      expect(blocks.filter(block => block.type === "image_url")).toHaveLength(1);
+      expect(last.content).toBe("来合个影～");
+      expect(selfie.options.settings.imageGeneration?.referenceImages).toEqual([expect.stringMatching(/^data:image\/png;base64,/)]);
 
       const ordinary = await run("今天吃什么");
       expect(ordinary.options.messages.at(-1)!.content).toBe("今天吃什么");
@@ -758,7 +755,7 @@ describe("build-options", () => {
       deps.listXilianReferenceImages = vi.fn(() => [reference]);
       deps.loadModelSettings = () => ({
         provider: "ChatGPT", baseUrl: "https://proxy.test/v1", model: "gpt-6-astra", apiKey: "k",
-        explicitTransport: "responses", imageGeneration: { enabled: true, model: "gpt-image-2.5-flare" },
+        explicitTransport: "responses", imageGeneration: { enabled: true, model: "gpt-image-2.5-flare", baseUrl: "https://image.test/v1", apiKey: "image-only" },
       });
       const offer = vi.fn(async (_input: { conversationId: string; userText: string }) => ({ hint: "[这一轮可以发自拍]\n对方在想你" }) as { hint: string } | undefined);
       deps.offerXilianSelfie = offer;
@@ -771,7 +768,8 @@ describe("build-options", () => {
       expect(offer).toHaveBeenCalledWith(expect.objectContaining({ userText: "好想你呀" }));
       expect(offered.options.soulRuntimeContext).toContain("[这一轮可以发自拍]");
       expect(offered.options.settings.imageGeneration).toMatchObject({ enabled: true, quality: "medium" });
-      expect(JSON.stringify(offered.options.messages.at(-1)!.content)).toContain("image_url");
+      expect(JSON.stringify(offered.options.messages.at(-1)!.content)).not.toContain("image_url");
+      expect(offered.options.settings.imageGeneration?.referenceImages).toHaveLength(1);
 
       offer.mockResolvedValueOnce(undefined);
       const plain = await run("今天吃什么");
@@ -2041,7 +2039,7 @@ describe("本轮图片附件回归", () => {
     journal = new ConversationJournalService(store)
     const deps = createBuildDeps()
     deps.loadModelSettings = () => ({ provider: "ChatGPT", baseUrl: "https://proxy.test/v1", apiKey: "fixture", model: "gpt-test",
-      explicitTransport: "responses", imageGeneration: { enabled: true, model: "gpt-image-2.5-flare" } })
+      explicitTransport: "responses", imageGeneration: { enabled: true, model: "gpt-image-2.5-flare", baseUrl: "https://image.test/v1", apiKey: "image-only" } })
     deps.buildModelContext = id => journal.buildModelContext(id)
     const built = await buildAgentRunOptions({ sessionId: "archived-photo", channel: "wechat",
       currentUser: { turnId: "edit-turn", text: "用原照片做蓝底证件照，保持同一个人" } }, deps)
@@ -2060,7 +2058,7 @@ describe("本轮图片附件回归", () => {
     expect(images).toEqual([{ type: "input_image", image_url: `data:image/png;base64,${bytes.toString("base64")}` }])
     expect(users[0].content.some((item: any) => item.text?.includes("压缩前用户原图引用"))).toBe(true)
     expect(users.at(-1).content.some((item: any) => item.type === "input_image")).toBe(false)
-    expect(sent[0].tools).toContainEqual(expect.objectContaining({ type: "image_generation" }))
+    expect(sent[0].tools).toContainEqual(expect.objectContaining({ type: "function", name: "image_generation" }))
   })
 
   it.each([
@@ -2082,7 +2080,7 @@ describe("本轮图片附件回归", () => {
     const deps = createBuildDeps()
     deps.loadModelSettings = () => ({
       provider: "ChatGPT", baseUrl: "https://proxy.test/v1", apiKey: "test-key", model: "gpt-test",
-      explicitTransport: "responses", imageGeneration: { enabled: true, model: "gpt-image-2.5-flare" },
+      explicitTransport: "responses", imageGeneration: { enabled: true, model: "gpt-image-2.5-flare", baseUrl: "https://image.test/v1", apiKey: "image-only" },
     })
     deps.captionImageForFallback = vi.fn(async () => ({ ok: true, caption: "只有文字描述" }))
     const currentPhoto = phase.includes("本轮附图")
@@ -2124,7 +2122,7 @@ describe("本轮图片附件回归", () => {
     expect(Buffer.from(imageInputs[0].image_url!.split(",")[1], "base64")).toEqual(originalBytes)
     expect(users[0].content).toContainEqual(imageInputs[0])
     if (!currentPhoto) expect(users.at(-1)?.content?.some(item => item.type === "input_image")).toBe(false)
-    expect(sent[0].tools).toContainEqual(expect.objectContaining({ type: "image_generation", model: "gpt-image-2.5-flare" }))
+    expect(sent[0].tools).toContainEqual(expect.objectContaining({ type: "function", name: "image_generation" }))
     expect(deps.captionImageForFallback).not.toHaveBeenCalled()
     expect(JSON.stringify(sent)).not.toContain("userAttachments")
     expect(originalMessage.content).toBe("这是我拍的照片")

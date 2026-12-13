@@ -1,3 +1,4 @@
+import { textVendorConfig } from "../../vendors/text-config";
 import { loadGeneralSettings } from "../../../settings/settings-facade";
 import { loadModelSettings, resolveModelSettingsProfile } from "../../../settings/model-settings";
 import { syncBuiltInToolToggles } from "./tool-toggles";
@@ -41,10 +42,7 @@ export function registerAllTools(deps: { lspManager: LspManager; gmailService?: 
 
   setTranslateConfig(() => {
     const s = resolveModelSettingsProfile(loadModelSettings());
-    return s.apiKey
-      ? { provider: s.provider, baseUrl: s.baseUrl, model: s.model, apiKey: s.apiKey, explicitTransport: s.explicitTransport, responsesClient: s.responsesClient,
-        contextWindowTokens: s.contextWindowTokens }
-      : null;
+    return s.apiKey ? textVendorConfig(s) : null;
   });
   registerLifeTools();
   registerZCodeFileTools({

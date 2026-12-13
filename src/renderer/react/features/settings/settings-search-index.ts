@@ -103,6 +103,8 @@ const sections: {
       "settingsPage.modelSettings.baseUrl",
       "settingsPage.modelSettings.transport",
       "settingsPage.modelSettings.modelList",
+      "settingsPage.modelSettings.imageGenerationUrl",
+      "settingsPage.modelSettings.imageGenerationKey",
       "settingsPage.modelSettings.imageGenerationModel",
       "settingsPage.modelSettings.visionModel",
       "settingsPage.modelSettings.visionTestLabel",

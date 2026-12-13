@@ -40,11 +40,11 @@ function setup(selectedProfile = false, incomplete = false) {
   const selected = { ...primary, id: "deepseek", baseUrl: "https://selected-deepseek.test" };
   const settings = { ...primary, defaultModelProfileId: "primary", modelRequestMaxRetries: 0,
     modelProfiles: [primary, selected] } as unknown as ModelSettings;
-  if (selectedProfile) settings.modelProfiles![0] = { ...settings.modelProfiles![0],
+  if (selectedProfile) settings.modelProfiles![1] = { ...settings.modelProfiles![1],
     model: "gpt-6.1-sol", provider: "ChatGPT（OpenAI）", explicitTransport: "responses" };
   const original = structuredClone(settings);
   vi.stubGlobal("fetch", vi.fn(async (url: unknown, init?: RequestInit) => {
-    expect(String(url)).toBe((selectedProfile ? selected : primary).baseUrl + "/v1/messages");
+    expect(String(url)).toBe(primary.baseUrl + "/v1/messages");
     const headers = new Headers(init?.headers);
     expect(headers.get("x-api-key")).toBe(primary.apiKey);
     const body = JSON.parse(String(init?.body));
@@ -65,7 +65,7 @@ function setup(selectedProfile = false, incomplete = false) {
     storage: { get: (key: string) => structuredClone(saved.get(key)),
       set: (key: string, value: unknown) => saved.set(key, structuredClone(value)) },
     deps: { llm: {
-      supportsModelProfileSelection: true,
+      supportsModelProfileSelection: false,
       listProfiles: async () => settings.modelProfiles!.map(profile => ({ id: profile.id, name: profile.model,
         model: profile.model, isDefault: profile.id === settings.defaultModelProfileId })),
       generateText: (messages: PluginLlmMessage[], options: PluginLlmGenerateOptions) => pluginGenerateText(messages, settings, client, enqueue, options),
@@ -79,7 +79,7 @@ function setup(selectedProfile = false, incomplete = false) {
 }
 
 describe("DeepSeek Messages 贴吧巡游使用真实流式宿主链路", () => {
-  it.each([false, true])("手选档案=%s 时接受无签名推理流并保存有依据的手记", async selected => {
+  it.each([false, true])("旧插件保留指定档案=%s 时仍通过主模型接收无签名推理流并保存手记", async selected => {
     const f = setup(selected);
     f.forum.backgroundTick();
     await vi.waitFor(async () => {

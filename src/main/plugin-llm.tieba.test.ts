@@ -16,7 +16,7 @@ function setup(repairWorks: boolean, selectedProfile = false) {
   const requestUrls: string[] = [];
   const pluginOptions: PluginLlmGenerateOptions[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: unknown, init?: RequestInit) => {
-    expect(String(url)).toBe(selectedProfile ? "https://selected-model.test/v1/responses" : "https://plugin-model.test/v1/responses");
+    expect(String(url)).toBe("https://plugin-model.test/v1/responses");
     requestUrls.push(String(url));
     const body = JSON.parse(String(init?.body));
     requests.push(body);
@@ -56,7 +56,7 @@ function setup(repairWorks: boolean, selectedProfile = false) {
     storage: { get: (key: string) => structuredClone(persisted.get(key)),
       set: (key: string, value: unknown) => persisted.set(key, structuredClone(value)) },
     deps: { llm: {
-      supportsModelProfileSelection: true,
+      supportsModelProfileSelection: false,
       listProfiles: async () => settings.modelProfiles!.map(profile => ({ id: profile.id, name: profile.displayName,
         model: profile.model, isDefault: profile.id === settings.defaultModelProfileId })),
       generateText: (messages: PluginLlmMessage[], options: PluginLlmGenerateOptions) => {
@@ -102,28 +102,28 @@ describe("贴吧自动巡游与真实宿主模型适配链路", () => {
     expect(f.requests).toHaveLength(3);
   });
 
-  it("已保存档案统一用于选吧、手记修复和重启后的拟回复，预算与常规模型请求一致", async () => {
+  it("忽略旧的选用档案，选吧、手记修复和重启后的拟回复均沿用主模型预算", async () => {
     const f = setup(true, true);
     f.forum.backgroundTick();
     await vi.waitFor(async () => {
       expect((await f.forum.invoke("state")).visits[0]?.status).toBe("complete");
     });
     const restarted = f.restart();
-    expect((await restarted.invoke("state")).config.modelProfileId).toBe("selected");
+    expect((await restarted.invoke("state")).config.modelProfileId).toBe("");
     await expect(restarted.invoke("draft-reply", { url: "https://tieba.baidu.com/p/123" }))
       .resolves.toEqual({ content: "这本我也想慢慢看完。" });
     expect(f.requests).toHaveLength(4);
-    expect(f.pluginOptions.map(options => options.modelProfileId)).toEqual(Array(4).fill("selected"));
+    expect(f.pluginOptions.map(options => options.modelProfileId)).toEqual(Array(4).fill(undefined));
     for (const options of f.pluginOptions) {
       expect(options.maxTokens).toBeUndefined();
       expect(options.timeoutMs).toBeUndefined();
     }
-    for (const request of f.requests) expect(request.reasoning).toMatchObject({ effort: "medium" });
-    expect(f.requestUrls.every(url => url === "https://selected-model.test/v1/responses")).toBe(true);
+    for (const request of f.requests) expect(request.reasoning).toMatchObject({ effort: "high" });
+    expect(f.requestUrls.every(url => url === "https://plugin-model.test/v1/responses")).toBe(true);
 
     // Reuse the exact messages reaching the client, without any plugin output/reasoning overrides.
     const noteCall = f.chatCalls.mock.calls[1];
-    await f.client.chatNonStream(resolveModelSettingsProfile(f.settings, "selected"), noteCall[1],
+    await f.client.chatNonStream(resolveModelSettingsProfile(f.settings), noteCall[1],
       undefined, noteCall[3], "test:regular-model-request");
     expect(f.requests[4].max_output_tokens).toBe(f.requests[1].max_output_tokens);
     expect(f.requests[4].reasoning).toEqual(f.requests[1].reasoning);

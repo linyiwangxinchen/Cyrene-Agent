@@ -168,7 +168,7 @@ function materialize(
       sendJsonObject: definition.requestHints?.sendJsonObject ?? false,
       reasoningSplit: definition.requestHints?.reasoningSplit ?? false,
     },
-    reasoning: "disabled",
+    reasoning: "preserve",
     repair: repairFor(definition, context),
   };
 }
@@ -182,7 +182,7 @@ const FALLBACK: StructuredOutputProfile = {
   verification: "contract_required",
   allowCapabilityPromotion: false,
   requestHints: { sendJsonObject: false, reasoningSplit: false },
-  reasoning: "disabled",
+  reasoning: "preserve",
   repair: REPAIR,
 };
 

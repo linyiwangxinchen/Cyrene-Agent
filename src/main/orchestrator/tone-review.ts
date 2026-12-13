@@ -80,7 +80,7 @@ function reviewRequest(options: ToneReviewOptions, stage: ToneReviewStage, reaso
   return {
     model: options.request.model,
     stream: false,
-    maxTokens: stage === "check" ? 2048 : (options.request.maxTokens ?? 4096),
+    ...(options.request.maxTokens !== undefined ? { maxTokens: options.request.maxTokens } : {}),
     messages: [
       { role: "system", content: `${REVIEW_SCOPE}\n\n${instruction}` },
       { role: "user", content: reviewMaterial(options.request, options.draft) },

@@ -7,9 +7,10 @@
  *
  * 业务模块应优先使用 invokeMemoryStructuredOutput，
  * 它会自动处理：厂商请求格式、JSON Schema/JSON Object/Prompt JSON 选择、
- * <think> 清理、JSON 候选提取、Repair、reasoning 关闭、temperature 兼容等。
+ * <think> 清理、JSON 候选提取、Repair、主模型推理偏好、temperature 兼容等。
  */
 
+import { textVendorConfig } from "../orchestrator/vendors/text-config";
 import { getAdapterForConfig, resolveTransport } from "../orchestrator/vendors";
 import { generateChatWithAiSdk, streamChatWithAiSdk } from "../orchestrator/vendors/model-runtime";
 import { createSummaryRequester } from "../orchestrator/vendors/summary-request";
@@ -50,7 +51,7 @@ export type MemoryLlmOperation = "judge" | "compress" | "reflect" | "resolve" | 
 export interface MemoryLlmRequest {
   operation: MemoryLlmOperation;
   messages: Array<{ role: "system" | "user"; content: string }>;
-  maxOutputTokens: number;
+  maxOutputTokens?: number;
   signal?: AbortSignal;
   config?: MemoryModelConfig;
 }
@@ -65,7 +66,7 @@ export interface InvokeMemoryStructuredOutputOptions<T> {
   operation: MemoryLlmOperation;
   systemPrompt: string;
   userPrompt: string;
-  maxOutputTokens: number;
+  maxOutputTokens?: number;
   parseSchema: (value: unknown) => T;
   validateBusiness: (value: T) => BusinessValidationResult<T>;
   signal?: AbortSignal;
@@ -142,15 +143,7 @@ function resolveMemoryProfile(config: MemoryModelConfig): StructuredOutputProfil
 }
 
 function buildVendorConfig(config: MemoryModelConfig): VendorConfig {
-  return {
-    provider: config.provider,
-    baseUrl: config.baseUrl,
-    model: config.model,
-    apiKey: config.apiKey,
-    explicitTransport: config.explicitTransport,
-    responsesClient: config.responsesClient,
-    contextWindowTokens: config.contextWindowTokens,
-  };
+  return textVendorConfig(config);
 }
 
 // ── Structured Output 调用入口 ──
@@ -172,8 +165,9 @@ export async function invokeMemoryStructuredOutput<T>(options: InvokeMemoryStruc
   const cfg = buildVendorConfig(config);
   const adapter = getAdapterForConfig(cfg);
   const soStage = OPERATION_TO_SO_STAGE[operation];
+  const timeoutMs = config.timeoutMs ?? resolveTimeoutPolicy({ stage: "memory-llm" }).totalMs;
   // 本轮校验修复复用协商结果；只有明确拒绝协议模式才允许切换。
-  const requestModel = createSummaryRequester(adapter.transport, generateChatWithAiSdk, streamChatWithAiSdk);
+  const requestModel = createSummaryRequester(adapter.transport, generateChatWithAiSdk, streamChatWithAiSdk, { preferStreaming: true });
 
   const result = await runStructuredOutput<T, ChatRequest>({
     stage: soStage,
@@ -190,7 +184,7 @@ export async function invokeMemoryStructuredOutput<T>(options: InvokeMemoryStruc
       return fitModelRequestToWindow(adapter, cfg, {
         model: cfg.model,
         messages,
-        stream: adapter.transport === "responses",
+        stream: true,
         maxTokens: maxOutputTokens,
         structuredOutput,
         ...(profile.requestHints.reasoningSplit ? { extraBody: { reasoning_split: true } } : {}),
@@ -199,7 +193,7 @@ export async function invokeMemoryStructuredOutput<T>(options: InvokeMemoryStruc
     generate: async (request, generateSignal) => {
       const parsed = await requestModel({
         adapter, config: cfg, request, signal: generateSignal,
-        timeoutMs: resolveTimeoutPolicy({ stage: "memory-llm" }).totalMs,
+        timeoutMs,
       });
       recordMemoryUsage(parsed, cfg.model);
       return parsed;
@@ -259,10 +253,10 @@ export async function invokeMemoryLlm(request: MemoryLlmRequest): Promise<Memory
   const cfg = buildVendorConfig(config);
   const adapter = getAdapterForConfig(cfg);
   const chatRequest = fitModelRequestToWindow(adapter, cfg, {
-    model: cfg.model, messages, maxTokens: maxOutputTokens, stream: adapter.transport === "responses",
+    model: cfg.model, messages, maxTokens: maxOutputTokens, stream: true,
   });
-  const timeoutMs = resolveTimeoutPolicy({ stage: "memory-llm" }).totalMs;
-  const requestModel = createSummaryRequester(adapter.transport, generateChatWithAiSdk, streamChatWithAiSdk);
+  const timeoutMs = config.timeoutMs ?? resolveTimeoutPolicy({ stage: "memory-llm" }).totalMs;
+  const requestModel = createSummaryRequester(adapter.transport, generateChatWithAiSdk, streamChatWithAiSdk, { preferStreaming: true });
   let parsed: ChatResponse;
   try {
     parsed = await requestModel({ adapter, config: cfg, request: chatRequest, signal, timeoutMs });

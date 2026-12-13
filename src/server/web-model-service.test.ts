@@ -28,6 +28,12 @@ async function fixture(transport: "openai" | "anthropic" | "responses", options:
     let text = ""; for await (const chunk of req) text += chunk;
     const body = JSON.parse(text); requests.push({ url: req.url, body });
     options.onRequest?.(requests.length);
+    if (options.generatedImage && req.url?.endsWith("/pictures/responses")) {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ status: "completed", output: [{ id: "image-call", type: "image_generation_call",
+        result: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" }] }));
+      return;
+    }
     const responseText = options.responseTexts?.[requests.length - 1] ?? "真实的模型回复";
     if (options.delay) await new Promise(resolve => setTimeout(resolve, options.delay));
     if (res.destroyed) return;
@@ -53,7 +59,8 @@ async function fixture(transport: "openai" | "anthropic" | "responses", options:
       if (transport === "openai") res.write("data: [DONE]\n\n"); res.end();
     } else {
       let payload: any = responseBody(transport, { text: options.generatedImage ? "" : responseText, reasoning: options.reasoning });
-      if (options.generatedImage && transport === "responses") payload = { ...payload, output: [{ id: "image-call", type: "image_generation_call", result: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" }] };
+      if (options.generatedImage && transport === "responses") payload = { ...payload, output: [{ id: "fc1", call_id: "img1",
+        type: "function_call", name: "image_generation", arguments: JSON.stringify({ prompt: "昔涟自拍" }), status: "completed" }] };
       res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(payload));
     }
   });
@@ -386,7 +393,7 @@ describe("headless model service", () => {
     expect(f.requests[0].body.reasoning).toMatchObject({ effort: "high" });
   });
 
-  it("preserves Web image generation settings and sends the native Responses image tool", async () => {
+  it("uses a local function for Web image generation without exposing image credentials to the text model", async () => {
     const f = await fixture("responses");
     await f.store.setModelProfiles([{
       ...f.profile,
@@ -394,12 +401,13 @@ describe("headless model service", () => {
       model: "gpt-6-astra",
       models: ["gpt-6-astra"],
       explicitTransport: "responses",
-      imageGeneration: { enabled: true, model: "gpt-image-2" },
+      imageGeneration: { enabled: true, model: "gpt-image-2", baseUrl: f.profile.baseUrl + "/pictures/responses",
+        apiKey: "image-only", responsesModel: "image-relay" },
     }], "chosen");
     await f.store.updateSession(f.session.id, { model: "gpt-6-astra" });
     await requestSessionModel(f.store, f.session.id, "给我一张昔涟自拍");
     expect(f.requests[0].body.tools).toContainEqual(expect.objectContaining({
-      type: "image_generation", model: "gpt-image-2.5-flare",
+      type: "function", name: "image_generation",
     }));
     expect(JSON.stringify(f.requests[0].body)).toContain("昔涟图片生成约束");
     expect(JSON.stringify(f.requests[0].body)).toContain("拍摄原因");
@@ -414,11 +422,16 @@ describe("headless model service", () => {
       model: "gpt-6-astra",
       models: ["gpt-6-astra"],
       explicitTransport: "responses",
-      imageGeneration: { enabled: true, model: "gpt-image-2.5-flare" },
+      imageGeneration: { enabled: true, model: "gpt-image-2", baseUrl: f.profile.baseUrl + "/pictures/responses",
+        apiKey: "image-only", responsesModel: "image-relay" },
     }], "chosen");
     await f.store.updateSession(f.session.id, { model: "gpt-6-astra" });
     const result = await requestSessionModel(f.store, f.session.id, "给我一张昔涟自拍", { media: new WebMediaStore(f.data) });
     expect(result.text).toBe("");
+    expect(f.requests).toHaveLength(2);
+    expect(f.requests[1].url).toBe("/v1/pictures/responses");
+    expect(f.requests[1].body).toMatchObject({ model: "image-relay", tools: [{ type: "image_generation", model: "gpt-image-2.5-flare" }] });
+    expect(JSON.stringify(f.requests[1].body)).not.toContain("你好");
     expect(result.generatedAttachments).toHaveLength(1);
     expect(result.generatedAttachments?.[0]).toMatchObject({ source: "model", previewUrl: expect.stringContaining("/api/media/files/") });
   });
