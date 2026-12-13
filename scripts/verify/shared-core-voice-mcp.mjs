@@ -10,6 +10,13 @@ import WebSocket from 'ws';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
+
+// Match only the user turn, after the optional timestamp added by chat-time-context.
+function fixtureUserText(message) {
+  if (message?.role !== 'user' || typeof message.content !== 'string') return '';
+  return message.content.replace(/^<internal_context>用户发送这条消息的时间：[^\r\n]*?<\/internal_context>\r?\n\r?\n/u, '');
+}
+
 const require = createRequire(import.meta.url);
 const { z } = createRequire(require.resolve("@modelcontextprotocol/sdk/server/mcp.js"))("zod");
 const { createWebServer } = require('../../dist/server/server/index.js');
@@ -65,8 +72,8 @@ const fixture = createServer(async (req, res) => {
       if (!res.destroyed) res.writeHead(200, { 'Content-Type': 'audio/wav' }).end(wav); return;
     }
     modelRequests.push(body);
-    const messages = body.messages || [], index = messages.findLastIndex(m => m.role === 'user' && typeof m.content === 'string' && m.content.startsWith('case:'));
-    const user = messages[index]?.content || '', tools = body.tools?.map(t => t.function?.name) || [];
+    const messages = body.messages || [], index = messages.findLastIndex(message => fixtureUserText(message).startsWith('case:'));
+    const user = fixtureUserText(messages[index]), tools = body.tools?.map(t => t.function?.name) || [];
     const toolCalls = messages.slice(index + 1).flatMap(message => message.tool_calls ?? []);
     const called = name => toolCalls.some(call => call.function?.name === name);
     let name, args;

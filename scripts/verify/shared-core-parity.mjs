@@ -9,6 +9,12 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import WebSocket from 'ws';
 
+// Match only the user turn, after the optional timestamp added by chat-time-context.
+function fixtureUserText(message) {
+  if (message?.role !== 'user' || typeof message.content !== 'string') return '';
+  return message.content.replace(/^<internal_context>用户发送这条消息的时间：[^\r\n]*?<\/internal_context>\r?\n\r?\n/u, '');
+}
+
 const require = createRequire(import.meta.url);
 const { createWebServer } = require('../../dist/server/server/index.js');
 const data = await mkdtemp(path.join(os.tmpdir(), 'cyrene-core-parity-'));
@@ -51,7 +57,7 @@ const fixtureModel = createServer(async (req, res) => {
   let raw = ''; for await (const chunk of req) raw += chunk;
   const body = JSON.parse(raw || '{}'); requests.push(body);
   const tools = body.tools?.map(tool => tool.function?.name || tool.name) ?? [];
-  const caseIndex = body.messages?.findLastIndex(message => message.role === 'user' && typeof message.content === 'string' && message.content.startsWith('case:')) ?? -1;
+  const caseIndex = body.messages?.findLastIndex(message => fixtureUserText(message).startsWith('case:')) ?? -1;
   const userText = JSON.stringify(body.messages?.[caseIndex]?.content || '');
   const roundMessages = body.messages?.slice(caseIndex + 1) ?? [];
   const toolMessages = roundMessages.filter(message => message.role === 'tool');
@@ -379,7 +385,7 @@ try {
       await run(destination, question, { turnId });
       const outgoing = requests.slice(start).find(request => request.stream);
       assert.ok(outgoing, 'the explicitly quoted turn must reach the model');
-      const referencedUser = outgoing.messages.find(message => message.role === 'user' && typeof message.content === 'string' && message.content.startsWith(question));
+      const referencedUser = outgoing.messages.find(message => fixtureUserText(message).startsWith(question));
       assert.ok(referencedUser, 'the reference must be attached to the selected user turn');
       assert.match(referencedUser.content, /selected_conversation_excerpt/);
       assert.match(referencedUser.content, /legacy question/);

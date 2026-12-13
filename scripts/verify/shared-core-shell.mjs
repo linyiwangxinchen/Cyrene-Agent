@@ -10,6 +10,12 @@ import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 
+// Match only the user turn, after the optional timestamp added by chat-time-context.
+function fixtureUserText(message) {
+  if (message?.role !== 'user' || typeof message.content !== 'string') return '';
+  return message.content.replace(/^<internal_context>用户发送这条消息的时间：[^\r\n]*?<\/internal_context>\r?\n\r?\n/u, '');
+}
+
 const data = await mkdtemp(path.join(os.tmpdir(), 'cyrene-shell-continuation-'));
 const workspace = path.join(data, 'workspace'), nextWorkspace = path.join(data, 'next-workspace');
 await mkdir(workspace); await mkdir(nextWorkspace);
@@ -39,7 +45,7 @@ const provider = createServer(async (request, response) => {
   try {
     let raw = ''; for await (const chunk of request) raw += chunk;
     const body = JSON.parse(raw), messages = body.messages ?? [];
-    const text = messages.findLast(message => message.role === 'user' && typeof message.content === 'string' && message.content.startsWith('case:'))?.content ?? '';
+    const text = fixtureUserText(messages.findLast(message => fixtureUserText(message).startsWith('case:')));
     const name = /^case:(\w+)/.exec(text)?.[1];
     const completion = messages.some(message => JSON.stringify(message.content).includes('[后台 Shell 任务结束事件]'));
     const toolResult = messages.some(message => message.role === 'tool');
