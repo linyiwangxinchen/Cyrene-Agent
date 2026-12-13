@@ -5,6 +5,17 @@ Cyrene-Agent 的版本变更记录。格式参考 [Keep a Changelog](https://kee
 
 > 本文件由 `pnpm run release` 生成，请勿手工编辑；需要调整措辞请改写对应的提交信息。
 
+## [1.3.7-21](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7-20...v1.3.7-21) (2026-12-13)
+
+### 新增
+
+* **模型调用:** 拆分统一的主模型调用和独立的 GPT Image 成图服务 ([3e67188](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/3e671888d4c8a70cef4bb29fba6f2bfe15551faf))
+* **昔涟:** 让原著经历与日常相处延续到后续对话 ([e7ef3bc](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/e7ef3bc24512be2fc77c56458c8526b3fae5398b))
+
+### 构建
+
+* **发行包:** 支持在 Ubuntu 上构建 CentOS 7 便携服务 ([ccf2e72](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/ccf2e72d0c4802d467ead1a65cc7611936237667))
+
 ## [1.3.7-20](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7-19...v1.3.7-20) (2026-12-12)
 
 ### 修复
