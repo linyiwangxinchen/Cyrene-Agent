@@ -268,6 +268,7 @@ export interface CyreneRunOptions {
    * 返回待插入当前运行的用户消息；harness 在每轮模型请求前与最终结算前调用。
    * Chat 无工具链路是单请求运行，不消费该回调。
    */
+  steering?: import("./harness/run-steering").RunSteering;
   pollRunAdjustments?: () => Promise<import("./harness/types").RunAdjustmentMessage[]> | undefined;
   pollShellCompletions?: () => Promise<import("./vendors/types").ChatMessage[]>;
   onShellJobComplete?: import("./tools/registry/tool-context").ToolContext["onShellJobComplete"];

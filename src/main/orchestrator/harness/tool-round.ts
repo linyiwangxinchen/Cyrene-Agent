@@ -8,7 +8,7 @@
  *   排他语义与 ask_user 一致）
  * - 普通工具调度、执行、重试与按序提交：安全读操作可滚动并行，独占调用前后形成串行屏障，
  *   模型可见结果始终按原始 tool-call 顺序写回（并行执行是有意的演化）
- * - uncertainEffects 记录与 fatal / unknown 中断：结果不确定的非幂等副作用要显式入账并停止本轮后续执行，
+ * - uncertainEffects 记录与 fatal / unknown 中断：结果不确定的副作用要显式入账并停止本轮后续执行，
  *   防止"假装完成"和"副作用被重复执行"
  *
  * 通过 HarnessRun 上下文读写运行状态；
@@ -16,7 +16,6 @@
  */
 
 import type { ChatMessage, ToolCall } from "../vendors/types";
-import type { ToolCallResult } from "../types";
 import { TranscriptWriteError } from "../transcript-sink";
 import { isToolResultImage } from "../tool-result-images";
 import type { HarnessToolFinishedEvent, SideEffectKind, ToolCallOutcome, ToolObservation } from "./types";
@@ -319,18 +318,30 @@ async function executeToolCallWithRetry(run: HarnessRun, call: ToolCall): Promis
   const toolSideEffect = resolveToolDispatchSideEffect(call.name, parseToolCallArgs(call), run.currentTools);
 
   let result = await raceWithSignal(dispatchToolCall(call, run.toolDispatchContext), input.signal);
-  if (result.outcome === "failure") {
-    const category = result.category ?? classifyToolResultError(
-      result.rawResult ?? { toolId: call.name, args: {}, output: "", status: "failed" } as ToolCallResult,
-    );
-    if (decideRetry(category, toolSideEffect) === "retry") {
-      const retryParams = getRetryParams(category);
-      for (let attempt = 0; attempt < retryParams.maxRetries; attempt++) {
-        await sleepWithJitter(retryParams.backoffMs[attempt] ?? 1000, input.signal);
-        result = await raceWithSignal(dispatchToolCall(call, run.toolDispatchContext), input.signal);
-        if (result.outcome !== "failure") break;
-      }
-    }
+  // Each attempt can fail differently. Re-evaluate the outcome and effect boundary before every wait.
+  let limit = Infinity;
+  for (let attempt = 0; result.outcome === "failure"; attempt++) {
+    const raw = result.rawResult;
+    if (raw?.effectState === "unknown" || raw?.retryable === false || raw?.deduplicated
+      || result.retryDecision === "no_retry" || result.toolSideEffect === "non_idempotent_side_effect") break;
+    const category = result.category ?? (raw ? classifyToolResultError(raw) : "semantic_failure");
+    if (decideRetry(category, toolSideEffect) !== "retry") break;
+    const policy = getRetryParams(category);
+    limit = Math.min(limit, policy.maxRetries);
+    if (attempt >= limit) break;
+    const delay = Math.max(policy.backoffMs[attempt] ?? 1_000, raw?.retryAfterMs ?? 0);
+    if (!Number.isFinite(delay) || delay > 60_000 || delay * 1.3 >= run.clock.remainingExecutionMs()) break;
+    input.onEvent?.({ type: "tool_retry", toolCallId: call.id, retryNumber: attempt + 1, maxRetries: limit });
+    await sleepWithJitter(delay, input.signal);
+    if (run.clock.isExecutionTimeout()) break;
+    input.signal?.throwIfAborted();
+    // The retry belongs to the same invocation. Never append a second copy of the arguments to its UI card.
+    result = await raceWithSignal(dispatchToolCall(call, {
+      ...run.toolDispatchContext,
+      onEvent: event => {
+        if (event.type !== "tool_start") run.toolDispatchContext.onEvent?.(event);
+      },
+    }), input.signal);
   }
   return persistToolDispatchResult(call, result, run.toolDispatchContext);
 }
@@ -402,7 +413,7 @@ async function commitToolResult(
     }
   }
 
-  if (result.outcome === "unknown" && toolSideEffect === "non_idempotent_side_effect") {
+  if (result.outcome === "unknown" && toolSideEffect !== "read_only") {
     const fingerprint = toolCallFingerprint(call.name, parseToolCallArgs(call));
     const effectId = `${input.toolContext?.runId ?? "unknown-run"}:${call.id}`;
     if (!run.state.uncertainEffects.some((effect) => effect.id === effectId)) {

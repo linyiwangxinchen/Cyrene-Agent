@@ -22,6 +22,10 @@ describe("model retry delays", () => {
     expect(readRetryAfterMs({ response: { headers: { "retry-after": "4" } } }, now)).toBe(4_000);
     expect(readRetryAfterMs({ headers: { get: (name: string) => name === "retry-after" ? "Wed, 30 Sep 2026 00:00:03 GMT" : null } }, now)).toBe(3_000);
     expect(readRetryAfterMs({ "Retry-After": "not-a-date" }, now)).toBeUndefined();
+    expect(readRetryAfterMs({ responseHeaders: { "retry-after-ms": "750" } }, now)).toBe(750);
+    expect(readRetryAfterMs({ cause: { headers: new Headers({ "x-ms-retry-after-ms": "310" }) } }, now)).toBe(310);
+    expect(readRetryAfterMs({ headers: { "Retry-After": "-1" } }, now)).toBeUndefined();
+    expect(readRetryAfterMs({ headers: { get: () => { throw new Error("bad header"); } } }, now)).toBeUndefined();
     expect(nextModelRetryDelayMs(1, 300_001)).toBe(MAX_RETRY_AFTER_MS);
     expect(nextModelRetryDelayMs(1, 0)).toBe(0);
   });

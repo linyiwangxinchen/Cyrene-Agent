@@ -1,0 +1,218 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { RunSteering } from "./run-steering";
+import { runCyreneHarness } from "./cyrene-harness";
+import type { HarnessEvent, HarnessInput } from "./types";
+import type { ToolDefinition } from "../tools/registry/tool-registry";
+import { ToolExecutionError } from "../tools/registry/tool-execution-error";
+import { ExecutionLedger } from "../execution-ledger";
+import { sseResponse, streamEvents } from "../vendors/sdk-stream/model-fixtures";
+
+vi.mock("../../token-usage-store", () => ({ recordUsage: vi.fn(), recordRequest: vi.fn() }));
+afterEach(() => vi.unstubAllGlobals());
+
+function scenario(execute: ToolDefinition["execute"], effectKind: ToolDefinition["effectKind"] = "read") {
+  const events: HarnessEvent[] = [];
+  const start = vi.fn(), commit = vi.fn(), assistant = vi.fn(async () => "entry");
+  const input: HarnessInput = {
+    systemPrompt: "测试", messages: [{ role: "user", content: "天气" }],
+    tools: [{ id: "weather", name: "天气", description: "查询天气", enabled: true, effectKind,
+      inputSchema: { type: "object", properties: { city: { type: "string" } }, required: ["city"] }, execute }],
+    vendorConfig: { provider: "custom", baseUrl: "https://provider.test/v1", model: "model-test", apiKey: "fixture", explicitTransport: "openai" },
+    config: { modelRequestMaxRetries: 2, modelRequestIdleTimeoutMs: 4_000, totalTimeoutMs: 10_000 },
+    executionLedger: new ExecutionLedger(),
+    transcriptSink: { appendAssistant: assistant, appendToolStarted: start, appendToolResult: commit, closeInterruption: async () => {} },
+    onEvent: event => events.push(event),
+  };
+  return { input, events, start, commit, assistant };
+}
+
+function mockToolRun() {
+  const network = vi.fn()
+    .mockResolvedValueOnce(sseResponse(streamEvents("openai", { tool: true, text: "" }), true))
+    .mockResolvedValueOnce(sseResponse(streamEvents("openai", { text: "完成" }), true));
+  vi.stubGlobal("fetch", network);
+  return network;
+}
+
+describe("bounded turn recovery with real SDK and dispatcher", () => {
+  it.each(["draft", "backoff", "tool"] as const)("steers an active %s without repeating or starting an obsolete write", async stage => {
+    const gate = new RunSteering();
+    const queue: Array<{ id: string; rawContent: string }> = [];
+    const guide = () => gate.submit("correction", "改为只读", async () => {
+      queue.push({ id: "correction", rawContent: "改为只读" });
+      return { ok: true };
+    }, async () => ({ ok: true }));
+    const execute = vi.fn(async () => { await guide(); return "已写入"; });
+    const { input, events, start, commit, assistant } = scenario(execute, "mutation");
+    const requests: string[] = [];
+    let resolveStalled!: () => void;
+    const stall = new Promise<void>(resolve => { resolveStalled = resolve; });
+    const network = vi.fn(async (_url: unknown, init: RequestInit) => {
+      requests.push(String(init.body));
+      if (requests.length === 1) {
+        if (stage === "backoff") return new Response("temporarily unavailable", { status: 503, headers: { "Retry-After": "6" } });
+        if (stage === "draft") {
+          void guide();
+          // The provider ignores AbortSignal. A late tool proposal still must not dispatch.
+          await stall;
+        }
+        return sseResponse(streamEvents("openai", { tool: true, text: "" }), true);
+      }
+      return sseResponse(streamEvents("openai", { text: "收到" }), true);
+    });
+    vi.stubGlobal("fetch", network);
+    input.vendorConfig.imageGeneration = { enabled: true, model: "fixture-image" };
+    input.steering = gate;
+    input.pollRunAdjustments = async () => queue.splice(0);
+    input.onEvent = event => {
+      events.push(event);
+      if (stage === "backoff" && event.type === "model_retry" && event.status.phase === "waiting") void guide();
+    };
+    try {
+      const result = await runCyreneHarness(input);
+      expect(result.finalAnswer).toBe("收到");
+      expect(network).toHaveBeenCalledTimes(2);
+      expect(requests[1]).toContain("改为只读");
+      expect(events.filter(event => event.type === "run_adjustment")).toHaveLength(1);
+      expect(execute).toHaveBeenCalledTimes(stage === "tool" ? 1 : 0);
+      expect(start).toHaveBeenCalledTimes(stage === "tool" ? 1 : 0);
+      expect(commit).toHaveBeenCalledTimes(stage === "tool" ? 1 : 0);
+      expect(assistant).toHaveBeenCalledTimes(stage === "tool" ? 2 : 1);
+      expect(await guide()).toMatchObject({ ok: false, error: "no-active-run" });
+    } finally {
+      resolveStalled();
+    }
+  }, 4_000);
+
+  it("a failed admission cannot cancel a model request", async () => {
+    const steering = new RunSteering(), signal = steering.signal;
+    const result = await steering.submit("id", "abc", async () => ({ ok: false }), async () => ({ ok: false }));
+    expect(result.ok).toBe(false);
+    expect(steering.signal).toBe(signal);
+    expect(signal.aborted).toBe(false);
+  });
+
+  it("a real TCP reset after a visible delta retries only generation, even after one mutation", async () => {
+    const execute = vi.fn(async () => "完成一次写入");
+    const { input, events, start, commit, assistant } = scenario(execute, "mutation");
+    const requests: string[] = [];
+    const server = createServer(async (request, response) => {
+      let body = "";
+      for await (const chunk of request) body += chunk;
+      requests.push(body);
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      if (requests.length === 2) {
+        const delta = streamEvents("openai", { text: "中断的部分" })[0];
+        response.write(`data: ${JSON.stringify(delta)}\n\n`);
+        setTimeout(() => response.destroy(), 120);
+        return;
+      }
+      const packet = requests.length === 1 ? { tool: true, text: "" } : { text: "已恢复" };
+      response.end(await sseResponse(streamEvents("openai", packet), true).text());
+    });
+    server.listen(0, "127.0.0.1");
+    try {
+      await once(server, "listening");
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("missing loopback port");
+      input.vendorConfig.baseUrl = `http://127.0.0.1:${address.port}/v1`;
+      const result = await runCyreneHarness(input);
+      expect(result.finalAnswer).toBe("已恢复");
+      expect(requests).toHaveLength(3);
+      expect(JSON.parse(requests[2]).messages).toEqual(JSON.parse(requests[1]).messages);
+      expect(events.find(event => event.type === "model_retry")).toMatchObject({ status: {
+        phase: "waiting", category: "NETWORK", discardDraft: true,
+      } });
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(commit).toHaveBeenCalledTimes(1);
+      expect(assistant).toHaveBeenCalledTimes(2);
+      expect(JSON.stringify(assistant.mock.calls)).not.toContain("中断的部分");
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  }, 15_000);
+
+  it.each(["openai", "anthropic", "responses"] as const)("recovers a truncated %s stream with no terminal event", async transport => {
+    const { input, events } = scenario(vi.fn());
+    input.vendorConfig.explicitTransport = transport;
+    const partial = streamEvents(transport, { text: "旧草稿" });
+    const network = vi.fn()
+      .mockResolvedValueOnce(sseResponse(partial.slice(0, transport === "anthropic" ? -2 : -1)))
+      .mockResolvedValueOnce(sseResponse(streamEvents(transport, { text: "重新完成" }), transport === "openai"));
+    vi.stubGlobal("fetch", network);
+    const result = await runCyreneHarness(input);
+    expect(result.finalAnswer).toBe("重新完成");
+    expect(network).toHaveBeenCalledTimes(2);
+    expect(events.find(event => event.type === "model_retry")).toMatchObject({ status: { discardDraft: true } });
+  }, 10_000);
+
+  it("recovers a transient read but emits a single tool card, start and result", async () => {
+    const execute = vi.fn().mockRejectedValueOnce(new TypeError("fetch failed", { cause: { code: "EPIPE" } }))
+      .mockResolvedValueOnce("已查到结果");
+    const { input, events, start, commit } = scenario(execute);
+    const network = mockToolRun();
+    const result = await runCyreneHarness(input);
+    expect(result.finalAnswer).toBe("完成");
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(network).toHaveBeenCalledTimes(2);
+    expect(start).toHaveBeenCalledOnce();
+    expect(commit).toHaveBeenCalledOnce();
+    for (const type of ["tool_start", "tool_retry", "tool_end"]) expect(events.filter(event => event.type === type)).toHaveLength(1);
+  });
+
+  it("reclassifies each tool error and stops immediately on a permanent second failure", async () => {
+    const execute = vi.fn().mockRejectedValueOnce(Object.assign(new Error("socket"), { code: "EAI_AGAIN" }))
+      .mockRejectedValueOnce(new ToolExecutionError("DENIED", "denied", "permission_denied"));
+    const { input, events } = scenario(execute);
+    mockToolRun();
+    await runCyreneHarness(input);
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(events.filter(event => event.type === "tool_retry")).toHaveLength(1);
+  });
+
+  it.each(["external_side_effect", "mutation", "unknown"] as const)("never retries uncertain %s results", async kind => {
+    const execute = vi.fn().mockRejectedValue(Object.assign(new Error("socket"), { code: "ECONNRESET" }));
+    const { input, events } = scenario(execute, kind);
+    mockToolRun();
+    const result = await runCyreneHarness(input);
+    expect(result.finalState.uncertainEffects).toHaveLength(1);
+    expect(execute).toHaveBeenCalledOnce();
+    expect(events.some(event => event.type === "tool_retry")).toBe(false);
+  });
+
+  it("blocks an identical new write after an ambiguous legacy receipt even when it asks for retry", async () => {
+    const execute = vi.fn(async () => JSON.stringify({ success: false, retryable: true, error: "lost" }));
+    const { input, events } = scenario(execute, "mutation");
+    const network = vi.fn()
+      .mockResolvedValueOnce(sseResponse(streamEvents("openai", { tool: true, text: "" }), true))
+      .mockResolvedValueOnce(sseResponse(streamEvents("openai", { tool: true, text: "" }), true))
+      .mockResolvedValueOnce(sseResponse(streamEvents("openai", { text: "请先核对" }), true));
+    vi.stubGlobal("fetch", network);
+    const result = await runCyreneHarness(input);
+    expect(execute).toHaveBeenCalledOnce();
+    expect(result.finalState.uncertainEffects).toHaveLength(1);
+    expect(events.some(event => event.type === "tool_retry")).toBe(false);
+  });
+
+  it.each(["disabled", "duration", "cancel"] as const)("respects %s during tool retry", async reason => {
+    const execute = vi.fn().mockRejectedValue(reason === "disabled"
+      ? new ToolExecutionError("TIMEOUT", "timeout", "timeout", false)
+      : Object.assign(new Error("busy"), { status: 429, retryAfterMs: reason === "duration" ? 20_000 : 2_000 }));
+    const controller = new AbortController();
+    const { input, events } = scenario(execute);
+    input.signal = controller.signal;
+    input.onEvent = event => {
+      events.push(event);
+      if (event.type === "tool_retry" && reason === "cancel") controller.abort();
+    };
+    mockToolRun();
+    const result = await runCyreneHarness(input);
+    expect(execute).toHaveBeenCalledOnce();
+    if (reason === "cancel") expect(result.terminateReason).toBe("cancelled");
+    else expect(events.some(event => event.type === "tool_retry")).toBe(false);
+  });
+});

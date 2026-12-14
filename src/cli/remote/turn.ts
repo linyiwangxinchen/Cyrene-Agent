@@ -67,6 +67,11 @@ export async function runTurn(transport: CoreTransport, options: TurnOptions): P
   const handle = (event: AguiEvent) => {
     if (settled) return;
     sink.event(event);
+    if (event.type === "CUSTOM" && event.name === "cyrene.model.retry"
+      && (event.value as { discardDraft?: unknown } | null)?.discardDraft === true) {
+      candidateText = "";
+      finalText = "";
+    }
     candidateText += candidateDelta(event);
     if (event.type === "TEXT_MESSAGE_CONTENT" && typeof event.delta === "string") finalText += event.delta;
     if (event.type === "RUN_FINISHED") {

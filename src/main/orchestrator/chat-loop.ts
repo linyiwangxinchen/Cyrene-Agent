@@ -25,7 +25,7 @@ import type { ModelRetryStatus } from "../../shared/model-retry";
 import { streamChatWithSdk } from "./vendors/sdk-stream/runtime";
 import { generateChatWithAiSdk } from "./vendors/model-runtime";
 import { classifyModelFailure } from "./vendors/model-error-classifier";
-import { runModelRequestWithRetry, type ModelRetryAttemptInput } from "./vendors/model-retry-runner";
+import { requireUsableDraft, runModelRequestWithRetry, type ModelRetryAttemptInput } from "./vendors/model-retry-runner";
 import { readRetryAfterMs } from "./vendors/model-retry-policy";
 import type { UnifiedStreamDelta } from "./vendors/sdk-stream/types";
 import type { ApprovedStyleSampling } from "./vendors/style-sampling";
@@ -245,7 +245,7 @@ export async function runChatLoop(options: ChatLoopOptions): Promise<AgentLoopRe
     const timePrefixFilter = new ChatTimeStreamPrefixFilter();
     let text = "";
     const emitTextDelta = (delta: string) => {
-      if (!delta) return;
+      if (!delta || attempt.signal.aborted) return;
       text += delta;
       if (reviewEnabled) return;
       emittedStreamContent = true;
@@ -254,7 +254,8 @@ export async function runChatLoop(options: ChatLoopOptions): Promise<AgentLoopRe
       options.onEvent?.({ type: "text_message_content", messageId, delta });
     };
     const onDelta = (delta: UnifiedStreamDelta) => {
-      attempt.onStreamActivity();
+      if (attempt.signal.aborted) return;
+      if (reviewEnabled || (delta.type !== "reasoning_delta" && delta.type !== "text_delta")) attempt.onProgress();
       if (delta.type === "reasoning_delta" && delta.delta) {
         if (reviewEnabled) return;
         emittedStreamContent = true;
@@ -280,11 +281,9 @@ export async function runChatLoop(options: ChatLoopOptions): Promise<AgentLoopRe
         onImageStart: attempt.onImageStart,
         onDelta,
       });
+      attempt.signal.throwIfAborted();
       emitTextDelta(timePrefixFilter.finish());
-      if (!text.trim() && !response.generatedImages?.length) {
-        if (response.text.trim()) return { response, needsReveal: true };
-        throw new AgentRuntimeError("E_MODEL_RESPONSE_PARSE_FAILED", "模型流式响应没有返回可见文本");
-      }
+      if (!text.trim() && !response.generatedImages?.length) return { response, needsReveal: true };
       return {
         response: {
           ...response,
@@ -323,7 +322,7 @@ export async function runChatLoop(options: ChatLoopOptions): Promise<AgentLoopRe
     try {
       return await invokeStreaming(request, attempt);
     } catch (error) {
-      if (!(error instanceof StreamUnavailableError) || emittedStreamContent) throw error;
+      if (attempt.signal.aborted || !(error instanceof StreamUnavailableError) || emittedStreamContent) throw error;
       forceNonStreaming = true;
       return { response: await invokeNonStreaming(request, attempt), needsReveal: true };
     }
@@ -358,15 +357,28 @@ export async function runChatLoop(options: ChatLoopOptions): Promise<AgentLoopRe
     if (messages !== options.messages) emitContextUsage("preRequest");
     draftRequest = request;
     return runModelRequestWithRetry(
-      (attempt) => invokeWithStreamFallback(request, attempt),
+      async attempt => {
+        const result = await invokeWithStreamFallback(request, attempt);
+        requireUsableDraft(result.response, options.adapter.id, request.model, false);
+        return result;
+      },
       {
         provider: options.adapter.id,
         model: options.settings.model,
         maxRetries: options.settings.modelRequestMaxRetries ?? 5,
         idleTimeoutMs: resolveModelRequestTimeoutMs(getTimeoutSettings()),
         signal: options.signal,
-        getRemainingBudgetMs: remainingBudget,
-        onStatus: (status: ModelRetryStatus) => options.onEvent?.({ type: "model_retry", status }),
+        getRemainingBudgetMs: options.timeoutMs > 0 ? () => options.timeoutMs - (Date.now() - startedAt) : undefined,
+        recoverDraft: true,
+        onStatus: (status: ModelRetryStatus) => {
+          if (status.discardDraft) {
+            endReasoning();
+            endText();
+            reasoningStarted = reasoningEnded = textStarted = textEnded = emittedStreamContent = false;
+            status = { ...status, reasoningMessageId };
+          }
+          options.onEvent?.({ type: "model_retry", status });
+        },
       },
     );
   };

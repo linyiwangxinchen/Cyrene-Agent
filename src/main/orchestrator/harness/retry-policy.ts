@@ -62,6 +62,9 @@ export function decideRetry(
  */
 export function getRetryParams(category: ToolErrorCategory): RetryParams {
   switch (category) {
+    case "partial_failure":
+      return { maxRetries: 1, backoffMs: [750] };
+
     case "transient":
       return { maxRetries: 3, backoffMs: [500, 1000, 2000] };
 

@@ -110,7 +110,11 @@ export class TextRenderer implements TurnRenderer {
       this.writeAuthoritative(value.content);
       this.newline();
     } else if (event.name === "cyrene.model.retry") {
-      this.note("[模型重试中]");
+      if (value?.discardDraft === true) {
+        this.newline();
+        this.streamed = "";
+        this.note("[上一次回复中断，正在重新生成]");
+      } else if (value?.phase !== "cleared") this.note("[模型重试中]");
     } else if (event.name === "cyrene.choice") {
       this.note(noticeText("cyrene.choice"));
     }

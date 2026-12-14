@@ -100,6 +100,7 @@ export const IPC = {
   BROWSER_PANEL_OPEN_FOR_CONTROL: "browser-panel:open-for-control",
 
   // AG-UI 事件流
+  CHAT_NETWORK_STATUS: "chat:network-status",
   AGUI_RUN: "agui:run",
   AGUI_EVENT: "agui:event",
   AGUI_CANCEL: "agui:cancel",

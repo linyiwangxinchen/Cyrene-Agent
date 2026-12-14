@@ -7,4 +7,9 @@ export interface ModelRetryStatus {
   maxRetries: number;
   delayMs?: number;
   category?: ModelErrorCategory;
+  /** 只撤销本次未提交的流式草稿，已完成的工具与前几轮推理保持原样。 */
+  offline?: boolean;
+  discardDraft?: boolean;
+  draftRoundId?: string;
+  reasoningMessageId?: string;
 }

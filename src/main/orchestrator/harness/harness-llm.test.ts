@@ -128,6 +128,21 @@ describe("callLLM retries", () => {
     expect(fakeRecordRequest).not.toHaveBeenCalled();
   });
 
+  it("repairs an empty draft at most once and never replays a refusal", async () => {
+    fakeStreamChat.mockResolvedValue(makeResponse("   "));
+    const events: ModelRetryStatus[] = [];
+    await expect(callLLM(vendorConfig, promptLayers, messages, [], { ...harnessConfig, modelRequestMaxRetries: 5 },
+      undefined, undefined, undefined, status => events.push(status))).rejects.toMatchObject({
+      modelFailure: { category: "RESPONSE_FORMAT" },
+    });
+    expect(fakeStreamChat).toHaveBeenCalledTimes(2);
+    expect(events[0]).toMatchObject({ phase: "waiting", category: "RESPONSE_FORMAT" });
+    fakeStreamChat.mockClear().mockResolvedValueOnce({ ...makeResponse(""), refusal: "refused" });
+    await expect(callLLM(vendorConfig, promptLayers, messages, [], harnessConfig, undefined, undefined, undefined,
+      status => events.push(status))).rejects.toMatchObject({ modelFailure: { category: "CONTENT_POLICY" } });
+    expect(fakeStreamChat).toHaveBeenCalledOnce();
+  });
+
   it("falls back from unsupported streaming once, then retries directly as non-streaming", async () => {
     fakeStreamChat.mockRejectedValueOnce(Object.assign(new Error("streaming is not supported"), { status: 400 }));
     globalThis.fetch = vi.fn()
@@ -159,7 +174,7 @@ describe("summarizeHistory retries", () => {
     expect(statuses.map((status) => status.phase)).toEqual(["waiting", "attempting", "cleared"]);
   });
 
-  it("retries an explicit quota business code under HTTP 429 within the configured budget", async () => {
+  it("stops immediately when a quota business code accompanies HTTP 429", async () => {
     globalThis.fetch = vi.fn(async () => new Response('{"error":{"code":"organization_usage_limit_exceeded"}}', {
       status: 429,
       headers: { "content-type": "application/json", "retry-after": "0" },
@@ -169,7 +184,7 @@ describe("summarizeHistory retries", () => {
       maxRetries: harnessConfig.modelRequestMaxRetries,
       idleTimeoutMs: harnessConfig.modelRequestIdleTimeoutMs,
     })).rejects.toThrow("HTTP 429");
-    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
   });
 });
 

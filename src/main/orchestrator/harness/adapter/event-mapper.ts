@@ -52,7 +52,9 @@ export function sendHarnessEventAsAgui(
         name: "cyrene.candidate_text",
         value: event.type === "candidate_text_delta"
           ? { action: "delta", roundId: event.roundId, delta: event.delta }
-          : { action: "discard", roundId: event.roundId },
+          : event.supersededReasoningId
+            ? { action: "superseded", roundId: event.roundId, reasoningMessageId: event.supersededReasoningId }
+            : { action: "discard", roundId: event.roundId },
         threadId,
         runId,
       } as BaseEvent);
@@ -96,6 +98,12 @@ export function sendHarnessEventAsAgui(
         threadId,
         runId,
       } as BaseEvent);
+      break;
+    }
+    case "tool_retry": {
+      send({ type: EventType.CUSTOM, name: "cyrene.tool.retry", threadId, runId, value: {
+        toolCallId: event.toolCallId, retryNumber: event.retryNumber, maxRetries: event.maxRetries,
+      } } as BaseEvent);
       break;
     }
     case "tool_start": {

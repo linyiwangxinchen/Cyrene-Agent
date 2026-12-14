@@ -628,7 +628,7 @@ describe("runChatLoop", () => {
       streamChat,
     })).rejects.toThrow("HTTP 429");
 
-    expect(attempts).toBe(2);
+    expect(attempts).toBe(1);
     expect(imageCaptionFallback).not.toHaveBeenCalled();
   });
 
@@ -685,7 +685,7 @@ describe("runChatLoop", () => {
     expect(adapter.requests).toHaveLength(1);
   });
 
-  it("retries an authentication failure within the configured budget", async () => {
+  it("fails immediately when authentication must be fixed", async () => {
     const status = 401;
     const adapter = new FakeAdapter("chatgpt");
     globalThis.fetch = vi.fn(async () => new Response("request failed", { status })) as unknown as typeof fetch;
@@ -698,8 +698,8 @@ describe("runChatLoop", () => {
       timeoutMs: 30_000,
     })).rejects.toThrow(`HTTP ${status}`);
 
-    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
-    expect(adapter.requests.map((request) => request.stream)).toEqual([true, true]);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(adapter.requests.map((request) => request.stream)).toEqual([true]);
   });
 
   it.each([429, 500])("retries an empty-output transient HTTP %s and reports progress", async (status) => {
@@ -735,7 +735,7 @@ describe("runChatLoop", () => {
       .toEqual(["waiting", "attempting", "cleared"]);
   });
 
-  it("retries an explicit quota failure returned as HTTP 429 within the configured budget", async () => {
+  it("distinguishes exhausted quota from transient HTTP 429", async () => {
     const adapter = new FakeAdapter("chatgpt");
     let attempts = 0;
     const streamChat: NonNullable<ChatLoopOptions["streamChat"]> = async () => {
@@ -755,27 +755,44 @@ describe("runChatLoop", () => {
       streamChat,
     })).rejects.toThrow("HTTP 429");
 
-    expect(attempts).toBe(2);
+    expect(attempts).toBe(1);
   });
 
-  it("does not retry after a reasoning delta became visible", async () => {
+  it("recovers a severed stream by retracting only the draft and committing the replacement once", async () => {
     const adapter = new FakeAdapter("chatgpt");
     let attempts = 0;
     const streamChat: NonNullable<ChatLoopOptions["streamChat"]> = async (input) => {
       attempts += 1;
-      input.onDelta?.({ type: "reasoning_delta", delta: "正在分析" });
-      throw Object.assign(new Error("connection dropped"), { code: "ECONNRESET" });
+      if (attempts === 1) {
+        input.onDelta?.({ type: "reasoning_delta", delta: "正在分析" });
+        input.onDelta?.({ type: "text_delta", delta: "中断的半句" });
+        throw Object.assign(new Error("connection dropped"), { code: "ECONNRESET", retryAfterMs: 0 });
+      }
+      input.onDelta?.({ type: "text_delta", delta: "恢复后的正文。" });
+      return adapter.parseResponse({ text: "恢复后的正文。" });
     };
 
+    const events: Array<{ type: string; status?: unknown }> = [];
+    const appendAssistant = vi.fn();
     await expect(runChatLoop({
       settings: { provider: "chatgpt", baseUrl: "https://test", model: "m", apiKey: "k", contextWindowTokens: 256000, modelRequestMaxRetries: 5 },
       adapter,
       messages: [{ role: "user", content: "在吗" }],
       soulSystemBaseContent: "SOUL_SYSTEM",
       timeoutMs: 30_000,
+      assistantTurnId: "a1",
       streamChat,
-    })).rejects.toThrow("模型服务请求失败");
-    expect(attempts).toBe(1);
+      transcriptSink: { appendAssistant } as never,
+      onEvent: event => events.push(event),
+    })).resolves.toMatchObject({ reply: "恢复后的正文。" });
+    expect(attempts).toBe(2);
+    expect(events.filter(e => e.type === "text_message_start")).toHaveLength(2);
+    expect(events.filter(e => e.type === "text_message_end")).toHaveLength(2);
+    expect(events.find(e => e.type === "model_retry")?.status).toMatchObject({
+      category: "NETWORK", phase: "waiting", discardDraft: true, reasoningMessageId: "a1-reasoning",
+    });
+    expect(appendAssistant).toHaveBeenCalledTimes(1);
+    expect(appendAssistant.mock.calls[0][0].message.content).toBe("恢复后的正文。");
   });
 
   it("merges Anthropic-style usage split across stream events", async () => {

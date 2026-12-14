@@ -165,6 +165,12 @@ contextBridge.exposeInMainWorld("browserPanel", browserPanelApi);
 // AG-UI 事件流：发起一次 agent run，通过 onEvent 回调收 AG-UI 标准事件，
 // 返回 AguiRunAck 表示 invoke 已被接收（终态仍由事件流承载）。
 // onEvent 返回的取消订阅函数用于停止监听。
+if (typeof process !== "undefined" && process.versions?.electron && typeof window !== "undefined") {
+  const report = () => ipcRenderer.send(IPC.CHAT_NETWORK_STATUS, window.navigator.onLine);
+  window.addEventListener("offline", report);
+  window.addEventListener("online", report);
+  if (window.navigator.onLine === false) window.addEventListener("DOMContentLoaded", report, { once: true });
+}
 const aguiApi = {
   run: (input: {
     currentUser: {
@@ -810,8 +816,8 @@ const chatStoreApi = {
       ...(update.userSticker !== undefined ? { userSticker: update.userSticker } : {}),
     }),
   // 调整：把待发条目插入当前运行下一步（绑定活跃运行；不可调整时明确拒绝并留队）
-  pendingAdjust: (id: string, messageId: string) =>
-    ipcRenderer.invoke(IPC.CHATS_PENDING_ADJUST, { sessionId: id, messageId }),
+  pendingAdjust: (id: string, messageId: string, steer?: { runId: string; text: string }) =>
+    ipcRenderer.invoke(IPC.CHATS_PENDING_ADJUST, { sessionId: id, messageId, ...(steer ? { steer } : {}) }),
   setPinned: (id: string, pinned: boolean) =>
     ipcRenderer.invoke(IPC.CHATS_SET_PINNED, { id, pinned }),
   setModelProfile: (id: string, modelProfileId?: string) =>

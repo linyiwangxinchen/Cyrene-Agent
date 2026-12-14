@@ -1,4 +1,5 @@
 import { BrowserWindow } from "electron";
+import { reportDesktopNetwork } from "../orchestrator/vendors/network-recovery";
 import { IPC } from "../../shared/ipc-channels";
 import type { IpcScope } from "../application/ipc-scope";
 import { reactChatSession, reactChatWindow } from "../windows/window-state";
@@ -24,6 +25,12 @@ export function registerChatWindowIpc(ipc: IpcScope, onChatReady?: () => void): 
 
   ipc.handle(IPC.CHAT_IS_MAXIMIZED, (event) => {
     return BrowserWindow.fromWebContents(event.sender)?.isMaximized() ?? false;
+  });
+
+  ipc.on(IPC.CHAT_NETWORK_STATUS, (event, online: unknown) => {
+    const win = reactChatWindow;
+    if (!win || win.isDestroyed() || win.webContents !== event.sender || typeof online !== "boolean") return;
+    reportDesktopNetwork(online);
   });
 
   // reactChatWindow → main：声明 ChatPage 已挂好 IPC 监听

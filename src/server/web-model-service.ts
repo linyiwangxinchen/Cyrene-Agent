@@ -6,6 +6,9 @@ import { buildCompactionCheckpoint } from "../main/orchestrator/harness/compacti
 import { callSummarizeModel } from "../main/orchestrator/context-manager";
 import { resolveModelContextWindow } from "../main/orchestrator/vendors/model-output-bounds";
 import { getTranscriptCompactionDisplayMessage, TranscriptCompactionRequiredError } from "../shared/transcript-compaction-error";
+import { requireUsableDraft, runModelRequestWithRetry } from "../main/orchestrator/vendors/model-retry-runner";
+import { resolveModelRequestTimeoutMs } from "../main/orchestrator/config/model-timeout";
+import type { ModelRetryStatus } from "../shared/model-retry";
 import { generateChatWithAiSdk, streamChatWithAiSdk } from "../main/orchestrator/vendors/model-runtime";
 import { isExplicitStreamRequired, isExplicitStreamUnsupported } from "../main/orchestrator/vendors/stream-support";
 import type { ChatResponse, VendorConfig } from "../main/orchestrator/vendors/types";
@@ -62,7 +65,7 @@ export function modelConfig(input: Record<string, unknown>, runtime: Record<stri
 export function modelError(error: unknown, apiKey = ""): string {
   let message = getTranscriptCompactionDisplayMessage(error) ?? (error instanceof Error ? error.message : String(error));
   if (apiKey) message = message.split(apiKey).join("[已隐藏密钥]");
-  if (/abort|timeout|超时/i.test(message)) return "模型请求已取消或超时，请检查服务地址、网络和超时设置";
+  if (/abort|cancelled|timeout|超时/i.test(message)) return "模型请求已取消或超时，请检查服务地址、网络和超时设置";
   return message.slice(0, 1000);
 }
 
@@ -114,6 +117,7 @@ export async function resolveWebModel(store: WebStore, input: { sessionId?: stri
 
 export async function requestSessionModel(store: WebStore, sessionId: string, prompt: string, options: {
   signal?: AbortSignal; onDelta?: (delta: UnifiedStreamDelta) => void;
+  onRetryStatus?: (status: ModelRetryStatus) => void;
   persona?: WebPersonaRuntime; styleId?: unknown; legacyStyle?: unknown; channel?: RelationshipChannel; media?: WebMediaStore;
   currentUserText?: string;
   /** Only index.ts can confirm that the final bubble was actually committed. */
@@ -173,29 +177,49 @@ export async function requestSessionModel(store: WebStore, sessionId: string, pr
         }
       }
     }
-    const modelInput = { adapter, config, request: outgoing, timeoutMs, signal: options.signal };
     const draftStartedAt = Date.now();
-    let result: ChatResponse;
-    let receivedDelta = false;
-    try {
-      result = options.onDelta ? await streamChatWithAiSdk({ ...modelInput, onDelta(delta) {
-        receivedDelta = true;
-        if (!reviewEnabled) options.onDelta?.(delta);
-      } }) : await generateChatWithAiSdk(modelInput);
-    } catch (error) {
-      if (receivedDelta || options.signal?.aborted) throw error;
-      if (options.onDelta) {
-        if (!isExplicitStreamUnsupported(error, { requireHttpStatus: true })) throw error;
-        result = await generateChatWithAiSdk({ ...modelInput, request: { ...outgoing, stream: false } });
-        // 浏览器实时展示只接收增量事件，完整回复还会由调用方单独持久化。
-        if (!reviewEnabled && result.thinking) options.onDelta({ type: "reasoning_delta", delta: result.thinking });
-        if (!reviewEnabled && result.text) options.onDelta({ type: "text_delta", delta: result.text });
-      } else {
-        if (!isExplicitStreamRequired(error)) throw error;
-        result = await streamChatWithAiSdk({ ...modelInput, request: { ...outgoing, stream: true } });
+    const preparedRequest = outgoing;
+    let stream = !!options.onDelta;
+    let switched = false;
+    let result = await runModelRequestWithRetry(async attempt => {
+      let receivedDelta = false;
+      const invoke = async (): Promise<ChatResponse> => {
+        const modelInput = {
+          adapter, config, request: { ...preparedRequest, stream }, timeoutMs, signal: attempt.signal,
+          onStreamActivity: attempt.onStreamActivity, onImageStart: attempt.onImageStart,
+        };
+        if (!stream) return generateChatWithAiSdk(modelInput);
+        return streamChatWithAiSdk({ ...modelInput, onDelta(delta) {
+          if (attempt.signal.aborted) return;
+          receivedDelta = true;
+          if (reviewEnabled || !options.onDelta) { attempt.onProgress(); return; }
+          if (delta.type === "text_delta" || delta.type === "reasoning_delta") attempt.onVisibleDelta();
+          else attempt.onProgress();
+          options.onDelta(delta);
+        } });
+      };
+      let reply: ChatResponse;
+      try { reply = await invoke(); }
+      catch (error) {
+        if (attempt.signal.aborted || receivedDelta || switched) throw error;
+        if (stream ? !isExplicitStreamUnsupported(error, { requireHttpStatus: true }) : !isExplicitStreamRequired(error)) throw error;
+        stream = !stream;
+        switched = true;
+        reply = await invoke();
       }
+      attempt.signal.throwIfAborted();
+      return requireUsableDraft(reply, adapter.id, config.model);
+    }, {
+      provider: adapter.id, model: config.model,
+      maxRetries: typeof settings.config.modelRequestMaxRetries === "number" ? settings.config.modelRequestMaxRetries : 2,
+      idleTimeoutMs: resolveModelRequestTimeoutMs({ modelRequestTimeoutSec: Number(settings.timeout.modelRequestTimeoutSec) }),
+      getRemainingBudgetMs: () => timeoutMs > 0 ? timeoutMs - (Date.now() - draftStartedAt) : Infinity,
+      signal: options.signal, recoverDraft: !!options.onRetryStatus, onStatus: options.onRetryStatus,
+    });
+    if (!stream && options.onDelta && !reviewEnabled) {
+      if (result.thinking) options.onDelta({ type: "reasoning_delta", delta: result.thinking });
+      if (result.text) options.onDelta({ type: "text_delta", delta: result.text });
     }
-    if (!result.text.trim() && !result.generatedImages?.length) throw new Error("模型返回了空回复，请检查推理模式与输出 Token 限制");
     if (reviewEnabled) {
       const remaining = timeoutMs - (Date.now() - draftStartedAt);
       if (remaining > 0) result = await reviewToneResponse({

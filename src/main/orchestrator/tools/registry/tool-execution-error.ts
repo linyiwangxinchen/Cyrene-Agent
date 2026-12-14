@@ -21,6 +21,7 @@ export class ToolExecutionError extends Error {
     readonly category: ToolErrorCategory,
     readonly retryable = false,
     readonly effectState: ToolEffectState = "not_applied",
+    readonly retryAfterMs?: number,
   ) {
     super(message);
   }

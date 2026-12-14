@@ -146,6 +146,14 @@
   background: transparent;
 }
 
+.cy-message__steering {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
 .cy-message__user-body {
   display: flex;
   min-width: 0;

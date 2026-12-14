@@ -122,9 +122,9 @@ export interface HarnessRun {
  */
 export async function runCyreneHarness(input: HarnessInput): Promise<HarnessResult> {
   const run = createRun(input);
-  // Invalid arguments have not crossed the execution boundary. Give the model
-  // one explicit correction turn, never an unbounded replay of the same output.
+  // One correction per consecutive failure, and a run-wide cap even when maxRounds is unlimited.
   let toolArgumentCorrections = 0;
+  let correctingBatch = false;
   run.clock.startActive();
   materializeInitialContext(run);
 
@@ -143,6 +143,10 @@ export async function runCyreneHarness(input: HarnessInput): Promise<HarnessResu
     // 工具批次或上一轮模型请求已结束：把标记插入当前运行的待发消息双写
     // （权威轨迹 → 聊天历史）后按入队顺序追加进上下文。无标记时保持同步直达，
     // 不引入 await 挂起点（与压缩的门控方式一致）。
+    const steering = input.pollRunAdjustments ? input.steering : undefined;
+    if (steering?.writing) await steering.flush();
+    if (input.signal?.aborted) return cancelledResult(run);
+    const generation = steering?.signal;
     const adjustmentPoll = input.pollRunAdjustments?.();
     if (adjustmentPoll) {
       let adjustments: RunAdjustmentMessage[];
@@ -181,19 +185,44 @@ export async function runCyreneHarness(input: HarnessInput): Promise<HarnessResu
     }
     if (input.signal?.aborted) return cancelledResult(run);
 
+    if (generation?.aborted) {
+      input.onEvent?.({ type: "round_end", roundId });
+      continue;
+    }
     // ── 上下文容量快照 + 缓存诊断（压缩后、请求前）──
     emitContextUsage(run, "preRequest");
     emitCacheDiagnostic(run, promptLayers);
 
     // ── callLLM ──
     let response: ChatResponse;
+    // A new user instruction supersedes only an uncommitted text/tool proposal. A native image
+    // request can already have taken effect remotely, so let it complete at the normal boundary.
+    const interrupt = generation ? new AbortController() : undefined;
+    const supersede = () => interrupt?.abort();
+    generation?.addEventListener("abort", supersede, { once: true });
+    const draftSignal = interrupt && input.signal ? AbortSignal.any([input.signal, interrupt.signal]) : interrupt?.signal ?? input.signal;
+    let imageStarted = false;
+    const protectImage = () => {
+      imageStarted = true;
+      generation?.removeEventListener("abort", supersede);
+    };
     try {
-      response = await callRoundLLM(run, promptLayers, roundId);
+      response = await callRoundLLM(run, promptLayers, roundId, draftSignal, protectImage);
+      if (response.generatedImages?.length) protectImage();
+      if (steering?.writing) await steering.flush();
+      draftSignal?.throwIfAborted();
       validateToolCallArguments(response.toolCalls ?? []);
       validateToolCallArguments(response.assistantMessage?.toolCalls ?? []);
+      correctingBatch = false;
     } catch (err) {
       // signal abort 属于用户取消：按 cancelled 结算，不归类为 error。
       if (input.signal?.aborted) return cancelledResult(run);
+      if (interrupt?.signal.aborted) {
+        input.onEvent?.({ type: "candidate_text_discard", roundId, supersededReasoningId: `reasoning-${run.rounds}` });
+        input.onEvent?.({ type: "round_end", roundId });
+        correctingBatch = false;
+        continue;
+      }
       if (err instanceof TranscriptCompactionRequiredError) return finishCompactionFailure(run, err);
       const invalidToolArguments = err instanceof ToolCallArgumentsError
         || err instanceof AgentRuntimeError && err.modelFailure?.responseIssue === "invalid_tool_input";
@@ -202,14 +231,19 @@ export async function runCyreneHarness(input: HarnessInput): Promise<HarnessResu
         input.onEvent?.({ type: "round_end", roundId });
         // Provider-hosted image tools may already have run while generating the
         // malformed response. Do not automatically replay that mixed request.
-        if (toolArgumentCorrections >= 1 || input.vendorConfig.imageGeneration?.enabled) {
-          const failed = finishRun(run, toolArgumentCorrections >= 1
-            ? "模型连续返回无效的工具 JSON 参数，已停止本次运行；该批本地工具未执行。"
-            : "模型返回了无效的工具 JSON 参数，已停止本次运行；本地工具未执行，请先核对服务端图片任务结果。", true, "error");
+        const identityError = err instanceof ToolCallArgumentsError && err.issue === "identity";
+        const exhausted = correctingBatch || toolArgumentCorrections >= 3;
+        if (exhausted || imageStarted) {
+          const failed = finishRun(run, exhausted
+            ? identityError ? "工具调用的标识或名称无效，已停止本次运行。该批工具未执行。"
+              : "模型连续返回无效的工具 JSON 参数，已停止本次运行。该批本地工具未执行。"
+            : "模型返回了无效的工具 JSON 参数，已停止本次运行。本地工具未执行，请先核对服务端图片任务结果。", true, "error");
           return err instanceof AgentRuntimeError && err.modelFailure ? { ...failed, modelFailure: err.modelFailure } : failed;
         }
         toolArgumentCorrections++;
-        const feedback = "上一轮工具参数不是完整的 JSON 对象，该轮整个工具批次均未执行。请按当前工具定义重新生成完整、合法的 JSON 对象；不要补猜缺失参数，也不要重复以往已确认执行成功的操作。";
+        correctingBatch = true;
+        const cause = identityError ? "上一轮工具名称、调用标识缺失或重复" : "上一轮工具参数不是完整的 JSON 对象";
+        const feedback = cause + "，该轮整个工具批次均未执行。请使用有效的工具名称、各不相同的调用标识，按当前工具定义重新生成完整、合法的 JSON 对象。不要补猜缺失参数，也不要重复以往已确认执行成功的操作。";
         const revision = run.messages.reduce((max, message) => Math.max(max, message.internal?.revision ?? 0), 0) + 1;
         run.messages = appendInternalTranscriptMessage(run.messages, createInternalTranscriptMessage({
           kind: "recovery", revision, content: feedback, runId: input.runId ?? input.toolContext?.runId ?? "harness-run",
@@ -232,6 +266,8 @@ export async function runCyreneHarness(input: HarnessInput): Promise<HarnessResu
       return err instanceof AgentRuntimeError && err.modelFailure
         ? { ...failed, modelFailure: err.modelFailure }
         : failed;
+    } finally {
+      generation?.removeEventListener("abort", supersede);
     }
 
     // 推理结束回调可能触发取消；模型成功返回不代表本轮仍允许提交历史。
@@ -319,8 +355,18 @@ export async function runCyreneHarness(input: HarnessInput): Promise<HarnessResu
     let endAdjustments: RunAdjustmentMessage[];
     let completions: ChatMessage[];
     try {
-      endAdjustments = await input.pollRunAdjustments?.() ?? [];
       completions = await input.pollShellCompletions?.() ?? [];
+      endAdjustments = [];
+      // Recheck after a concurrent write. Closing synchronously after the last empty read
+      // prevents a late instruction being accepted into a run that has already settled.
+      for (;;) {
+        if (steering?.writing) await steering.flush();
+        const current = steering?.signal;
+        endAdjustments.push(...await input.pollRunAdjustments?.() ?? []);
+        if (steering?.writing || current?.aborted) continue;
+        if (!endAdjustments.length && !completions.length) steering?.close();
+        break;
+      }
     } catch (error) {
       // 双写任一步失败（fail-closed）：pending 保留，终止运行，不假装注入成功
       return finishRun(run, `插话提交失败：${errorMessage(error)}`, true, "error");
@@ -728,6 +774,7 @@ async function runCompaction(run: HarnessRun, promptLayers: PromptLayers, budget
           maxRetries: config.modelRequestMaxRetries,
           idleTimeoutMs: config.modelRequestIdleTimeoutMs,
           onStatus: (status) => input.onEvent?.({ type: "model_retry", status }),
+          getRemainingBudgetMs: () => run.clock.remainingExecutionMs(),
         },
       ),
     });
@@ -757,10 +804,13 @@ async function runCompaction(run: HarnessRun, promptLayers: PromptLayers, budget
 }
 
 /** 发起一轮 LLM 调用，并桥接 reasoning 流式事件（start/delta/end 配对）。 */
-async function callRoundLLM(run: HarnessRun, promptLayers: PromptLayers, roundId: string): Promise<ChatResponse> {
+async function callRoundLLM(
+  run: HarnessRun, promptLayers: PromptLayers, roundId: string,
+  signal: AbortSignal | undefined, protectImage: () => void,
+): Promise<ChatResponse> {
   const reasoningMessageId = `reasoning-${run.rounds}`;
   let reasoningStarted = false;
-  const candidateFilter = new ChatTimeStreamPrefixFilter();
+  let candidateFilter = new ChatTimeStreamPrefixFilter();
   try {
     const response = await callLLM(
       run.input.vendorConfig,
@@ -768,7 +818,7 @@ async function callRoundLLM(run: HarnessRun, promptLayers: PromptLayers, roundId
       run.messages,
       run.allToolSpecs,
       run.config,
-      run.input.signal,
+      signal,
       (delta) => {
         if (!reasoningStarted) {
           reasoningStarted = true;
@@ -780,16 +830,26 @@ async function callRoundLLM(run: HarnessRun, promptLayers: PromptLayers, roundId
         const visibleDelta = candidateFilter.push(delta);
         if (visibleDelta) run.input.onEvent?.({ type: "candidate_text_delta", roundId, delta: visibleDelta });
       },
-      (status) => run.input.onEvent?.({ type: "model_retry", status }),
+      (status) => {
+        if (status.discardDraft) {
+          candidateFilter = new ChatTimeStreamPrefixFilter();
+          if (reasoningStarted) run.input.onEvent?.({ type: "reasoning_end", messageId: reasoningMessageId });
+          reasoningStarted = false;
+          status = { ...status, reasoningMessageId, draftRoundId: roundId };
+        }
+        run.input.onEvent?.({ type: "model_retry", status });
+      },
       run.rounds === 0 ? run.input.firstRoundToolId : undefined,
       run.input.resolveToolImage,
+      () => run.clock.remainingExecutionMs(),
+      protectImage,
     );
     if (response.usage) {
       try { run.input.onModelUsage?.(response.usage); } catch { /* 用量观察不能中断模型结果提交。 */ }
     }
     return response;
   } finally {
-    const tail = candidateFilter.finish();
+    const tail = signal?.aborted ? "" : candidateFilter.finish();
     if (tail) run.input.onEvent?.({ type: "candidate_text_delta", roundId, delta: tail });
     if (reasoningStarted) {
       run.input.onEvent?.({ type: "reasoning_end", messageId: reasoningMessageId });

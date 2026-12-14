@@ -105,6 +105,7 @@ export async function runHarnessWithAdapter(
       observeTaskTool: options.taskMethodRun.observe,
       discardTaskMethod: options.taskMethodRun.discard,
     } : {}),
+    ...(options.steering ? { steering: options.steering } : {}),
     ...(options.pollRunAdjustments ? { pollRunAdjustments: options.pollRunAdjustments } : {}),
     ...(options.pollShellCompletions ? { pollShellCompletions: options.pollShellCompletions } : {}),
     requestUserClarification: options.requestUserClarification

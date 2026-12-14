@@ -1,6 +1,7 @@
 import { isAbortError } from "../../../abort-utils";
 import type { ToolContext } from "./tool-context";
 import type { ToolDefinition } from "./tool-registry";
+import { toolTransportFailure } from "./tool-transport-failure";
 import { normalizeToolExecutionOutcome } from "./tool-outcome-normalizer";
 import {
   ToolExecutionError,
@@ -20,7 +21,7 @@ function effectState(value: unknown): ToolEffectState {
   return value === "unknown" ? "unknown" : "not_applied";
 }
 
-function legacyFailure(output: string): ToolExecutionOutcome | undefined {
+function legacyFailure(output: string, readOnly: boolean): ToolExecutionOutcome | undefined {
   const trimmed = output.trimStart();
   if (trimmed.startsWith("[错误]")) {
     return {
@@ -62,9 +63,11 @@ function legacyFailure(output: string): ToolExecutionOutcome | undefined {
       status: "failed",
       output: message,
       errorCode: typeof parsed.errorCode === "string" ? parsed.errorCode : "E_TOOL_BUSINESS_FAILED",
-      category: isCategory(parsed.category) ? parsed.category : "semantic_failure",
+      category: isCategory(parsed.category) ? parsed.category : parsed.retryable === true ? "transient" : "semantic_failure",
+      ...(typeof parsed.retryAfterMs === "number" && parsed.retryAfterMs >= 0 ? { retryAfterMs: parsed.retryAfterMs } : {}),
       retryable: parsed.retryable === true,
-      effectState: effectState(parsed.effectState),
+      effectState: !readOnly && parsed.retryable === true && parsed.effectState !== "not_applied"
+        ? "unknown" : effectState(parsed.effectState),
     };
   } catch {
     return undefined;
@@ -81,10 +84,11 @@ export async function executeToolDefinition(
   tool: ToolDefinition,
   args: Record<string, unknown>,
   context?: ToolContext,
+  readOnly = tool.effectKind === "read" && !tool.effectResolver,
 ): Promise<ReturnType<typeof normalizeToolExecutionOutcome>> {
   try {
     const output = await tool.execute(args, context);
-    const legacy = legacyFailure(output);
+    const legacy = legacyFailure(output, readOnly);
     return normalizeToolExecutionOutcome(legacy ?? {
       status: "succeeded",
       output,
@@ -99,6 +103,18 @@ export async function executeToolDefinition(
         category: error.category,
         retryable: error.retryable,
         effectState: error.effectState,
+        ...(error.retryAfterMs !== undefined ? { retryAfterMs: error.retryAfterMs } : {}),
+      });
+    }
+
+    const failure = toolTransportFailure(error);
+    if (failure) {
+      const { category, code, retryAfterMs } = failure;
+      return normalizeToolExecutionOutcome({
+        status: "failed", category, retryable: readOnly, effectState: readOnly ? "not_applied" : "unknown",
+        errorCode: code,
+        output: readOnly ? "工具连接暂时不可用，未取得结果。" : "工具连接中断，无法确认操作是否生效。请先核对结果，不要自动重复操作。",
+        ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
       });
     }
 

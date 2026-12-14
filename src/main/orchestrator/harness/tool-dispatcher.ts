@@ -418,7 +418,7 @@ export async function dispatchToolCall(
         },
       }
     : ctx.toolContext;
-  const run = async (): Promise<ToolExecutionOutcome> => executeToolDefinition(tool, args, shellContext);
+  const run = async (): Promise<ToolExecutionOutcome> => executeToolDefinition(tool, args, shellContext, sideEffect === "read_only");
   if (ctx.executionLedger && tool.ledgerPolicy !== "bypass" && !tool.sensitiveArgs && !tool.sensitiveOutput) {
     const ledgerResult = await ctx.executionLedger.execute(
       { logicalInvocationId: `${ctx.toolContext?.runId ?? "unknown"}:${call.id}`, capability: tool.id, targetRefs, args },
@@ -459,7 +459,7 @@ export async function dispatchToolCall(
   // 构造 observation 的真实 outcome；保存输出不能改变工具执行本身的事实。
   const outcome: ToolObservation["outcome"] = result.status === "succeeded"
     ? "success"
-    : result.effectState === "unknown" && sideEffect === "non_idempotent_side_effect"
+    : result.effectState === "unknown" && sideEffect !== "read_only"
       ? "unknown"
       : "failure";
   if (outcome === "unknown") {

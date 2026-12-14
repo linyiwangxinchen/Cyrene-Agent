@@ -15,6 +15,8 @@ export interface ToolCallResult {
   terminal?: boolean;
   // 完成语义：失败后是否值得重试（默认 false，由 normalizer 推导）
   retryable?: boolean;
+  /** 仅用于本轮调度，不进入模型可见的工具参数。 */
+  retryAfterMs?: number;
   // 本次调用未真正执行，是 ExecutionLedger 缓存命中
   deduplicated?: boolean;
   /** false means the failure happened before Tool Runtime was invoked. */
@@ -41,4 +43,6 @@ export interface ToolExecutionOutcome {
   terminal?: boolean;
   // 完成语义：失败后是否值得重试（默认 false，由 normalizer 推导）
   retryable?: boolean;
+  /** 仅用于本轮调度，不进入模型可见的工具参数。 */
+  retryAfterMs?: number;
 }

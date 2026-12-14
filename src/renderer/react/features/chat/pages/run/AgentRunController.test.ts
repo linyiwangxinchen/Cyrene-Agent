@@ -363,6 +363,45 @@ describe("AgentRunController", () => {
     await promise;
   });
 
+  it.each(["chat", "work"] as const)("retracts a disconnected %s draft without mixing it into the answer", async targetMode => {
+    const api = createFakeApi({ success: true, runId: "run-1" });
+    const store = createFakeStore();
+    const { host, earlyTtsQueue } = createRecordingHost();
+    const { promise } = launch({ ...createInput(), targetMode }, { api, store, host, registries: createRegistries() });
+    await flush();
+    api.emit(RUN_STARTED_EVENT);
+    if (targetMode === "work") {
+      api.emit({ type: "CUSTOM", name: "cyrene.round", runId: "run-1", value: { action: "start", roundId: "round-2" } });
+      api.emit({ type: "REASONING_MESSAGE_CONTENT", runId: "run-1", messageId: "r1", delta: "已经完成的推理" });
+    }
+    api.emit({ type: "REASONING_MESSAGE_CONTENT", runId: "run-1", messageId: "r2", delta: "旧的推理" });
+    api.emit({ type: "REASONING_MESSAGE_END", runId: "run-1", messageId: "r2" });
+    if (targetMode === "work") {
+      api.emit({ type: "CUSTOM", name: "cyrene.candidate_text", runId: "run-1",
+        value: { action: "delta", roundId: "round-2", delta: "中断草稿需要被移除" } });
+    } else {
+      api.emit({ type: "TEXT_MESSAGE_START", runId: "run-1", messageId: "m-1" });
+      api.emit({ type: "TEXT_MESSAGE_CONTENT", runId: "run-1", delta: "中断草稿需要被移除" });
+      api.emit({ type: "TEXT_MESSAGE_END", runId: "run-1", messageId: "m-1" });
+    }
+    api.emit({ type: "CUSTOM", name: "cyrene.model.retry", runId: "run-1", value: {
+      phase: "waiting", retryNumber: 1, maxRetries: 2, category: "NETWORK", discardDraft: true,
+      reasoningMessageId: "r2", draftRoundId: targetMode === "work" ? "round-2" : undefined,
+    } });
+    expect(earlyTtsQueue.dropPending).toHaveBeenCalled();
+    expect(host.patchMessage).toHaveBeenCalledWith("session-1", "assistant-1", expect.objectContaining({
+      transientText: undefined, content: "", reasoning: targetMode === "work" ? "已经完成的推理" : undefined,
+    }));
+    api.emit({ type: "TEXT_MESSAGE_START", runId: "run-1", messageId: "m-1" });
+    api.emit({ type: "TEXT_MESSAGE_CONTENT", runId: "run-1", delta: "新回答" });
+    api.emit({ type: "TEXT_MESSAGE_END", runId: "run-1", messageId: "m-1" });
+    api.emit({ type: "RUN_FINISHED", runId: "run-1", result: { status: "success" } });
+    await promise;
+    const final = JSON.stringify(store.checkpointPresentation.mock.calls.at(-1));
+    expect(final).toContain("新回答");
+    expect(final).not.toMatch(/中断草稿|旧的推理/);
+  });
+
   it("shows retry progress in the live message and clears it at run completion", async () => {
     const api = createFakeApi({ success: true, runId: "run-1" });
     const store = createFakeStore();

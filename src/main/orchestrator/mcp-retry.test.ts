@@ -60,6 +60,33 @@ describe("只读 MCP 保留 Harness 原有超时重试", () => {
     expect(result.finalAnswer).toBe("完成");
   });
 
+  it("只读 MCP 保留 SDK 包装的连接重置并重试", async () => {
+    remote.call.mockRejectedValueOnce(new TypeError("fetch failed", { cause: { code: "ECONNRESET" } }))
+      .mockResolvedValueOnce({ content: [{ type: "text", text: "recovered" }] });
+    const result = await run(true);
+    expect(remote.call).toHaveBeenCalledTimes(2);
+    expect(result.finalAnswer).toBe("完成");
+  });
+
+  it("兼容 MCP SDK 的 RequestTimeout 错误码", async () => {
+    remote.call.mockRejectedValueOnce(Object.assign(new Error("MCP error -32001"), { code: -32001 }))
+      .mockResolvedValueOnce({ content: [{ type: "text", text: "recovered" }] });
+    await run(true);
+    expect(remote.call).toHaveBeenCalledTimes(2);
+  });
+
+  it("明确的鉴权错误优先，不因消息文字而重试", async () => {
+    remote.call.mockRejectedValueOnce(Object.assign(new Error("请求超时"), { status: 401 }));
+    await run(true);
+    expect(remote.call).toHaveBeenCalledOnce();
+  });
+
+  it("不从普通错误的任意片段推断网络故障", async () => {
+    remote.call.mockResolvedValueOnce({ isError: true, content: [{ type: "text", text: "权限不足，不能修改请求超时" }] });
+    await run(true);
+    expect(remote.call).toHaveBeenCalledOnce();
+  });
+
   it("非只读请求超时仍登记不确定效果，不自动重试", async () => {
     remote.call.mockRejectedValue(new Error("请求超时"));
     const result = await run(false);

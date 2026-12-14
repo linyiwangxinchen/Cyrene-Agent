@@ -67,6 +67,7 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
   const accumulator = new CyreneStreamAccumulator();
   const filter = createThinkFilter("leading-only");
   const commit = (delta: UnifiedStreamDelta) => {
+    controller.signal.throwIfAborted();
     accumulator.apply(delta);
     if (delta.type === "tool_call_start" && delta.nameDelta === IMAGE_TOOL.name
       || delta.type === "tool_call_end" && delta.name === IMAGE_TOOL.name) imageCalls.add(delta.index);
@@ -152,7 +153,10 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
           case "tool-input-start": flush(); commit({ type: "tool_call_start", index: toolIndex(part.id), id: part.id, nameDelta: part.toolName }); break;
           case "tool-input-delta": commit({ type: "tool_call_arguments_delta", index: toolIndex(part.id), id: part.id, delta: part.delta }); break;
           case "tool-call": {
-            if (part.providerExecuted && isGeneratedImageTool(part.toolName)) break;
+            if (part.providerExecuted && isGeneratedImageTool(part.toolName)) {
+              input.onImageStart?.();
+              break;
+            }
             const argumentsJson = toolArguments(part);
             flush();
             commit({ type: "tool_call_end", index: toolIndex(part.toolCallId), id: part.toolCallId,
@@ -161,6 +165,7 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
           }
           case "tool-result":
             // A compatible relay may return a legacy native result without a requested function call.
+            if (isGeneratedImageTool(part.toolName)) input.onImageStart?.();
             generatedImages = collectGeneratedImages([part], generatedImages);
             break;
           case "error": throw part.error;
@@ -174,7 +179,9 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
         }
       }
       if (!finish) throw new ModelResponseParseError("模型流没有完成", "missing_terminal");
-      generatedImages = collectGeneratedImages(await result.staticToolResults, generatedImages);
+      const staticResults = await result.staticToolResults;
+      if (staticResults.some(part => isGeneratedImageTool(part.toolName))) input.onImageStart?.();
+      generatedImages = collectGeneratedImages(staticResults, generatedImages);
       if (input.adapter.transport === "responses") {
         if (!responsesTerminal || !Array.isArray(responsesTerminal.output)) {
           throw new ModelResponseParseError("Responses 终态缺少完整输出", "missing_terminal");
@@ -202,6 +209,8 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
       commit(finish);
     } else {
       const result = await generateText({ ...common, include: { responseBody: true } });
+      if (result.toolCalls.some(call => call.providerExecuted && isGeneratedImageTool(call.toolName))
+        || result.toolResults.some(part => isGeneratedImageTool(part.toolName))) input.onImageStart?.();
       if (result.finishReason === "error" || result.finishReason === "other") {
         throw new ModelResponseParseError("模型响应缺少有效终态", "missing_terminal");
       }
@@ -239,6 +248,7 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
         throw new ModelResponseParseError("本轮图片工具不可用或请求不完整", "invalid_tool_input");
       }
       // Resolve the local call once, after a valid text terminal event. It is an attachment, not a pending harness tool.
+      controller.signal.throwIfAborted();
       generatingImage = true;
       input.onImageStart?.();
       generatedImages = [await generateImage({ ...imageToolInput(imageCall, input.request.messages), image,
@@ -258,7 +268,8 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
           status: httpStatus, runtimeCode: "E_MODEL_REQUEST_FAILED", retryable: false },
       });
     }
-    if (finalized.thinking && !finalized.text && !finalized.toolCalls.length && !generatedImages.length && !finalized.refusal) {
+    if (finalized.thinking && !finalized.text.trim() && !finalized.toolCalls.length && !generatedImages.length && !finalized.refusal
+      && finalized.finishReason !== "content_filter") {
       throw new ModelResponseParseError("模型只返回思考内容，没有正常回复或工具调用", "reasoning_only");
     }
     let content: Exclude<AssistantContent, string> = responseMessages.flatMap(message => message.role === "assistant"
@@ -291,7 +302,7 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
     if (error instanceof TranscriptCompactionRequiredError) throw error;
     if (!timedOut && error instanceof AgentRuntimeError && error.modelFailure?.category === "OUTPUT_LIMIT") throw error;
     // Responses SDK 会给 HTTP 200 中的无效输出、SSE 错误帧补一个 400 或 500。
-    // 这不是一次 HTTP 拒绝，切换流式或重试相同请求可能造成重复生成。
+    // 保留真实状态。仅支持撤销草稿的上层可恢复已识别的临时中断。
     if (!timedOut && httpStatus >= 200 && httpStatus < 300 && (receivedDelta || isAcceptedProtocolFailure(error))) {
       // 先按厂商错误帧分类，再保留真实 HTTP 状态；HTTP 200 中途的过载/网络错误不是 JSON 错误。
       const failure = classifyModelFailure({ provider: input.adapter.id, model: input.request.model, error });
@@ -301,6 +312,7 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
       const code = category === "RESPONSE_FORMAT" ? "E_MODEL_RESPONSE_PARSE_FAILED" : "E_MODEL_REQUEST_FAILED";
       throw new AgentRuntimeError(code,
         error instanceof AgentRuntimeError ? error.message : "模型服务已接收请求，但返回的内容未能正常完成。", {
+          retryAfterMs: readRetryAfterMs(error),
           modelFailure: { ...failure, category, status: httpStatus, runtimeCode: code, retryable: false,
             ...(category === "RESPONSE_FORMAT" ? { responseIssue: issue ?? "invalid_response_schema" } : {}) },
         });

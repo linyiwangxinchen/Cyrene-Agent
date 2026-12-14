@@ -1,4 +1,5 @@
 import map from "./model-error-map.json";
+import { networkFailure } from "../transport-failure";
 import type { ModelErrorCategory, ModelFailureInfo, ModelRuntimeCode } from "../../../shared/model-error";
 
 type Entry = { category: ModelErrorCategory; retryable?: boolean | "conditional" };
@@ -31,23 +32,6 @@ function safeString(value: unknown): string | undefined {
   return result && result.length <= 160 && !/[\r\n]/.test(result) ? result : undefined;
 }
 
-/** SDK 会包装 fetch 错误；只提取稳定的网络错误标识，不读取底层异常原文。 */
-function networkFailure(error: unknown): { category: "NETWORK" | "TIMEOUT"; code?: string } | undefined {
-  const seen = new Set<unknown>();
-  let current = record(error);
-  for (let depth = 0; current && depth < 8 && !seen.has(current); depth++) {
-    seen.add(current);
-    const name = safeString(current.name)?.toLowerCase();
-    const code = safeString(current.code);
-    if (name?.includes("timeout") || code === "ETIMEDOUT") return { category: "TIMEOUT", code };
-    if (name?.includes("connection") || ["ECONNRESET", "ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"].includes(code ?? "")) {
-      return { category: "NETWORK", code };
-    }
-    current = record(current.cause);
-  }
-  return undefined;
-}
-
 export function classifyModelFailure(input: {
   provider: string; model: string; status?: number; error?: unknown;
 }): ModelFailureInfo {
@@ -65,7 +49,8 @@ export function classifyModelFailure(input: {
   const bodyError = record(root?.error) ?? record(responseData?.error) ?? record(sdkBody?.error);
   const status = input.status ?? (typeof root?.status === "number" ? root.status : undefined)
     ?? (typeof protocolDetails?.status === "number" ? protocolDetails.status : undefined)
-    ?? (typeof root?.statusCode === "number" ? root.statusCode : undefined);
+    ?? (typeof root?.statusCode === "number" ? root.statusCode : undefined)
+    ?? (typeof response?.status === "number" ? response.status : undefined);
   const runtimeCode = typeof root?.code === "string" && RUNTIME_CODES.has(root.code) ? root.code as ModelRuntimeCode : undefined;
   const vendorCode = safeString(bodyError?.code ?? protocolDetails?.vendorCode ?? root?.vendorCode
     ?? (runtimeCode ? undefined : root?.code) ?? root?.error_code ?? root?.errorCode) ?? network?.code;
@@ -91,6 +76,10 @@ export function classifyModelFailure(input: {
   }
   if (!entry && (status === 413 || [vendorCode, vendorType].includes("request_too_large"))) {
     entry = { category: "PAYLOAD_TOO_LARGE", retryable: false };
+  }
+  if (!entry && [vendorCode, vendorType].some(code =>
+    code === "insufficient_quota" || code === "organization_usage_limit_exceeded" || code === "billing_hard_limit_reached")) {
+    entry = { category: "QUOTA", retryable: false };
   }
   if (!entry && vendorType) entry = table?.types?.[vendorType];
   if (!entry && status) entry = table?.http?.[String(status)];

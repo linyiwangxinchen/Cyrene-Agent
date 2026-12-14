@@ -25,7 +25,7 @@ import { callSummarizeModel } from "../context-manager";
 import { AGENT_COMPACTION_PROMPT } from "./compaction";
 import { isExplicitStreamUnsupported } from "../vendors/stream-support";
 import { completedSummary, createSummaryRequester } from "../vendors/summary-request";
-import { runModelRequestWithRetry, type ModelRetryAttemptInput } from "../vendors/model-retry-runner";
+import { requireUsableDraft, runModelRequestWithRetry, type ModelRetryAttemptInput } from "../vendors/model-retry-runner";
 import { reviewToneResponse, toneReviewUserText } from "../tone-review-runtime";
 import type { ModelRetryStatus } from "../../../shared/model-retry";
 import {
@@ -36,7 +36,7 @@ import {
 
 /**
  * 单次 LLM 调用（流式优先）。
- * 部分兼容模型明确拒绝 stream + tools；只在零增量、明确不支持时降级为非流式，绝不重放半截流。
+ * 仅在零增量且明确不支持流式时降级。已显示草稿的恢复由外层重试策略统一处理。
  */
 export async function callLLM(
   vendorConfig: VendorConfig,
@@ -50,10 +50,14 @@ export async function callLLM(
   onRetryStatus?: (status: ModelRetryStatus) => void,
   firstRoundToolId?: string,
   resolveToolImage?: ChatRequest["resolveToolImage"],
+  remainingExecutionMs?: () => number,
+  protectImage?: () => void,
 ): Promise<ChatResponse> {
   const adapter = getAdapterForConfig(vendorConfig);
   const reviewEnabled = config.chatToneReviewEnabled === true && (promptLayers.mode === "chat" || config.privateChannelChat === true);
   const startedAt = Date.now();
+  const remainingBudget = remainingExecutionMs ?? (() => config.totalTimeoutMs > 0
+    ? config.totalTimeoutMs - (Date.now() - startedAt) : Infinity);
   const composed = composePromptLayers(promptLayers, messages);
   const budget = computeComposedRequestBudget(adapter, vendorConfig, composed.messages, tools, config);
   const outputLimits = resolveRequestOutputLimits(vendorConfig, adapter.transport, config, budget,
@@ -87,13 +91,17 @@ export async function callLLM(
     return response;
   };
   const fallbackRequest: ChatRequest = { ...chatRequest, stream: false };
+  const markImageStart = (attempt: ModelRetryAttemptInput) => () => {
+    attempt.onImageStart();
+    protectImage?.();
+  };
   const requestNonStreaming = (attempt: ModelRetryAttemptInput): Promise<ChatResponse> => generateChatWithAiSdk({
     adapter, request: fallbackRequest, config: vendorConfig, timeoutMs: config.totalTimeoutMs, signal: attempt.signal,
-    onImageStart: attempt.onImageStart, onStreamActivity: attempt.onStreamActivity,
+    onImageStart: markImageStart(attempt), onStreamActivity: attempt.onStreamActivity,
   });
 
   let forceNonStreaming = false;
-  const response = await runModelRequestWithRetry(async (attempt) => {
+  const generate = async (attempt: ModelRetryAttemptInput) => {
     if (forceNonStreaming) return requestNonStreaming(attempt);
     let receivedStreamDelta = false;
     try {
@@ -104,27 +112,32 @@ export async function callLLM(
         timeoutMs: config.totalTimeoutMs,
         signal: attempt.signal,
         onStreamActivity: attempt.onStreamActivity,
-        onImageStart: attempt.onImageStart,
+        onImageStart: markImageStart(attempt),
         onDelta: (delta) => {
+          if (attempt.signal.aborted) return;
           receivedStreamDelta = true;
-          attempt.onStreamActivity();
-          if (delta.type === "reasoning_delta" && delta.delta) {
-            if (reviewEnabled) return;
-            attempt.onVisibleDelta();
+          if (reviewEnabled || !((delta.type === "reasoning_delta" || delta.type === "text_delta") && delta.delta)) {
+            attempt.onProgress();
+            return;
+          }
+          attempt.onVisibleDelta();
+          if (delta.type === "reasoning_delta") {
             onReasoningDelta?.(delta.delta);
           }
-          if (delta.type === "text_delta" && delta.delta) {
-            if (reviewEnabled) return;
-            attempt.onVisibleDelta();
+          if (delta.type === "text_delta") {
             onTextDelta?.(delta.delta);
           }
         },
       });
     } catch (error) {
-      if (receivedStreamDelta || !isExplicitStreamUnsupported(error)) throw error;
+      if (attempt.signal.aborted || receivedStreamDelta || !isExplicitStreamUnsupported(error)) throw error;
       forceNonStreaming = true;
       return requestNonStreaming(attempt);
     }
+  };
+  const response = await runModelRequestWithRetry(async attempt => {
+    const draft = await generate(attempt);
+    return requireUsableDraft(draft, adapter.id, vendorConfig.model);
   }, {
     provider: adapter.id,
     model: vendorConfig.model,
@@ -132,11 +145,13 @@ export async function callLLM(
     idleTimeoutMs: config.modelRequestIdleTimeoutMs ?? 60_000,
     signal,
     onStatus: onRetryStatus,
+    recoverDraft: !!onRetryStatus,
+    getRemainingBudgetMs: remainingBudget,
   });
   recordResponseUsage(response);
   if (!reviewEnabled) return response;
   signal?.throwIfAborted();
-  const remaining = config.totalTimeoutMs > 0 ? config.totalTimeoutMs - (Date.now() - startedAt) : 60_000;
+  const remaining = remainingBudget();
   const checked = remaining > 0 ? await reviewToneResponse({
     request: chatRequest, response, adapter, config: vendorConfig, signal,
     currentUserText: toneReviewUserText(messages),
@@ -160,6 +175,7 @@ export async function summarizeHistory(
   signal?: AbortSignal,
   retryOptions: {
     budgetConfig?: HarnessBudgetConfig;
+    getRemainingBudgetMs?: () => number;
     maxRetries?: number;
     idleTimeoutMs?: number;
     onStatus?: (status: ModelRetryStatus) => void;
@@ -209,5 +225,6 @@ export async function summarizeHistory(
     idleTimeoutMs: retryOptions.idleTimeoutMs ?? 60_000,
     signal,
     onStatus: retryOptions.onStatus,
+    getRemainingBudgetMs: retryOptions.getRemainingBudgetMs,
   });
 }

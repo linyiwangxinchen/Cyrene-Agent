@@ -264,6 +264,12 @@ function normalizeModelRetryStatus(value: unknown): ModelRetryStatus | undefined
     maxRetries: status.maxRetries!,
     ...(typeof status.delayMs === "number" ? { delayMs: status.delayMs } : {}),
     ...(typeof status.category === "string" ? { category: status.category } : {}),
+    ...(status.offline === true ? { offline: true } : {}),
+    ...(status.phase === "waiting" && status.discardDraft === true ? {
+      discardDraft: true,
+      ...(typeof status.draftRoundId === "string" ? { draftRoundId: status.draftRoundId } : {}),
+      ...(typeof status.reasoningMessageId === "string" ? { reasoningMessageId: status.reasoningMessageId } : {}),
+    } : {}),
   };
 }
 
@@ -290,6 +296,7 @@ export class AgentRunController {
   private eventSequence = 0;
   private finalMessageCompleted = false;
   private revealCancelled = false;
+  private revealEpoch = 0;
   private revealChain: Promise<void> = Promise.resolve();
   /** 当前模型轮的临时候选正文；只用于界面预览，不进入检查点。 */
   private candidateRoundId: string | undefined;
@@ -793,9 +800,10 @@ export class AgentRunController {
       publish(content);
       return;
     }
+    const epoch = this.revealEpoch;
     this.revealChain = this.revealChain.then(async () => {
       for (const chunk of splitTextForReveal(content)) {
-        if (this.revealCancelled) break;
+        if (this.revealCancelled || epoch !== this.revealEpoch) break;
         publish(chunk);
         await new Promise<void>((resolve) => window.setTimeout(resolve, 14));
       }
@@ -1020,6 +1028,31 @@ export class AgentRunController {
     this.deps.host.patchMessage(this.input.sessionId, this.input.assistantId, { waitingForFirstEvent: false });
   }
 
+  /** 恢复只影响失败的模型请求，已完成的工具、过程消息与先前的推理均保留。 */
+  private discardModelDraft(status: Pick<ModelRetryStatus, "draftRoundId" | "reasoningMessageId">): void {
+    if (status.draftRoundId && status.draftRoundId !== this.activeRoundId) return;
+    if (this.pendingCandidateClassification) this.commitPendingCandidateClassification();
+    this.earlyTtsQueue?.dropPending();
+    this.resetCandidateState();
+    this.revealEpoch++;
+    this.streamContent = "";
+    this.finalMessageCompleted = false;
+    const id = status.reasoningMessageId;
+    if (id) {
+      this.activeReasoningStarts.delete(id);
+      if (this.currentReasoningId === id) this.currentReasoningId = undefined;
+      this.updateActiveReasoningStart();
+      this.reasoningBlocks = this.reasoningBlocks.filter(block => block.id !== id);
+      this.reasoningContent = this.reasoningBlocks.map(block => block.content).filter(Boolean).join("\n\n");
+    }
+    this.deps.host.patchMessage(this.input.sessionId, this.input.assistantId, {
+      content: "", transientText: undefined, streaming: false, responseStarted: false,
+      reasoning: this.reasoningContent || undefined, reasoningBlocks: this.reasoningBlocks,
+      reasoningStreaming: false, loading: true,
+    });
+    void this.checkpointRun("running", true);
+  }
+
   /** 更新（或新建）一个推理块，并同步拼接后的推理全文。 */
   private updateReasoningBlock(id: string, patch: Partial<ReasoningBlock>) {
     const index = this.reasoningBlocks.findIndex((block) => block.id === id);
@@ -1119,6 +1152,7 @@ export class AgentRunController {
       runActivity: this.runActivity ? { ...this.runActivity } : undefined,
       runStage: { kind: "understanding" },
     }]);
+    for (const user of users) this.deps.host.patchMessage(this.input.sessionId, user.id, { steering: "received" });
     this.deps.host.onAssistantSegment?.(previousId, this.input.assistantId);
     this.earlyTtsQueue = this.deps.host.earlyTts.start(
       this.input.targetMode, this.input.sessionId, this.input.assistantId, this.earlyTtsSplitMode,
@@ -1181,6 +1215,9 @@ export class AgentRunController {
         this.appendCandidateDelta(value.delta);
         // 流式正文直接喂早播队列：边生成边切句合成，超长回复首句无需等 run 结束
         this.earlyTtsQueue?.append(value.delta);
+      } else if (value.action === "superseded") {
+        this.discardModelDraft({ draftRoundId: value.roundId, reasoningMessageId: value.reasoningMessageId });
+        this.deps.host.patchMessage(this.input.sessionId, this.input.assistantId, { modelRetry: null });
       } else if (value.action === "discard") {
         // discard 是历史协议名：语义是「该轮正文不再是候选」，内容保留为过程消息
         this.closeRoundCandidateText();
@@ -1283,6 +1320,16 @@ export class AgentRunController {
       this.deps.host.patchMessage(this.input.sessionId, this.input.assistantId, {
         runStage: { kind: "executing", detail: displayToolName },
       });
+    } else if (event.type === "CUSTOM" && event.name === "cyrene.tool.retry") {
+      const value = event.value as { toolCallId?: string; retryNumber?: number; maxRetries?: number } | null;
+      const tool = this.toolExecutions.find(item => item.id === value?.toolCallId);
+      if (tool && tool.status === "running" && value && Number.isInteger(value.retryNumber) && Number.isInteger(value.maxRetries)) {
+        this.deps.host.patchMessage(this.input.sessionId, this.input.assistantId, {
+          runStage: { kind: "executing", detail: t("messageList.toolRetry", {
+            tool: tool.displayName ?? tool.name, retryNumber: value.retryNumber, maxRetries: value.maxRetries,
+          }) },
+        });
+      }
     } else if (event.type === "TOOL_CALL_ARGS" && event.toolCallId && event.delta) {
       const currentArgs = this.toolExecutions.find((tool) => tool.id === event.toolCallId)?.argsText ?? "";
       this.updateRunTool(event.toolCallId, { argsText: currentArgs + event.delta, roundId: this.activeRoundId });
@@ -1334,7 +1381,9 @@ export class AgentRunController {
       if (this.candidateText) {
         this.finalMessageCompleted = true;
       } else {
+        const epoch = this.revealEpoch;
         this.revealChain = this.revealChain.then(() => {
+          if (epoch !== this.revealEpoch) return;
           this.finalMessageCompleted = true;
           this.deps.host.patchMessage(this.input.sessionId, this.input.assistantId, { streaming: false });
         });
@@ -1457,6 +1506,7 @@ export class AgentRunController {
       }
     } else if (event.type === "CUSTOM" && event.name === "cyrene.model.retry") {
       const status = normalizeModelRetryStatus(event.value);
+      if (status?.discardDraft) this.discardModelDraft(status);
       this.deps.host.patchMessage(this.input.sessionId, this.input.assistantId, {
         modelRetry: status?.phase === "cleared" ? null : status,
       });

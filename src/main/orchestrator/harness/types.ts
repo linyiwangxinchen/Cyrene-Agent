@@ -173,13 +173,14 @@ export type HarnessEvent =
   | { type: "round_end"; roundId: string }
   | { type: "run_adjustment"; messages: RunAdjustmentMessage[]; assistantMessageId: string }
   | { type: "candidate_text_delta"; roundId: string; delta: string }
-  | { type: "candidate_text_discard"; roundId: string }
+  | { type: "candidate_text_discard"; roundId: string; supersededReasoningId?: string }
   | { type: "progress_text"; content: string }
   | { type: "final_answer"; content: string }
   | { type: "reasoning_start"; messageId: string }
   | { type: "reasoning_delta"; messageId: string; delta: string }
   | { type: "reasoning_end"; messageId: string }
   | { type: "image_attachments"; messageId: string; roundId: string; attachments: import("../../../shared/generated-image").GeneratedImageAttachment[] }
+  | { type: "tool_retry"; toolCallId: string; retryNumber: number; maxRetries: number }
   | { type: "tool_start"; toolCallId: string; toolName: string; args: Record<string, unknown>; displayName?: string }
   | ({ type: "tool_output"; toolCallId: string } & import("../tools/registry/tool-context").ShellOutputUpdate)
   | { type: "tool_end"; toolCallId: string; outcome: ToolCallOutcome; preview: string; changes?: ToolFileChange[] }
@@ -321,6 +322,7 @@ export interface HarnessInput {
    * harness 在（a）每轮模型请求前、（b）模型准备结束运行的最终结算前调用；
    * 结束路径拿到非空数组时不得结算，须把本轮回复转为中间过程并继续循环。
    */
+  steering?: import("./run-steering").RunSteering;
   pollRunAdjustments?: () => Promise<RunAdjustmentMessage[]> | undefined;
   /** 持久化后台事件，在与调整消息相同的安全边界消费。 */
   pollShellCompletions?: () => Promise<ChatMessage[]>;

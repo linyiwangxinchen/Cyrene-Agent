@@ -61,6 +61,8 @@ const StreamdownMessageContent = lazy(() => import("./StreamdownMessageContent")
 export { MessageStreamingContext } from "./message-render-context";
 
 export interface ChatMessageItem {
+  /** Local presentation only. Never sent back as part of the user text. */
+  steering?: "waiting" | "received" | "saved";
   id: string;
   role: "user" | "assistant" | "system";
   content: string;
@@ -419,7 +421,12 @@ function DotSpinner() {
 function retryStatusLabel(status: ModelRetryStatus | null | undefined, t: (key: string, values?: Record<string, unknown>) => string) {
   if (!status || status.phase === "cleared") return null;
   if (status.phase === "waiting") {
-    return t("messageList.retryWaiting", {
+    const key = status.offline ? "retryOffline" : status.discardDraft ? "retryDiscardedDraft"
+      : status.category === "RATE_LIMIT" ? "retryRateLimit"
+        : status.category === "RESPONSE_FORMAT" ? "retryIncomplete"
+          : status.category === "TIMEOUT" ? "retryTimeout"
+            : ["SERVER_ERROR", "OVERLOADED", "UNAVAILABLE"].includes(status.category ?? "") ? "retryBusy" : "retryWaiting";
+    return t(`messageList.${key}`, {
       retryNumber: status.retryNumber,
       maxRetries: status.maxRetries,
       seconds: Math.ceil((status.delayMs ?? 0) / 1000),
@@ -997,11 +1004,13 @@ function UserAttachments({ attachments }: { attachments: ChatMessageAttachment[]
 
 function UserContent({
   content,
+  steering,
   stickerUrl,
   attachments = [],
   channelSource,
 }: {
   content: string;
+  steering?: ChatMessageItem["steering"];
   stickerUrl?: string;
   attachments?: ChatMessageAttachment[];
   channelSource?: ChatMessageChannelSource;
@@ -1010,6 +1019,11 @@ function UserContent({
   return (
     <div className="cy-message__user-body">
       {channelSource && <ChannelSourceLabel source={channelSource} direction="incoming" />}
+      {steering && (
+        <span role="status" className="cy-message__steering">
+          {t(steering === "waiting" ? "composer.steerWaiting" : steering === "received" ? "composer.steerReceived" : "composer.steerSaved")}
+        </span>
+      )}
       <UserAttachments attachments={attachments} />
       {content && <MarkdownContent content={content} />}
       {stickerUrl && <img className="cy-message__sticker" src={stickerUrl} alt={t("messageList.userStickerAlt")} draggable={false} />}
@@ -1120,7 +1134,7 @@ function createRoles(
     variant: "filled" as const,
     rootClassName: "cy-message cy-message--user",
     avatar: <UserMessageAvatar src={userAvatar?.src ?? userAvatarUrl} alt={userAvatar?.alt} sprite={userAvatar?.sprite} />,
-    contentRender: (content: string, info: { extraInfo?: { messageId?: string; stickerUrl?: string; attachments?: ChatMessageAttachment[]; channelSource?: ChatMessageChannelSource } }) => (
+    contentRender: (content: string, info: { extraInfo?: { messageId?: string; steering?: ChatMessageItem["steering"]; stickerUrl?: string; attachments?: ChatMessageAttachment[]; channelSource?: ChatMessageChannelSource } }) => (
       info.extraInfo?.messageId === editingMessageId
         ? <LastUserMessageEditor
             value={editDraft}
@@ -1131,6 +1145,7 @@ function createRoles(
           />
         : <UserContent
             content={content}
+            steering={info.extraInfo?.steering}
             stickerUrl={info.extraInfo?.stickerUrl}
             attachments={info.extraInfo?.attachments}
             channelSource={info.extraInfo?.channelSource}
@@ -1323,6 +1338,7 @@ function convertMessage(message: ChatMessageItem, enabledStickers: readonly Enab
       content: stripMessageStickerMarkers(message.content),
       extraInfo: {
         stickerUrl: stickerId ? resolveStickerUrl(stickerId, enabledStickers) : undefined,
+        steering: message.steering,
         attachments: message.attachments,
         messageId: message.id,
         channelSource: message.channelSource,

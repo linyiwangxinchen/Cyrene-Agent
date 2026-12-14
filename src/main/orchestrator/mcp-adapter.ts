@@ -1,5 +1,6 @@
 // MCP Adapter — 将 MCP server 的工具发现和调用适配到 ToolRegistry
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -9,6 +10,7 @@ import { ToolDefinition, toolRegistry, type ToolEffectKind } from "./tools/regis
 import { checkExecutionPolicy } from "./shell-execution-policy";
 import { getCurrentLevel } from "../permission";
 import { ToolExecutionError } from "./tools/registry/tool-execution-error";
+import { toolTransportFailure } from "./tools/registry/tool-transport-failure";
 
 const LOG_PREFIX = "[MCP Adapter]";
 
@@ -245,6 +247,17 @@ export async function connectMcpServer(config: McpServerConfig, options: { signa
           const msg = err instanceof Error ? err.message : String(err);
           console.error(LOG_PREFIX, "工具调用失败 [" + toolId + "]:", msg);
           if (resolvedEffectKind === "read") {
+            ctx?.signal?.throwIfAborted();
+            // Some servers return a timeout as an isError result instead of an SDK error.
+            const failure = toolTransportFailure(err);
+            const protocol = err as { code?: number; status?: number; statusCode?: number; response?: { status?: number } } | null;
+            const status = protocol?.status ?? protocol?.statusCode ?? protocol?.response?.status;
+            const timeout = !status && (protocol?.code === ErrorCode.RequestTimeout
+              || /^(?:E_MCP_TOOL_FAILED:\s*)?(?:请求超时(?:，请重试)?|(?:request )?(?:timed out|timeout))(?:[。.!]|$)/i.test(msg.trim()));
+            if (failure || timeout || (!status && protocol?.code === ErrorCode.ConnectionClosed)) {
+              throw new ToolExecutionError("E_MCP_TOOL_FAILED", "E_MCP_TOOL_FAILED: " + (timeout ? "请求超时" : "未取得远程工具结果"),
+                failure?.category ?? (timeout ? "timeout" : "transient"), true, "not_applied", failure?.retryAfterMs);
+            }
             if (msg.startsWith("E_MCP_TOOL_FAILED")) throw err;
             throw new Error(`E_MCP_TOOL_FAILED: ${msg}`);
           }
