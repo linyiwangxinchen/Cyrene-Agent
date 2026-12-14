@@ -1289,7 +1289,10 @@ function createRoles(
     rootClassName: "cy-message cy-message--provider-error",
     contentRender: (content: string, info: { extraInfo?: { status?: number } }) => (
       <section className="cy-provider-error" role="status">
-        <strong>{t("composer.modelError.providerMessage")}{info.extraInfo?.status ? " · HTTP " + info.extraInfo.status : ""}</strong>
+        <div className="cy-provider-error__heading">
+          <strong>{t("composer.modelError.providerMessage")}{info.extraInfo?.status ? " · HTTP " + info.extraInfo.status : ""}</strong>
+          <CopyButton text={content} size={18} color="var(--rb-text-secondary)" />
+        </div>
         <pre className="cy-provider-diagnostic">{content}</pre>
       </section>
     ),

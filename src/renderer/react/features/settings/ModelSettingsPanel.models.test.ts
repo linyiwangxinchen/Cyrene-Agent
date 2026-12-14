@@ -284,6 +284,43 @@ describe("模型设置搜索定位", () => {
   });
 });
 
+describe("Responses 兼容版本", () => {
+  it("自动版本号单独显示，刷新不会把它变成手动固定值", async () => {
+    const profile = { ...MULTI_PROFILE, explicitTransport: "responses", responsesClient: { mode: "codex" } };
+    const settings = installSettings([profile], profile.id);
+    const lookup = vi.fn(async (force: boolean) => ({ version: force ? "0.182.0" : "0.181.1", source: "registry" }));
+    Object.assign(settings, { getResponsesVersion: lookup });
+    const host = await renderPanel();
+    const version = host.querySelector<HTMLInputElement>('[aria-label="兼容版本"]')!;
+    const source = () => host.querySelector(".cy-responses-version")?.textContent;
+    expect(version.value).toBe("");
+    expect(version.placeholder).toBe("自动更新");
+    expect(source()).toContain("最新稳定版 0.181.1");
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="刷新 Codex 稳定版"]')!.click(); });
+    expect(lookup).toHaveBeenLastCalledWith(true);
+    expect(source()).toContain("最新稳定版 0.182.0");
+    expect(version.value).toBe("");
+    expect((await saveAndGetPayload(settings)).responsesClient).toEqual({ mode: "codex" });
+  });
+
+  it.each(["cache", "bundled"] as const)("离线时显示 %s 的版本来源，固定版本后隐藏自动提示", async source => {
+    const profile = { ...MULTI_PROFILE, explicitTransport: "responses", responsesClient: { mode: "codex" } };
+    const settings = installSettings([profile], profile.id);
+    Object.assign(settings, { getResponsesVersion: async () => ({ version: "1.2.3", source }) });
+    const host = await renderPanel();
+    expect(host.querySelector(".cy-responses-version")?.textContent)
+      .toContain(source === "cache" ? "上次获取 1.2.3" : "内置备用 1.2.3");
+    const version = host.querySelector<HTMLInputElement>('[aria-label="兼容版本"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(version, "0.179.1");
+      version.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(host.querySelector(".cy-responses-version")).toBeNull();
+    expect(host.querySelector('[aria-label="刷新 Codex 稳定版"]')).toBeNull();
+    expect((await saveAndGetPayload(settings)).responsesClient).toEqual({ mode: "codex", version: "0.179.1" });
+  });
+});
+
 describe("模型清单编辑组件", () => {
   it("旧 Responses 档案默认自动兼容，编辑模式和版本后测试与保存使用同一配置", async () => {
     const profile = { ...LEGACY_PROFILE, model: "gpt-6.1-sol", explicitTransport: "responses" };

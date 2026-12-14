@@ -1828,7 +1828,7 @@
       "transport": "API プロトコル",
       "responsesClient": "中継リクエスト互換",
       "responsesClientHint": "自動では対応済みの中継先にのみ互換情報を付加します。空欄ならローカル環境を調べずに Codex の安定版に追従し、入力するとその版に固定します。",
-      "followVersion": "最新の安定版に追従",
+      "followVersion": "自動更新",
       "refreshVersion": "Codex 安定版を更新",
       "responsesVersionSource": {
         "registry": "自動 · 最新安定版 {{version}}",

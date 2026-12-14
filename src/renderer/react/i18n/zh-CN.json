@@ -1828,7 +1828,7 @@
       "transport": "接口协议",
       "responsesClient": "中转请求兼容",
       "responsesClientHint": "自动模式仅对已适配的中转站启用兼容标识。版本留空时跟随 Codex 稳定版，不读取本机安装；填写版本号可固定。",
-      "followVersion": "自动跟随最新稳定版",
+      "followVersion": "自动更新",
       "refreshVersion": "刷新 Codex 稳定版",
       "responsesVersionSource": {
         "registry": "自动 · 最新稳定版 {{version}}",

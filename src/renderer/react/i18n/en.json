@@ -1828,7 +1828,7 @@
       "transport": "API protocol",
       "responsesClient": "Relay request compatibility",
       "responsesClientHint": "Auto adds compatibility metadata only for supported relays. Leave the version blank to follow stable Codex releases without checking local installations, or enter a version to pin it.",
-      "followVersion": "Follow the latest stable release",
+      "followVersion": "Automatic",
       "refreshVersion": "Refresh stable Codex version",
       "responsesVersionSource": {
         "registry": "Auto · Latest stable {{version}}",

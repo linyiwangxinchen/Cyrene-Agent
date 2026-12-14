@@ -854,6 +854,8 @@
   font-size: 13px;
   line-height: 1.6;
 }
+.cy-provider-error__heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.cy-provider-error__heading .cy-copy-button { min-width: 28px; min-height: 28px; flex: none; }
 .cy-provider-error strong { font-size: 12px; color: var(--rb-text-secondary); }
 .cy-provider-error pre {
   max-height: 16em;

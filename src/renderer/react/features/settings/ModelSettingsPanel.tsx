@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { imageEndpoint, type ImageGenerationSettings } from "../../../../shared/image-generation";
 import { isValidContextWindowTokens, type VisionModelConfig } from "../../../../shared/vision-model";
 import {
@@ -273,6 +273,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
   const followVersion = followTextVersion || followImageVersion;
   const [release, setRelease] = useState<ResponsesVersionInfo>();
   const [refresh, setRefresh] = useState(0);
+  const lastRefresh = useRef(0);
   const [checkingVersion, setCheckingVersion] = useState(false);
   useEffect(() => {
     if (!followVersion || !window.settings?.getResponsesVersion) return;
@@ -288,9 +289,16 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
         if (live) setCheckingVersion(false);
       }
     }
-    void check(refresh > 0);
-    const interval = window.setInterval(() => { if (!document.hidden) void check(); }, 300_000);
-    return () => { live = false; window.clearInterval(interval); };
+    void check(refresh !== lastRefresh.current);
+    lastRefresh.current = refresh;
+    const checkVisible = () => { if (!document.hidden) void check(); };
+    const interval = window.setInterval(checkVisible, 300_000);
+    document.addEventListener("visibilitychange", checkVisible);
+    return () => {
+      live = false;
+      document.removeEventListener("visibilitychange", checkVisible);
+      window.clearInterval(interval);
+    };
   }, [followVersion, refresh]);
   const versionHint = t(`settingsPage.modelSettings.responsesVersionSource.${release?.source ?? "bundled"}`,
     { version: release?.version ?? DEFAULT_RESPONSES_CLIENT_VERSION });
@@ -1011,11 +1019,14 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
                   <small>{t("settingsPage.modelSettings.responsesClientHint")}</small>
                   {responsesClient?.mode !== "standard" && <Input aria-label={t("settingsPage.modelSettings.responsesClientVersion")}
                     value={responsesClient?.version ?? ""} allowClear
-                    placeholder={followTextVersion ? versionHint : t("settingsPage.modelSettings.followVersion")}
+                    placeholder={t("settingsPage.modelSettings.followVersion")}
                     addonAfter={followTextVersion ? <Button type="text" size="small" loading={checkingVersion}
                       aria-label={refreshVersion} title={refreshVersion} onClick={() => setRefresh(n => n + 1)}><RefreshCw size={13} /></Button> : undefined}
                     onChange={(event) => setResponsesClient({ mode: responsesClient?.mode ?? "auto", version: event.target.value })}
                     addonBefore={t("settingsPage.modelSettings.responsesClientVersion")} />}
+                  {followTextVersion && <small className="cy-responses-version" role="status" aria-busy={checkingVersion}>
+                    {versionHint}
+                  </small>}
                 </div>}
                 {transport === "responses" && <div className="cy-model-field">
                   <div className="cy-settings-row">
@@ -1120,7 +1131,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
                       ? { ...current, baseUrl: value }
                       : { ...current, baseUrl: value, apiKey: "", hasApiKey: false, responsesClient: undefined })} />
                   {imageTarget && <small>{imageTarget.url}</small>}
-                  {followImageVersion && <small>{versionHint}</small>}
+                  {followImageVersion && <small className="cy-responses-version">{versionHint}</small>}
                 </label>
                 <div className="cy-model-field">
                   <span data-settings-search-id="settingsPage.modelSettings.imageGenerationKey">{t("settingsPage.modelSettings.imageGenerationKey")}</span>

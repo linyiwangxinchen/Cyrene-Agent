@@ -914,6 +914,14 @@
 .cy-model-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; color: var(--rb-text-primary); font: var(--rb-text-caption); }
 .cy-model-field > span { font-weight: 550; }
 .cy-model-field > small { color: var(--rb-text-secondary); font: var(--rb-text-micro); line-height: 1.45; }
+.cy-model-field > .cy-responses-version {
+  color: var(--rb-text-primary);
+  font: var(--rb-text-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 .cy-model-field .ant-input-number { width: 100%; }
 .cy-model-field .ant-input, .cy-model-field .ant-input-affix-wrapper, .cy-model-field .ant-select-selector, .cy-model-field .ant-input-number { border-color: var(--rb-border-default); color: var(--rb-text-primary); background: var(--rb-surface-elevated); box-shadow: none; }
 .cy-model-field .ant-input-number-input { color: var(--rb-text-primary); }
