@@ -35,7 +35,7 @@ import {
 import { normalizeCitaSettings } from "../cita/settings";
 import { getGeneralSettingsPath } from "../settings-store";
 import type { GeneralSettings } from "./general-settings";
-import { DEFAULT_MOSSLAND_TTS_MODEL } from "../../shared/tts-types";
+import { DEFAULT_GSVI_SETTINGS, DEFAULT_MOSSLAND_TTS_MODEL, normalizeGsviSettings } from "../../shared/tts-types";
 import type { ToolModeOverrides } from "../orchestrator/tools/registry/tool-registry";
 import { normalizeToolDeferralSettings } from "../orchestrator/tools/registry/tool-deferral";
 import type { ConversationMode } from "../../shared/chat-types";
@@ -96,6 +96,7 @@ const DEFAULT_GENERAL_SETTINGS: GeneralSettings = {
   ttsMinimaxModel: "speech-2.8-turbo",
   ttsStreaming: true,
   ttsMinimaxVocalEnhance: true,
+  ...DEFAULT_GSVI_SETTINGS,
   ttsGptsovitsBaseUrl: "http://localhost:9880",
   ttsGptsovitsRefAudioPath: "",
   ttsGptsovitsPromptText: "",
@@ -285,7 +286,7 @@ export function normalizeGeneralSettings(
     companionPluginSharingEnabled: input?.companionPluginSharingEnabled === true,
     proactiveExpressionSources: normalizeExpressionSourceIds(input?.proactiveExpressionSources),
     ...(input?.conversationExpressionSources === undefined ? {} : { conversationExpressionSources: normalizeExpressionSourceIds(input.conversationExpressionSources) }),
-    ttsEngine: (["off", "minimax", "gptsovits", "custom-cloud", "mimo", "mossland"].includes(input?.ttsEngine as string)
+    ttsEngine: (["off", "minimax", "gptsovits", "gsvi", "custom-cloud", "mimo", "mossland"].includes(input?.ttsEngine as string)
       ? input?.ttsEngine
       : "off") as GeneralSettings["ttsEngine"],
     ttsAutoRead: input?.ttsAutoRead === undefined
@@ -358,6 +359,7 @@ export function normalizeGeneralSettings(
     screenshotHotkey: typeof input?.screenshotHotkey === "string" && input.screenshotHotkey.trim()
       ? input.screenshotHotkey.trim()
       : DEFAULT_GENERAL_SETTINGS.screenshotHotkey,
+    ...normalizeGsviSettings(input),
     ttsGptsovitsBaseUrl: typeof input?.ttsGptsovitsBaseUrl === "string"
       ? input.ttsGptsovitsBaseUrl
       : DEFAULT_GENERAL_SETTINGS.ttsGptsovitsBaseUrl,

@@ -47,6 +47,8 @@ describe("legacy web data migration regression", () => {
     expect(isWebCoreChannelAllowed("invoke", "gmail:get-status")).toBe(false);
     expect(isWebCoreChannelAllowed("invoke", "tts:upload")).toBe(false);
     expect(isWebCoreChannelAllowed("invoke", "tts:synthesize")).toBe(true);
+    expect(isWebCoreChannelAllowed("invoke", IPC.TTS_LIST_GSVI_MODELS)).toBe(true);
+    expect(isWebCoreChannelAllowed("invoke", IPC.TTS_SYNTHESIZE_GSVI)).toBe(true);
     expect(isWebCoreChannelAllowed("invoke", IPC.OPEN_EXTERNAL)).toBe(true);
     expect(isWebCoreChannelAllowed("invoke", "web:asr-transcribe")).toBe(true);
     expect(isWebCoreChannelAllowed("invoke", IPC.CALL_OPEN)).toBe(true);

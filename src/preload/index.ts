@@ -6,6 +6,7 @@ import type { VisionModelConfig } from "../shared/vision-model";
 import type { ChannelRecoveryApi } from "../shared/channel-recovery";
 import type { QqListenAuthRequirement } from "../shared/qq-listen";
 import type { ApprovalRequest, ApprovalSettledPayload } from "../shared/permission-approval";
+import type { GsviSynthesizeRequest } from "../shared/tts-types";
 import type { StartTtsRequest, TtsSessionEvent, TtsStartResult } from "../shared/tts-session";
 import type { ScreenshotInsertPayload } from "../shared/ipc-channels";
 import type {
@@ -1026,6 +1027,8 @@ const ttsApi = {
     expectedCacheKey?: string;
   }) => ipcRenderer.invoke(IPC.TTS_SYNTHESIZE_CACHED, payload),
   // GPT-SoVITS 本地 TTS（独立通道，payload 与 minimax 不同）
+  synthesizeGsvi: (payload: GsviSynthesizeRequest) => ipcRenderer.invoke(IPC.TTS_SYNTHESIZE_GSVI, payload),
+  listGsviModels: (payload: { baseUrl: string; version: string }) => ipcRenderer.invoke(IPC.TTS_LIST_GSVI_MODELS, payload),
   synthesizeGptsovits: (payload: {
     baseUrl: string; refAudioPath: string; promptText: string; text: string;
     speed?: number; format?: "wav" | "mp3";

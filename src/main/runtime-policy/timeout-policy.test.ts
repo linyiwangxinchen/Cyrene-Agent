@@ -10,6 +10,7 @@ describe("resolveTimeoutPolicy", () => {
       ["tool-execution", 300_000],
       ["tts-minimax", 30_000],
       ["tts-gptsovits", 180_000],
+      ["tts-gsvi", 180_000],
       ["tts-custom-cloud", 30_000],
       ["tts-mossland", 30_000],
       ["asr-mossland", 30_000],

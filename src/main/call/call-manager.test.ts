@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { gsviRequest } from "../../shared/tts-types";
 import { jsonResponse, responseBody } from "../orchestrator/vendors/sdk-stream/model-fixtures";
 
 const mocks = vi.hoisted(() => ({
@@ -139,6 +140,29 @@ describe("call turn submission", () => {
     await endTurn();
 
     expect(sentAudio).toEqual([{ base64: Buffer.from("spoken reply").toString("base64"), text: "模型回复", format: "wav" }]);
+  });
+
+  it("speaks call replies using GSVI with the selected emotion, speed and cancellation signal", async () => {
+    mocks.createAsrStream.mockReturnValue({
+      start: vi.fn(async () => undefined), sendAudio: vi.fn(), stop: vi.fn(async () => "晚安"),
+    });
+    mocks.synthesizeByEngine.mockResolvedValue({ audio: Buffer.from("RIFFgsvi"), format: "wav" });
+    const cfg = { ttsEngine: "gsvi", ttsGsviEmotion: "平静", ttsSpeed: 0.85, ttsMinimaxKey: "other-provider" };
+    setCallSettings(
+      () => ({ provider: "openai", baseUrl: "https://example.test/v1", model: "test", apiKey: "test-key" }),
+      () => cfg as never,
+      async () => "",
+      async () => null,
+    );
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(responseBody("openai", { text: "好梦。" }))));
+
+    startCall();
+    await endTurn();
+
+    expect(mocks.synthesizeByEngine).toHaveBeenCalledWith("gsvi", {
+      ...gsviRequest(cfg, "好梦。"), signal: expect.any(AbortSignal),
+    });
+    expect(sentAudio).toEqual([{ base64: Buffer.from("RIFFgsvi").toString("base64"), text: "好梦。", format: "wav" }]);
   });
 
   it("continues the conversation when bad weather is part of the user's story", async () => {

@@ -1,6 +1,7 @@
 import { textVendorConfig } from "../orchestrator/vendors/text-config";
 import type { BrowserWindow } from "electron";
 import { IPC } from "../../shared/ipc-channels";
+import { normalizeGsviSettings } from "../../shared/tts-types";
 import type { GeneralSettings } from "../settings/general-settings";
 import { loadModelSettings, resolveModelSettingsProfile } from "../settings/model-settings";
 import { loadUserProfile } from "../settings-store";
@@ -144,6 +145,7 @@ export function bootstrapConfigGetters(ctx: BootstrapConfigContext): void {
         ttsGptsovitsPromptText: s.ttsGptsovitsPromptText,
         ttsGptsovitsFormat: s.ttsGptsovitsFormat,
         ttsGptsovitsTimeoutMs: s.ttsGptsovitsTimeoutMs,
+        ...normalizeGsviSettings(s),
         ttsCustomCloudEndpointUrl: s.ttsCustomCloudEndpointUrl,
         ttsCustomCloudApiKey: s.ttsCustomCloudApiKey,
         ttsCustomCloudVoiceId: s.ttsCustomCloudVoiceId,

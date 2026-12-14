@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
+vi.mock("./gsvi-engine", () => ({
+  synthesize: vi.fn(async () => ({ audio: Buffer.from("RIFFgsvi"), format: "wav" })),
+}));
 vi.mock("./custom-cloud-engine", () => ({
   synthesize: vi.fn(async () => ({ audio: Buffer.from("ID3ok"), format: "mp3" })),
 }));
@@ -10,10 +13,24 @@ vi.mock("./mossland-engine", () => ({
   synthesize: vi.fn(async () => ({ audio: Buffer.from("ID3moss"), format: "mp3" })),
 }));
 
+import { gsviRequest } from "../../shared/tts-types";
+import { synthesize as gsviSynthesize } from "./gsvi-engine";
 import { synthesize as customSynthesize } from "./custom-cloud-engine";
 import { synthesize as mimoSynthesize } from "./mimo-engine";
 import { synthesize as mosslandSynthesize } from "./mossland-engine";
 import { synthesizeByEngine } from "./tts-dispatcher";
+
+describe("tts-dispatcher gsvi", () => {
+  it("isolates local voice settings and the call abort signal from unrelated provider fields", async () => {
+    const signal = new AbortController().signal;
+    const request = gsviRequest({ ttsGsviEmotion: "平静", ttsGsviTimeoutMs: 95_000, ttsSpeed: 1.1, ttsVolume: 0.6 }, "你好");
+    const result = await synthesizeByEngine("gsvi", {
+      ...request, signal, apiKey: "other-provider", format: "mp3", refAudioPath: "unrelated.wav",
+    });
+    expect(gsviSynthesize).toHaveBeenCalledWith({ ...request, signal });
+    expect(result).toEqual({ audio: Buffer.from("RIFFgsvi"), format: "wav" });
+  });
+});
 
 describe("tts-dispatcher custom-cloud", () => {
   it("routes custom-cloud payload to the custom cloud engine", async () => {

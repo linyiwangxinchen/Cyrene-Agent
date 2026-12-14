@@ -32,6 +32,7 @@ import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { IPC } from "../shared/ipc-channels";
+import { GSVI_MAX_TIMEOUT_MS } from "../shared/tts-types";
 import { reviveWebBinary } from "./web-binary";
 import { receiveMomentImage, removeMomentUploads, resolveMomentUploads } from "./moment-uploads";
 import { buildChannelAttachmentInputs, formatChannelAttachmentContext } from "../main/channels/agent-input";
@@ -100,6 +101,7 @@ export const WEB_CORE_INVOKE_CHANNELS = new Set<string>([
   IPC.SCHEDULER_GET_HISTORY, IPC.SCHEDULER_GET_TOOLS, IPC.TOKEN_USAGE_GET, IPC.TOKEN_USAGE_CLEAR,
   IPC.TTS_SESSION_START, IPC.TTS_SESSION_CANCEL, IPC.TTS_CLONE, IPC.TTS_SYNTHESIZE, IPC.TTS_SYNTHESIZE_CACHED,
   IPC.TTS_STREAM_START, IPC.TTS_SAVE_SETTINGS, IPC.TTS_LOAD_SETTINGS,
+  IPC.TTS_SYNTHESIZE_GSVI, IPC.TTS_LIST_GSVI_MODELS,
   IPC.TTS_SYNTHESIZE_CUSTOM_CLOUD, IPC.TTS_SYNTHESIZE_CACHED_CUSTOM_CLOUD,
   IPC.TTS_SYNTHESIZE_MOSSLAND, IPC.TTS_SYNTHESIZE_CACHED_MOSSLAND, IPC.TTS_LIST_MOSSLAND_VOICES,
   IPC.PERMISSION_GET_LEVEL, IPC.PERMISSION_SET_LEVEL, IPC.PERMISSION_APPROVAL_RESOLVE,
@@ -891,7 +893,10 @@ export function createWebServer(options: WebServerOptions = {}): WebServerHandle
         if ((operation === "invoke" || operation === "send") && !isWebCoreChannelAllowed(operation, input.channel)) throw new Error("CORE_CHANNEL_FORBIDDEN");
         const restored = reviveWebBinary(input);
         if (restored.channel === IPC.MOMENTS_CREATE_POST) restored.args = await resolveMomentUploads(dataDir, restored.args);
-        const invoke = () => core.request(client.id, operation, restored);
+        // 整段朗读与试听由核心按引擎配置限时，桥接层还需为返回音频预留时间。
+        const longTts = operation === "invoke" && (restored.channel === IPC.TTS_SESSION_START
+          || restored.channel === IPC.TTS_SYNTHESIZE_GSVI);
+        const invoke = () => core.request(client.id, operation, restored, longTts ? GSVI_MAX_TIMEOUT_MS + 15_000 : undefined);
         const pending = receiptId && hasTurnReceipt(operation, restored.channel)
           ? realtime.receipt(client, receiptId, invoke) : invoke();
         if (!pending) { writeJson(response, 400, { error: "INVALID_RUN_RECEIPT" }); return; }

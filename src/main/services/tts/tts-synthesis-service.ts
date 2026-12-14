@@ -13,12 +13,14 @@ import type {
   TtsSessionEvent,
   TtsStartResult,
 } from "../../../shared/tts-session";
+import { gsviRequest } from "../../../shared/tts-types";
+import { synthesize as gsviSynthesize } from "../../tts/gsvi-engine";
 import { synthesize as minimaxSynthesize } from "../../tts/minimax-engine";
 import { synthesize as gptsovitsSynthesize } from "../../tts/gptsovits-engine";
 import { synthesize as customCloudSynthesize } from "../../tts/custom-cloud-engine";
 import { synthesize as mimoSynthesize } from "../../tts/mimo-engine";
 import { synthesize as mosslandSynthesize } from "../../tts/mossland-engine";
-import { synthesizeByEngine } from "../../tts/tts-dispatcher";
+import { synthesizeByEngine, type SynthesizeByEnginePayload } from "../../tts/tts-dispatcher";
 import { runTtsStreamingWithFallback } from "../../tts/tts-streaming-fallback";
 import { versionTtsCacheKey } from "../../tts/tts-cache-key";
 import {
@@ -28,6 +30,7 @@ import {
   appendMimoTtsLog,
   buildTtsCacheKey,
   buildGptsovitsCacheKey,
+  buildGsviCacheKey,
   buildCustomCloudCacheKey,
   buildMimoCacheKey,
   buildMosslandCacheKey,
@@ -104,17 +107,25 @@ export function createTtsSynthesisService(
     const historicalMessage = messages?.find(
       (message) => message.id === request.messageId && message.role === "model",
     );
+    const gsvi = settings.ttsEngine === "gsvi"
+      ? gsviRequest(settings, request.speechText)
+      : undefined;
     if (
       historicalMessage?.ttsCacheKey &&
       historicalMessage.ttsCacheVersion === request.converterVersion
     ) {
-      const cached = readTtsCacheByKey(historicalMessage.ttsCacheKey);
+      // 切换 GSVI 角色、情感或引擎时重合成。关闭引擎后仍可回听已保存的音频。
+      const savedKey = historicalMessage.ttsCacheKey;
+      const matchesVoice = settings.ttsEngine === "off" || (gsvi
+        ? savedKey === versionTtsCacheKey(buildGsviCacheKey(gsvi), request.converterVersion)
+        : !savedKey.startsWith("gsvi-"));
+      const cached = matchesVoice ? readTtsCacheByKey(savedKey) : null;
       if (cached) {
         return {
           requestId: request.requestId,
           status: "ready",
           base64: cached.audio.toString("base64"),
-          cacheKey: historicalMessage.ttsCacheKey,
+          cacheKey: savedKey,
           format: cached.format,
           cached: true,
         };
@@ -218,6 +229,9 @@ export function createTtsSynthesisService(
       audio = (
         await gptsovitsSynthesize({ ...payload, signal, debugLog: appendGptsovitsTtsLog })
       ).audio;
+    } else if (gsvi) {
+      cacheKey = buildGsviCacheKey(gsvi);
+      ({ audio, format } = await gsviSynthesize({ ...gsvi, signal }));
     } else if (settings.ttsEngine === "custom-cloud") {
       if (!settings.ttsCustomCloudEndpointUrl) {
         throw new Error("自定义云端 TTS 配置不完整");
@@ -314,7 +328,7 @@ export function createTtsSynthesisService(
     const ttsText = text.length > 1000 ? text.slice(0, 1000) + "…" : text;
     try {
       const requestedFormat = channel === "wechat" ? "wav" : "mp3";
-      const result = await synthesizeByEngine(cfg.ttsEngine, {
+      const payload: SynthesizeByEnginePayload = cfg.ttsEngine === "gsvi" ? gsviRequest(cfg, ttsText) : {
         text: ttsText,
         speed: cfg.ttsSpeed,
         volume: cfg.ttsVolume,
@@ -347,7 +361,8 @@ export function createTtsSynthesisService(
         stylePrompt: cfg.ttsMimoStylePrompt,
         format: requestedFormat,
         mosslandFormat: cfg.ttsMosslandFormat,
-      });
+      };
+      const result = await synthesizeByEngine(cfg.ttsEngine, payload);
       const headerHex = result.audio.subarray(0, 4).toString("hex");
       console.log(
         "[TTS verify] engine=",

@@ -4,6 +4,8 @@ import { dialog } from "electron";
 import { IPC } from "../../shared/ipc-channels";
 import { createIpcScope, type IpcScope } from "../application/ipc-scope";
 import { validateMiniMaxVoiceId } from "../../shared/minimax-voice";
+import type { GsviSynthesizeRequest } from "../../shared/tts-types";
+import { listGsviModels, synthesize as gsviSynthesize } from "./gsvi-engine";
 import type { StartTtsRequest } from "../../shared/tts-session";
 import { synthesize as customCloudSynthesize } from "./custom-cloud-engine";
 import { synthesize as gptsovitsSynthesize } from "./gptsovits-engine";
@@ -19,6 +21,7 @@ import {
   assertTtsCacheKey,
   buildCustomCloudCacheKey,
   buildGptsovitsCacheKey,
+  buildGsviCacheKey,
   buildMimoCacheKey,
   buildMosslandCacheKey,
   buildTtsCacheKey,
@@ -265,6 +268,19 @@ export function registerTtsIpc(deps: RegisterTtsIpcDeps): void {
     })();
 
     return { started: true, cacheKey, cached: false };
+  });
+
+  ipc.handle(IPC.TTS_LIST_GSVI_MODELS, (_event, { baseUrl, version }: { baseUrl: string; version: string }) =>
+    listGsviModels({ baseUrl, version }));
+
+  ipc.handle(IPC.TTS_SYNTHESIZE_GSVI, async (_event, payload: GsviSynthesizeRequest) => {
+    const result = await gsviSynthesize(payload);
+    return {
+      base64: result.audio.toString("base64"),
+      format: result.format,
+      cached: false,
+      cacheKey: buildGsviCacheKey(payload),
+    };
   });
 
   // GPT-SoVITS 语音合成 → base64 音频（测试发音用，不缓存）

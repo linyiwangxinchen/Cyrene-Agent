@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { gsviRequest } from "../../../shared/tts-types";
 import type { GeneralSettings } from "../../settings/general-settings";
 import { synthesizeByEngine } from "../../tts/tts-dispatcher";
 import { createTtsSynthesisService } from "./tts-synthesis-service";
@@ -62,6 +63,20 @@ describe("channel TTS synthesis", () => {
       mime: "audio/ogg",
       extension: ".opus",
     });
+  });
+
+  it("keeps GSVI WAV audio and forwards only GSVI settings to channel synthesis", async () => {
+    const audio = Buffer.from("RIFFgsvi");
+    synthesizeByEngineMock.mockResolvedValue({ audio, format: "wav" });
+    const cfg = settings({
+      ttsEngine: "gsvi", ttsGsviModelName: "昔涟", ttsGsviEmotion: "平静",
+      ttsSpeed: 0.9, ttsMinimaxKey: "other-provider", ttsGptsovitsBaseUrl: "http://localhost:9880",
+    });
+
+    const result = await createTtsSynthesisService().synthesizeChannelTts("晚安", cfg, "wechat");
+
+    expect(synthesizeByEngineMock).toHaveBeenCalledWith("gsvi", gsviRequest(cfg, "晚安"));
+    expect(result).toEqual({ audio, format: "wav", mime: "audio/wav", extension: ".wav" });
   });
 
   it("uses Mossland credentials, model, and format for channel synthesis", async () => {

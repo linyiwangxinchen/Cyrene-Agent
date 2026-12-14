@@ -4,17 +4,20 @@ import { Alert, Button, Input } from "antd";
 import { AudioLines, Cloud, FileAudio, Headphones, Laptop, ListMusic, Mic2, Volume2, WandSparkles } from "lucide-react";
 import { siMinimax, siXiaomi } from "simple-icons";
 import { createUniqueMiniMaxVoiceId, validateMiniMaxVoiceId } from "../../../../shared/minimax-voice";
-import { DEFAULT_MOSSLAND_TTS_MODEL, type MosslandSyncFormat } from "../../../../shared/tts-types";
+import {
+  DEFAULT_GSVI_SETTINGS, DEFAULT_MOSSLAND_TTS_MODEL, gsviRequest, normalizeGsviSettings,
+  type GsviCatalog, type GsviSettings, type GsviSynthesizeRequest, type MosslandSyncFormat, type TtsEngine, type TtsSynthesizeResult,
+} from "../../../../shared/tts-types";
 import { BrandIcon } from "../../components/ui/BrandIcon";
 import { SettingsInput, SettingsPasswordInput, SettingsSelect, SettingsSegmented, SettingsSlider, SettingsSwitch } from "../../components/ui/SettingsControls";
 import { useTranslation } from "../../i18n";
 import "./TtsSettingsPanel.css";
 import { Card } from "../../components/ui/Card";
+import { GsviSettingsFields } from "./GsviSettingsFields";
 
-type TtsEngine = "off" | "minimax" | "mimo" | "mossland" | "gptsovits" | "custom-cloud";
 type Provider = Exclude<TtsEngine, "off">;
 type SplitMode = "sentence" | "paragraph";
-type TtsValues = {
+type TtsValues = GsviSettings & {
   ttsEngine: TtsEngine;
   ttsAutoRead: boolean;
   ttsEarlyReadSplitEnabled: boolean;
@@ -53,6 +56,8 @@ type TtsApi = {
   pickAudioFile: () => Promise<string | null>;
   synthesize: (payload: { apiKey: string; voiceId: string; text: string; model?: string; vocalEnhance?: { enabled: boolean } }) => Promise<string>;
   synthesizeGptsovits: (payload: { baseUrl: string; refAudioPath: string; promptText: string; text: string; format?: "wav" | "mp3" }) => Promise<{ base64: string; format: "wav" | "mp3" }>;
+  listGsviModels: (payload: { baseUrl: string; version: string }) => Promise<GsviCatalog>;
+  synthesizeGsvi: (payload: GsviSynthesizeRequest) => Promise<TtsSynthesizeResult>;
   synthesizeCustomCloud: (payload: { endpointUrl: string; apiKey?: string; voiceId?: string; text: string; speed?: number; volume?: number; format?: "wav" | "mp3"; timeoutMs?: number }) => Promise<{ base64: string; format: "wav" | "mp3" }>;
   synthesizeMimo: (payload: { apiKey: string; voiceAudioPath?: string; text: string; stylePrompt?: string }) => Promise<{ base64: string; format: "wav" }>;
   synthesizeMossland: (payload: { apiKey: string; voiceId: string; text: string; model?: string; format?: MosslandSyncFormat }) => Promise<{ base64: string; format: MosslandSyncFormat }>;
@@ -63,6 +68,7 @@ type TtsApi = {
 };
 
 const defaults: TtsValues = {
+  ...DEFAULT_GSVI_SETTINGS,
   ttsEngine: "off",
   ttsAutoRead: false,
   ttsEarlyReadSplitEnabled: true,
@@ -95,6 +101,7 @@ const defaults: TtsValues = {
 };
 
 const providerFields: Record<Provider, Array<keyof TtsValues>> = {
+  gsvi: Object.keys(DEFAULT_GSVI_SETTINGS) as (keyof GsviSettings)[],
   minimax: ["ttsMinimaxKey", "ttsMinimaxVoiceId"],
   gptsovits: ["ttsGptsovitsBaseUrl", "ttsGptsovitsRefAudioPath", "ttsGptsovitsPromptText", "ttsGptsovitsTimeoutMs"],
   "custom-cloud": ["ttsCustomCloudEndpointUrl", "ttsCustomCloudApiKey", "ttsCustomCloudVoiceId", "ttsCustomCloudTimeoutMs"],
@@ -120,7 +127,8 @@ function readValues(raw: Record<string, unknown>): TtsValues {
   return {
     ...defaults,
     ...Object.fromEntries(Object.keys(defaults).map((key) => [key, raw[key] ?? defaults[key as keyof TtsValues]])),
-    ttsEngine: ["minimax", "mimo", "mossland", "gptsovits", "custom-cloud"].includes(String(raw.ttsEngine)) ? raw.ttsEngine as TtsEngine : "off",
+    ...normalizeGsviSettings(raw),
+    ttsEngine: typeof raw.ttsEngine === "string" && Object.hasOwn(providerFields, raw.ttsEngine) ? raw.ttsEngine as TtsEngine : "off",
     ttsAutoRead: raw.ttsAutoRead === true,
     ttsEarlyReadSplitEnabled: raw.ttsEarlyReadSplitEnabled !== false,
     ttsEarlyReadSplitMode: raw.ttsEarlyReadSplitMode === "paragraph" ? "paragraph" : "sentence",
@@ -158,9 +166,10 @@ export function TtsSettingsPanel() {
   const [values, setValues] = useState<TtsValues>(defaults);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [dirty, setDirty] = useState<Record<Provider, boolean>>({ minimax: false, gptsovits: false, "custom-cloud": false, mimo: false, mossland: false });
+  const [dirty, setDirty] = useState<Partial<Record<Provider, boolean>>>({});
   const [saveStatus, setSaveStatus] = useState<Partial<Record<Provider, string>>>({});
   const [busy, setBusy] = useState("");
+  const [gsviTestText, setGsviTestText] = useState(testText);
   const [cloneState, setCloneState] = useState({ file: "", promptFile: "", promptText: "", text: testText, voiceId: createUniqueMiniMaxVoiceId(), status: "" });
   const [mossClone, setMossClone] = useState({ file: "", name: "", description: "", status: "" });
   const [mossVoices, setMossVoices] = useState<Array<{ id: string; name: string; createdAt: number }>>([]);
@@ -217,14 +226,30 @@ export function TtsSettingsPanel() {
   }
 
   function updateProvider<K extends keyof TtsValues>(provider: Provider, key: K, value: TtsValues[K]) {
-    setValues((current) => ({ ...current, [key]: value }));
+    updateProviderFields(provider, { [key]: value });
+  }
+
+  function updateProviderFields(provider: Provider, patch: Partial<TtsValues>) {
+    setValues((current) => ({ ...current, ...patch }));
     setDirty((current) => ({ ...current, [provider]: true }));
     setSaveStatus((current) => ({ ...current, [provider]: t("settingsPage.tts.unsaved") }));
+  }
+
+  function gsviIncomplete() {
+    return [values.ttsGsviBaseUrl, values.ttsGsviVersion, values.ttsGsviModelName, values.ttsGsviPromptLang, values.ttsGsviEmotion]
+      .some((field) => !field.trim());
   }
 
   async function saveProvider(provider: Provider) {
     const patch: Record<string, unknown> = {};
     for (const key of providerFields[provider]) patch[key] = values[key];
+    if (provider === "gsvi") {
+      if (gsviIncomplete()) {
+        setSaveStatus((current) => ({ ...current, gsvi: t("settingsPage.tts.missingGsvi") }));
+        return;
+      }
+      Object.assign(patch, normalizeGsviSettings(values));
+    }
     if (provider === "gptsovits") {
       const timeout = Number(patch.ttsGptsovitsTimeoutMs);
       patch.ttsGptsovitsTimeoutMs = Math.min(3600000, Math.max(10000, Number.isFinite(timeout) ? timeout : 180000));
@@ -237,6 +262,7 @@ export function TtsSettingsPanel() {
     setSaveStatus((current) => ({ ...current, [provider]: t("settingsPage.tts.saving") }));
     const saved = await persist(patch as Partial<TtsValues>);
     if (saved) {
+      if (provider === "gsvi") setValues((current) => ({ ...current, ...patch }));
       setDirty((current) => ({ ...current, [provider]: false }));
       setSaveStatus((current) => ({ ...current, [provider]: t("settingsPage.tts.saved") }));
     } else {
@@ -278,6 +304,11 @@ export function TtsSettingsPanel() {
         if (!value.ttsGptsovitsBaseUrl.trim() || !value.ttsGptsovitsRefAudioPath.trim() || !value.ttsGptsovitsPromptText.trim()) throw new Error(t("settingsPage.tts.missingGpt"));
         const result = await api.synthesizeGptsovits({ baseUrl: value.ttsGptsovitsBaseUrl.trim(), refAudioPath: value.ttsGptsovitsRefAudioPath.trim(), promptText: value.ttsGptsovitsPromptText.trim(), text: testText, format: value.ttsGptsovitsFormat });
         playAudio(result.base64, result.format);
+      } else if (provider === "gsvi") {
+        if (gsviIncomplete()) throw new Error(t("settingsPage.tts.missingGsvi"));
+        if (!api.synthesizeGsvi) throw new Error(t("settingsPage.tts.unavailable"));
+        const result = await api.synthesizeGsvi(gsviRequest(value, gsviTestText.trim() || testText));
+        playAudio(result.base64, "wav");
       } else if (provider === "custom-cloud") {
         if (!value.ttsCustomCloudEndpointUrl.trim()) throw new Error(t("settingsPage.tts.missingEndpoint"));
         const result = await api.synthesizeCustomCloud({ endpointUrl: value.ttsCustomCloudEndpointUrl.trim(), apiKey: value.ttsCustomCloudApiKey.trim(), voiceId: value.ttsCustomCloudVoiceId.trim(), text: testText, speed: value.ttsSpeed, volume: value.ttsVolume, format: value.ttsCustomCloudFormat, timeoutMs: value.ttsCustomCloudTimeoutMs });
@@ -417,10 +448,11 @@ export function TtsSettingsPanel() {
             { value: "mimo", label: t("settingsPage.tts.engineMimo"), icon: <BrandIcon icon={siXiaomi} size={20} label="Xiaomi" /> },
             { value: "mossland", label: t("settingsPage.tts.engineMossland"), icon: <Cloud size={19} /> },
             { value: "gptsovits", label: t("settingsPage.tts.engineGptSovits"), icon: <Laptop size={19} /> },
+            { value: "gsvi", label: t("settingsPage.tts.engineGsvi"), icon: <ListMusic size={19} /> },
             { value: "custom-cloud", label: t("settingsPage.tts.engineCustomCloud"), icon: <AudioLines size={19} /> },
           ] as const).map((engine) => <button key={engine.value} type="button" aria-pressed={values.ttsEngine === engine.value} className={`cy-tts-engine ${values.ttsEngine === engine.value ? "is-active" : ""}`} onClick={() => updateImmediate("ttsEngine", engine.value)}>
             <span className="cy-tts-engine__icon">{engine.icon}</span><span>{engine.label}</span>
-            {engine.value !== "off" && <small>{engine.value === "gptsovits" ? t("settingsPage.tts.tagLocal") : engine.value === "custom-cloud" ? t("settingsPage.tts.tagInterface") : t("settingsPage.tts.tagCloud")}</small>}
+            {engine.value !== "off" && <small>{engine.value === "gptsovits" || engine.value === "gsvi" ? t("settingsPage.tts.tagLocal") : engine.value === "custom-cloud" ? t("settingsPage.tts.tagInterface") : t("settingsPage.tts.tagCloud")}</small>}
           </button>)}
         </div>
       </section>
@@ -457,6 +489,22 @@ export function TtsSettingsPanel() {
           <label><span>{t("settingsPage.tts.format")}</span><SettingsSelect ariaLabel={t("settingsPage.tts.format")} value={values.ttsGptsovitsFormat} options={[{ value: "wav", label: t("settingsPage.tts.wavRecommended") }, { value: "mp3", label: "mp3" }]} onChange={(value) => updateImmediate("ttsGptsovitsFormat", value)} /></label>
           <label><span>{t("settingsPage.tts.timeoutMs")}</span><SettingsInput type="number" min={10000} max={3600000} value={values.ttsGptsovitsTimeoutMs} onChange={(event) => updateProvider("gptsovits", "ttsGptsovitsTimeoutMs", Number(event.target.value))} /></label>
           <div className="cy-tts-form-actions">{saveButton("gptsovits")}{testButton("gptsovits")}</div>
+        </Card>
+      </section>}
+
+      {values.ttsEngine === "gsvi" && <section className="cy-settings-section">
+        <div className="cy-settings-section__heading">
+          <h2 data-settings-search-id="settingsPage.tts.gsviConfig"><ListMusic size={18} />{t("settingsPage.tts.gsviConfig")}</h2>
+          <p>{t("settingsPage.tts.gsviHint")}</p>
+        </div>
+        <Card className="cy-tts-fields">
+          <GsviSettingsFields
+            values={values} onChange={(patch) => updateProviderFields("gsvi", patch)}
+            testText={gsviTestText} onTestTextChange={setGsviTestText} listModels={ttsApi()?.listGsviModels}
+            busy={Boolean(busy)}
+          >
+            {saveButton("gsvi")}{testButton("gsvi")}
+          </GsviSettingsFields>
         </Card>
       </section>}
 

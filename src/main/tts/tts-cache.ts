@@ -3,7 +3,7 @@ import { createHash } from "crypto";
 import * as fs from "fs";
 import * as path from "path";
 import { type TtsAudioFormat } from "../../shared/tts-session";
-import { DEFAULT_MOSSLAND_TTS_MODEL } from "../../shared/tts-types";
+import { DEFAULT_MOSSLAND_TTS_MODEL, type GsviSynthesizeRequest } from "../../shared/tts-types";
 
 export function appendMinimaxTtsLog(entry: Record<string, unknown>): void {
   try {
@@ -54,7 +54,7 @@ export function getTtsCacheDir(): string {
 }
 
 export function assertTtsCacheKey(cacheKey: string): string {
-  if (!/^(minimax|gptsovits|custom-cloud|mimo|mossland)-[a-f0-9]{64}$/.test(cacheKey)) {
+  if (!/^(minimax|gptsovits|gsvi|custom-cloud|mimo|mossland)-[a-f0-9]{64}$/.test(cacheKey)) {
     throw new Error("非法 TTS 缓存 key");
   }
   return cacheKey;
@@ -102,6 +102,25 @@ export function buildGptsovitsCacheKey(payload: {
     text: payload.text,
   });
   return "gptsovits-" + createHash("sha256").update(source, "utf8").digest("hex");
+}
+
+export function buildGsviCacheKey(payload: GsviSynthesizeRequest): string {
+  const source = JSON.stringify({
+    version: 1,
+    engine: "gsvi",
+    baseUrl: payload.baseUrl.trim().replace(/\/+$/, ""),
+    modelVersion: payload.version,
+    modelName: payload.modelName,
+    promptLang: payload.promptLang,
+    emotion: payload.emotion,
+    textLang: payload.textLang,
+    splitMethod: payload.splitMethod,
+    speed: payload.speed ?? 1,
+    volume: payload.volume ?? 1,
+    format: "wav",
+    text: payload.text,
+  });
+  return "gsvi-" + createHash("sha256").update(source, "utf8").digest("hex");
 }
 
 export function buildCustomCloudCacheKey(payload: {

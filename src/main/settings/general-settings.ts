@@ -1,3 +1,4 @@
+import type { GsviSettings, TtsEngine } from "../../shared/tts-types";
 import type { UiThemeChoice } from "../../shared/ui-theme";
 import type { BrowserViewportMode } from "../../shared/browser-viewport";
 import type { UiIcon } from "../../shared/ui-icon";
@@ -19,7 +20,7 @@ import type { LspServerOverride } from "../lsp/types";
  * 通用设置（GeneralSettings）：与模型配置无关的 UI、TTS、工具开关、快捷键等。
  * 统一保存到 general-settings.json。
  */
-export interface GeneralSettings {
+export interface GeneralSettings extends GsviSettings {
   /** 功能插件开关表：pluginId -> enabled */
   plugins: Record<string, boolean>;
   /** Harness 同时执行已明确安全工具的上限；1 表示完全串行。 */
@@ -100,7 +101,7 @@ export interface GeneralSettings {
   /** 普通私聊显式允许的插件 ID。缺省保留内置插件的既有学习开关。 */
   conversationExpressionSources?: string[];
   // TTS 配置
-  ttsEngine: "off" | "minimax" | "gptsovits" | "custom-cloud" | "mimo" | "mossland";
+  ttsEngine: TtsEngine;
   ttsAutoRead: boolean;
   ttsSpeed: number;
   ttsVolume: number;

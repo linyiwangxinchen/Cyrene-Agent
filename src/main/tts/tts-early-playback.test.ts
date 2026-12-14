@@ -14,6 +14,7 @@ describe("tts early playback guards", () => {
     expect(canUseMinimaxStreamingEarly(base)).toBe(true)
     expect(canUseMinimaxStreamingEarly({ ...base, ttsStreaming: false })).toBe(false)
     expect(canUseMinimaxStreamingEarly({ ...base, ttsEngine: "gptsovits" })).toBe(false)
+    expect(canUseMinimaxStreamingEarly({ ...base, ttsEngine: "gsvi" })).toBe(false)
     expect(canUseMinimaxStreamingEarly({ ...base, ttsEngine: "custom-cloud" })).toBe(false)
     expect(canUseMinimaxStreamingEarly({ ...base, ttsMinimaxKey: "" })).toBe(false)
   })

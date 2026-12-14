@@ -22,6 +22,9 @@ describe("设置搜索", () => {
     for (const resource of [zh, en, ja]) {
       const t = translate(resource);
       expect(searchSettings(t(key), t).some((item) => item.id === key)).toBe(true);
+      for (const query of ["AI Hobbyist", "gsvi.bat"]) {
+        expect(searchSettings(query, t, "voice").map(item => item.id)).toEqual(expect.arrayContaining(["settingsPage.tts.engineTitle", "settingsPage.tts.gsviConfig"]));
+      }
     }
     expect(searchSettings("FONT SIZE", translate(en)).some((item) => item.id === key)).toBe(true);
     expect(searchSettings("BGE-M3", translate(zh))[0]?.id).toBe("settingsPage.memory.vectorIndex.title");

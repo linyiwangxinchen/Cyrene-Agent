@@ -88,6 +88,45 @@ describe("general ASR settings", () => {
   });
 });
 
+describe("AI Hobbyist GSVI settings", () => {
+  it("adds the local voice without changing a legacy engine or reference audio", () => {
+    expect(normalizeGeneralSettings({ ttsEngine: "gptsovits", ttsGptsovitsRefAudioPath: "ref.wav" }))
+      .toMatchObject({
+        ttsEngine: "gptsovits", ttsGptsovitsRefAudioPath: "ref.wav", ttsGptsovitsBaseUrl: "http://localhost:9880",
+        ttsGsviBaseUrl: "http://127.0.0.1:8000", ttsGsviModelName: "昔涟", ttsGsviVersion: "v2ProPlus",
+        ttsGsviEmotion: "开心", ttsGsviPromptLang: "中文", ttsGsviTextLang: "中英混合", ttsGsviTimeoutMs: 180_000,
+      });
+    expect(normalizeGeneralSettings({ ttsGsviTimeoutMs: -1, ttsGsviModelName: " " }))
+      .toMatchObject({ ttsEngine: "off", ttsGsviModelName: "昔涟", ttsGsviTimeoutMs: 10_000 });
+    expect(normalizeGeneralSettings({ ttsGsviTimeoutMs: 9e6 }).ttsGsviTimeoutMs).toBe(3_600_000);
+  });
+
+  it("keeps independent settings after switching engines and restarting", async () => {
+    vi.resetModules();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cyrene-gsvi-settings-"));
+    electronMock.userDataDir = dir;
+    try {
+      const first = await import("./settings-facade");
+      first.saveGeneralSettings({ ttsEngine: "gptsovits", ttsGptsovitsPromptText: "原来的参考文本" });
+      first.saveGeneralSettings({
+        ttsEngine: "gsvi", ttsGsviBaseUrl: " http://localhost:8010/ ", ttsGsviVersion: "v2",
+        ttsGsviModelName: "示例", ttsGsviPromptLang: "日语", ttsGsviEmotion: "吃惊",
+        ttsGsviTextLang: "日英混合", ttsGsviSplitMethod: "不切", ttsGsviTimeoutMs: 43_000,
+      });
+      vi.resetModules();
+      expect((await import("./settings-facade")).loadGeneralSettings()).toMatchObject({
+        ttsEngine: "gsvi", ttsGsviBaseUrl: "http://localhost:8010", ttsGsviVersion: "v2",
+        ttsGsviModelName: "示例", ttsGsviPromptLang: "日语", ttsGsviEmotion: "吃惊",
+        ttsGsviTextLang: "日英混合", ttsGsviSplitMethod: "不切", ttsGsviTimeoutMs: 43_000,
+        ttsGptsovitsPromptText: "原来的参考文本",
+      });
+    } finally {
+      vi.resetModules();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("general Mossland TTS settings", () => {
   it("uses the current flash model by default", () => {
     expect(normalizeGeneralSettings({}).ttsMosslandModel).toBe("moss-tts-1.5-flash");

@@ -23,10 +23,16 @@ export function isForkSettingsSearchAvailable(id: string, state: ForkSearchAvail
 }
 
 export function extendSettingsSearchIndex(items: SettingsSearchItem[]): SettingsSearchItem[] {
+  const gsviKeywords = ["AI Hobbyist TTS", "gsvi.bat"];
   return [
-    ...items.map(item => item.id === "section:plugins"
-      ? { ...item, keywords: ["B站", "B 站", "bilibili", "小花园", "bili-garden", "魔搭", "modelscope"] }
-      : item),
+    ...items.map(item => {
+      if (item.id === "section:plugins") return { ...item, keywords: ["B站", "B 站", "bilibili", "小花园", "bili-garden", "魔搭", "modelscope"] };
+      if (item.id === "settingsPage.tts.engineTitle") return { ...item, keywords: gsviKeywords };
+      return item;
+    }),
+    { id: "settingsPage.tts.gsviConfig", titleKey: "settingsPage.tts.gsviConfig", keywords: gsviKeywords,
+      section: "tts", category: "voice", sectionKey: "settingsPage.tts.title",
+      source: "src/renderer/react/features/settings/TtsSettingsPanel.tsx" },
     ...["proactivePresencePreset", "proactiveScoreStatus", "proactiveTargetScore", "proactiveQuietHours", "proactiveDailyLimit"].map(key => ({
       id: `settingsPage.preferences.${key}`, titleKey: `settingsPage.preferences.${key}`,
       section: "preferences" as const, category: "basic" as const,

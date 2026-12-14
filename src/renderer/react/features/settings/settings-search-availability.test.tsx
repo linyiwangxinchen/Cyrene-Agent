@@ -15,7 +15,7 @@ it("关闭引擎和邮件时隐藏分支项目，开关和页面入口仍可搜�
 it("只显示当前引擎和记忆模式对应的配置，不隐藏仅被禁用的控件", () => {
   expect(available("settingsPage.asr.aliyunTitle", { asrEngine: "aliyun" })).toBe(true);
   expect(available("settingsPage.asr.minimaxTitle", { asrEngine: "aliyun" })).toBe(false);
-  for (const [id, engine] of Object.entries({ minimaxConfig: "minimax", streamingTitle: "minimax", vocalEnhanceTitle: "minimax", gptConfig: "gptsovits", customCloudConfig: "custom-cloud", mimoConfig: "mimo", mosslandConfig: "mossland" })) {
+  for (const [id, engine] of Object.entries({ minimaxConfig: "minimax", streamingTitle: "minimax", vocalEnhanceTitle: "minimax", gptConfig: "gptsovits", gsviConfig: "gsvi", customCloudConfig: "custom-cloud", mimoConfig: "mimo", mosslandConfig: "mossland" })) {
     expect(available(`settingsPage.tts.${id}`, { ttsEngine: engine })).toBe(true);
     expect(available(`settingsPage.tts.${id}`, { ttsEngine: "off" })).toBe(false);
   }

@@ -18,7 +18,7 @@ export interface SearchAvailability extends ForkSearchAvailability {
 export function isSettingsSearchAvailable(id: string, state: SearchAvailability): boolean {
   if (!isForkSettingsSearchAvailable(id, state)) return false;
   const asr: Record<string, string> = { aliyunTitle: "aliyun", mosslandTitle: "mossland", minimaxTitle: "minimax" };
-  const tts: Record<string, string> = { minimaxConfig: "minimax", streamingTitle: "minimax", vocalEnhanceTitle: "minimax", gptConfig: "gptsovits", customCloudConfig: "custom-cloud", mimoConfig: "mimo", mosslandConfig: "mossland" };
+  const tts: Record<string, string> = { minimaxConfig: "minimax", streamingTitle: "minimax", vocalEnhanceTitle: "minimax", gptConfig: "gptsovits", gsviConfig: "gsvi", customCloudConfig: "custom-cloud", mimoConfig: "mimo", mosslandConfig: "mossland" };
   if (id.startsWith("settingsPage.asr.") && asr[id.split(".").at(-1)!]) return state.asrEngine === asr[id.split(".").at(-1)!];
   if (id.startsWith("settingsPage.tts.") && tts[id.split(".").at(-1)!]) return state.ttsEngine === tts[id.split(".").at(-1)!];
   if (id === "settingsPage.emailSettings.smtpIdentity" || /^settingsPage\.tools\.(smtpHost|smtpPort|smtpSecure|smtpUser|smtpPass|fromName)$/.test(id)) return state.emailEnabled === true;

@@ -10,8 +10,8 @@ import { IPC } from "../../shared/ipc-channels";
 import { createIpcScope, type IpcScope } from "../application/ipc-scope";
 import { getAsrConfig, type AsrConfig } from "../asr/asr-config";
 import { createAsrStream, type AsrStreamSession } from "../asr/asr-dispatcher";
-import { synthesizeByEngine } from "../tts/tts-dispatcher";
-import type { TtsEngine } from "../../shared/tts-types";
+import { synthesizeByEngine, type SynthesizeByEnginePayload } from "../tts/tts-dispatcher";
+import { gsviRequest, type GsviSettings, type TtsEngine } from "../../shared/tts-types";
 import { createLlmClient, type LlmRequestSettings } from "../services/llm/llm-client";
 import { resolveTimeoutPolicy } from "../runtime-policy";
 import { resolveTransport } from "../orchestrator/vendors";
@@ -76,7 +76,7 @@ function trimCallHistory(): void {
 
 // 注入的配置 getter（由 index.ts 启动时设置，避免循环依赖）
 let modelSettingsGetter: (() => LlmRequestSettings) | null = null;
-let ttsSettingsGetter: (() => {
+interface CallTtsSettings extends GsviSettings {
   ttsEngine: TtsEngine;
   ttsMinimaxKey: string; ttsMinimaxVoiceId: string;
   ttsMinimaxModel: "speech-2.8-hd" | "speech-2.8-turbo";
@@ -90,7 +90,8 @@ let ttsSettingsGetter: (() => {
   ttsCustomCloudFormat: "wav" | "mp3"; ttsCustomCloudTimeoutMs: number;
   ttsMimoKey: string; ttsMimoVoiceAudioPath: string; ttsMimoStylePrompt: string;
   ttsMosslandKey?: string; ttsMosslandVoiceId?: string; ttsMosslandModel?: string; ttsMosslandFormat?: "mp3" | "wav";
-}) | null = null;
+}
+let ttsSettingsGetter: (() => CallTtsSettings) | null = null;
 
 /** index.ts 启动时注入模型配置、TTS 配置和 system prompt 构建器。 */
 let systemPromptBuilder: ((userText: string, messages: CallHistoryMessage[], signal: AbortSignal) => Promise<string>) | null = null;
@@ -98,20 +99,7 @@ let weatherHandler: ((userText: string) => Promise<string | null>) | null = null
 
 export function setCallSettings(
   modelGetter: () => LlmRequestSettings,
-  ttsGetter: () => {
-    ttsEngine: TtsEngine;
-    ttsMinimaxKey: string; ttsMinimaxVoiceId: string;
-    ttsMinimaxModel: "speech-2.8-hd" | "speech-2.8-turbo";
-    ttsSpeed: number; ttsVolume: number;
-    ttsMinimaxVocalEnhance: boolean;
-    ttsGptsovitsBaseUrl: string; ttsGptsovitsRefAudioPath: string;
-    ttsGptsovitsPromptText: string; ttsGptsovitsFormat: "wav" | "mp3";
-    ttsGptsovitsTimeoutMs: number;
-    ttsCustomCloudEndpointUrl: string; ttsCustomCloudApiKey: string; ttsCustomCloudVoiceId: string;
-    ttsCustomCloudFormat: "wav" | "mp3"; ttsCustomCloudTimeoutMs: number;
-    ttsMimoKey: string; ttsMimoVoiceAudioPath: string; ttsMimoStylePrompt: string;
-  ttsMosslandKey?: string; ttsMosslandVoiceId?: string; ttsMosslandModel?: string; ttsMosslandFormat?: "mp3" | "wav";
-  },
+  ttsGetter: () => CallTtsSettings,
   systemPromptFn: (userText: string, messages: CallHistoryMessage[], signal: AbortSignal) => Promise<string>,
   weatherFn: (userText: string) => Promise<string | null>,
 ): void {
@@ -326,7 +314,10 @@ async function processFinalTranscript(text: string, generation: number): Promise
     if (!isCurrentCall(generation) || controller.signal.aborted) return;
     sendState("SPEAKING");
     try {
-      const result = await synthesizeByEngine(tts.ttsEngine, {
+      const payload: SynthesizeByEnginePayload = tts.ttsEngine === "gsvi" ? {
+        ...gsviRequest(tts, reply),
+        signal: controller.signal,
+      } : {
         text: reply,
         signal: controller.signal,
         speed: tts.ttsSpeed,
@@ -356,7 +347,8 @@ async function processFinalTranscript(text: string, generation: number): Promise
         voiceAudioPath: tts.ttsMimoVoiceAudioPath,
         stylePrompt: tts.ttsMimoStylePrompt,
         ...(tts.ttsEngine === "custom-cloud" ? { format: tts.ttsCustomCloudFormat } : {}),
-      });
+      };
+      const result = await synthesizeByEngine(tts.ttsEngine, payload);
       if (!isCurrentCall(generation) || controller.signal.aborted) return;
       sendTtsAudio(result.audio.toString("base64"), reply, result.format);
       // 等渲染端 CALL_TTS_DONE 后恢复 LISTENING

@@ -1,8 +1,8 @@
-// 主进程内的 TTS 引擎分发。仅 call-manager 调用（不经 IPC）。
-// chat/main.ts 走两个独立 IPC 通道，不用这个 dispatcher。
+// 通话和渠道语音共用的主进程 TTS 分发。
 
 import { synthesize as minimaxSynthesize } from "./minimax-engine";
 import { synthesize as gptsovitsSynthesize } from "./gptsovits-engine";
+import { synthesize as gsviSynthesize } from "./gsvi-engine";
 import { synthesize as customCloudSynthesize } from "./custom-cloud-engine";
 import { synthesize as mimoSynthesize } from "./mimo-engine";
 import { synthesize as mosslandSynthesize } from "./mossland-engine";
@@ -19,12 +19,19 @@ export interface SynthesizeByEnginePayload {
   voiceId?: string;
   model?: string;
   vocalEnhance?: MiniMaxVocalEnhanceOptions;
-  // gptsovits 专用
+  // gptsovits / gsvi
   baseUrl?: string;
   refAudioPath?: string;
   promptText?: string;
   format?: "wav" | "mp3";
-  timeoutMs?: number; // gptsovits / custom-cloud 共用
+  timeoutMs?: number; // gptsovits / gsvi / custom-cloud 共用
+  // gsvi 专用
+  version?: string;
+  modelName?: string;
+  promptLang?: string;
+  emotion?: string;
+  textLang?: string;
+  splitMethod?: string;
   // custom-cloud 专用
   endpointUrl?: string;
   // mimo 专用
@@ -81,6 +88,21 @@ export async function synthesizeByEngine(
       timeoutMs: payload.timeoutMs,
     });
     return { audio: result.audio, format: result.format };
+  }
+
+  if (engine === "gsvi") {
+    const { baseUrl, version, modelName, promptLang, emotion, textLang, splitMethod } = payload;
+    if (!baseUrl || !version || !modelName || !promptLang || !emotion || !textLang || !splitMethod) {
+      throw new Error("AI Hobbyist GSVI 配置不完整");
+    }
+    return gsviSynthesize({
+      baseUrl, version, modelName, promptLang, emotion, textLang, splitMethod,
+      volume: payload.volume,
+      text: payload.text,
+      speed: payload.speed,
+      timeoutMs: payload.timeoutMs,
+      signal: payload.signal,
+    });
   }
 
   if (engine === "custom-cloud") {

@@ -1,3 +1,5 @@
+import { DEFAULT_GSVI_SETTINGS } from "../../shared/tts-types";
+
 /**
  * Timeout Policy — 统一管理各调用场景的超时策略。
  *
@@ -20,6 +22,7 @@ export type RuntimeTimeoutStage =
   | "tool-execution"
   | "tts-minimax"
   | "tts-gptsovits"
+  | "tts-gsvi"
   | "tts-custom-cloud"
   | "tts-mossland"
   | "asr-mossland"
@@ -62,6 +65,9 @@ const STAGE_DEFAULTS: Record<RuntimeTimeoutStage, TimeoutPolicy> = {
   "tts-gptsovits": {
     // gptsovits-engine.ts DEFAULT_TIMEOUT_MS：3 分钟（本地推理可能较慢，长文本需要更久）
     totalMs: 180_000,
+  },
+  "tts-gsvi": {
+    totalMs: DEFAULT_GSVI_SETTINGS.ttsGsviTimeoutMs,
   },
   "tts-custom-cloud": {
     // custom-cloud-engine.ts DEFAULT_TIMEOUT_MS：30s

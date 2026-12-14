@@ -1,9 +1,100 @@
 // TTS 引擎共享类型（main / renderer 共用）。
 
-export type TtsEngine = "off" | "minimax" | "gptsovits" | "custom-cloud" | "mimo" | "mossland";
+export type TtsEngine = "off" | "minimax" | "gptsovits" | "gsvi" | "custom-cloud" | "mimo" | "mossland";
 
 export const DEFAULT_MOSSLAND_TTS_MODEL = "moss-tts-1.5-flash";
 export type MosslandSyncFormat = "mp3" | "wav";
+
+/** AI Hobbyist 的 gsvi.bat 通过服务端角色目录选择参考音频。 */
+export interface GsviSettings {
+  ttsGsviBaseUrl: string;
+  ttsGsviVersion: string;
+  ttsGsviModelName: string;
+  ttsGsviPromptLang: string;
+  ttsGsviEmotion: string;
+  ttsGsviTextLang: string;
+  ttsGsviSplitMethod: string;
+  ttsGsviTimeoutMs: number;
+}
+
+export const GSVI_MAX_TIMEOUT_MS = 3_600_000;
+
+export const DEFAULT_GSVI_SETTINGS: GsviSettings = {
+  ttsGsviBaseUrl: "http://127.0.0.1:8000",
+  ttsGsviVersion: "v2ProPlus",
+  ttsGsviModelName: "昔涟",
+  ttsGsviPromptLang: "中文",
+  ttsGsviEmotion: "开心",
+  ttsGsviTextLang: "中英混合",
+  ttsGsviSplitMethod: "凑四句一切",
+  ttsGsviTimeoutMs: 180_000,
+};
+
+export const GSVI_LANGUAGES = [
+  "中文", "英语", "日语", "粤语", "韩语", "中英混合", "日英混合", "粤英混合", "韩英混合", "多语种混合", "多语种混合(粤语)",
+] as const;
+export const GSVI_SPLIT_METHODS = [
+  "不切", "凑四句一切", "凑50字一切", "按中文句号。切", "按英文句号.切", "按标点符号切",
+] as const;
+
+export function normalizeGsviSettings(input?: Partial<GsviSettings> | null): GsviSettings {
+  const value = (key: Exclude<keyof GsviSettings, "ttsGsviTimeoutMs">) => {
+    const raw = input?.[key];
+    return (typeof raw === "string" && raw.trim()) || DEFAULT_GSVI_SETTINGS[key];
+  };
+  const timeout = input?.ttsGsviTimeoutMs;
+  return {
+    ttsGsviBaseUrl: value("ttsGsviBaseUrl").replace(/\/+$/, ""),
+    ttsGsviVersion: value("ttsGsviVersion"),
+    ttsGsviModelName: value("ttsGsviModelName"),
+    ttsGsviPromptLang: value("ttsGsviPromptLang"),
+    ttsGsviEmotion: value("ttsGsviEmotion"),
+    ttsGsviTextLang: value("ttsGsviTextLang"),
+    ttsGsviSplitMethod: value("ttsGsviSplitMethod"),
+    ttsGsviTimeoutMs: typeof timeout === "number" && Number.isFinite(timeout)
+      ? Math.max(10_000, Math.min(GSVI_MAX_TIMEOUT_MS, Math.round(timeout)))
+      : DEFAULT_GSVI_SETTINGS.ttsGsviTimeoutMs,
+  };
+}
+
+export interface GsviSynthesizeRequest {
+  baseUrl: string;
+  version: string;
+  modelName: string;
+  promptLang: string;
+  emotion: string;
+  textLang: string;
+  splitMethod: string;
+  text: string;
+  speed?: number;
+  volume?: number;
+  timeoutMs?: number;
+}
+
+export function gsviRequest(
+  settings: Partial<GsviSettings> & { ttsSpeed?: number; ttsVolume?: number },
+  text: string,
+): GsviSynthesizeRequest {
+  const s = normalizeGsviSettings(settings);
+  return {
+    baseUrl: s.ttsGsviBaseUrl,
+    version: s.ttsGsviVersion,
+    modelName: s.ttsGsviModelName,
+    promptLang: s.ttsGsviPromptLang,
+    emotion: s.ttsGsviEmotion,
+    textLang: s.ttsGsviTextLang,
+    splitMethod: s.ttsGsviSplitMethod,
+    timeoutMs: s.ttsGsviTimeoutMs,
+    text, speed: settings.ttsSpeed ?? 1, volume: settings.ttsVolume ?? 1,
+  };
+}
+
+export interface GsviCatalog {
+  versions: string[];
+  version: string;
+  /** 角色 → 参考语言 → 可用情感 */
+  models: Record<string, Record<string, string[]>>;
+}
 
 /** GPT-SoVITS 合成请求（渲染端 → 主进程 IPC payload）。 */
 export interface GptsovitsSynthesizeRequest {
