@@ -5,6 +5,13 @@ Cyrene-Agent 的版本变更记录。格式参考 [Keep a Changelog](https://kee
 
 > 本文件由 `pnpm run release` 生成，请勿手工编辑；需要调整措辞请改写对应的提交信息。
 
+## [1.3.7-26](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7-25...v1.3.7-26) (2026-12-14)
+
+### 修复
+
+* **记忆:** 读取脱敏后的模型错误摘要并限制日志输出 ([78f5acd](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/78f5acd7e54254d1a25c12ae71454cacb5a737a4))
+* **模型调用:** 隔离异常中的请求和响应并保留流式重试信号 ([d84a4c4](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/d84a4c48acf5207fb1193be4e830a8d2422ef8ab))
+
 ## [1.3.7-25](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7-24...v1.3.7-25) (2026-12-14)
 
 ### 修复
