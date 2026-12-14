@@ -18,8 +18,8 @@
 
 本分支保留 Windows 桌面版，新增 **Linux 无桌面服务 + Web/手机浏览器** 入口。两端共享原 Agent 业务核心；Web 登录后使用服务器的工作区、模型、工具、记忆、渠道和语音能力。原项目与资源版权声明继续适用。
 
-- [1.3.7-23 Windows 安装、升级与 AI Hobbyist 本地语音设置](./docs/releases/2026-12-14-v1.3.7-23.md)
-- [1.3.7-22 Linux 安装、升级、运行中插话、故障恢复和侧栏预览](./docs/releases/2026-12-14-v1.3.7-22.md)
+- [1.3.7-24 Windows、Ubuntu、CentOS 7.9 下载与升级，Codex 稳定版和服务商错误原文](./docs/releases/2026-12-15-v1.3.7-24.md)
+- [AI Hobbyist 本地语音设置](./docs/releases/2026-12-14-v1.3.7-23.md#启用-ai-hobbyist-tts) · [运行中插话、故障恢复和侧栏预览](./docs/releases/2026-12-14-v1.3.7-22.md#运行中补充要求)
 - [昔涟的记忆、日常相处与隐私设置](./docs/guides/cyrene-continuity.md)
 - [Linux 构建、运行、停止与异机编译部署](./docs/deployment/linux-operations.md)
 - [Linux/Web 配置与能力说明](./docs/deployment/linux-web.md)
