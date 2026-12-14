@@ -4,7 +4,7 @@
 // - 一切访问基于会话绑定的工作区根目录（chatsStore.getWorkspaceBinding）；
 // - 目标路径先 resolve 再 realpath，realpath 结果必须仍在根内——防 symlink 越界；
 // - 隐藏文件（. 开头）不展示；目录条目数有上限；预览文件大小有上限；
-// - 二进制启发：前 4KB 中 \0 占比超过 5% 视为二进制，拒绝预览。
+// - 受支持的媒体先检查文件头，其他二进制内容不进入文本预览。
 //
 // 错误只回传 code（见 workspace-files-types），渲染层负责按 i18n 映射文案。
 
@@ -18,6 +18,8 @@ import type {
 } from "../../shared/workspace-files-types";
 import { createIpcScope, type IpcScope } from "../application/ipc-scope";
 import * as chatsStore from "./chats-store";
+import { isWorkspaceMedia, WORKSPACE_MEDIA_MAX_MIB } from "../../shared/workspace-files-types";
+import { detectWorkspaceMedia } from "./workspace-media";
 
 /** 目录条目上限：防超大目录一次性拖垮渲染层 */
 const LIST_MAX_ENTRIES = 1000;
@@ -106,24 +108,51 @@ export async function readFile(root: string, relPath: string): Promise<Workspace
     return { ok: false, code: "NOT_FOUND" };
   }
   if (stat.isDirectory()) return { ok: false, code: "IS_DIRECTORY" };
-  if (stat.size > READ_MAX_BYTES) return { ok: false, code: "TOO_LARGE" };
+  if (!stat.isFile()) return { ok: false, code: "BINARY" };
+  const media = isWorkspaceMedia(relPath);
+  const limit = media ? WORKSPACE_MEDIA_MAX_MIB * 1024 * 1024 : READ_MAX_BYTES;
+  const tooLarge = media ? "MEDIA_TOO_LARGE" : "TOO_LARGE";
+  if (stat.size > limit) return { ok: false, code: tooLarge };
 
   let buf: Buffer;
   try {
-    buf = await fs.promises.readFile(resolved.targetReal);
+    const handle = await fs.promises.open(resolved.targetReal, "r");
+    try {
+      // 读取过程中生成器可能仍在写文件。固定读取上限并拒绝不完整的快照。
+      const current = await handle.stat();
+      if (!current.isFile() || current.ino !== stat.ino || current.dev !== stat.dev) return { ok: false, code: "READ_FAILED" };
+      if (current.size > limit) return { ok: false, code: tooLarge };
+      buf = Buffer.alloc(current.size);
+      let offset = 0;
+      while (offset < buf.length) {
+        const { bytesRead } = await handle.read(buf, offset, buf.length - offset, offset);
+        if (!bytesRead) return { ok: false, code: "READ_FAILED" };
+        offset += bytesRead;
+      }
+      const after = await handle.stat();
+      if (after.size !== current.size || after.mtimeMs !== current.mtimeMs) return { ok: false, code: "READ_FAILED" };
+    } finally { await handle.close(); }
   } catch (err) {
     return { ok: false, code: "READ_FAILED", error: err instanceof Error ? err.message : String(err) };
   }
 
   // 二进制启发：前 4KB 出现大量 \0 → 拒绝预览
   const head = buf.subarray(0, Math.min(buf.length, BINARY_HEAD_BYTES));
+  if (media) {
+    const mime = detectWorkspaceMedia(relPath, head);
+    if (!mime) return { ok: false, code: "INVALID_MEDIA" };
+    return { ok: true, media: { mime, base64: buf.toString("base64") }, size: buf.length };
+  }
+  if (head.subarray(0, 5).toString("latin1") === "%PDF-" || head.subarray(0, 4).equals(Buffer.from("PK\x03\x04"))) {
+    return { ok: false, code: "BINARY" };
+  }
   let nullCount = 0;
   for (let i = 0; i < head.length; i++) if (head[i] === 0) nullCount++;
   if (head.length > 0 && nullCount / head.length > BINARY_NULL_RATIO) {
     return { ok: false, code: "BINARY" };
   }
 
-  return { ok: true, content: buf.toString("utf8"), size: stat.size };
+  return { ok: true, content: buf.toString("utf8"), size: buf.length };
 }
 
 /** 把会话工作区内的相对路径解析为根内真实绝对路径（供聊天文件卡片右键"打开/定位"复用）。

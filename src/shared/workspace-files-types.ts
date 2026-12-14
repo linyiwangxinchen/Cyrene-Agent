@@ -21,6 +21,8 @@ export type WorkspaceFileErrorCode =
   | "IS_DIRECTORY"
   /** 文件超过预览大小上限 */
   | "TOO_LARGE"
+  | "MEDIA_TOO_LARGE"
+  | "INVALID_MEDIA"
   /** 二进制文件（前 4KB 出现大量 \0） */
   | "BINARY"
   /** 列目录失败 */
@@ -32,6 +34,22 @@ export type WorkspaceListResult =
   | { ok: true; entries: WorkspaceFileEntry[]; truncated?: boolean }
   | { ok: false; code: WorkspaceFileErrorCode; error?: string };
 
+export type WorkspaceMediaMime =
+  | "image/jpeg" | "image/png" | "image/gif" | "image/webp" | "image/bmp" | "image/x-icon" | "image/avif"
+  | "audio/mpeg" | "audio/wav" | "audio/ogg" | "audio/flac" | "audio/mp4"
+  | "video/mp4" | "video/webm" | "audio/webm" | "video/ogg";
+
+export const WORKSPACE_MEDIA_MAX_MIB = 16;
+
+/** 隐藏媒体标签时释放大块内容，下次显示时再从已绑定工作区读取。 */
+export function isWorkspaceImage(file: string): boolean {
+  return /\.(?:jpe?g|jfif|jpe|pjpeg|a?png|gif|webp|avif|bmp|ico)$/i.test(file);
+}
+export function isWorkspaceMedia(file: string): boolean {
+  return isWorkspaceImage(file) || /\.(?:wav|mp3|ogg|oga|opus|ogv|flac|mp4|m4v|m4a|webm|weba)$/i.test(file);
+}
+
 export type WorkspaceReadResult =
-  | { ok: true; content: string; size: number }
+  | { ok: true; content: string; size: number; media?: undefined }
+  | { ok: true; media: { mime: WorkspaceMediaMime; base64: string }; size: number }
   | { ok: false; code: WorkspaceFileErrorCode; error?: string };

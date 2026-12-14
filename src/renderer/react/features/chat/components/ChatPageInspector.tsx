@@ -146,6 +146,8 @@ export function ChatPageInspector({
       icon: fileTabIcon(tab.relPath),
       content: sessionId
         ? <FilePreviewContent
+            key={`${sessionId}:${tab.relPath}`}
+            active={activeTabId === tab.id || (activeTabId === null && tabs.length === 0)}
             sessionId={sessionId}
             relPath={tab.relPath}
             scrollToLine={tab.line}

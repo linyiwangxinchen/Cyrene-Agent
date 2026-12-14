@@ -1,0 +1,106 @@
+/* 文件标签中的媒体预览只使用当前应用的主题变量。 */
+.cy-file-preview__reload,
+.cy-file-preview__retry,
+.cy-media-image__actions button {
+  display: inline-flex;
+  flex-shrink: 0;
+  min-width: 32px;
+  min-height: 32px;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--rb-text-primary, #352c31);
+  font: 500 12px/1.4 var(--rb-font-sans, sans-serif);
+  cursor: pointer;
+}
+.cy-file-preview__retry {
+  gap: 6px;
+  margin-top: 10px;
+  padding-inline: 12px;
+  border: 1px solid var(--rb-border-default, #e3dce1);
+}
+.cy-media-image__actions button:disabled { opacity: .4; cursor: default; }
+.cy-file-preview__reload:hover,
+.cy-file-preview__retry:hover,
+.cy-media-image__actions button:not(:disabled):hover,
+.cy-media-image__actions button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--rb-text-primary, #352c31) 9%, transparent);
+}
+.cy-file-preview__reload:focus-visible,
+.cy-file-preview__retry:focus-visible,
+.cy-media-image__actions button:focus-visible,
+.cy-media-image__stage:focus-visible {
+  outline: 2px solid var(--rb-text-primary, #352c31);
+  outline-offset: -2px;
+}
+.cy-media-image {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  color: var(--rb-text-primary, #352c31);
+  font: 500 12px/1.5 var(--rb-font-sans, sans-serif);
+  font-variant-numeric: tabular-nums;
+}
+.cy-media-image__stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  user-select: none;
+  cursor: zoom-in;
+  overscroll-behavior: contain;
+  background: var(--rb-bg-2, #fbf9fa);
+}
+.cy-media-image__stage[data-scrollable="true"] { cursor: grab; }
+.cy-media-image__stage[data-scrollable="true"]:active { cursor: grabbing; }
+.cy-media-image__surface {
+  width: max-content;
+  min-width: 100%;
+  min-height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cy-media-image__frame {
+  position: relative;
+  overflow: hidden;
+  flex: none;
+  background: repeating-conic-gradient(#a9a1aa25 0% 25%, transparent 0% 50%) 0 / 20px 20px;
+}
+.cy-media-image__frame img {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  max-width: none;
+  max-height: none;
+  transform-origin: center;
+  -webkit-user-drag: none;
+}
+.cy-media-image__toolbar,
+.cy-media-image__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 2px;
+}
+.cy-media-image__toolbar {
+  flex-shrink: 0;
+  padding: 6px 8px;
+  gap: 4px 12px;
+  border-top: 1px solid var(--rb-border-default, #eee7eb);
+}
+.cy-media-image__actions .cy-media-image__scale { min-width: 46px; }
+.cy-media-image__dimensions { white-space: nowrap; }
+.cy-media-dialog { display: flex; height: min(76dvh, 960px); flex-direction: column; }
+.cy-media-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 36px; }
+.cy-media-player { display: grid; place-items: center; flex: 1; min-height: 0; padding: 12px; }
+.cy-media-player audio, .cy-media-player video { width: 100%; min-width: 0; max-width: 100%; max-height: 100%; }
+@media (pointer: coarse) {
+  .cy-media-image__actions button,
+  .cy-file-preview__reload, .cy-file-preview__retry { min-width: 44px; min-height: 44px; }
+}

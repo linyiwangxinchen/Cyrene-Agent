@@ -2,17 +2,21 @@
 //
 // 文件树：antd Tree.DirectoryTree，首次只拉根目录，展开目录节点时再拉该层；点击目录名即展开。
 // 文件预览：点击文件由 ChatPage 打开 file:<relPath> 标签，内容走
-// workspaceFiles.read（主进程 realpath 防越界、1MB 上限、二进制拒绝）。
+// workspaceFiles.read（主进程校验工作区范围、类型与大小上限）。
 // 高亮：shiki 单例 + GitHub 深浅主题，按扩展名选语言；渐进式渲染（先纯文本后上色），
 // 高亮失败或语言不支持时保持纯文本，不阻塞阅读。
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Tree } from "antd";
 import type { DataNode, EventDataNode } from "antd/es/tree";
 import { FileText } from "lucide-react";
 import type { ThemedToken } from "shiki";
 import { useTranslation } from "../../../i18n";
-import type { WorkspaceFileEntry, WorkspaceFileErrorCode } from "../../../../../shared/workspace-files-types";
+import { isWorkspaceMedia, WORKSPACE_MEDIA_MAX_MIB, type WorkspaceFileEntry, type WorkspaceFileErrorCode,
+  type WorkspaceMediaMime } from "../../../../../shared/workspace-files-types";
+import { isOverHandwrittenSvgLimit, sanitizeSvg, stripFontImports, svgImageSrc } from "./svg-sanitize";
+import { PreviewError, ReloadFile, WorkspaceMediaPreview } from "./WorkspaceMediaPreview";
+import { DelimitedPreview } from "./DelimitedPreview";
 import { MarkdownContent } from "./ChatMessageList";
 import { releaseFocusedDescendant } from "./focus-handoff";
 import { vscodeIconForFile } from "./vscodeFileIcon";
@@ -55,6 +59,8 @@ const ERROR_KEYS: Record<WorkspaceFileErrorCode, string> = {
   IS_DIRECTORY: "fileTree.errIsDirectory",
   TOO_LARGE: "fileTree.errTooLarge",
   BINARY: "fileTree.errBinary",
+  MEDIA_TOO_LARGE: "fileTree.errMediaTooLarge",
+  INVALID_MEDIA: "fileTree.errMedia",
   LIST_FAILED: "fileTree.errListFailed",
   READ_FAILED: "fileTree.errReadFailed",
 };
@@ -111,6 +117,8 @@ export function FileTreePanel({
   onOpenFile: (relPath: string) => void;
 }) {
   const { t } = useTranslation();
+  const [revision, refresh] = useState(0);
+  const generation = useRef(0);
   const [treeData, setTreeData] = useState<TreeItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<WorkspaceFileErrorCode | null>(null);
@@ -119,13 +127,12 @@ export function FileTreePanel({
   const treeRootRef = useRef<HTMLDivElement>(null);
 
   const listDirectory = useCallback(
-    async (relPath: string): Promise<TreeItem[]> => {
+    async (relPath: string): Promise<{ items: TreeItem[]; truncated: boolean }> => {
       const api = window.workspaceFiles;
       if (!api) throw new Error("workspaceFiles API unavailable");
       const result = await api.list(sessionId, relPath);
       if (!result.ok) throw Object.assign(new Error(result.code), { code: result.code });
-      setTruncated(Boolean(result.truncated));
-      return result.entries.map(toTreeItem);
+      return { items: result.entries.map(toTreeItem), truncated: !!result.truncated };
     },
     [sessionId],
   );
@@ -133,11 +140,16 @@ export function FileTreePanel({
   // 根目录：sessionId / 工作区变化时重拉
   useEffect(() => {
     let cancelled = false;
+    generation.current++;
+    setTreeData([]);
     setLoading(true);
     setError(null);
+    if (!workspaceRoot) return;
     listDirectory("")
-      .then((items) => {
-        if (!cancelled) setTreeData(items);
+      .then(({ items, truncated }) => {
+        if (cancelled) return;
+        setTruncated(truncated);
+        setTreeData(items);
       })
       .catch((err: { code?: WorkspaceFileErrorCode }) => {
         if (!cancelled) {
@@ -151,15 +163,22 @@ export function FileTreePanel({
     return () => {
       cancelled = true;
     };
-  }, [listDirectory, workspaceRoot]);
+  }, [listDirectory, workspaceRoot, revision]);
 
   // 懒加载：展开目录时拉该层
   const loadData = useCallback(
     async (node: EventDataNode<TreeItem>) => {
       const item = node as unknown as TreeItem;
       if (!item.isDir || item.loaded) return;
-      const children = await listDirectory(item.key);
-      setTreeData((current) => attachChildren(current, item.key, children));
+      const currentGeneration = generation.current;
+      try {
+        const { items, truncated } = await listDirectory(item.key);
+        if (currentGeneration !== generation.current) return;
+        if (truncated) setTruncated(true);
+        setTreeData(current => attachChildren(current, item.key, items));
+      } catch {
+        if (currentGeneration === generation.current) setError("LIST_FAILED");
+      }
     },
     [listDirectory],
   );
@@ -171,14 +190,18 @@ export function FileTreePanel({
     return <div className="cy-file-tree is-state">{t("fileTree.loading")}</div>;
   }
   if (error) {
-    return <div className="cy-file-tree is-state">{t(ERROR_KEYS[error])}</div>;
+    return <PreviewError message={t(ERROR_KEYS[error])} onReload={() => refresh(v => v + 1)} />;
   }
   if (treeData.length === 0) {
-    return <div className="cy-file-tree is-state">{t("fileTree.empty")}</div>;
+    return <div className="cy-file-tree is-state">{t("fileTree.empty")}<ReloadFile onReload={() => refresh(v => v + 1)} /></div>;
   }
 
   return (
     <div className="cy-file-tree" ref={treeRootRef}>
+      <div className="cy-file-preview__header">
+        <span className="cy-file-preview__path" title={workspaceRoot}>{workspaceRoot}</span>
+        <ReloadFile onReload={() => refresh(v => v + 1)} />
+      </div>
       {/* antd v6 的目录树挂在 Tree.DirectoryTree 上：点击目录名即展开/收起（expandAction 默认 click） */}
       <Tree.DirectoryTree
         treeData={treeData}
@@ -206,7 +229,9 @@ export function FilePreviewContent({
   lineSeq,
   contentOverride,
   displayPath,
+  active = true,
 }: {
+  active?: boolean;
   sessionId: string;
   relPath: string;
   /** 仅演示使用的本地静态内容；传入后不请求工作区 API。 */
@@ -219,17 +244,31 @@ export function FilePreviewContent({
   lineSeq?: number;
 }) {
   const { t } = useTranslation();
+  const [revision, refresh] = useState(0);
+  const reload = () => refresh(value => value + 1);
+  const shouldLoad = active || !isWorkspaceMedia(relPath);
   const [uiTheme, setUiTheme] = useState(() => typeof document === "undefined" ? "pearl-white" : document.documentElement.dataset.uiTheme ?? "pearl-white");
   const [state, setState] = useState<
     | { phase: "loading" }
     | { phase: "error"; code: WorkspaceFileErrorCode }
     | { phase: "ok"; content: string; size: number }
+    | { phase: "media"; src: string; mime: WorkspaceMediaMime; size: number }
   >({ phase: "loading" });
   // shiki 高亮结果（null = 未高亮/不支持，先按纯文本渲染）
   const [tokens, setTokens] = useState<ThemedToken[][] | null>(null);
   // Markdown 文件的查看方式：渲染预览 / 源码（非 md 文件不用）；
   // 带行号定位跳转过来时直接进源码视图（预览视图没有行号概念）
   const isMarkdown = isMarkdownPath(relPath);
+  const isSvg = /\.svg$/i.test(relPath);
+  const delimiter = /\.csv$/i.test(relPath) ? "," : /\.tsv$/i.test(relPath) ? "\t" : undefined;
+  const hasPreview = isMarkdown || isSvg || !!delimiter;
+  const svg = useMemo(() => {
+    if (!isSvg || state.phase !== "ok" || isOverHandwrittenSvgLimit(state.content)) return "";
+    try {
+      const safe = sanitizeSvg(stripFontImports(state.content));
+      return safe ? svgImageSrc(safe) : "";
+    } catch { return ""; }
+  }, [isSvg, state]);
   const [mdView, setMdView] = useState<"preview" | "source">(scrollToLine === undefined ? "preview" : "source");
   const scrollHostRef = useRef<HTMLDivElement>(null);
 
@@ -244,6 +283,7 @@ export function FilePreviewContent({
     let cancelled = false;
     setState({ phase: "loading" });
     setTokens(null);
+    if (!shouldLoad) return;
     // 切换文件时回到默认视图；带行号定位的打开方式下回源码视图
     setMdView(scrollToLine === undefined ? "preview" : "source");
     if (contentOverride !== undefined) {
@@ -262,7 +302,12 @@ export function FilePreviewContent({
           setState({ phase: "error", code: result.code });
           return;
         }
-        setState({ phase: "ok", content: result.content, size: result.size });
+        if (result.media) {
+          const { mime, base64 } = result.media;
+          setState({ phase: "media", mime, src: `data:${mime};base64,${base64}`, size: result.size });
+        } else {
+          setState({ phase: "ok", content: result.content, size: result.size });
+        }
       })
       .catch(() => {
         if (!cancelled) setState({ phase: "error", code: "READ_FAILED" });
@@ -270,10 +315,10 @@ export function FilePreviewContent({
     return () => {
       cancelled = true;
     };
-  }, [sessionId, relPath, contentOverride]);
+  }, [sessionId, relPath, contentOverride, revision, shouldLoad]);
 
   useEffect(() => {
-    if (state.phase !== "ok") return;
+    if (state.phase !== "ok" || (hasPreview && mdView === "preview")) return;
     const lang = syntaxLanguageForFile(relPath);
     if (!lang) return;
     let cancelled = false;
@@ -294,12 +339,12 @@ export function FilePreviewContent({
     return () => {
       cancelled = true;
     };
-  }, [state, relPath, uiTheme]);
+  }, [state, relPath, uiTheme, hasPreview, mdView]);
 
   // 已打开的 Markdown 预览收到新的定位请求时，先切到带行号的源码视图。
   useEffect(() => {
-    if (isMarkdown && scrollToLine !== undefined) setMdView("source");
-  }, [isMarkdown, scrollToLine, lineSeq]);
+    if (hasPreview && scrollToLine !== undefined) setMdView("source");
+  }, [hasPreview, scrollToLine, lineSeq]);
 
   // 行号定位：文件内容就绪后把目标行滚到视口中间；lineSeq 变化时重滚
   useEffect(() => {
@@ -314,7 +359,22 @@ export function FilePreviewContent({
     return <div className="cy-file-preview is-state">{t("fileTree.previewLoading")}</div>;
   }
   if (state.phase === "error") {
-    return <div className="cy-file-preview is-state">{t(ERROR_KEYS[state.code])}</div>;
+    return <PreviewError message={t(ERROR_KEYS[state.code], { size: WORKSPACE_MEDIA_MAX_MIB })} onReload={reload} />;
+  }
+
+  const fileName = relPath.split(/[\\/]/).at(-1) ?? relPath;
+  const fileSize = state.size >= 1024 * 1024 ? `${(state.size / (1024 * 1024)).toFixed(1)} MiB`
+    : `${(state.size / 1024).toFixed(1)} KiB`;
+  const fileMeta = <>
+    <span className="cy-file-preview__path" title={displayPath ?? relPath}>{displayPath ?? relPath}</span>
+    <span className="cy-file-preview__size">{fileSize}</span>
+    {contentOverride === undefined && <ReloadFile onReload={reload} />}
+  </>;
+  if (state.phase === "media") {
+    return <div className="cy-file-preview">
+      <div className="cy-file-preview__header">{fileMeta}</div>
+      <WorkspaceMediaPreview name={fileName} src={state.src} mime={state.mime} active={active} onReload={reload} />
+    </div>;
   }
 
   // 高亮结果与纯文本统一成"每行一个 token 列表"的结构再渲染
@@ -331,9 +391,8 @@ export function FilePreviewContent({
   return (
     <div className="cy-file-preview" ref={scrollHostRef}>
       <div className="cy-file-preview__header">
-        <span className="cy-file-preview__path" title={displayPath ?? relPath}>{displayPath ?? relPath}</span>
-        <span className="cy-file-preview__size">{(state.size / 1024).toFixed(1)} KB</span>
-        {isMarkdown && (
+        {fileMeta}
+        {hasPreview && (
           <span className="cy-file-preview__md-toggle" role="group" aria-label={t("rightInspector.toggle")}>
             <button
               type="button"
@@ -356,7 +415,12 @@ export function FilePreviewContent({
           </span>
         )}
       </div>
-      {isMarkdown && mdView === "preview" ? (
+      {isSvg && mdView === "preview" ? (
+        svg ? <WorkspaceMediaPreview name={fileName} src={svg} mime="image/svg+xml" active={active} onReload={reload} />
+          : <PreviewError message={t("fileTree.svgSource")} onReload={reload} />
+      ) : delimiter && mdView === "preview" ? (
+        <DelimitedPreview content={state.content} delimiter={delimiter} name={fileName} />
+      ) : isMarkdown && mdView === "preview" ? (
         <div className="cy-file-preview__markdown">
           <MarkdownContent content={renderedContent} />
         </div>
@@ -378,7 +442,7 @@ export function FilePreviewContent({
           ))}
         </pre>
       )}
-      {totalLines > PREVIEW_MAX_LINES && (
+      {totalLines > PREVIEW_MAX_LINES && (mdView === "source" || (!delimiter && !isSvg)) && (
         <div className="cy-file-preview__truncated">
           {t("fileTree.previewLinesHint", { count: PREVIEW_MAX_LINES })}
         </div>
