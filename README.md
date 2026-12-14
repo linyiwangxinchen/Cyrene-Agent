@@ -18,7 +18,8 @@
 
 本分支保留 Windows 桌面版，新增 **Linux 无桌面服务 + Web/手机浏览器** 入口。两端共享原 Agent 业务核心；Web 登录后使用服务器的工作区、模型、工具、记忆、渠道和语音能力。原项目与资源版权声明继续适用。
 
-- [1.3.7-22 安装、升级、运行中插话、故障恢复和侧栏预览](./docs/releases/2026-12-14-v1.3.7-22.md)
+- [1.3.7-23 Windows 安装、升级与 AI Hobbyist 本地语音设置](./docs/releases/2026-12-14-v1.3.7-23.md)
+- [1.3.7-22 Linux 安装、升级、运行中插话、故障恢复和侧栏预览](./docs/releases/2026-12-14-v1.3.7-22.md)
 - [昔涟的记忆、日常相处与隐私设置](./docs/guides/cyrene-continuity.md)
 - [Linux 构建、运行、停止与异机编译部署](./docs/deployment/linux-operations.md)
 - [Linux/Web 配置与能力说明](./docs/deployment/linux-web.md)
@@ -128,6 +129,17 @@ Cyrene 无需本地大语言模型即可正常聊天，但建议安装 **BGE-M3 
 </details>
 
 ---
+
+## AI Hobbyist 本地语音（GSVI）
+
+1. 在带有角色模型的 AI Hobbyist 整合包目录中双击 `gsvi.bat`，等待服务启动，使用期间保持窗口打开。
+2. 在昔涟中打开 **设置 → 语音合成 → AI Hobbyist**。默认服务地址为 `http://127.0.0.1:8000`，填写服务根地址即可。
+3. 点击 **读取角色列表**，确认模型版本、角色、参考语言和情感。已装昔涟模型的用户可以先试 `v2ProPlus / 昔涟 / 中文 / 开心`。合成语言默认中英混合，切句方式默认凑四句一切。
+4. 点击 **试听** 检查音色。修改配置后点击 **保存设置**，即可用于聊天朗读和通话。也可以手动填写与服务端一致的角色信息。
+
+GSVI 直接使用服务端的参考音频。使用 `api_v2.py`、参考 WAV 和参考文本的用户仍选择 **GPT-SoVITS**（默认端口 9880）。两套配置独立保存。
+
+Web 版由昔涟后端访问语音服务。`127.0.0.1` 指运行后端的机器。跨机器使用时，请填写后端可访问的可信内网地址，避免把免密的 GSVI 服务暴露到公网。
 
 ## QQ / NapCat（OneBot 11）配置
 
@@ -362,7 +374,7 @@ Cyrene 提供亮 / 暗两套界面主题，覆盖聊天、设置等主要界面�
 
 #### <img src="./docs/image/icons/volume-2.svg" width="18" height="18" alt=""> 语音交互
 
-- **多 TTS 引擎** — 支持 Mossland、MiniMax、MiMo、GPT-SoVITS 与自定义云端语音服务。
+- **多 TTS 引擎** — 支持 Mossland、MiniMax、MiMo、GPT-SoVITS、AI Hobbyist（GSVI）与自定义云端语音服务。
 - **ASR** — 支持阿里云实时语音识别，以及 Mossland、MiniMax 在每轮说话结束后的完整音频转写。
 - **完整语音通话** — 通过 `LISTENING → THINKING → SPEAKING` 状态流完成连续语音交流。
 - **VAD 静默检测** — 自动判断用户是否结束说话并触发回复。
