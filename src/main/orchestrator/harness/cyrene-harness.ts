@@ -252,16 +252,16 @@ export async function runCyreneHarness(input: HarnessInput): Promise<HarnessResu
         run.rounds++;
         continue;
       }
-      // 失败摘要：模型名 / 请求地址 / 错误码置顶，堆栈跟在后面，定位不用翻设置。
+      // 仅记录可定位请求的结构化字段。地址和原始异常都可能包含凭据或会话内容。
       const errorMsg = err instanceof Error ? err.message : String(err);
-      const errCode = (err as { code?: string }).code ?? "无错误码";
-      console.error(
-        `${LOG_PREFIX} LLM call failed:`,
-        `\n  model id: ${input.vendorConfig.model}`,
-        `\n  baseUrl: ${input.vendorConfig.baseUrl}`,
-        `\n  error: ${errCode} ${errorMsg}`,
-        err,
-      );
+      const runtimeError = err instanceof AgentRuntimeError ? err : undefined;
+      console.error(`${LOG_PREFIX} LLM call failed:`, {
+        model: input.vendorConfig.model,
+        code: runtimeError?.code,
+        category: runtimeError?.modelFailure?.category,
+        status: runtimeError?.modelFailure?.status,
+        requestId: runtimeError?.modelFailure?.requestId,
+      });
       const failed = finishRun(run, `抱歉，模型调用失败：${errorMsg}`, true, "error");
       return err instanceof AgentRuntimeError && err.modelFailure
         ? { ...failed, modelFailure: err.displayFailure }

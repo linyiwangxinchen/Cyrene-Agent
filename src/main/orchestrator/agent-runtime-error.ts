@@ -18,12 +18,18 @@ export class AgentRuntimeError extends Error {
   constructor(
     public readonly code: AgentErrorCode,
     message: string,
-    options?: ErrorOptions & { modelFailure?: ModelFailureInfo; retryAfterMs?: number; providerMessage?: string },
+    options?: ErrorOptions & {
+      modelFailure?: ModelFailureInfo;
+      retryAfterMs?: number;
+      providerMessage?: string;
+      streamRejection?: "required" | "unsupported";
+    },
   ) {
     super(message, options);
     this.name = "AgentRuntimeError";
     this.modelFailure = options?.modelFailure;
     this.retryAfterMs = options?.retryAfterMs;
+    this.streamRejection = options?.streamRejection;
     this.#providerMessage = options?.providerMessage;
   }
   public readonly modelFailure?: ModelFailureInfo;
@@ -33,6 +39,8 @@ export class AgentRuntimeError extends Error {
     return this.#providerMessage && this.modelFailure
       ? { ...this.modelFailure, providerMessage: this.#providerMessage } : this.modelFailure;
   }
+  /** 只记录明确的流式能力拒绝，不保留可能含完整请求与密钥的 SDK 异常。 */
+  public readonly streamRejection?: "required" | "unsupported";
   /** 内部重试元数据；不透传给 renderer。 */
   public readonly retryAfterMs?: number;
 }

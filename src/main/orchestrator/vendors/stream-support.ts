@@ -1,3 +1,5 @@
+import { AgentRuntimeError } from "../agent-runtime-error";
+
 function explicitlyRejectsStreaming(status: number, body: string): boolean {
   if (status !== 400 && status !== 422) return false;
   if (/(?:\bonly (?:supports? )?non[- ]?stream(?:ing)?\b|(?:只|仅)支持非流式)/i.test(body)) return true;
@@ -9,11 +11,13 @@ function explicitlyRejectsStreaming(status: number, body: string): boolean {
 
 /** Only permits a non-stream retry for an explicit provider capability rejection. */
 export function isExplicitStreamUnsupported(error: unknown, options: { requireHttpStatus?: boolean } = {}): boolean {
+  if (error instanceof AgentRuntimeError && error.streamRejection) return error.streamRejection === "unsupported";
   return matchesStreamRejection(error, (status, text) => explicitlyRejectsStreaming(options.requireHttpStatus ? status : status || 400, text));
 }
 
 /** Only retry a non-stream request after an explicit HTTP refusal to generate it. */
 export function isExplicitStreamRequired(error: unknown): boolean {
+  if (error instanceof AgentRuntimeError && error.streamRejection) return error.streamRejection === "required";
   return matchesStreamRejection(error, (status, text) => (status === 400 || status === 422)
     && /(?:\bstream(?:ing)?\b["']?\s*(?:must be(?: set to)?|is required to be|should be|must equal)\s*["']?true\b|\b(?:requires?|only supports?) streaming\b|\bstreaming(?: mode)? (?:is required|only)\b|\bnon[- ]?stream(?:ing)?(?: (?:mode|requests?|responses?))? (?:is |are )?(?:not supported|unsupported)\b|仅支持流式|只支持流式|必须(?:启用|开启)流式|不支持非流式)/i.test(text));
 }

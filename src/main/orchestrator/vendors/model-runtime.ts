@@ -7,6 +7,7 @@ import { recoverPortableMessage, type HistoryProjectionDiagnostic } from "./mode
 import { isProviderError, providerMessage, sdkProviderMessage } from "./provider-message";
 import { classifyModelFailure } from "./model-error-classifier";
 import { readRetryAfterMs } from "./model-retry-policy";
+import { isExplicitStreamRequired, isExplicitStreamUnsupported } from "./stream-support";
 import { dumpResponse } from "./prompt-dump";
 import type { ChatRequest, ChatResponse, ChatVendorAdapter, VendorConfig } from "./types";
 import { CyreneStreamAccumulator } from "./sdk-stream/accumulator";
@@ -328,9 +329,14 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
     }
     if (!timedOut && error instanceof AgentRuntimeError && !providerDetail) throw error;
     const failure = classifyModelFailure({ provider: input.adapter.id, model: input.request.model, error, secrets });
+    // Node 会打印非枚举的 Error.cause，包括 SDK 的请求体、响应正文和请求头。
+    // 在这里提取重试所需的信号，日志与 IPC 均不携带 SDK 异常本身。
+    const streamRejection = timedOut ? undefined
+      : streaming && isExplicitStreamUnsupported(error, { requireHttpStatus: true }) ? "unsupported"
+      : !streaming && isExplicitStreamRequired(error) ? "required" : undefined;
     throw new AgentRuntimeError(timedOut ? "E_MODEL_REQUEST_TIMEOUT" : "E_MODEL_REQUEST_FAILED", timedOut ? "模型响应超时，请稍后重试。"
       : failure.status ? `模型请求失败：HTTP ${failure.status}` : "模型服务请求失败。", {
-      cause: error, providerMessage: providerDetail, modelFailure: timedOut ? { ...failure, category: "TIMEOUT" } : failure,
+      streamRejection, providerMessage: providerDetail, modelFailure: timedOut ? { ...failure, category: "TIMEOUT" } : failure,
       retryAfterMs: readRetryAfterMs(error),
     });
   } finally {

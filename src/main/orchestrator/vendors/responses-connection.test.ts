@@ -1,6 +1,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { inspect } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
-import { streamChatWithAiSdk } from "./model-runtime";
+import { generateChatWithAiSdk, streamChatWithAiSdk } from "./model-runtime";
+import { isExplicitStreamRequired, isExplicitStreamUnsupported } from "./stream-support";
 import { AgentRuntimeError } from "../agent-runtime-error";
 import { ResponsesAdapter } from "./responses-adapter";
 import { getAdapterForConfig } from "./index";
@@ -125,7 +127,35 @@ describe("Responses 连接测试使用真实流式调用链路", () => {
     expect(error).toBeInstanceOf(AgentRuntimeError);
     expect(error.displayFailure).toMatchObject({ providerMessage: original, status });
     expect(JSON.stringify(error)).not.toContain("09:00 UTC");
+    // console.error uses util.inspect and includes a non-enumerable Error.cause by default.
+    expect(inspect(error, { depth: null, customInspect: false })).not.toMatch(
+      /09:00 UTC|never leak|sk-connection-private-fixture|requestBodyValues|responseBody|responseHeaders/,
+    );
+    expect(error.cause).toBeUndefined();
     expect(fixture.requests).toHaveLength(2);
+  });
+
+  it.each([
+    [true, 400, "stream unsupported", true],
+    [false, 422, "stream must be true", true],
+    [true, 403, "stream unsupported", false],
+    [false, 503, "stream must be true", false],
+  ] as const)("流式协商只保留明确的拒绝信号，流模式 %s，HTTP %s", async (streaming, status, original, rejected) => {
+    const fixture = await endpoint((_request, response) => {
+      response.writeHead(status, { "content-type": "application/json", "retry-after": "31", "x-request-id": "fixture-req" });
+      response.end(JSON.stringify({ error: { message: original }, request: { apiKey, input: "private echo" } }));
+    });
+    const call = streaming ? streamChatWithAiSdk : generateChatWithAiSdk;
+    const error = await call({ config: fixture.config, adapter: adapter(), timeoutMs: 2000,
+      request: { model: fixture.config.model, messages: [{ role: "user", content: "private input" }] },
+    }).catch(e => e);
+    expect(error).toBeInstanceOf(AgentRuntimeError);
+    expect(error.displayFailure).toMatchObject({ providerMessage: original, status, requestId: "fixture-req" });
+    expect(error.retryAfterMs).toBe(31_000);
+    expect(isExplicitStreamUnsupported(error, { requireHttpStatus: true })).toBe(streaming && rejected);
+    expect(isExplicitStreamRequired(error)).toBe(!streaming && rejected);
+    expect(inspect(error, { depth: null })).not.toMatch(/private input|private echo|sk-connection-private-fixture|requestBodyValues|responseBody/);
+    expect(fixture.requests).toHaveLength(1);
   });
 
   it.each([false, true])("HTTP 403（混合 SSE=%s）不泄露包含密钥的服务端回显内容", async mixed => {
