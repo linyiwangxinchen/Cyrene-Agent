@@ -5,6 +5,22 @@ Cyrene-Agent 的版本变更记录。格式参考 [Keep a Changelog](https://kee
 
 > 本文件由 `pnpm run release` 生成，请勿手工编辑；需要调整措辞请改写对应的提交信息。
 
+## [1.3.7-22](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7-21...v1.3.7-22) (2026-12-14)
+
+### 新增
+
+* **工作区:** 在侧栏预览图片、音视频和表格 ([a9cf7c9](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/a9cf7c997495f3e59e64581bccea5b143ce20223))
+* **任务引导:** 支持在工作、编程与学习任务中直接插话 ([5360038](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/5360038400e783120ab40a489c22492d3683928a))
+
+### 修复
+
+* **会话运行:** 在断流和临时故障后安全恢复模型与工具调用 ([7ba58bc](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/7ba58bcd0c415ca700788be4ca37f38e78790da8))
+* **网页连接:** 恢复断线期间的事件并核对丢失的请求回执 ([998467d](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/998467d254dc89bdead834adf484509bffa00fbf))
+
+### 构建
+
+* **模拟器:** 对齐会话核心的严格类型检查 ([109f32d](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/109f32dccdd2b3c0429eb17ead52057f608b14df))
+
 ## [1.3.7-21](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7-20...v1.3.7-21) (2026-12-13)
 
 ### 新增
