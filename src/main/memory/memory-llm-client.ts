@@ -10,6 +10,8 @@
  * <think> 清理、JSON 候选提取、Repair、主模型推理偏好、temperature 兼容等。
  */
 
+import { AgentRuntimeError } from "../orchestrator/agent-runtime-error";
+import { sdkProviderMessage } from "../orchestrator/vendors/provider-message";
 import { textVendorConfig } from "../orchestrator/vendors/text-config";
 import { getAdapterForConfig, resolveTransport } from "../orchestrator/vendors";
 import { generateChatWithAiSdk, streamChatWithAiSdk } from "../orchestrator/vendors/model-runtime";
@@ -267,7 +269,7 @@ export async function invokeMemoryLlm(request: MemoryLlmRequest): Promise<Memory
     if (diagnostics.category === "TIMEOUT") {
       memoryError = new MemoryLlmTimeoutError(timeoutMs, operation);
     } else if (diagnostics.httpStatus !== undefined && diagnostics.httpStatus >= 400) {
-      memoryError = new MemoryLlmHttpError(diagnostics.httpStatus, operation, readHttpErrorMessage(error));
+      memoryError = new MemoryLlmHttpError(diagnostics.httpStatus, operation, readHttpErrorMessage(error, cfg.apiKey));
     } else {
       memoryError = new MemoryLlmProtocolError(operation, "model request failed", {
         diagnostics, failureCode: diagnostics.runtimeCode === "E_MODEL_RESPONSE_PARSE_FAILED"
@@ -295,18 +297,13 @@ function recordMemoryUsage(response: ChatResponse, model: string): void {
 }
 
 /** 兼容旧 Memory HTTP 异常字段；错误正文不写日志，且不保留完整响应或请求。 */
-function readHttpErrorMessage(error: unknown): string | undefined {
+function readHttpErrorMessage(error: unknown, key: string): string | undefined {
   const visited = new Set<unknown>();
   for (let depth = 0; depth < 8 && error && typeof error === "object" && !visited.has(error); depth++) {
     visited.add(error);
-    const current = error as { responseBody?: unknown; cause?: unknown };
-    if (typeof current.responseBody === "string") {
-      try {
-        const message = (JSON.parse(current.responseBody) as { error?: { message?: unknown } }).error?.message;
-        if (typeof message === "string") return message.length > 1500 ? message.slice(0, 1500) + "…(truncated)" : message;
-      } catch { /* 非 JSON 错误正文不透传 */ }
-    }
-    error = current.cause;
+    const message = error instanceof AgentRuntimeError ? error.displayFailure?.providerMessage : sdkProviderMessage(error, key);
+    if (message) return message.length > 1500 ? message.slice(0, 1500) + "…(truncated)" : message;
+    error = (error as { cause?: unknown }).cause;
   }
   return undefined;
 }

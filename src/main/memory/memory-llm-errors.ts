@@ -19,13 +19,17 @@ export class MemoryLlmTimeoutError extends Error {
 }
 
 export class MemoryLlmHttpError extends Error {
+  readonly #responseBody?: string;
+  get responseBody(): string | undefined { return this.#responseBody; }
+
   constructor(
     public readonly statusCode: number,
     public readonly operation: string,
-    public readonly responseBody?: string,
+    responseBody?: string,
   ) {
     super(`Memory LLM [${operation}] HTTP ${statusCode}`);
     this.name = "MemoryLlmHttpError";
+    this.#responseBody = responseBody;
   }
 }
 

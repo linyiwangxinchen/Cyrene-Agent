@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import {
   MemoryLlmTimeoutError,
@@ -257,8 +258,22 @@ describe("invokeMemoryLlm — error distinction", () => {
     await expect(promise).rejects.not.toThrow(MemoryLlmTimeoutError);
   });
 
+  it("filters long tokens and reflected credentials before storing memory error details", async () => {
+    const message = ["请联系服务商。", "x".repeat(5000), "key=" + mockConfig.value.apiKey, "请勿重发。"].join("\n");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { message } }), {
+      status: 403, headers: { "content-type": "application/json" },
+    })));
+    const error = await invokeMemoryLlm({
+      operation: "judge", messages: [{ role: "user", content: "test" }], maxOutputTokens: 500,
+    }).catch(e => e);
+    expect(error).toBeInstanceOf(MemoryLlmHttpError);
+    expect(error.responseBody).toBe("请联系服务商。\n[REDACTED]\n[REDACTED]\n请勿重发。");
+    expect(inspect(error, { depth: null }) + JSON.stringify(error)).not.toMatch(/请联系服务商|sk-test|xxxx/);
+  });
+
   it("HTTP error body is truncated to 1500 chars", async () => {
-    const longMessage = "x".repeat(5000);
+    // Use diagnostic text here. A long unbroken token is intentionally removed before truncation.
+    const longMessage = "模型服务繁忙。Please try again later. ".repeat(200);
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { message: longMessage } }), {
       status: 500, headers: { "content-type": "application/json" },
     })));
@@ -273,7 +288,9 @@ describe("invokeMemoryLlm — error distinction", () => {
     } catch (err) {
       expect(err).toBeInstanceOf(MemoryLlmHttpError);
       const httpErr = err as MemoryLlmHttpError;
-      expect(httpErr.responseBody).toContain("…(truncated)");
+      expect(httpErr.responseBody).toBe(longMessage.slice(0, 1500) + "…(truncated)");
+      expect(inspect(httpErr)).not.toContain("模型服务繁忙");
+      expect(JSON.stringify(httpErr)).not.toContain("模型服务繁忙");
       // 1500 chars of content + "…(truncated)" suffix
       expect(httpErr.responseBody!.length).toBeLessThanOrEqual(1520);
     }
