@@ -4,6 +4,7 @@
 //
 // 鉴权由 authHeaderFor 根据 capability.authStyle 决定——Anthropic transport
 // 也可以配 bearer（如 MiMo /anthropic 端点）。
+import { connectionHttpError, isProviderError, providerMessage, redactDiagnostic, withProviderMessage } from "./provider-message";
 import {
   ChatMessage, ChatRequest, ChatResponse, ChatVendorAdapter,
   ChatMessageContent, HttpRequest, ProviderCapability, StreamChunk, StreamEvent,
@@ -481,14 +482,16 @@ export class AnthropicAdapter implements ChatVendorAdapter {
       });
       const latency = Date.now() - start;
       if (!res.ok) {
-        const t = await res.text().catch(() => "");
-        return { ok: false, latency, error: `HTTP ${res.status} ${t.slice(0, 200)}` };
+        return { ok: false, latency, error: await connectionHttpError(res, cfg.apiKey) };
       }
       const data = await res.json();
+      if (isProviderError(data)) {
+        return { ok: false, latency, error: withProviderMessage("HTTP " + res.status, providerMessage(data, cfg.apiKey)) };
+      }
       const parsed = this.parseResponse(data);
       return { ok: true, latency, sample: parsed.text.slice(0, 80) || "(空回复)" };
     } catch (e) {
-      return { ok: false, latency: Date.now() - start, error: e instanceof Error ? e.message : String(e) };
+      return { ok: false, latency: Date.now() - start, error: redactDiagnostic(e instanceof Error ? e.message : String(e), cfg.apiKey) ?? "模型连接测试失败" };
     } finally {
       clearTimeout(timer);
     }

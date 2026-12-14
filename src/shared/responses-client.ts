@@ -4,7 +4,14 @@ export interface ResponsesClientConfig {
   version?: string;
 }
 
-export const DEFAULT_RESPONSES_CLIENT_VERSION = "0.177.1";
+/** Offline baseline. A blank profile version always follows the stable channel. */
+export const DEFAULT_RESPONSES_CLIENT_VERSION = "0.177.4";
+
+export interface ResponsesVersionInfo {
+  version: string;
+  source: "registry" | "cache" | "bundled";
+  checkedAt?: number;
+}
 
 export function normalizeResponsesClient(value: unknown): ResponsesClientConfig | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;

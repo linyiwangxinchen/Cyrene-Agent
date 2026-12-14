@@ -25,6 +25,14 @@ describe("custom endpoint failure diagnostics", () => {
       .toMatchObject({ category: "BILLING", vendorCode: "1008" });
   });
 
+  it("ignores credentials echoed in code, type and request ID fields too", () => {
+    const key = "custom-provider-secret";
+    const info = classifyModelFailure({ provider: "custom", model: "m", status: 403, secrets: [key], error: {
+      requestId: "Bearer secret-value", error: { code: key, type: "sk-private-fixture" },
+    } });
+    expect(info).toEqual({ provider: "custom", model: "m", status: 403, category: "PERMISSION" });
+  });
+
   it("validates only supported local diagnostic codes", () => {
     const base = { provider: "unknown", model: "custom-model", category: "OUTPUT_LIMIT", status: 200 };
     expect(isModelFailureInfo({ ...base, runtimeCode: "E_MODEL_REQUEST_FAILED" })).toBe(true);

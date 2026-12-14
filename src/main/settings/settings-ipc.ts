@@ -1,3 +1,4 @@
+import { responsesVersion } from "../orchestrator/vendors/responses-version";
 import { maskImageKey } from "../../shared/image-generation";
 import { maskImageSettings, mergeImageSettings } from "./image-settings-ipc";
 import { registerSurfaceSettingsIpc } from "./surface-settings-ipc";
@@ -225,6 +226,7 @@ export function registerSettingsIpc(deps: SettingsIpcDependencies): void {
     return maskImageSettings(saved);
   });
 
+  ipc.handle(IPC.SETTINGS_RESPONSES_VERSION, async (_event, force?: boolean) => responsesVersion.get(force === true));
   ipc.handle(IPC.SETTINGS_TEST_CONNECTION, async (_event, cfg: VendorConfig) => testVendorConnection({ ...cfg, testTimeoutMs: getTimeoutSettings().testTimeout }));
   ipc.handle(IPC.SETTINGS_PREVIEW_REASONING, (_event, cfg: VendorConfig) => {
     const request = getAdapterForConfig(cfg).buildRequest({
@@ -247,7 +249,7 @@ export function registerSettingsIpc(deps: SettingsIpcDependencies): void {
     IPC.SETTINGS_TEST_VISION,
     async (_event, cfg: VisionModelConfig) => {
       const start = Date.now();
-      console.log("[Cyrene] test vision: model=" + cfg.model + " url=" + cfg.baseUrl);
+      console.log("[Cyrene] test vision: model=" + cfg.model);
       try {
         if (cfg.contextWindowTokens !== undefined && !isValidContextWindowTokens(cfg.contextWindowTokens)) {
           throw new Error("视觉模型上下文窗口须为至少 4096 的整数");
@@ -258,6 +260,7 @@ export function registerSettingsIpc(deps: SettingsIpcDependencies): void {
           { base64: VISION_TEST_IMAGE_BASE64, mime: "image/png" },
           "这张图是什么颜色？用一个词回答。",
           resolveVisionWindow(cfg, [settings, ...(settings.modelProfiles ?? [])]),
+          { connectionTest: true },
         );
         const latency = Date.now() - start;
         if (result.startsWith("[错误")) {

@@ -13,6 +13,6 @@ export async function testVendorConnection(
     `[Cyrene] test connection: provider=${config.provider} transport=${adapter.transport} model=${config.model}`,
   );
   const result = await adapter.testConnection(config);
-  console.log("[Cyrene] test connection result:", JSON.stringify(result));
+  console.log("[Cyrene] test connection result:", { ok: result.ok, latency: result.latency });
   return result;
 }

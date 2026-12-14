@@ -1,3 +1,4 @@
+import { withProviderMessage } from "./provider-message";
 import { AgentRuntimeError } from "../agent-runtime-error";
 import { DEFAULT_TIMEOUT_SETTINGS } from "../../../shared/timeout-types";
 import type { ChatVendorAdapter, TestConnectionResult, VendorConfig } from "./types";
@@ -24,7 +25,7 @@ export async function testStreamingModelConnection(adapter: ChatVendorAdapter, c
     }
     return { ok: true, latency: Date.now() - start, sample: sample.slice(0, 80) };
   } catch (error) {
-    const failure = error instanceof AgentRuntimeError ? error.modelFailure : undefined;
+    const failure = error instanceof AgentRuntimeError ? error.displayFailure : undefined;
     const message = error instanceof AgentRuntimeError && error.code === "E_MODEL_REQUEST_TIMEOUT"
       ? "模型连接测试超时，请检查网络或稍后重试。"
       : failure?.status === 401 ? "HTTP 401：模型服务认证失败，请检查 API 密钥。"
@@ -34,6 +35,6 @@ export async function testStreamingModelConnection(adapter: ChatVendorAdapter, c
             : error instanceof AgentRuntimeError && error.code === "E_MODEL_RESPONSE_PARSE_FAILED"
               ? "模型响应格式不完整或流式传输未正常结束，请检查模型服务。"
               : "模型连接测试失败，请检查服务地址、网络与模型配置。";
-    return { ok: false, latency: Date.now() - start, error: message };
+    return { ok: false, latency: Date.now() - start, error: withProviderMessage(message, failure?.providerMessage) };
   }
 }

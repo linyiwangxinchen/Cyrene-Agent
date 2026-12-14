@@ -113,6 +113,7 @@
       "requestId": "リクエスト ID",
       "hint": "しばらくしてから再試行できます。問題が解消しない場合は、プロバイダーのドキュメントを確認するか、サポートにお問い合わせください。",
       "unknownHint": "不明なエラーです。エラーコードを確認し、プロバイダーのドキュメントを参照してください。",
+      "providerMessage": "サービスの応答原文",
       "vendorDocs": "プロバイダーのドキュメントを表示",
       "categories": {
         "auth": "認証に失敗しました。API キーを確認してください",
@@ -1826,9 +1827,16 @@
       "endpointPreview": "リクエスト URL のプレビュー",
       "transport": "API プロトコル",
       "responsesClient": "中継リクエスト互換",
-      "responsesClientHint": "自動では対応済み中継サービスにのみクライアント情報を追加します。この設定は現在のモデル設定だけに適用され、標準リクエストで無効にできます。",
+      "responsesClientHint": "自動では対応済みの中継先にのみ互換情報を付加します。空欄ならローカル環境を調べずに Codex の安定版に追従し、入力するとその版に固定します。",
+      "followVersion": "最新の安定版に追従",
+      "refreshVersion": "Codex 安定版を更新",
+      "responsesVersionSource": {
+        "registry": "自動 · 最新安定版 {{version}}",
+        "cache": "自動 · 前回取得 {{version}}",
+        "bundled": "自動 · 内蔵版 {{version}}"
+      },
       "responsesClientVersion": "互換バージョン",
-      "responsesClientVersionInvalid": "0.177.1 のようなバージョンを入力するか、空欄で既定値を使用してください。",
+      "responsesClientVersionInvalid": "0.177.4 などのバージョンを入力するか、空欄で自動更新を選択してください。",
       "responsesClientModes": {
         "auto": "自動",
         "standard": "標準リクエスト",

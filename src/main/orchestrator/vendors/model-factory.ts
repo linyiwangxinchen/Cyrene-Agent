@@ -5,6 +5,8 @@ import { jsonSchema, tool, type ModelMessage, type ToolSet } from "ai";
 import { AgentRuntimeError } from "../agent-runtime-error";
 import { fitAnthropicThinking } from "./output-token-limit";
 import { imageGenerationReady } from "../../../shared/image-generation";
+import { readErrorBody, observeStreamError } from "./provider-message";
+import { resolveResponsesClientHeaders } from "./responses-client-headers";
 import { IMAGE_TOOL } from "./image-service";
 import { modelMessageOrigin, projectModelHistory, type HistoryProjectionDiagnostic } from "./model-history";
 import { dumpRequest } from "./prompt-dump";
@@ -27,6 +29,7 @@ export function prepareModelCall(input: {
   onHistoryDiagnostic?: (diagnostic: HistoryProjectionDiagnostic) => void;
   onRequest?: (traceId: string) => void;
   onResponseStatus?: (status: number) => void;
+  onProviderError?: (body: unknown) => void;
   onRefusal?: (reason: string) => void;
 }) {
   const { adapter, config, request } = input;
@@ -84,8 +87,21 @@ export function prepareModelCall(input: {
     }
     const headers = new Headers(original.headers);
     for (const [name, value] of Object.entries(policyHttp.headers)) headers.set(name, value);
+    if (adapter.transport === "responses") {
+      const clientHeaders = await resolveResponsesClientHeaders(config, original.signal);
+      for (const [name, value] of Object.entries(clientHeaders)) headers.set(name, value);
+    }
     const response = await delegate(policyHttp.url, { method: "POST", headers, body: JSON.stringify(body), signal: original.signal });
     input.onResponseStatus?.(response.status);
+    if (!response.ok && response.body) {
+      const detail = await readErrorBody(response);
+      input.onProviderError?.(detail);
+      const headers = new Headers(response.headers);
+      headers.delete("content-length");
+      headers.delete("content-encoding");
+      return new Response(detail, { status: response.status, statusText: response.statusText, headers });
+    }
+    if (input.stream && input.onProviderError) return observeStreamError(response, input.onProviderError);
     return adapter.transport === "responses" && !input.stream
       ? preserveResponsesRefusal(response, input.onRefusal) : response;
   };

@@ -1538,7 +1538,11 @@ export class AgentRunController {
       this.terminalStage = { kind: "failed" };
       const modelFailure = event.metadata?.cyreneModelFailure;
       if (isModelFailureInfo(modelFailure)) this.deps.host.setMainModelFailure?.(this.input.sessionId, modelFailure);
-      this.deps.host.patchMessage(this.input.sessionId, this.input.assistantId, { runStage: this.terminalStage });
+      this.deps.host.patchMessage(this.input.sessionId, this.input.assistantId, {
+        runStage: this.terminalStage,
+        ...(isModelFailureInfo(modelFailure) && modelFailure.providerMessage
+          ? { providerError: { message: modelFailure.providerMessage, status: modelFailure.status } } : {}),
+      });
       const activeRunId = this.deps.registries.activeRuns.current[this.input.sessionId]?.runId;
       if (shouldClearComposerInteractionForTerminal(activeRunId, event.runId)) {
         this.deps.host.clearInteraction(this.input.sessionId);

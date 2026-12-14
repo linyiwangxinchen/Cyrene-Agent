@@ -1,6 +1,9 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
+import { streamChatWithAiSdk } from "./model-runtime";
+import { AgentRuntimeError } from "../agent-runtime-error";
 import { ResponsesAdapter } from "./responses-adapter";
+import { getAdapterForConfig } from "./index";
 import { getCapabilityOrOpenAI } from "./capabilities";
 import { responseBody, streamEvents } from "./sdk-stream/model-fixtures";
 import type { VendorConfig } from "./types";
@@ -84,7 +87,48 @@ describe("Responses 连接测试使用真实流式调用链路", () => {
     },
   );
 
-  it.each([false, true])("HTTP 403（混合 SSE=%s）只显示固定诊断，不泄露服务端回显内容", async mixed => {
+  it.each(["openai", "anthropic"] as const)("非流式 %s 连接测试也显示错误原文，200 错误体不会当作成功", async transport => {
+    const fixture = await endpoint((_request, response) => {
+      response.writeHead(fixture.requests.length === 1 ? 429 : 200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ type: "error", error: { message: "请等 60 秒。", type: "rate_limit_error" }, apiKey }));
+    });
+    const config = { ...fixture.config, provider: "custom", model: "compatible-model", explicitTransport: transport };
+    const test = getAdapterForConfig(config);
+    for (const status of [429, 200]) {
+      const result = await test.testConnection(config);
+      expect(result.ok).toBe(false);
+      expect(result.error).toBe(`HTTP ${status}\n请等 60 秒。`);
+      expect(JSON.stringify(result)).not.toContain(apiKey);
+    }
+  });
+
+  it.each(["json", "mixed", "text", "sse", "ok-json", "ok-frame"])("连接测试和回复保留服务商 %s 错误原文，不把原文带入异常日志", async kind => {
+    const original = "当前账户无权限。\nAvailable after 09:00 UTC <check>";
+    const body = { error: { type: "forbidden_error", message: original }, request: { apiKey, prompt: "never leak" } };
+    const event = { type: "response.failed", response: { id: "resp_1", status: "failed", ...body } };
+    const frame = "event: response.failed\ndata: " + JSON.stringify(event) + "\n\n";
+    const status = kind.startsWith("ok-") ? 200 : 403;
+    const fixture = await endpoint((_request, response) => {
+      response.writeHead(status, { "content-type": kind === "text" ? "text/plain"
+        : kind === "sse" || kind === "ok-frame" ? "text/event-stream" : "application/json" });
+      response.end(kind === "text" ? original : kind === "sse" || kind === "ok-frame" ? frame
+        : JSON.stringify(body) + (kind === "mixed" ? frame : ""));
+    });
+    const result = await adapter().testConnection(fixture.config);
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain(original);
+    if (status === 403) expect(result.error).toContain("HTTP 403");
+    expect(JSON.stringify(result)).not.toMatch(/never leak|sk-connection-private-fixture/);
+    const error = await streamChatWithAiSdk({ config: fixture.config, adapter: adapter(), timeoutMs: 2000,
+      request: { model: fixture.config.model, messages: [{ role: "user", content: "test" }] },
+    }).catch(e => e);
+    expect(error).toBeInstanceOf(AgentRuntimeError);
+    expect(error.displayFailure).toMatchObject({ providerMessage: original, status });
+    expect(JSON.stringify(error)).not.toContain("09:00 UTC");
+    expect(fixture.requests).toHaveLength(2);
+  });
+
+  it.each([false, true])("HTTP 403（混合 SSE=%s）不泄露包含密钥的服务端回显内容", async mixed => {
     const fixture = await endpoint((_request, response) => {
       response.writeHead(403, { "content-type": "application/json" });
       const secret = JSON.stringify({ error: { type: "forbidden_error", message: `private prompt echo ${apiKey}` } });

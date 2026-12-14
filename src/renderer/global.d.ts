@@ -140,6 +140,7 @@ interface SettingsWindowApi extends Pick<import("./settings/shared/types").Setti
     modelRequestMaxRetries?: number;
   }>;
   saveConfig: (config: Record<string, unknown>) => Promise<unknown>;
+  getResponsesVersion?: (force?: boolean) => Promise<import("../shared/responses-client").ResponsesVersionInfo>;
   testConnection: (config: {
     provider: string;
     baseUrl: string;

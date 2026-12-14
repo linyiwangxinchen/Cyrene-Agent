@@ -1381,6 +1381,24 @@ describe("AgentRunController", () => {
     expect(store.upsert.mock.calls.at(-1)?.[1].runSnapshot).toMatchObject({ terminalStatus: "runtime_error" });
   });
 
+  it("shows the provider message on this reply without persisting it as conversation content", async () => {
+    const api = createFakeApi({ success: true, runId: "run-1" });
+    const store = createFakeStore();
+    const { host } = createRecordingHost();
+    const patch = vi.spyOn(host, "patchMessage");
+    const detail = "relay refused: <account> 123";
+    const failure = { provider: "custom", model: "m", category: "PERMISSION", status: 403, providerMessage: detail };
+    const { promise } = launch(createInput(), { api, store, host, registries: createRegistries() });
+    await flush();
+    api.emit(RUN_STARTED_EVENT);
+    api.emit({ type: "RUN_ERROR", runId: "run-1", message: "E_HARNESS_FAILURE", metadata: { cyreneModelFailure: failure } });
+    await promise;
+    expect(patch).toHaveBeenCalledWith("session-1", "assistant-1", expect.objectContaining({
+      providerError: { message: detail, status: 403 },
+    }));
+    expect(JSON.stringify(store.upsert.mock.calls)).not.toContain(detail);
+  });
+
   it.each([false, true])("Learn 跨会话冲突显示等待提示且不提供同会话接管（invoke=%s）", async rejected => {
     const message = "LEARN_RUN_ACTIVE:run-other";
     const api = createFakeApi({ success: false, runId: "", error: message });

@@ -950,6 +950,8 @@ function ModelFailureNotice({ failure }: { failure: ModelFailureInfo }) {
             {runtimeCode && <><dt>{t("composer.modelError.runtimeCode")}</dt><dd>{runtimeCode}</dd></>}
             {failure.responseIssue && <><dt>{t("composer.modelError.responseIssue")}</dt><dd>{t(`composer.modelError.responseIssues.${failure.responseIssue}`)}</dd></>}
             {failure.vendorType && <><dt>{t("composer.modelError.type")}</dt><dd>{failure.vendorType}</dd></>}
+            {failure.providerMessage && <><dt>{t("composer.modelError.providerMessage")}</dt>
+              <dd className="cy-provider-diagnostic">{failure.providerMessage}</dd></>}
             {failure.requestId && <><dt>{t("composer.modelError.requestId")}</dt><dd>{failure.requestId}</dd></>}
           </dl>
           <p className="cy-model-error-dialog__hint">{t(`composer.modelError.${hintKey}`)}</p>

@@ -1,4 +1,5 @@
 import map from "./model-error-map.json";
+import { redactDiagnostic } from "./provider-message";
 import { networkFailure } from "../transport-failure";
 import type { ModelErrorCategory, ModelFailureInfo, ModelRuntimeCode } from "../../../shared/model-error";
 
@@ -33,8 +34,12 @@ function safeString(value: unknown): string | undefined {
 }
 
 export function classifyModelFailure(input: {
-  provider: string; model: string; status?: number; error?: unknown;
+  provider: string; model: string; status?: number; error?: unknown; secrets?: (string | undefined)[];
 }): ModelFailureInfo {
+  const publicField = (value: unknown): string | undefined => {
+    const field = safeString(value);
+    return field && redactDiagnostic(field, ...(input.secrets ?? [])) === field ? field : undefined;
+  };
   const provider = providerAliases[input.provider.toLowerCase()] ?? input.provider.toLowerCase();
   const table = providers[provider];
   const root = record(input.error);
@@ -52,11 +57,11 @@ export function classifyModelFailure(input: {
     ?? (typeof root?.statusCode === "number" ? root.statusCode : undefined)
     ?? (typeof response?.status === "number" ? response.status : undefined);
   const runtimeCode = typeof root?.code === "string" && RUNTIME_CODES.has(root.code) ? root.code as ModelRuntimeCode : undefined;
-  const vendorCode = safeString(bodyError?.code ?? protocolDetails?.vendorCode ?? root?.vendorCode
+  const vendorCode = publicField(bodyError?.code ?? protocolDetails?.vendorCode ?? root?.vendorCode
     ?? (runtimeCode ? undefined : root?.code) ?? root?.error_code ?? root?.errorCode) ?? network?.code;
-  const vendorType = safeString(bodyError?.type ?? bodyError?.status ?? protocolDetails?.vendorType ?? root?.vendorType ?? root?.type ?? root?.error_type);
+  const vendorType = publicField(bodyError?.type ?? bodyError?.status ?? protocolDetails?.vendorType ?? root?.vendorType ?? root?.type ?? root?.error_type);
   const sdkHeaders = record(root?.responseHeaders);
-  const requestId = safeString(root?.request_id ?? root?.requestId ?? root?.["x-request-id"] ?? protocolDetails?.requestId ?? root?.id
+  const requestId = publicField(root?.request_id ?? root?.requestId ?? root?.["x-request-id"] ?? protocolDetails?.requestId ?? root?.id
     ?? sdkHeaders?.["x-request-id"] ?? sdkHeaders?.["request-id"]);
   let entry: Entry | undefined = vendorCode
     ? table?.business_codes?.[vendorCode] ?? table?.codes?.[vendorCode]

@@ -101,6 +101,14 @@ describe("formal answer visibility", () => {
     expect(items.find(item => item.role === "assistant")?.extraInfo?.companionReferences).toEqual(companionReferences);
   });
 
+  it("keeps the raw error visible in a separate plain-text item, not an assistant message", () => {
+    const detail = "403 retry <b>later</b>";
+    const items = createMessageItems([{ id: "failed", role: "assistant", content: "", runStage: { kind: "failed" },
+      providerError: { message: detail, status: 403 } }], []);
+    expect(items.find(item => item.role === "provider_error")).toMatchObject({ content: detail, extraInfo: { status: 403 } });
+    expect(items.find(item => item.role === "assistant")).toBeUndefined();
+  });
+
   it("attaches transient retry status to the visible waiting state", () => {
     const message: ChatMessageItem = {
       id: "assistant-retrying",

@@ -82,6 +82,8 @@ export interface ChatMessageItem {
   waitingForFirstEvent?: boolean;
   /** 当前请求重试状态，只作为界面临时状态，不持久化。 */
   modelRetry?: ModelRetryStatus | null;
+  /** UI-only. Do not feed provider text to Markdown, TTS, checkpoints or model history. */
+  providerError?: { message: string; status?: number };
   ttsCacheKey?: string;
   ttsCacheVersion?: string;
   sticker?: string | null;
@@ -1280,6 +1282,18 @@ function createRoles(
       info.extraInfo?.tools?.length ? <ToolExecutionContent tools={info.extraInfo.tools} /> : null
     ),
   },
+  provider_error: {
+    placement: "start" as const,
+    variant: "borderless" as const,
+    avatar: null,
+    rootClassName: "cy-message cy-message--provider-error",
+    contentRender: (content: string, info: { extraInfo?: { status?: number } }) => (
+      <section className="cy-provider-error" role="status">
+        <strong>{t("composer.modelError.providerMessage")}{info.extraInfo?.status ? " · HTTP " + info.extraInfo.status : ""}</strong>
+        <pre className="cy-provider-diagnostic">{content}</pre>
+      </section>
+    ),
+  },
   waiting: {
     placement: "start" as const,
     variant: "borderless" as const,
@@ -1455,6 +1469,12 @@ function convertMessage(message: ChatMessageItem, enabledStickers: readonly Enab
         attachments: message.attachments,
         companionReferences: message.companionReferences,
       },
+    });
+  }
+  if (message.providerError?.message && !message.loading) {
+    assistantItems.push({
+      key: message.id + "-provider-error", role: "provider_error",
+      content: message.providerError.message, extraInfo: { status: message.providerError.status },
     });
   }
   for (const card of message.emailDraftCards ?? []) {

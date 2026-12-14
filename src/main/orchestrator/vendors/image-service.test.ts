@@ -135,6 +135,25 @@ describe("independent GPT Image requests", () => {
     expect(imageEndpoint("https://x.test/v1/images/generations/", true)?.url).toBe("https://x.test/v1/images/edits");
   });
 
+  it.each(["http", "json", "stream"])("surfaces only the image provider diagnostic on %s failure without replaying generation", async kind => {
+    const reply = responseBody("responses", { tool: true, toolInput: { prompt: "画花" } });
+    const original = "Image quota exhausted. Try again tomorrow.";
+    const body = { error: { message: original }, apiKey: image.apiKey, prompt: "hidden" };
+    const send = vi.fn().mockResolvedValueOnce(jsonResponse(JSON.parse(JSON.stringify(reply).replaceAll("weather", "image_generation"))))
+      .mockResolvedValueOnce(kind === "stream" ? sseResponse([{ type: "response.failed", response: body }])
+        : Response.json(body, { status: kind === "http" ? 403 : 200 }));
+    vi.stubGlobal("fetch", send);
+    const config: VendorConfig = { provider: "custom", model: "gpt-6-astra", explicitTransport: "responses", baseUrl: "https://text.test/v1", apiKey: "main-secret" };
+    const error = await generateChatWithAiSdk({ adapter: getAdapterForConfig(config), config, timeoutMs: 2000, request: {
+      model: config.model, messages: [{ role: "user", content: "画花" }], imageGeneration: image,
+    } }).catch(e => e);
+    expect(error.displayFailure).toMatchObject({ provider: "GPT Image", retryable: false,
+      status: kind === "http" ? 403 : 200, providerMessage: original });
+    expect(JSON.stringify(error.displayFailure)).not.toMatch(/hidden|image-only-secret/);
+    expect(JSON.stringify(error)).not.toContain(original);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
   it("does not echo upstream credentials, follow redirects, retry or silently switch endpoints", async () => {
     const send = vi.fn(async (_url: string, _options: RequestInit) => new Response("Bearer image-only-secret", { status: 401 }));
     vi.stubGlobal("fetch", send);

@@ -119,6 +119,15 @@ it.each(["current", "legacy"])("explains an HTTP 200 parse failure with separate
   if (version === "current") expect(dialog.textContent).toContain("响应流未正常结束");
 });
 
+it("displays provider text literally without remote images or markup", async () => {
+  const providerMessage = "<img src='https://example.invalid/test'>\n[link](https://example.invalid)";
+  await mountComposer({ mainModelFailure: { provider: "custom", model: "m", status: 403, category: "PERMISSION", providerMessage } });
+  await act(async () => host!.querySelector<HTMLButtonElement>(".cy-model-error-item__action")!.click());
+  const detail = document.body.querySelector('[role="dialog"] .cy-provider-diagnostic')!;
+  expect(detail.textContent).toBe(providerMessage);
+  expect(detail.querySelector("img,a")).toBeNull();
+});
+
 it("explains output exhaustion without advising an unbounded output increase", async () => {
   await mountComposer({ mainModelFailure: { provider: "unknown", model: "deepseek-v4.1-flash", status: 200,
     category: "OUTPUT_LIMIT", runtimeCode: "E_MODEL_REQUEST_FAILED" } });

@@ -1,4 +1,6 @@
 import path from "node:path";
+import { AgentRuntimeError } from "../main/orchestrator/agent-runtime-error";
+import { redactDiagnostic, withProviderMessage } from "../main/orchestrator/vendors/provider-message";
 import { listXilianReferenceImages, readXilianReferenceImages } from "../main/persona/xilian-reference-images";
 import { getAdapterForConfig } from "../main/orchestrator/vendors";
 import { fitModelRequestToWindow } from "../main/orchestrator/harness/request-budget";
@@ -63,10 +65,11 @@ export function modelConfig(input: Record<string, unknown>, runtime: Record<stri
 }
 
 export function modelError(error: unknown, apiKey = ""): string {
+  const detail = error instanceof AgentRuntimeError ? error.displayFailure?.providerMessage : undefined;
   let message = getTranscriptCompactionDisplayMessage(error) ?? (error instanceof Error ? error.message : String(error));
   if (apiKey) message = message.split(apiKey).join("[已隐藏密钥]");
   if (/abort|cancelled|timeout|超时/i.test(message)) return "模型请求已取消或超时，请检查服务地址、网络和超时设置";
-  return message.slice(0, 1000);
+  return withProviderMessage(message.slice(0, 1000), detail);
 }
 
 export async function testModel(input: Record<string, unknown>, timeoutMs: number, runtime?: Record<string, unknown>) {
@@ -74,7 +77,7 @@ export async function testModel(input: Record<string, unknown>, timeoutMs: numbe
   try {
     const config = { ...modelConfig(input, runtime), testTimeoutMs: timeoutMs };
     const result = await getAdapterForConfig(config).testConnection(config);
-    return { ...result, ...(result.error ? { error: modelError(result.error, config.apiKey) } : {}) };
+    return { ...result, ...(result.error ? { error: redactDiagnostic(result.error, config.apiKey) ?? "模型连接测试失败" } : {}) };
   } catch (error) { return { ok: false, latency: Date.now() - started, error: modelError(error, String(input.apiKey ?? "")) }; }
 }
 

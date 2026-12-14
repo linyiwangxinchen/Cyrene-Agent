@@ -887,7 +887,7 @@ export function classifyRunError(
       phase,
       userMessage,
       diagnostics,
-      ...(err.modelFailure ? { modelFailure: err.modelFailure } : {}),
+      ...(err.modelFailure ? { modelFailure: err.displayFailure } : {}),
     };
   }
 

@@ -4,6 +4,7 @@ import { AgentRuntimeError } from "../agent-runtime-error";
 import { TranscriptCompactionRequiredError } from "../../../shared/transcript-compaction-error";
 import { prepareModelCall } from "./model-factory";
 import { recoverPortableMessage, type HistoryProjectionDiagnostic } from "./model-history";
+import { isProviderError, providerMessage, sdkProviderMessage } from "./provider-message";
 import { classifyModelFailure } from "./model-error-classifier";
 import { readRetryAfterMs } from "./model-retry-policy";
 import { dumpResponse } from "./prompt-dump";
@@ -61,6 +62,9 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
   }, input.timeoutMs) : undefined;
   let traceId = "";
   let httpStatus = 0;
+  const secrets = [input.config.apiKey, input.request.imageGeneration?.apiKey];
+  let providerDetail: string | undefined;
+  const captureError = (body: unknown) => { providerDetail ??= providerMessage(body, ...secrets); };
   let receivedDelta = false;
   let generatingImage = false;
   const imageCalls = new Set<number>();
@@ -94,6 +98,7 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
     const effectiveRequest = input.adapter.applyCacheHints?.(normalizedRequest, input.config) ?? normalizedRequest;
     const prepared = prepareModelCall({ ...input, request: effectiveRequest, stream: streaming, onRequest: id => { traceId = id; },
       onResponseStatus: status => { httpStatus = status; },
+      onProviderError: captureError,
       onRefusal: reason => commit({ type: "refusal", reason }),
       onHistoryDiagnostic: diagnostic => {
         input.onHistoryDiagnostic?.(diagnostic);
@@ -124,6 +129,7 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
         switch (part.type) {
           case "raw": {
             const event = asRecord(part.rawValue);
+            if (isProviderError(event)) captureError(event);
             if (input.adapter.transport === "openai") {
               const delta = chatChoice(event, "delta");
               if (typeof delta?.refusal === "string") {
@@ -295,33 +301,36 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
       // Replaying the successful text request after a failed image call could generate and bill a second image.
       const message = timedOut ? "GPT Image 成图超时" : error instanceof ImageServiceError ? error.message : "GPT Image 成图未完成";
       throw new AgentRuntimeError("E_MODEL_REQUEST_FAILED", message, {
+        providerMessage: error instanceof ImageServiceError ? error.providerMessage : undefined,
         modelFailure: { provider: "GPT Image", model: input.request.imageGeneration?.model ?? "", category: "UNKNOWN",
+          ...(error instanceof ImageServiceError && error.status ? { status: error.status } : {}),
           runtimeCode: "E_MODEL_REQUEST_FAILED", retryable: false },
       });
     }
     if (error instanceof TranscriptCompactionRequiredError) throw error;
+    providerDetail ??= sdkProviderMessage(error, ...secrets);
     if (!timedOut && error instanceof AgentRuntimeError && error.modelFailure?.category === "OUTPUT_LIMIT") throw error;
     // Responses SDK 会给 HTTP 200 中的无效输出、SSE 错误帧补一个 400 或 500。
     // 保留真实状态。仅支持撤销草稿的上层可恢复已识别的临时中断。
     if (!timedOut && httpStatus >= 200 && httpStatus < 300 && (receivedDelta || isAcceptedProtocolFailure(error))) {
       // 先按厂商错误帧分类，再保留真实 HTTP 状态；HTTP 200 中途的过载/网络错误不是 JSON 错误。
-      const failure = classifyModelFailure({ provider: input.adapter.id, model: input.request.model, error });
+      const failure = classifyModelFailure({ provider: input.adapter.id, model: input.request.model, error, secrets });
       const issue = input.adapter.transport === "responses" && !streaming && isMissingResponsesOutput(error)
         ? "invalid_response_schema" : responseIssue(error);
       const category = issue || failure.category === "UNKNOWN" ? "RESPONSE_FORMAT" : failure.category;
       const code = category === "RESPONSE_FORMAT" ? "E_MODEL_RESPONSE_PARSE_FAILED" : "E_MODEL_REQUEST_FAILED";
       throw new AgentRuntimeError(code,
         error instanceof AgentRuntimeError ? error.message : "模型服务已接收请求，但返回的内容未能正常完成。", {
-          retryAfterMs: readRetryAfterMs(error),
+          retryAfterMs: readRetryAfterMs(error), providerMessage: providerDetail,
           modelFailure: { ...failure, category, status: httpStatus, runtimeCode: code, retryable: false,
             ...(category === "RESPONSE_FORMAT" ? { responseIssue: issue ?? "invalid_response_schema" } : {}) },
         });
     }
-    if (!timedOut && error instanceof AgentRuntimeError) throw error;
-    const failure = classifyModelFailure({ provider: input.adapter.id, model: input.request.model, error });
+    if (!timedOut && error instanceof AgentRuntimeError && !providerDetail) throw error;
+    const failure = classifyModelFailure({ provider: input.adapter.id, model: input.request.model, error, secrets });
     throw new AgentRuntimeError(timedOut ? "E_MODEL_REQUEST_TIMEOUT" : "E_MODEL_REQUEST_FAILED", timedOut ? "模型响应超时，请稍后重试。"
       : failure.status ? `模型请求失败：HTTP ${failure.status}` : "模型服务请求失败。", {
-      cause: error, modelFailure: timedOut ? { ...failure, category: "TIMEOUT" } : failure,
+      cause: error, providerMessage: providerDetail, modelFailure: timedOut ? { ...failure, category: "TIMEOUT" } : failure,
       retryAfterMs: readRetryAfterMs(error),
     });
   } finally {

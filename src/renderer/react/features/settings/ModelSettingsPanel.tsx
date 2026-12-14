@@ -53,7 +53,7 @@ import type { TimeoutSettings } from "../../../../shared/timeout-types";
 import { DEFAULT_TIMEOUT_SETTINGS } from "../../../../shared/timeout-types";
 import { CUSTOM_ENDPOINT_PROVIDERS, getCustomEndpointMode, type CustomEndpointMode } from "../../../settings/custom-endpoint-state";
 import { usesNativeOpenAIResponses } from "../../../../shared/openai-responses";
-import { DEFAULT_RESPONSES_CLIENT_VERSION, normalizeResponsesClient, type ResponsesClientConfig } from "../../../../shared/responses-client";
+import { DEFAULT_RESPONSES_CLIENT_VERSION, normalizeResponsesClient, usesCodexResponsesClient, type ResponsesVersionInfo, type ResponsesClientConfig } from "../../../../shared/responses-client";
 import { MODEL_PRESETS, presetTransportUrl } from "../../../settings/api/presets";
 import type { ModelPreset } from "../../../settings/shared/types";
 import { useTranslation } from "../../i18n";
@@ -266,6 +266,35 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
   const [responsesClient, setResponsesClient] = useState<ResponsesClientConfig | undefined>();
   const [image, setImage] = useState<ImageGenerationSettings>(emptyImageSettings);
   const imageTarget = imageEndpoint(image.baseUrl);
+  const followTextVersion = transport === "responses" && !responsesClient?.version?.trim()
+    && usesCodexResponsesClient(baseUrl, responsesClient);
+  const followImageVersion = image.enabled && imageTarget?.kind === "responses" && !image.responsesClient?.version
+    && usesCodexResponsesClient(image.baseUrl ?? "", image.responsesClient);
+  const followVersion = followTextVersion || followImageVersion;
+  const [release, setRelease] = useState<ResponsesVersionInfo>();
+  const [refresh, setRefresh] = useState(0);
+  const [checkingVersion, setCheckingVersion] = useState(false);
+  useEffect(() => {
+    if (!followVersion || !window.settings?.getResponsesVersion) return;
+    let live = true;
+    async function check(force = false) {
+      setCheckingVersion(true);
+      try {
+        const info = await window.settings?.getResponsesVersion?.(force);
+        if (live) setRelease(info);
+      } catch {
+        if (live) setRelease(undefined);
+      } finally {
+        if (live) setCheckingVersion(false);
+      }
+    }
+    void check(refresh > 0);
+    const interval = window.setInterval(() => { if (!document.hidden) void check(); }, 300_000);
+    return () => { live = false; window.clearInterval(interval); };
+  }, [followVersion, refresh]);
+  const versionHint = t(`settingsPage.modelSettings.responsesVersionSource.${release?.source ?? "bundled"}`,
+    { version: release?.version ?? DEFAULT_RESPONSES_CLIENT_VERSION });
+  const refreshVersion = t("settingsPage.modelSettings.refreshVersion");
   const [vision, setVision] = useState<VisionModelConfig>({ baseUrl: "", apiKey: "", model: "" });
   const [visionContextWindow, setVisionContextWindow] = useState("");
   const visionTokens = parseContextWindow(visionContextWindow);
@@ -981,7 +1010,10 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
                     options={["auto", "standard", "codex"].map((value) => ({ value, label: t(`settingsPage.modelSettings.responsesClientModes.${value}`) }))} />
                   <small>{t("settingsPage.modelSettings.responsesClientHint")}</small>
                   {responsesClient?.mode !== "standard" && <Input aria-label={t("settingsPage.modelSettings.responsesClientVersion")}
-                    value={responsesClient?.version ?? ""} placeholder={DEFAULT_RESPONSES_CLIENT_VERSION}
+                    value={responsesClient?.version ?? ""} allowClear
+                    placeholder={followTextVersion ? versionHint : t("settingsPage.modelSettings.followVersion")}
+                    addonAfter={followTextVersion ? <Button type="text" size="small" loading={checkingVersion}
+                      aria-label={refreshVersion} title={refreshVersion} onClick={() => setRefresh(n => n + 1)}><RefreshCw size={13} /></Button> : undefined}
                     onChange={(event) => setResponsesClient({ mode: responsesClient?.mode ?? "auto", version: event.target.value })}
                     addonBefore={t("settingsPage.modelSettings.responsesClientVersion")} />}
                 </div>}
@@ -1088,6 +1120,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
                       ? { ...current, baseUrl: value }
                       : { ...current, baseUrl: value, apiKey: "", hasApiKey: false, responsesClient: undefined })} />
                   {imageTarget && <small>{imageTarget.url}</small>}
+                  {followImageVersion && <small>{versionHint}</small>}
                 </label>
                 <div className="cy-model-field">
                   <span data-settings-search-id="settingsPage.modelSettings.imageGenerationKey">{t("settingsPage.modelSettings.imageGenerationKey")}</span>
@@ -1123,7 +1156,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
                   <SettingsInput type="number" min={4096} step={1} value={visionContextWindow} aria-invalid={invalidVisionWindow}
                     onChange={(event) => setVisionContextWindow(event.target.value)} />
                 </label>
-                <div className="cy-model-field cy-model-vision-action"><span data-settings-search-id="settingsPage.modelSettings.visionTestLabel">{t("settingsPage.modelSettings.visionTestLabel")}</span><Button loading={testingVision} onClick={() => void testVision()} icon={<Eye size={15} />}>{t("settingsPage.modelSettings.testVision")}</Button>{visionStatus && <small>{visionStatus}</small>}</div>
+                <div className="cy-model-field cy-model-vision-action"><span data-settings-search-id="settingsPage.modelSettings.visionTestLabel">{t("settingsPage.modelSettings.visionTestLabel")}</span><Button loading={testingVision} onClick={() => void testVision()} icon={<Eye size={15} />}>{t("settingsPage.modelSettings.testVision")}</Button>{visionStatus && <small className="cy-provider-diagnostic">{visionStatus}</small>}</div>
               </div>
               <Collapse className="cy-model-advanced" activeKey={expandedPanels.advanced} onChange={(keys) => setExpandedPanels((current) => ({ ...current, advanced: Array.isArray(keys) ? keys : [keys] }))} items={[{
                 key: "advanced",
@@ -1138,7 +1171,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
             </div>
           </Card>
 
-          {status && <Alert className="cy-model-status" type={status.kind === "info" ? "info" : status.kind} showIcon message={status.text} />}
+          {status && <Alert className="cy-model-status" type={status.kind === "info" ? "info" : status.kind} showIcon message={<span className="cy-provider-diagnostic">{status.text}</span>} />}
           <div className="cy-model-editor__actions">
             {activeId && <Button danger loading={deleting} icon={<Trash2 size={15} />} onClick={() => void deleteProfile()}>{t("settingsPage.modelSettings.deleteProfile")}</Button>}
             <Button loading={testing} icon={<Sparkles size={15} />} onClick={() => void testConnection()}>{t("settingsPage.modelSettings.testConnection")}</Button>

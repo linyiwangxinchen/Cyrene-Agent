@@ -27,7 +27,7 @@ describe("Memory Responses 的实际 SDK 兼容", () => {
       baseUrl: mode === "codex" ? "https://relay.test/v1" : "https://goupiti.chendahuang.top/v1",
       responsesClient: { mode, version: "0.178.0" },
     } })).resolves.toEqual({ candidates: [] });
-    expect(sent.get("originator")).toBe(mode === "codex" ? "codex-tui" : null);
+    expect(sent.get("originator")).toBe(mode === "codex" ? "cyrene" : null);
     expect(sent.get("version")).toBe(mode === "codex" ? "0.178.0" : null);
     expect(sent.get("authorization")).toBe("Bearer fixture-secret");
   });

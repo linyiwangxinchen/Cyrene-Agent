@@ -113,6 +113,7 @@
       "requestId": "Request ID",
       "hint": "You can retry later. If the problem continues, check the provider docs or contact support.",
       "unknownHint": "Unknown error. Check the error code and consult the provider documentation.",
+      "providerMessage": "Provider message",
       "vendorDocs": "Provider documentation",
       "categories": {
         "auth": "Authentication failed. Check the API key.",
@@ -1826,9 +1827,16 @@
       "endpointPreview": "Request URL preview",
       "transport": "API protocol",
       "responsesClient": "Relay request compatibility",
-      "responsesClientHint": "Auto adds client metadata only for supported relays and uses standard requests elsewhere. This applies to this profile; select Standard to disable.",
+      "responsesClientHint": "Auto adds compatibility metadata only for supported relays. Leave the version blank to follow stable Codex releases without checking local installations, or enter a version to pin it.",
+      "followVersion": "Follow the latest stable release",
+      "refreshVersion": "Refresh stable Codex version",
+      "responsesVersionSource": {
+        "registry": "Auto · Latest stable {{version}}",
+        "cache": "Auto · Last known {{version}}",
+        "bundled": "Auto · Bundled fallback {{version}}"
+      },
       "responsesClientVersion": "Compatibility version",
-      "responsesClientVersionInvalid": "Enter a version such as 0.177.1, or leave it blank to use the default.",
+      "responsesClientVersionInvalid": "Enter a version like 0.177.4, or leave blank for automatic updates.",
       "responsesClientModes": {
         "auto": "Auto",
         "standard": "Standard requests",

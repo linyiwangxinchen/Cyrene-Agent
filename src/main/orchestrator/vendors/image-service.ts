@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { imageEndpoint, imageGenerationReady } from "../../../shared/image-generation";
 import type { GeneratedImageOutput } from "../../../shared/generated-image";
-import { buildResponsesClientHeaders } from "./responses-client-headers";
+import { providerMessage, readErrorBody, isProviderError } from "./provider-message";
+import { resolveResponsesClientHeaders } from "./responses-client-headers";
 import type { ChatMessage, ImageGenerationRequestConfig, ToolCall, ToolSpec } from "./types";
 
 /** Only this public schema goes to the text model. Endpoint, credentials and character references stay local. */
@@ -23,7 +24,14 @@ export function normalizeImageGenerationModel(model: string): string {
   return /^gpt-image-2$/i.test(value) ? "gpt-image-2.5-flare" : value;
 }
 
-export class ImageServiceError extends Error {}
+export class ImageServiceError extends Error {
+  readonly #providerMessage?: string;
+  constructor(message: string, public readonly status?: number, detail?: string) {
+    super(message);
+    this.#providerMessage = detail;
+  }
+  get providerMessage() { return this.#providerMessage; }
+}
 
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 const MAX_RESPONSE_BYTES = 3 * MAX_IMAGE_BYTES; // Responses can repeat a base64 image in the item and terminal events.
@@ -55,15 +63,17 @@ function parseReference(url: string) {
 }
 
 type Row = Record<string, unknown>;
-function resultFrom(payload: Row) {
-  if (payload.error || payload.status === "failed" || payload.status === "incomplete") throw new ImageServiceError("成图服务未完成请求");
+function resultFrom(payload: Row, key: string, status: number) {
+  if (isProviderError(payload) || payload.status === "incomplete" || payload.type === "response.incomplete") {
+    throw new ImageServiceError("成图服务未完成请求", status, providerMessage(payload, key));
+  }
   const images = Array.isArray(payload.data) ? payload.data : [];
   const output = Array.isArray(payload.output) ? payload.output : [];
   const item = output.find(entry => entry?.type === "image_generation_call" && (!entry.status || entry.status === "completed"));
   return images[0]?.b64_json ?? item?.result;
 }
 
-async function readImage(response: Response, activity?: () => void): Promise<string> {
+async function readImage(response: Response, key: string, activity?: () => void): Promise<string> {
   if (!response.body) throw new ImageServiceError("成图服务未返回内容");
   const reader = response.body.getReader();
   let size = 0;
@@ -83,17 +93,19 @@ async function readImage(response: Response, activity?: () => void): Promise<str
   const text = Buffer.concat(chunks).toString("utf8").trim();
   let encoded: unknown;
   if (text.startsWith("{")) {
-    encoded = resultFrom(JSON.parse(text));
+    encoded = resultFrom(JSON.parse(text), key, response.status);
   } else {
     let complete = false;
     for (const block of text.split(/\r?\n\r?\n/)) {
       const data = block.split(/\r?\n/).filter(line => line.startsWith("data:")).map(line => line.slice(5).trim()).join("\n");
       if (!data || data === "[DONE]") continue;
       const event = JSON.parse(data);
-      if (["error", "response.failed", "response.incomplete"].includes(event.type)) throw new ImageServiceError("成图服务未完成请求");
-      if (event.type === "response.output_item.done") encoded = resultFrom({ output: [event.item] }) ?? encoded;
+      if (isProviderError(event) || event.type === "response.incomplete") {
+        throw new ImageServiceError("成图服务未完成请求", response.status, providerMessage(event, key));
+      }
+      if (event.type === "response.output_item.done") encoded = resultFrom({ output: [event.item] }, key, response.status) ?? encoded;
       if (event.type === "response.completed") {
-        encoded = resultFrom(event.response) ?? encoded;
+        encoded = resultFrom(event.response, key, response.status) ?? encoded;
         complete = true;
       }
     }
@@ -133,7 +145,7 @@ export async function generateImage(input: ImageServiceInput): Promise<Generated
   const options = { size: "1024x1024", quality: image.quality ?? "low", output_format: "png" };
   let body: FormData | string;
   if (endpoint.kind === "responses") {
-    Object.assign(headers, buildResponsesClientHeaders(image));
+    Object.assign(headers, await resolveResponsesClientHeaders(image, signal));
     body = JSON.stringify({
       model: image.responsesModel!.trim(), store: false, stream: true,
       input: [{ role: "user", content: [{ type: "input_text", text: prompt },
@@ -155,10 +167,10 @@ export async function generateImage(input: ImageServiceInput): Promise<Generated
   try {
     const response = await fetch(endpoint.url, { method: "POST", headers, body, signal, redirect: "error" });
     if (!response.ok) {
-      await response.body?.cancel().catch(() => {});
-      throw new ImageServiceError("GPT Image 成图请求失败，HTTP " + response.status);
+      const detail = providerMessage(await readErrorBody(response), image.apiKey);
+      throw new ImageServiceError("GPT Image 成图请求失败，HTTP " + response.status, response.status, detail);
     }
-    const base64 = await readImage(response, input.onStreamActivity);
+    const base64 = await readImage(response, image.apiKey, input.onStreamActivity);
     signal.throwIfAborted();
     const id = "image-" + randomUUID();
     return { id, toolCallId: input.toolCallId ?? id, base64, mime: "image/png" };

@@ -982,6 +982,12 @@
 .cy-model-advanced__label { display: inline-flex; align-items: center; gap: 8px; }
 .cy-model-advanced__controls { display: flex; flex-direction: column; gap: 16px; }
 
+.cy-model-status .cy-provider-diagnostic, .cy-model-vision-action .cy-provider-diagnostic {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  unicode-bidi: plaintext;
+}
 .cy-model-status { margin-top: 12px; border-color: var(--rb-border-subtle); color: var(--rb-text-primary); background: var(--rb-surface-hover); }
 .cy-model-status.ant-alert-success { border-color: color-mix(in srgb, var(--rb-accent) 30%, var(--rb-border-subtle)); }
 

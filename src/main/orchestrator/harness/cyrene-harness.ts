@@ -238,7 +238,7 @@ export async function runCyreneHarness(input: HarnessInput): Promise<HarnessResu
             ? identityError ? "工具调用的标识或名称无效，已停止本次运行。该批工具未执行。"
               : "模型连续返回无效的工具 JSON 参数，已停止本次运行。该批本地工具未执行。"
             : "模型返回了无效的工具 JSON 参数，已停止本次运行。本地工具未执行，请先核对服务端图片任务结果。", true, "error");
-          return err instanceof AgentRuntimeError && err.modelFailure ? { ...failed, modelFailure: err.modelFailure } : failed;
+          return err instanceof AgentRuntimeError && err.modelFailure ? { ...failed, modelFailure: err.displayFailure } : failed;
         }
         toolArgumentCorrections++;
         correctingBatch = true;
@@ -264,7 +264,7 @@ export async function runCyreneHarness(input: HarnessInput): Promise<HarnessResu
       );
       const failed = finishRun(run, `抱歉，模型调用失败：${errorMsg}`, true, "error");
       return err instanceof AgentRuntimeError && err.modelFailure
-        ? { ...failed, modelFailure: err.modelFailure }
+        ? { ...failed, modelFailure: err.displayFailure }
         : failed;
     } finally {
       generation?.removeEventListener("abort", supersede);

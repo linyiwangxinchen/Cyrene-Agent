@@ -113,6 +113,7 @@
       "requestId": "请求 ID",
       "hint": "可以稍后重试；如果问题持续，请查看厂商文档或联系厂商支持。",
       "unknownHint": "未知错误，请检查错误码并查询厂商文档。",
+      "providerMessage": "服务商返回原文",
       "vendorDocs": "查看厂商文档",
       "categories": {
         "auth": "认证失败，请检查 API 密钥",
@@ -1826,9 +1827,16 @@
       "endpointPreview": "请求地址预览",
       "transport": "接口协议",
       "responsesClient": "中转请求兼容",
-      "responsesClientHint": "自动模式仅对已适配的中转站补充客户端标识，其余地址使用标准请求。设置只影响此模型档案；可切回标准请求关闭。",
+      "responsesClientHint": "自动模式仅对已适配的中转站启用兼容标识。版本留空时跟随 Codex 稳定版，不读取本机安装；填写版本号可固定。",
+      "followVersion": "自动跟随最新稳定版",
+      "refreshVersion": "刷新 Codex 稳定版",
+      "responsesVersionSource": {
+        "registry": "自动 · 最新稳定版 {{version}}",
+        "cache": "自动 · 上次获取 {{version}}",
+        "bundled": "自动 · 内置备用 {{version}}"
+      },
       "responsesClientVersion": "兼容版本",
-      "responsesClientVersionInvalid": "兼容版本请填写类似 0.177.1 的版本号，或留空使用默认值。",
+      "responsesClientVersionInvalid": "请填写类似 0.177.4 的版本号，或留空自动更新。",
       "responsesClientModes": {
         "auto": "自动",
         "standard": "标准请求",

@@ -6,6 +6,7 @@
 // 判断全交给视觉模型：不本地判断"具体vs泛泛"，把用户原话+图片一起发，
 // 用框架指令让视觉模型自己理解任务。
 
+import { connectionHttpError, isProviderError, providerMessage, redactDiagnostic, withProviderMessage } from "./vendors/provider-message";
 import { resolveTimeoutPolicy } from "../runtime-policy";
 import { getAdapterForConfig } from "./vendors";
 import type { ChatMessage } from "./vendors/types";
@@ -53,6 +54,7 @@ export async function captionImage(
   image: VisionImage,
   userQuery: string,
   config: VisionConfig,
+  options?: { connectionTest?: boolean },
 ): Promise<string> {
   const instruction = buildInstruction(userQuery);
   // base64 本地数据拼 data URL；公网 URL 原样直传，厂商服务器自行拉图
@@ -102,14 +104,19 @@ export async function captionImage(
     });
 
     if (!resp.ok) {
-      const errText = await resp.text().catch(() => "");
-      console.error("[Vision] 请求失败 HTTP " + resp.status, errText.slice(0, 200));
-      return "[错误·运行时] 视觉模型请求失败：HTTP " + resp.status + " " + errText.slice(0, 200);
+      console.error("[Vision] 请求失败 HTTP " + resp.status);
+      if (options?.connectionTest) return "[错误·运行时] 视觉模型请求失败：" + await connectionHttpError(resp, config.apiKey);
+      void resp.body?.cancel().catch(() => {});
+      return "[错误·运行时] 视觉模型请求失败：HTTP " + resp.status;
     }
 
     const data = await resp.json() as {
       choices?: Array<{ message?: { content?: string | null } }>;
     };
+    if (isProviderError(data)) {
+      return withProviderMessage("[错误·运行时] 视觉模型请求失败：HTTP " + resp.status,
+        options?.connectionTest ? providerMessage(data, config.apiKey) : undefined);
+    }
     const text = data.choices?.[0]?.message?.content ?? "";
     if (!text) {
       console.error("[Vision] 视觉模型未返回有效内容");
@@ -124,8 +131,8 @@ export async function captionImage(
       console.error("[Vision] 请求超时");
       return "[错误·运行时] 视觉模型请求超时";
     }
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error("[Vision] 请求异常:", msg);
+    const msg = redactDiagnostic(err instanceof Error ? err.message : String(err), config.apiKey) ?? "连接失败";
+    console.error("[Vision] 请求异常");
     return "[错误·运行时] 视觉模型请求异常：" + msg;
   } finally {
     clearTimeout(timer);

@@ -18,14 +18,21 @@ export class AgentRuntimeError extends Error {
   constructor(
     public readonly code: AgentErrorCode,
     message: string,
-    options?: ErrorOptions & { modelFailure?: ModelFailureInfo; retryAfterMs?: number },
+    options?: ErrorOptions & { modelFailure?: ModelFailureInfo; retryAfterMs?: number; providerMessage?: string },
   ) {
     super(message, options);
     this.name = "AgentRuntimeError";
     this.modelFailure = options?.modelFailure;
     this.retryAfterMs = options?.retryAfterMs;
+    this.#providerMessage = options?.providerMessage;
   }
   public readonly modelFailure?: ModelFailureInfo;
+  // Keep provider text out of retry events, logs and serialized exceptions.
+  readonly #providerMessage?: string;
+  get displayFailure(): ModelFailureInfo | undefined {
+    return this.#providerMessage && this.modelFailure
+      ? { ...this.modelFailure, providerMessage: this.#providerMessage } : this.modelFailure;
+  }
   /** 内部重试元数据；不透传给 renderer。 */
   public readonly retryAfterMs?: number;
 }

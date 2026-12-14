@@ -1,5 +1,6 @@
 // OpenAI 兼容 transport —— 覆盖 豆包 / DeepSeek / GLM / Kimi / Qwen / ChatGPT
 // 请求体协议：POST {baseUrl}/chat/completions，messages + tools[].type=function
+import { connectionHttpError, isProviderError, providerMessage, redactDiagnostic, withProviderMessage } from "./provider-message";
 import {
   ChatMessage, ChatRequest, ChatResponse, ChatVendorAdapter,
   HttpRequest, ModelMessageOrigin, ProviderCapability, StreamChunk, StreamEvent,
@@ -324,14 +325,16 @@ export class OpenAICompatAdapter implements ChatVendorAdapter {
       });
       const latency = Date.now() - start;
       if (!res.ok) {
-        const t = await res.text().catch(() => "");
-        return { ok: false, latency, error: `HTTP ${res.status} ${t.slice(0, 200)}` };
+        return { ok: false, latency, error: await connectionHttpError(res, cfg.apiKey) };
       }
       const data = await res.json();
+      if (isProviderError(data)) {
+        return { ok: false, latency, error: withProviderMessage("HTTP " + res.status, providerMessage(data, cfg.apiKey)) };
+      }
       const parsed = this.parseResponse(data);
       return { ok: true, latency, sample: parsed.text.slice(0, 80) || "(空回复)" };
     } catch (e) {
-      return { ok: false, latency: Date.now() - start, error: e instanceof Error ? e.message : String(e) };
+      return { ok: false, latency: Date.now() - start, error: redactDiagnostic(e instanceof Error ? e.message : String(e), cfg.apiKey) ?? "模型连接测试失败" };
     } finally {
       clearTimeout(timer);
     }

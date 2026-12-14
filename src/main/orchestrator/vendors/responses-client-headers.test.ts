@@ -23,9 +23,9 @@ describe("Responses 客户端请求标识", () => {
     const first = buildResponsesClientHeaders({ baseUrl: "https://goupiti.chendahuang.top/v1" });
     const helper = buildResponsesClientHeaders({ baseUrl: "https://goupiti.chendahuang.top/v1/responses", responsesClient: { mode: "auto" } });
     const alternate = buildResponsesClientHeaders({ baseUrl: "https://another-relay.example/v1", responsesClient: { mode: "codex" } });
-    expect(first.Originator).toBe("codex-tui");
+    expect(first.Originator).toBe("cyrene");
     expect(first.version).toBe(DEFAULT_RESPONSES_CLIENT_VERSION);
-    expect(first["User-Agent"]).toMatch(new RegExp(`^${first.Originator}/${first.version.replaceAll(".", "\\.")} `));
+    expect(first["User-Agent"]).toContain("Codex compatibility/" + first.version);
     expect(first["User-Agent"]).toContain("Cyrene");
     expect(first["x-codex-window-id"]).toMatch(uuid);
     expect(helper).toEqual(first);
@@ -36,7 +36,7 @@ describe("Responses 客户端请求标识", () => {
   it.each(["0.178.0", "0.178.0-beta.1"])("显式版本 %s 同时应用于 UA 和 version 头", version => {
     const headers = buildResponsesClientHeaders({ baseUrl: "https://another-relay.example/v1", responsesClient: { mode: "codex", version } });
     expect(headers.version).toBe(version);
-    expect(headers["User-Agent"]).toContain(`codex-tui/${version} `);
+    expect(headers["User-Agent"]).toContain(`Codex compatibility/${version};`);
   });
 
   it.each(["0.177.1\r\nX-Test: injected", "not-version", "0.1", "0.177.1-" + "x".repeat(64)])(

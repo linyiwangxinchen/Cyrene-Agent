@@ -8,7 +8,11 @@ const MODEL_RUNTIME_CODES: readonly string[] = ["E_MODEL_REQUEST_FAILED", "E_MOD
 export type ModelResponseIssue = "missing_terminal" | "reasoning_only" | "invalid_tool_input" | "invalid_response_schema";
 const MODEL_RESPONSE_ISSUES: readonly string[] = ["missing_terminal", "reasoning_only", "invalid_tool_input", "invalid_response_schema"];
 
+export const MAX_PROVIDER_MESSAGE = 4096;
+
 export interface ModelFailureInfo {
+  /** Display-only, bounded and redacted. Never append to the conversation or prompt. */
+  providerMessage?: string;
   provider: string;
   model: string;
   category: ModelErrorCategory;
@@ -29,6 +33,7 @@ export function isModelFailureInfo(value: unknown): value is ModelFailureInfo {
   const info = value as Record<string, unknown>;
   return typeof info.provider === "string" && typeof info.model === "string"
     && typeof info.category === "string" && ["AUTH", "PERMISSION", "BILLING", "QUOTA", "RATE_LIMIT", "INVALID_REQUEST", "NOT_FOUND", "CONTEXT_LIMIT", "PAYLOAD_TOO_LARGE", "CONTENT_POLICY", "CONFLICT", "TIMEOUT", "NETWORK", "OVERLOADED", "SERVER_ERROR", "UNAVAILABLE", "CANCELLED", "RESPONSE_FORMAT", "OUTPUT_LIMIT", "UNKNOWN"].includes(info.category)
+    && (info.providerMessage === undefined || (typeof info.providerMessage === "string" && info.providerMessage.length <= MAX_PROVIDER_MESSAGE))
     && (info.runtimeCode === undefined || (typeof info.runtimeCode === "string" && MODEL_RUNTIME_CODES.includes(info.runtimeCode)))
     && (info.responseIssue === undefined || (typeof info.responseIssue === "string" && MODEL_RESPONSE_ISSUES.includes(info.responseIssue)))
     && (info.status === undefined || (typeof info.status === "number" && Number.isInteger(info.status)))

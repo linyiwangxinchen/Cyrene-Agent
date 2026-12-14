@@ -1367,7 +1367,7 @@ export function registerAgUiIpc(
         console.error("[AgUiBridge] run 失败:", message);
         perf.dump();
         const code = err instanceof AgentRuntimeError ? err.code : undefined;
-        const modelFailure = err instanceof AgentRuntimeError ? err.modelFailure : undefined;
+        const modelFailure = err instanceof AgentRuntimeError ? err.displayFailure : undefined;
         // runtime error 必须经过同一个 settlement gate。
         // 如果 upstream 已经发过 RUN_FINISHED（gate 已结算为 success / cancelled / timeout），
         // 这里直接丢弃 RUN_ERROR，避免渲染端收到第二终态。
