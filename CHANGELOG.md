@@ -5,6 +5,12 @@ Cyrene-Agent 的版本变更记录。格式参考 [Keep a Changelog](https://kee
 
 > 本文件由 `pnpm run release` 生成，请勿手工编辑；需要调整措辞请改写对应的提交信息。
 
+## [1.3.7-23](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7-22...v1.3.7-23) (2026-12-14)
+
+### 新增
+
+* **语音合成:** 接入 AI Hobbyist 本地角色语音并支持情感切换 ([d4ddba2](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/d4ddba2f1be97990fc215fa738867240009b904b))
+
 ## [1.3.7-22](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7-21...v1.3.7-22) (2026-12-14)
 
 ### 新增
