@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
+import type { RealtimeState } from "./realtime-client";
 import { installWebRuntimeGlobals, webAuth } from "./web-runtime";
 import "./styles.css";
 
@@ -25,6 +26,7 @@ function authErrorMessage(error: unknown): string {
 }
 
 export function WebAuthGate() {
+  const [connection, setConnection] = useState<RealtimeState>("online");
   const [state, setState] = useState<AuthState | null>(null);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -43,7 +45,27 @@ export function WebAuthGate() {
     }
     setState(status);
   }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "连接服务失败"));
-  useEffect(() => { void refresh(); }, []);
+  useEffect(() => {
+    const onConnection = (event: Event) => {
+      const next = (event as CustomEvent<RealtimeState>).detail;
+      setConnection(next);
+      if (next === "expired") {
+        setState({ initialized: true, authenticated: false });
+        setPassword("");
+        setError("登录已过期，请重新登录。");
+      }
+    };
+    window.addEventListener("cyrene:realtime", onConnection);
+    void refresh();
+    return () => window.removeEventListener("cyrene:realtime", onConnection);
+  }, []);
+  useEffect(() => {
+    if (state !== null || !error) return;
+    const retry = () => { setError(""); void refresh(); };
+    window.addEventListener("online", retry);
+    const timer = setTimeout(retry, 5_000);
+    return () => { window.removeEventListener("online", retry); clearTimeout(timer); };
+  }, [state, error]);
   useEffect(() => {
     if (!state || state.authenticated) return;
     void webAuth.challenge().then((next) => { setChallenge(next); setCaptcha(""); }).catch((cause) => setError(authErrorMessage(cause)));
@@ -56,7 +78,16 @@ export function WebAuthGate() {
   }, []);
 
   if (state?.authenticated) {
-    return <Suspense fallback={<WorkspaceLoading />}><AuthenticatedWorkspace username={state.username} onLogout={async () => { await webAuth.logout(); await refresh(); }} /></Suspense>;
+    return <>
+      <Suspense fallback={<WorkspaceLoading />}>
+        <AuthenticatedWorkspace username={state.username} onLogout={async () => { await webAuth.logout(); await refresh(); }} />
+      </Suspense>
+      {connection !== "online" && <div className="cy-web-realtime" role="status" aria-live="polite">
+        {connection === "lost" ? <>本次断线无法完整续接，请检查会话和工作区。
+          <button type="button" onClick={() => setConnection("online")}>知道了</button></>
+          : connection === "offline" ? "网络已断开，恢复后将自动重连…" : "正在重新连接，尝试补收遗漏的消息…"}
+      </div>}
+    </>;
   }
 
   const initializing = state !== null && !state.initialized;

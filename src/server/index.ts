@@ -7,7 +7,9 @@ import { URL } from "node:url";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { WebSocketServer, type WebSocket } from "ws";
+import { WebSocketServer } from "ws";
+import { hasTurnReceipt } from "../shared/web-realtime";
+import { CoreSocketSessions } from "./core-socket-sessions";
 import { AuthStore, hashSessionToken } from "./auth-store";
 import type { AuthStatus } from "./auth-types";
 import { WebStore } from "./web-store";
@@ -556,10 +558,8 @@ export function createWebServer(options: WebServerOptions = {}): WebServerHandle
   const media = new WebMediaStore(dataDir);
   const secureCookies = options.secureCookies ?? process.env.CYRENE_SECURE_COOKIES !== "0";
   const setupToken = options.setupToken ?? process.env.CYRENE_SETUP_TOKEN ?? randomSetupToken();
-  const sockets = new Set<WebSocket>();
-  let nextClientId = 1;
-  const socketClients = new Map<WebSocket, { id: number; token: string; sessionToken: string }>();
   const core = options.sharedCore === false ? null : new SharedCoreClient(dataDir, process.env.CYRENE_APP_ROOT || path.resolve(__dirname, "..", "..", ".."), logger);
+  const realtime = new CoreSocketSessions(token => !!auth.getSession(token), id => core?.disconnect(id));
   const probeReadiness = createReadinessProbe(() => core?.isReady() ?? Promise.resolve(false));
   const running = new Map<string, { cancelled: boolean; sessionId: string; assistantId: string; controller: AbortController }>();
   const runHistory = new Map<string, number[]>();
@@ -569,15 +569,10 @@ export function createWebServer(options: WebServerOptions = {}): WebServerHandle
   const websocketServer = new WebSocketServer({ noServer: true, maxPayload: 512 * 1024, perMessageDeflate: false });
   const broadcast = (event: unknown): void => {
     const encoded = JSON.stringify(event);
-    for (const socket of sockets) if (socket.readyState === socket.OPEN) socket.send(encoded);
+    for (const socket of websocketServer.clients) if (socket.readyState === socket.OPEN) socket.send(encoded);
   };
-  core?.on("event", (event) => {
-    const encoded = JSON.stringify({ type: "CORE_EVENT", channel: event.channel, args: event.args });
-    for (const [socket, client] of socketClients) {
-      if (!auth.getSession(client.sessionToken)) { socket.close(1008, "session expired"); continue; }
-      if ((!event.clientId || event.clientId === client.id) && socket.readyState === socket.OPEN) socket.send(encoded);
-    }
-  });
+  core?.on("event", event => realtime.publish(event));
+  core?.on("unavailable", () => realtime.revoke());
   store.onChanged((section) => {
     if (section === "sessions") broadcast({ type: "CHAT_SESSIONS_CHANGED" });
     if (section === "sidebar") broadcast({ type: "SIDEBAR_CHANGED" });
@@ -778,7 +773,7 @@ export function createWebServer(options: WebServerOptions = {}): WebServerHandle
 
       if (method === "POST" && url.pathname === "/api/auth/logout") {
         auth.revokeSession(cookies[SESSION_COOKIE]);
-        for (const [socket, client] of socketClients) if (client.sessionToken === cookies[SESSION_COOKIE]) socket.close(1008, "logged out");
+        if (cookies[SESSION_COOKIE]) realtime.revoke(cookies[SESSION_COOKIE]);
         writeNoContent(response, { "Set-Cookie": clearSessionCookie(secureCookies) });
         return;
       }
@@ -876,16 +871,31 @@ export function createWebServer(options: WebServerOptions = {}): WebServerHandle
       if (core && url.pathname.startsWith("/api/core/")) {
         if (method !== "POST") { writeJson(response, 405, { error: "METHOD_NOT_ALLOWED" }); return; }
         const clientToken = headerValue(request.headers["x-cyrene-client"]);
-        const client = [...socketClients.values()].find(item => item.token === clientToken && item.sessionToken === cookies[SESSION_COOKIE]);
+        const client = realtime.find(clientToken ?? "", cookies[SESSION_COOKIE]);
         if (!client) { writeJson(response, 409, { error: "REALTIME_CLIENT_REQUIRED" }); return; }
         const input = await readJson(request, 16 * 1024 * 1024);
+        if (realtime.find(clientToken ?? "", cookies[SESSION_COOKIE]) !== client) {
+          writeJson(response, 409, { error: "REALTIME_CLIENT_REQUIRED" });
+          return;
+        }
         const operation = url.pathname.slice("/api/core/".length);
+        const receiptId = headerValue(request.headers["x-cyrene-run-receipt"]) ?? "";
+        if (operation === "run-receipt") {
+          const pending = realtime.receipt(client, receiptId);
+          if (!pending) { writeJson(response, 404, { error: "RUN_RECEIPT_NOT_FOUND" }); return; }
+          writeJson(response, 200, await pending);
+          return;
+        }
         if (!["invoke", "send", "capabilities", "dialog"].includes(operation)) { writeJson(response, 404, { error: "CORE_OPERATION_NOT_FOUND" }); return; }
         if ((operation === "invoke" || operation === "send") && (typeof input.channel !== "string" || !Array.isArray(input.args))) throw new Error("INVALID_CORE_REQUEST");
         if ((operation === "invoke" || operation === "send") && !isWebCoreChannelAllowed(operation, input.channel)) throw new Error("CORE_CHANNEL_FORBIDDEN");
         const restored = reviveWebBinary(input);
         if (restored.channel === IPC.MOMENTS_CREATE_POST) restored.args = await resolveMomentUploads(dataDir, restored.args);
-        writeJson(response, 200, await core.request(client.id, operation, restored)); return;
+        const invoke = () => core.request(client.id, operation, restored);
+        const pending = receiptId && hasTurnReceipt(operation, restored.channel)
+          ? realtime.receipt(client, receiptId, invoke) : invoke();
+        if (!pending) { writeJson(response, 400, { error: "INVALID_RUN_RECEIPT" }); return; }
+        writeJson(response, 200, await pending); return;
       }
 
       if (core) { writeJson(response, 410, { error: "LEGACY_WEB_API_RETIRED", message: "请使用共享核心接口 /api/core/invoke" }); return; }
@@ -1256,7 +1266,17 @@ export function createWebServer(options: WebServerOptions = {}): WebServerHandle
           try {
             let recordWebTurn: (() => Promise<void>) | undefined;
             const result = await requestSessionModel(store, sessionId, text.trim(), { persona, currentUserText, styleId: body.styleId, legacyStyle: body.style, signal: state.controller.signal, media,
-              webRun: { runId, assistantId, afterCommit: record => { recordWebTurn = record; } }, onDelta: (delta) => {
+              webRun: { runId, assistantId, afterCommit: record => { recordWebTurn = record; } },
+              onRetryStatus: status => {
+                if (state.cancelled) return;
+                if (status.discardDraft) {
+                  if (reasoningStarted) emit({ type: "REASONING_MESSAGE_END", messageId: `${assistantId}-reasoning` });
+                  accumulated = reasoning = "";
+                  reasoningStarted = false;
+                  status = { ...status, reasoningMessageId: `${assistantId}-reasoning` };
+                }
+                emit({ type: "CUSTOM", name: "cyrene.model.retry", value: status });
+              }, onDelta: (delta) => {
               if (state.cancelled) return;
               if (delta.type === "text_delta") { accumulated += delta.delta; emit({ type: "TEXT_MESSAGE_CONTENT", messageId: assistantId, delta: delta.delta }); }
               if (delta.type === "reasoning_delta") {
@@ -1333,13 +1353,7 @@ export function createWebServer(options: WebServerOptions = {}): WebServerHandle
   server.maxRequestsPerSocket = 1_000;
 
   websocketServer.on("connection", (socket, request) => {
-    sockets.add(socket);
-    const client = { id: nextClientId++, token: randomBytes(24).toString("base64url"), sessionToken: parseCookies(request)[SESSION_COOKIE] };
-    socketClients.set(socket, client);
-    socket.send(JSON.stringify({ type: "ready", authenticated: true, clientToken: client.token }));
-    const expiry = setInterval(() => { if (!auth.getSession(client.sessionToken)) socket.close(1008, "session expired"); }, 30_000);
-    expiry.unref();
-    socket.on("close", () => { clearInterval(expiry); sockets.delete(socket); socketClients.delete(socket); core?.disconnect(client.id); });
+    realtime.connect(socket, parseCookies(request)[SESSION_COOKIE]);
     logger.info(`[web] websocket connected path=${request.url || "/ws"}`);
   });
 
@@ -1372,7 +1386,8 @@ export function createWebServer(options: WebServerOptions = {}): WebServerHandle
       for (const run of running.values()) { run.cancelled = true; run.controller.abort(); }
       await channels.stop();
       await core?.close();
-      for (const socket of sockets) socket.close(1001, "server shutting down");
+      realtime.revoke();
+      for (const socket of websocketServer.clients) socket.close(1001, "server shutting down");
       await new Promise<void>((resolve) => websocketServer.close(() => resolve()));
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     },
