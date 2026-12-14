@@ -95,7 +95,7 @@ export interface ChatStoreApi {
     update: { rawContent: string; visibleContent: string; userSticker?: string },
   ) => Promise<PendingMutationResult>;
   // 调整：把待发条目插入当前运行下一步；无活跃运行/带附件等明确拒绝并留队
-  pendingAdjust: (id: string, messageId: string) => Promise<PendingMutationResult>;
+  pendingAdjust: (id: string, messageId: string, steer?: { runId: string; text: string }) => Promise<PendingMutationResult>;
   setPinned: (id: string, pinned: boolean) => Promise<ChatSession | null>;
   setModelProfile: (id: string, modelProfileId?: string) => Promise<ChatSession | null>;
   // 会话级当前模型窄 IPC：只写会话（绑定 + 模型），不碰档案；
@@ -161,7 +161,8 @@ export interface AguiEvent {
 /** Harness 正文候选事件：只驱动本次运行的临时预览，不代表正式消息提交。 */
 export type CandidateTextEventValue =
   | { action: "delta"; roundId: string; delta: string }
-  | { action: "discard"; roundId: string };
+  | { action: "discard"; roundId: string }
+  | { action: "superseded"; roundId: string; reasoningMessageId: string };
 
 export interface AguiApi {
   run: (input: {

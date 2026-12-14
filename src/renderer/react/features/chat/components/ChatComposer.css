@@ -215,6 +215,59 @@
   background: var(--rb-surface-hover);
 }
 
+.cy-composer__running-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.cy-composer__steer,
+.cy-composer__queue {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  min-height: 36px;
+  padding: 0 7px;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: 18px;
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  background: transparent;
+  color: var(--rb-text-secondary);
+  cursor: pointer;
+}
+
+.cy-composer__steer {
+  padding-inline: 12px;
+  color: var(--rb-text-primary);
+  border-color: var(--rb-border-default);
+}
+
+.cy-composer__running-actions > button:enabled:hover {
+  background: var(--rb-surface-hover);
+  color: var(--rb-text-primary);
+}
+
+.cy-composer__running-actions > button:focus-visible {
+  outline: 2px solid var(--rb-accent);
+  outline-offset: 2px;
+}
+
+.cy-composer__running-actions > button:disabled {
+  color: var(--rb-text-disabled);
+  cursor: default;
+}
+
+@media (max-width: 540px) {
+  .cy-composer__steer { padding-inline: 8px; }
+  .cy-composer__steer svg { display: none; }
+  .cy-composer__running-actions { gap: 2px; }
+}
+
 .cy-queue-dock {
   position: relative;
   z-index: 0;

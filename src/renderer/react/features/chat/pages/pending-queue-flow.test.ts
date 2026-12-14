@@ -611,6 +611,27 @@ describe("页面待发队列流程", () => {
     expect(errors[1]).toContain("聊天会话服务尚未就绪");
   });
 
+  it("直接插话在回执丢失时用同一标识补查，不发起新任务", async () => {
+    const { flow, store, calls } = createHarness();
+    store.pendingAdjust.mockRejectedValueOnce(new Error("lost reply")).mockResolvedValueOnce({
+      ok: true, queue: [{ ...makeQueueEntry("guidance"), adjustRunId: "r", adjustAcceptedAt: 100 }],
+    });
+    expect(await flow.steerMessage("s", "r", "guidance", "不要写文件")).toBe(false);
+    expect(await flow.steerMessage("s", "r", "new-id", "不要写文件")).toBe(true);
+    expect(store.pendingAdjust.mock.calls).toEqual(Array(2).fill(["s", "guidance", { runId: "r", text: "不要写文件" }]));
+    expect(store.pendingEnqueue).not.toHaveBeenCalled();
+    expect(calls.appended.at(-1)?.items).toEqual([{ id: "guidance", role: "user" }]);
+  });
+
+  it("原运行已关闭，直接插话不进入其他任务的队列", async () => {
+    const { flow, store, calls } = createHarness();
+    store.pendingAdjust.mockResolvedValueOnce({ ok: false, error: "no-active-run" });
+    expect(await flow.steerMessage("s", "old", "id", "先暂停")).toBe(false);
+    expect(store.pendingEnqueue).not.toHaveBeenCalled();
+    expect(calls.errors).toHaveLength(1);
+    expect(calls.appended).toHaveLength(0);
+  });
+
   it("adjustMessage 成功：透传条目标识并用权威队列刷新投影", async () => {
     const { flow, store, calls } = createHarness();
     store.pendingAdjust.mockResolvedValueOnce({

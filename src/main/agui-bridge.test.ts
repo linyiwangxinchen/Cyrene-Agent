@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   claimPendingMessage: vi.fn(),
   listPendingWithdrawals: vi.fn(() => []),
   markPendingAdjust: vi.fn(),
+  enqueuePendingMessage: vi.fn(),
   resetPendingAdjustByRun: vi.fn(),
   runCyreneAgent: vi.fn(),
   relationshipControls: vi.fn(),
@@ -144,6 +145,7 @@ vi.mock("./chats/chats-store", () => ({
   claimPendingMessage: mocks.claimPendingMessage,
   listPendingWithdrawals: mocks.listPendingWithdrawals,
   markPendingAdjust: mocks.markPendingAdjust,
+  enqueuePendingMessage: mocks.enqueuePendingMessage,
   resetPendingAdjustByRun: mocks.resetPendingAdjustByRun,
 }));
 
@@ -1603,6 +1605,28 @@ describe("agui-bridge pending adjust IPC", () => {
     const result = await adjustHandler({ sender }, { sessionId: "adj-2", messageId: "q-1" });
     expect(result).toEqual({ ok: false, error: "no-safe-next-step", queue: [] });
     expect(mocks.markPendingAdjust).not.toHaveBeenCalled();
+  });
+
+  it("直接插话校验原运行，成功回执丢失后重复提交不创建第二条消息", async () => {
+    mocks.getSession.mockReturnValue({
+      id: "steer", mode: "work", workspaceBinding: { workspaceRoot: "C:\\workspace", displayName: "w", boundAt: 1 },
+    });
+    mocks.skipDefaultRunFinished = true;
+    mocks.neverComplete = true;
+    const { adjustHandler, runHandler } = await setupBridge();
+    const sender = makeSender();
+    const { runId } = await runHandler({ sender }, { assistantTurnId: "steering-fixture",
+      messages: [{ role: "user", content: "检查文档" }], sessionId: "steer" }) as { runId: string };
+    const submit = (target: string, text = "先读第三页") => adjustHandler({ sender }, {
+      sessionId: "steer", messageId: "guide", steer: { runId: target, text },
+    });
+    mocks.enqueuePendingMessage.mockResolvedValue({ ok: true, queue: [] });
+    expect(await submit("stale")).toMatchObject({ ok: false, error: "no-active-run" });
+    expect(await Promise.all([submit(runId), submit(runId)])).toMatchObject([{ ok: true }, { ok: true }]);
+    expect(await submit(runId, "不同内容")).toMatchObject({ ok: false, error: "duplicate-id" });
+    expect(mocks.enqueuePendingMessage).toHaveBeenCalledExactlyOnceWith("steer", {
+      id: "guide", rawContent: "先读第三页", visibleContent: "先读第三页",
+    }, runId);
   });
 
   it("Work 模式活跃运行：以会话当前活跃 runId 标记插话并透传结果", async () => {

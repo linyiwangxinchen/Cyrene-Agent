@@ -1084,6 +1084,19 @@ describe("chats pending edit & adjust", () => {
     });
   });
 
+  it.each(["work", "code", "learn"] as const)("直接插话 %s 在一次写入中绑定当前运行，不能被普通发送认领", async mode => {
+    const store = await import("./chats-store");
+    await store.initialize();
+    const { id } = await store.createSession({ mode });
+    const text = { id: "steer", rawContent: "先别改", visibleContent: "先别改" };
+    const result = await store.enqueuePendingMessage(id, text, "run");
+    expect(result).toMatchObject({ ok: true, enqueued: true, queue: [{ ...text, adjustRunId: "run", adjustAcceptedAt: expect.any(Number) }] });
+    expect(await store.enqueuePendingMessage(id, text, "run")).toMatchObject({ ok: true, enqueued: false });
+    expect(await store.enqueuePendingMessage(id, text, "other")).toMatchObject({ ok: false, error: "duplicate-id" });
+    expect(await store.claimPendingMessage(id)).toMatchObject({ claimed: false });
+    expect(await store.getPendingMessages(id)).toHaveLength(1);
+  });
+
   it("v2 调整轮询先写 user:v1 轨迹再 commit，恢复后只保留一条 user 且磁盘无 messages", async () => {
     const store = await import("./chats-store");
     const { ConversationTranscriptStore } = await import("../orchestrator/conversation-transcript-store");

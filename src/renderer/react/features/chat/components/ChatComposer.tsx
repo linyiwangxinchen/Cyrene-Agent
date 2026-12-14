@@ -1,6 +1,6 @@
 import { Sender, Suggestion } from "@ant-design/x";
 import { Popover } from "antd";
-import { AlertTriangle, BookOpen, ChevronDown, ExternalLink, FolderOpen, MessageSquareText, Package, Plus, ScanLine, Terminal } from "lucide-react";
+import { AlertTriangle, BookOpen, ChevronDown, ExternalLink, FolderOpen, ListPlus, MessageSquareText, Package, Plus, ScanLine, Terminal } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "../../../i18n";
@@ -56,6 +56,7 @@ interface ChatComposerProps {
   onSubmit: (value: string) => void;
   onCancel?: () => void;
   onQueueMessage?: (value: string) => void;
+  onSteerMessage?: (value: string) => void;
   onRemoveQueuedMessage?: (id: string) => void;
   onEditQueuedMessage?: (id: string, content: string) => Promise<boolean>;
   onAdjustQueuedMessage?: (id: string) => Promise<boolean>;
@@ -320,6 +321,7 @@ export function ChatComposer({
   onSubmit,
   onCancel,
   onQueueMessage,
+  onSteerMessage,
   onRemoveQueuedMessage,
   onEditQueuedMessage,
   onAdjustQueuedMessage,
@@ -608,6 +610,10 @@ export function ChatComposer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, value]);
 
+  const canSteer = modelBusy && (mode === "work" || mode === "code" || mode === "learn") && !!onSteerMessage
+    && !attachments.length && !selectedConversationReference && !selectedStickers.length && !restoringSession;
+  const canSendDraft = !!value.trim() && !restoringSession;
+
   // Sender 的 onKeyDown 声明在 Element 层级；函数体只用基类属性，参数随组件声明放宽
   const handleSenderKeyDown = (
     event: KeyboardEvent<Element>,
@@ -635,10 +641,14 @@ export function ChatComposer({
       const count = Math.max(filteredSkillSuggestionsRef.current.length, 1);
       setActiveSlashSuggestionIndex((current) => (current + (event.key === "ArrowDown" ? 1 : count - 1)) % count);
     }
-    if ((!modelBusy && !waitingToSend) || event.key !== "Enter" || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
-    if (composing) return;
+    if ((!modelBusy && !waitingToSend) || event.key !== "Enter" || event.shiftKey || event.altKey || composing) return;
+    const queueShortcut = event.ctrlKey || event.metaKey;
+    if (queueShortcut && !canSteer) return;
     event.preventDefault();
-    if (value.trim()) onQueueMessage?.(value);
+    if (canSendDraft && !event.repeat) {
+      if (canSteer && !queueShortcut) onSteerMessage(value);
+      else onQueueMessage?.(value);
+    }
     // Sender 会先调用 onKeyDown；返回 false 可阻止它继续执行内建提交逻辑。
     return false;
   };
@@ -722,7 +732,7 @@ export function ChatComposer({
       )}
       <PendingQueueDock
         items={pendingQueue}
-        adjustmentAvailable={modelBusy}
+        adjustmentAvailable={modelBusy && mode !== "chat"}
         onEdit={onEditQueuedMessage}
         onAdjust={onAdjustQueuedMessage}
         onRemove={onRemoveQueuedMessage}
@@ -756,8 +766,8 @@ export function ChatComposer({
         <Sender
         rootClassName="cy-composer"
         value={value}
-        placeholder={modelBusy ? t("composer.placeholderBusy") : placeholder}
-        // 忙态使用 Sender 自带的停止按钮；Enter 入队由 onKeyDown 在内建提交前处理。
+        placeholder={canSteer ? t("composer.steerPlaceholder") : modelBusy ? t("composer.placeholderBusy") : placeholder}
+        // Keep the stop action available alongside direct steering and the normal queue.
         loading={modelBusy || waitingToSend}
         disabled={restoringSession || (!modelBusy && requiresWorkspace && !workspaceName)}
         autoSize={{ minRows: 3, maxRows: 7 }}
@@ -771,10 +781,28 @@ export function ChatComposer({
           onSubmit(submitValue);
         }}
         suffix={(actionNode, { components }) => modelBusy || waitingToSend ? (
-          <components.LoadingButton
-            title={t("composer.stopRun")}
-            aria-label={t("composer.stopRun")}
-          />
+          <div className="cy-composer__running-actions">
+            {canSteer && (
+              <button type="button" className="cy-composer__steer" disabled={!canSendDraft}
+                title={t("composer.steerHint")} aria-keyshortcuts="Enter"
+                onClick={() => onSteerMessage(value)}>
+                <MessageSquareText size={16} aria-hidden="true" />
+                <span>{t("composer.steer")}</span>
+              </button>
+            )}
+            {onQueueMessage && mode !== "chat" && (
+              <button type="button" className="cy-composer__queue" disabled={!canSendDraft}
+                aria-label={t("composer.queueSend")} title={canSteer ? t("composer.queueShortcut") : t("composer.queueSend")}
+                aria-keyshortcuts={canSteer ? "Control+Enter Meta+Enter" : "Enter"}
+                onClick={() => onQueueMessage(value)}>
+                <ListPlus size={18} aria-hidden="true" />
+              </button>
+            )}
+            <components.LoadingButton
+              title={t("composer.stopRun")}
+              aria-label={t("composer.stopRun")}
+            />
+          </div>
         ) : actionNode}
         header={hasComposerHeader ? (
           <div className="cy-composer__attachments" aria-label={t("composer.attachmentsLabel")}>

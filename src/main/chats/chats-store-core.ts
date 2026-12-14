@@ -718,7 +718,7 @@ function pendingEntryEquals(a: PendingChatMessage, b: PendingChatMessage): boole
 * 待发条目只写 pendingMessages，绝不进入正式 messages 历史；
 * 队列变化不刷新会话排序时间、不写 index.json（会话文件写失败才返回失败）。
 */
-export function enqueuePendingMessage(sessionId: string, entry: PendingChatMessageInput): EnqueuePendingResult {
+export function enqueuePendingMessage(sessionId: string, entry: PendingChatMessageInput, steerRunId?: string): EnqueuePendingResult {
   const session = readSessionRecordFile(sessionId);
   if (!session)
     return { ok: false, error: "session-not-found" };
@@ -728,9 +728,16 @@ export function enqueuePendingMessage(sessionId: string, entry: PendingChatMessa
   if (normalized.companionReply && (session.mode !== "chat" || session.purpose))
     return { ok: false, error: "invalid-companion-reply" };
   const queue = session.pendingMessages ?? [];
+  // Only the main process may bind a new text message to the live run. Persist both in one write.
+  if (steerRunId) {
+    if (session.mode === "chat" || normalized.attachments?.length || normalized.companionReply || normalized.conversationReferenceId)
+      return { ok: false, error: "invalid-attachments" };
+    normalized.adjustRunId = steerRunId;
+    normalized.adjustAcceptedAt = Math.max(Date.now(), ...queue.map((item) => (item.adjustAcceptedAt ?? 0) + 1));
+  }
   const existing = queue.find((item) => item.id === normalized.id);
   if (existing) {
-    return pendingEntryEquals(existing, normalized)
+    return existing.adjustRunId === normalized.adjustRunId && pendingEntryEquals(existing, normalized)
       ? { ok: true, queue: queue.map((item) => ({ ...item })), enqueued: false }
       : { ok: false, error: "duplicate-id" };
   }
@@ -896,6 +903,8 @@ export function claimPendingMessage(sessionId: string, expectedHead?: string): C
   if (queue.length === 0)
     return { ok: true, claimed: false };
   const head = queue[0];
+  // An admitted adjustment belongs to its original run even during teardown or worker recovery.
+  if (head.adjustRunId || head.adjustAcceptedAt !== undefined) return { ok: true, claimed: false };
   if (expectedHead !== undefined && head.id !== expectedHead) return { ok: true, claimed: false };
   if (head.withdrawal?.status === "withdrawing") {
     return { ok: false, error: "withdrawal-in-progress" };

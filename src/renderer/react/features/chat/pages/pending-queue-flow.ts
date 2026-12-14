@@ -76,6 +76,7 @@ export interface PendingQueueFlow {
   ): Promise<boolean>;
   /** 把待发条目插入当前运行的下一步；不可调整时提示并保留普通队列 */
   adjustMessage(sessionId: string, messageId: string): Promise<boolean>;
+  steerMessage(sessionId: string, runId: string, messageId: string, text: string): Promise<boolean>;
   /** 拉取主进程权威队列刷新该会话的页面投影 */
   syncProjection(sessionId: string): Promise<void>;
   /** run 结束回调：刷新列表与投影；queuePaused 时暂停消费（先恢复认领再说） */
@@ -103,7 +104,7 @@ export function createPendingQueueFlow(getHost: () => PendingQueueFlowHost): Pen
     host.replaceProjection(sessionId, queue);
     const accepted = (queue ?? []).filter((item) => item.adjustAcceptedAt !== undefined)
       .sort((left, right) => left.adjustAcceptedAt! - right.adjustAcceptedAt!)
-      .map((item): ChatMessageItem => ({ ...pendingAdjustmentUserMessage(item), role: "user" }));
+      .map((item): ChatMessageItem => ({ ...pendingAdjustmentUserMessage(item), role: "user", steering: "waiting" }));
     if (accepted.length) host.appendMessages(sessionId, accepted);
   }
 
@@ -462,6 +463,35 @@ export function createPendingQueueFlow(getHost: () => PendingQueueFlowHost): Pen
     return true;
   }
 
+  /** Direct steering is an atomic, run-bound admission. Never fall back to a new task after a lost reply. */
+  async function steerMessage(sessionId: string, runId: string, messageId: string, text: string): Promise<boolean> {
+    const host = getHost();
+    const store = host.getStore();
+    if (!store || !runId || !text.trim()) {
+      host.reportError(t("chatPage.steerUnavailable"));
+      return false;
+    }
+    const key = JSON.stringify(["steer", sessionId, runId, text]);
+    const id = failedEnqueueIds.get(key) ?? messageId;
+    let result: PendingMutationResult;
+    try {
+      result = await store.pendingAdjust(sessionId, id, { runId, text });
+    } catch {
+      rememberFailedEnqueue(key, id);
+      host.reportError(t("chatPage.steerUnconfirmed"));
+      void syncProjection(sessionId).catch(() => {});
+      return false;
+    }
+    if (!result.ok) {
+      host.reportError(t(result.error === "no-active-run" || result.error === "no-safe-next-step"
+        ? "chatPage.steerUnavailable" : "chatPage.steerFailed"));
+      return false;
+    }
+    failedEnqueueIds.delete(key);
+    publishQueue(sessionId, result.queue);
+    return true;
+  }
+
   async function syncProjection(sessionId: string): Promise<void> {
     const host = getHost();
     const store = host.getStore();
@@ -486,5 +516,5 @@ export function createPendingQueueFlow(getHost: () => PendingQueueFlowHost): Pen
     void consume(input.mode, input.sessionId);
   }
 
-  return { enqueue, consume, removeMessage, editMessage, adjustMessage, syncProjection, handleRunFinished };
+  return { enqueue, consume, removeMessage, editMessage, adjustMessage, steerMessage, syncProjection, handleRunFinished };
 }

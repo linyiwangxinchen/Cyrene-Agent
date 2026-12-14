@@ -58,7 +58,7 @@ export function PendingQueueDock({
   }
 
   async function adjust(item: PendingQueueDockItem) {
-    if (!onAdjust || !adjustmentAvailable || item.companionGuided) return;
+    if (!onAdjust || !adjustmentAvailable || !!item.attachmentCount || item.companionGuided) return;
     setBusyId(item.id);
     try {
       await onAdjust(item.id);
@@ -148,8 +148,8 @@ export function PendingQueueDock({
                       <button
                         type="button"
                         aria-label={t("composer.queueAdjust")}
-                        title={item.companionGuided ? t("composer.companionReply.queued") : adjustmentAvailable ? t("composer.queueAdjust") : t("composer.queueAdjustUnavailable")}
-                        disabled={busy || !adjustmentAvailable || item.companionGuided}
+                        title={item.companionGuided ? t("composer.companionReply.queued") : item.attachmentCount ? t("chatPage.errorPendingAdjustAttachments") : adjustmentAvailable ? t("composer.queueAdjust") : t("composer.queueAdjustUnavailable")}
+                        disabled={busy || !adjustmentAvailable || !!item.attachmentCount || item.companionGuided}
                         onClick={() => void adjust(item)}
                       ><EnterOutlined /></button>
                       <button

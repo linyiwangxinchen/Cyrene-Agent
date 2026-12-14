@@ -24,6 +24,7 @@ export interface CodeGitPanelProps {
   sessionId: string;
   projectName?: string;
   todoState: TodoState | null;
+  compact?: boolean;
   containerRef?: RefObject<HTMLElement | null>;
   planPhase?: PlanReviewPhase;
   onOpenPlan?: () => void;
@@ -37,7 +38,7 @@ function ToggleIcon() {
   return <svg width="16" height="16" viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M27 9V21H39M21 39V27H9M27 21L42 6M21 27L6 42" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 }
 
-export function CodeGitPanel({ sessionId, projectName, todoState, containerRef, planPhase, onOpenPlan }: CodeGitPanelProps) {
+export function CodeGitPanel({ sessionId, projectName, todoState, containerRef, planPhase, onOpenPlan, compact }: CodeGitPanelProps) {
   const { t } = useTranslation();
   const [status, setStatus] = useState<CodeGitStatus | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -48,7 +49,7 @@ export function CodeGitPanel({ sessionId, projectName, todoState, containerRef, 
   const [operating, setOperating] = useState(false);
   const refreshControllerRef = useRef<CodeGitRefreshController | null>(null);
   const api = codeGitApi();
-  const floating = useFloatingCard({ width: 260, containerRef });
+  const floating = useFloatingCard({ width: 260, containerRef, compact: compact && planPhase !== "review" });
 
   useEffect(() => {
     setDialog(null);
@@ -110,11 +111,13 @@ export function CodeGitPanel({ sessionId, projectName, todoState, containerRef, 
       aria-label={t("codeGit.panelAria")}
     >
       <button type="button" className="cy-code-git__dragbar" onMouseDown={floating.onHeaderMouseDown} onClick={floating.onHeaderClick} aria-expanded={!floating.collapsed} title={t("codeGit.drag")}>
-        <span className="cy-code-git__dragline" />
+        {floating.collapsed
+          ? <span className="cy-code-git__compact">{t("codeGit.panelAria")}{todos.length > 0 && ` · ${completed}/${todos.length}`}</span>
+          : <span className="cy-code-git__dragline" />}
         <span className="cy-code-git__toggle" data-floating-toggle onClick={(event) => { event.stopPropagation(); floating.toggle(); }}><ToggleIcon /></span>
       </button>
 
-      <div className="cy-code-git__body">
+      <div className="cy-code-git__body" inert={floating.collapsed}>
         <div className="cy-code-git__mode"><i aria-hidden="true" />Coding</div>
         <div className="cy-code-git__hero">
           <img className="cy-code-git__mascot" src={workingPngUrl} alt={t("codeGit.workingAlt")} />

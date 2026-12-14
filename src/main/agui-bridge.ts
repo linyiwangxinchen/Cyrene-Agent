@@ -45,10 +45,11 @@ import type { StyleId } from "../shared/style-sampling";
 import type { PendingTurnLifecycle } from "./plugin-host/pending-turn-lifecycle";
 import * as chatsStore from "./chats/chats-store";
 import { attachConversationReference, loadConversationReference } from "./chats/conversation-reference";
+import { RunSteering } from "./orchestrator/harness/run-steering";
 import { createRunAdjustmentPoller } from "./chats/pending-adjustment";
 import { broadcastChatsChanged } from "./chats/chats-ipc";
 import { loadModelSettings, resolveSessionModelSettings } from "./settings/model-settings";
-import type { ChatMessage, ConversationMode, PendingChatAttachment } from "../shared/chat-types";
+import type { ChatMessage, ConversationMode, PendingChatAttachment, PendingChatMessage } from "../shared/chat-types";
 import { normalizeCompanionReply, type CompanionReplyInput } from "../shared/companion";
 import { isCompanionReferenceList, isHistorySourcePointer, MAX_HISTORY_SOURCE_POINTERS, type CompanionReference, type HistorySourcePointer } from "../shared/companion-references";
 import { isGroupBoundConversation } from "./channels/conversation-binding-store";
@@ -283,6 +284,7 @@ export function __hasActiveRunForTest(runId: string): boolean {
 // 无论 IPC 时序如何（如 F5 后立即发消息），正确性不依赖渲染端调度顺序。
 
 interface SessionActiveRun {
+  steering: RunSteering;
   messageId?: string;
   assistantTurnId?: string;
   mode: ConversationMode;
@@ -685,6 +687,7 @@ export function registerAgUiIpc(
         // 并发 takeover 中只有一个能走到这里（await 醒来后必须回顶部重新竞争）
         const completions = new Map<string, ShellCompletionSource>();
         ownedGuard = {
+          steering: new RunSteering(),
           mode,
           runId,
           background,
@@ -726,6 +729,8 @@ export function registerAgUiIpc(
     let detachPendingTurnWatchers: (() => void) | null = null;
     let registeredLearnTools = false;
     const settlePendingAdjustments = async (): Promise<void> => {
+      ownedGuard.steering.close();
+      if (ownedGuard.steering.writing) await ownedGuard.steering.flush();
       const reset = await chatsStore.resetPendingAdjustByRun(sessionId, runId);
       if (reset?.ok === false) throw new Error(reset.error);
       if (reset?.reset) broadcastChatsChanged();
@@ -1096,6 +1101,7 @@ export function registerAgUiIpc(
     // 插话轮询：把"插入当前运行下一步"的待发条目在模型请求边界提交并注入。
     // Chat 无工具链路是单请求运行，没有安全的下一步，不接轮询（IPC 侧同步拒绝）。
     // 数据库事务同时提交插话与队列变更，成功后才注入运行。
+    if (mode !== "chat") options.steering = ownedGuard.steering;
     if (mode !== "chat") options.pollRunAdjustments = createRunAdjustmentPoller(
       sessionId, runId, chatsStore, undefined, () => {
         options.taskMethodRun?.discard();
@@ -1705,21 +1711,31 @@ export function registerAgUiIpc(
   // 无活跃运行、Chat 模式（单请求运行没有安全的下一步）、条目带附件、
   // 已被认领或已标记其他运行时明确拒绝，消息留在普通队列并返回最新权威队列。
   ipc.handle(IPC.CHATS_PENDING_ADJUST, async (event: IpcMainInvokeEvent, payload: unknown) => {
-    const body = payload as { sessionId?: unknown; messageId?: unknown };
+    const body = payload as { sessionId?: unknown; messageId?: unknown; steer?: { runId?: unknown; text?: unknown } };
     const sessionId = typeof body?.sessionId === "string" ? body.sessionId : "";
     const messageId = typeof body?.messageId === "string" ? body.messageId : "";
-    if (!sessionId || !messageId) return { ok: false, error: "invalid-payload" };
-    const session = await loadComposedSession(sessionId);
-    if (!session) return { ok: false, error: "session-not-found" };
+    if (!sessionId || !messageId || messageId !== messageId.trim()) return { ok: false, error: "invalid-payload" };
+    const steer = body.steer;
+    if (steer !== undefined && (!steer || typeof steer.runId !== "string" || !steer.runId
+      || typeof steer.text !== "string" || !steer.text.trim() || messageId.length > 256)) {
+      return { ok: false, error: "invalid-payload" };
+    }
+    // Direct steering uses the live guard and registers its write before yielding to the event loop.
+    const session = steer ? sessionActiveRuns.get(sessionId) : await loadComposedSession(sessionId);
+    if (!session && !steer) return { ok: false, error: "session-not-found" };
     const active = sessionActiveRuns.get(sessionId);
-    if (!active) {
+    if (!active || (steer && (active.runId !== steer.runId || active.background))) {
       return { ok: false, error: "no-active-run", queue: (await chatsStore.getPendingMessages(sessionId)) ?? [] };
     }
-    const mode = session.mode ?? (session.purpose === "proactive-chat" ? "chat" : "work");
-    if (mode === "chat") {
+    if (active.mode === "chat" || session?.mode === "chat") {
       return { ok: false, error: "no-safe-next-step", queue: (await chatsStore.getPendingMessages(sessionId)) ?? [] };
     }
-    const result = (await chatsStore.markPendingAdjust(sessionId, messageId, active.runId));
+    const text = typeof steer?.text === "string" ? steer.text : undefined;
+    type Admission = { ok: boolean; error?: string; queue?: PendingChatMessage[] };
+    const result = await active.steering.submit<Admission>(messageId, text, () => text !== undefined
+      ? chatsStore.enqueuePendingMessage(sessionId, { id: messageId, rawContent: text, visibleContent: text }, active.runId)
+      : chatsStore.markPendingAdjust(sessionId, messageId, active.runId),
+    async () => ({ ok: true, queue: await chatsStore.getPendingMessages(sessionId) ?? [] }));
     if (result.ok) {
       // 标记写盘期间运行可能已结束，补做终态入册，避免已显示的消息滞留在旧运行。
       if (sessionActiveRuns.get(sessionId)?.runId !== active.runId) {

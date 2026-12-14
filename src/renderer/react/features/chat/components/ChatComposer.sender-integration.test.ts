@@ -33,6 +33,7 @@ let host: HTMLElement | null = null;
 const handlers = {
   onSubmit: vi.fn(),
   onQueueMessage: vi.fn(),
+  onSteerMessage: vi.fn(),
   onCancel: vi.fn(),
   onRemoveQueuedMessage: vi.fn(),
   onEditQueuedMessage: vi.fn().mockResolvedValue(true),
@@ -54,6 +55,7 @@ interface MountOptions {
 async function mountComposer(options: MountOptions = {}) {
   handlers.onSubmit.mockClear();
   handlers.onQueueMessage.mockClear();
+  handlers.onSteerMessage.mockClear();
   handlers.onCancel.mockClear();
   handlers.onRemoveQueuedMessage.mockClear();
   handlers.onEditQueuedMessage.mockClear();
@@ -78,6 +80,7 @@ async function mountComposer(options: MountOptions = {}) {
       onSubmit: handlers.onSubmit,
       onCancel: handlers.onCancel,
       onQueueMessage: handlers.onQueueMessage,
+      onSteerMessage: handlers.onSteerMessage,
       onRemoveQueuedMessage: handlers.onRemoveQueuedMessage,
       onEditQueuedMessage: handlers.onEditQueuedMessage,
       onAdjustQueuedMessage: handlers.onAdjustQueuedMessage,
@@ -315,6 +318,35 @@ describe("ChatComposer 键盘边界（真实 Sender）", () => {
     expect(handlers.onQueueMessage).toHaveBeenCalledWith("nihao");
   });
 
+  it.each(["work", "code", "learn"])("%s 运行时按回车引导，修饰键排队，输入法不误发送", async mode => {
+    await mountComposer({ mode, modelBusy: true });
+    input("先只做分析");
+    composition("start");
+    pressEnter();
+    composition("end");
+    pressEnter({ shift: true });
+    expect(handlers.onSteerMessage).not.toHaveBeenCalled();
+    pressEnter();
+    expect(handlers.onSteerMessage).toHaveBeenCalledExactlyOnceWith("先只做分析");
+    expect(handlers.onQueueMessage).not.toHaveBeenCalled();
+    pressEnter({ ctrl: true });
+    expect(handlers.onQueueMessage).toHaveBeenCalledExactlyOnceWith("先只做分析");
+    act(() => buttonByLabel(t("composer.queueSend")).click());
+    expect(handlers.onQueueMessage).toHaveBeenCalledTimes(2);
+    expect(handlers.onCancel).not.toHaveBeenCalled();
+    expect(handlers.onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("附件沿用完整队列，禁止仅插入文字", async () => {
+    await mountComposer({ mode: "work", modelBusy: true, attachments: [{ kind: "image", name: "a.jpg", filePath: "/a.jpg" }],
+      pendingQueue: [{ id: "q", content: "图", attachmentCount: 1 }] });
+    input("看这张");
+    pressEnter();
+    expect(handlers.onQueueMessage).toHaveBeenCalledWith("看这张");
+    expect(handlers.onSteerMessage).not.toHaveBeenCalled();
+    expect(buttonByLabel(t("composer.queueAdjust")).disabled).toBe(true);
+  });
+
   it("Ctrl+Enter 不提交", async () => {
     await mountComposer({ modelBusy: false });
     input("带修饰键");
@@ -353,7 +385,8 @@ describe("ChatComposer 队列与附件展示", () => {
   it("待发条目支持修改和调整", async () => {
     await mountComposer({
       modelBusy: true,
-      pendingQueue: [{ id: "q1", content: "原消息", attachmentCount: 1 }],
+      mode: "work",
+      pendingQueue: [{ id: "q1", content: "原消息" }],
     });
 
     act(() => {

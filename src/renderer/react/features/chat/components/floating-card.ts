@@ -14,7 +14,7 @@ export function clampFloatingCardPosition(
   };
 }
 
-export function useFloatingCard(options: { width: number; top?: number; right?: number; containerRef?: RefObject<HTMLElement | null> }) {
+export function useFloatingCard(options: { width: number; top?: number; right?: number; compact?: boolean; containerRef?: RefObject<HTMLElement | null> }) {
   const { width, top = 80, right = 24, containerRef } = options;
   const getViewport = () => {
     const container = containerRef?.current;
@@ -25,7 +25,11 @@ export function useFloatingCard(options: { width: number; top?: number; right?: 
   const getMinTop = () => containerRef?.current
     ?.querySelector<HTMLElement>(".cy-workspace-titlebar")
     ?.offsetHeight ?? 0;
-  const [collapsed, setCollapsed] = useState(false);
+  // A full card in the upper right would obscure user messages and steering receipts.
+  // A deliberate click or drag keeps the user's own layout.
+  const [manual, setManual] = useState<boolean>();
+  const collapsed = manual ?? !!options.compact;
+  const [moved, setMoved] = useState(false);
   const [position, setPosition] = useState<FloatingCardPosition>({
     x: typeof window !== "undefined" ? getViewport().width - width - right : 0,
     y: top,
@@ -57,13 +61,16 @@ export function useFloatingCard(options: { width: number; top?: number; right?: 
     return () => observer.disconnect();
   }, [containerRef, width]);
 
+  const displayed = collapsed && options.compact && !moved
+    ? { ...position, y: getMinTop() + 3 } : position;
+
   useEffect(() => {
     const handleMove = (event: MouseEvent) => {
       const drag = dragRef.current;
       if (!drag) return;
       const dx = event.clientX - drag.startX;
       const dy = event.clientY - drag.startY;
-      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) setIsDragging(true);
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) { setIsDragging(true); setMoved(true); }
       setPosition(clampFloatingCardPosition({
         x: drag.initialX + dx,
         y: drag.initialY + dy,
@@ -87,19 +94,19 @@ export function useFloatingCard(options: { width: number; top?: number; right?: 
 
   return {
     collapsed,
-    position,
-    toggle: () => setCollapsed((current) => !current),
+    position: displayed,
+    toggle: () => setManual(!collapsed),
     onHeaderMouseDown(event: ReactMouseEvent) {
       if ((event.target as HTMLElement).closest("[data-floating-toggle]")) return;
       dragRef.current = {
         startX: event.clientX,
         startY: event.clientY,
-        initialX: position.x,
-        initialY: position.y,
+        initialX: displayed.x,
+        initialY: displayed.y,
       };
     },
     onHeaderClick() {
-      if (!isDragging) setCollapsed((current) => !current);
+      if (!isDragging) setManual(!collapsed);
     },
   };
 }

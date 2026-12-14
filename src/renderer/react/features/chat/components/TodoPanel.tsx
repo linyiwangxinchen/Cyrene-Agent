@@ -9,6 +9,7 @@ import "./TodoPanel.css";
 export interface TodoPanelProps {
   state: TodoState | null;
   mode: "work" | "learn";
+  compact?: boolean;
   containerRef?: RefObject<HTMLElement | null>;
 }
 
@@ -65,9 +66,9 @@ function ModeCapsule({ mode }: { mode: TodoPanelProps["mode"] }) {
   );
 }
 
-export function TodoPanel({ state, mode, containerRef }: TodoPanelProps) {
+export function TodoPanel({ state, mode, containerRef, compact }: TodoPanelProps) {
   const { t } = useTranslation();
-  const floating = useFloatingCard({ width: DEFAULT_WIDTH, containerRef });
+  const floating = useFloatingCard({ width: DEFAULT_WIDTH, containerRef, compact });
 
   const todos = state?.todos ?? [];
   const total = todos.length;
@@ -89,7 +90,9 @@ export function TodoPanel({ state, mode, containerRef }: TodoPanelProps) {
         aria-expanded={!floating.collapsed}
         title={t("todo.drag")}
       >
-        <span className="cy-todo__dragline" />
+        {floating.collapsed
+          ? <span className="cy-todo__compact">{t("todo.currentTasks")}{total > 0 && ` · ${completed}/${total}`}</span>
+          : <span className="cy-todo__dragline" />}
         <span
           className="cy-todo__toggle"
           data-floating-toggle
@@ -102,7 +105,7 @@ export function TodoPanel({ state, mode, containerRef }: TodoPanelProps) {
         </span>
       </button>
 
-      <div className="cy-todo__body">
+      <div className="cy-todo__body" inert={floating.collapsed}>
         <div className="cy-todo__capsule-row">
           <ModeCapsule mode={mode} />
         </div>

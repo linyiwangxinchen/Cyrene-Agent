@@ -644,7 +644,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
     if (!store) return;
     const refresh = () => {
       void refreshSidebarData();
-      void refreshSessions(activeModeRef.current, true);
+      void refreshSessions(activeModeRef.current, true).catch(() => console.warn("[ChatPage] 会话列表将在连接恢复后刷新"));
       // 队列投影对账：刷新当前各模式活跃会话与所有仍有投影的会话
       // （其他窗口可能入队/删除/认领；会话已删时 pendingList 返回 null 清除投影）
       const sessionIds = new Set<string>(Object.keys(pendingQueueBySessionRef.current));
@@ -913,7 +913,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
       ...current,
       [targetMode]: session.workspaceBinding?.displayName,
     }));
-    if (targetMode === activeModeRef.current) void store.setActiveSession(sessionId, targetMode);
+    if (targetMode === activeModeRef.current) void persistSelection(sessionId, targetMode);
     // 切到会话即对账队列投影，并尝试消费队列/恢复残留认领
     // （页面刷新、进程重启后队列消费的恢复入口；会话忙或队列空时内部直接返回）
     void queueFlow.syncProjection(sessionId);
@@ -953,6 +953,15 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
     return opened;
   }
 
+  async function persistSelection(sessionId: string | null, targetMode: ConversationMode) {
+    try {
+      await chatStore()?.setActiveSession(sessionId, targetMode);
+    } catch {
+      // Selection is already local. Do not reopen an older session after a late reconnect.
+      console.warn("[ChatPage] 无法保存当前会话选择");
+    }
+  }
+
   async function refreshSessions(targetMode: ConversationMode, selectCurrent: boolean) {
     const store = chatStore();
     if (!store) return;
@@ -978,7 +987,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
       return next;
     });
     setWorkspaceNames((current) => ({ ...current, [targetMode]: undefined }));
-    if (targetMode === activeModeRef.current) void store.setActiveSession(null, targetMode);
+    if (targetMode === activeModeRef.current) void persistSelection(null, targetMode);
   }
 
   async function refreshSidebarData() {
@@ -1583,7 +1592,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
     setSubmittingDrafts([...submissions.current.values()]);
   }
 
-  async function sendMessage(content: string) {
+  async function sendMessage(content: string, steerRunId?: string) {
     const parsedMessage = parseComposerMessage(mode, content);
     if (!parsedMessage.rawContent) return;
     // 回执前保留草稿；连按 Enter 只提交同一份草稿一次。
@@ -1602,6 +1611,17 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
     submissionTails.current.set(scopeKey, committed);
     try {
       await previous;
+      if (steerRunId) {
+        if (mode === "chat" || !activeSessionId || attachments.length || conversationReference
+          || companionReply || submission.stop.requested || activeRunsBySession.current[activeSessionId]?.runId !== steerRunId) {
+          feedback.notice({ tone: "info", message: t("chatPage.steerUnavailable") });
+          return;
+        }
+        if (await queueFlow.steerMessage(activeSessionId, steerRunId, id, parsedMessage.rawContent)) {
+          setDrafts(current => current[scopeKey] === content ? { ...current, [scopeKey]: "" } : current);
+        }
+        return;
+      }
       await enqueueAndConsumeDraft(id, submission, parsedMessage, release);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -1843,7 +1863,9 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
     await sendMessage(value);
   }
 
-  const isCurrentScopeRunning = Boolean(activeSessionId && activeRunsBySession.current[activeSessionId]);
+  const activeScopeRun = activeSessionId ? activeRunsBySession.current[activeSessionId] : undefined;
+  const isCurrentScopeRunning = Boolean(activeScopeRun);
+  const steerRunId = mode !== "chat" && activeScopeRun?.mode === mode ? activeScopeRun.runId : undefined;
   const localDrafts = submittingDrafts.filter((submission) => submission.scope === scopeKey);
   const head = activeSessionId ? pendingQueueBySession[activeSessionId]?.[0] : undefined;
   const waitingHead = !isCurrentScopeRunning && activeSessionId && head &&
@@ -1859,7 +1881,9 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
     : [];
   const showLocalWait = !isCurrentScopeRunning && localDrafts.some((item) => !item.committedId);
   // 草稿确认前只显示等待动画；用户气泡和队首顺序均来自持久队列。
-  const visibleMessages: ChatMessageItem[] = waitingHead || showLocalWait ? [...messages] : messages;
+  const visibleMessages: ChatMessageItem[] = !isCurrentScopeRunning && messages.some(item => item.steering === "waiting")
+    ? messages.map(item => item.steering === "waiting" ? { ...item, steering: "saved" } : item)
+    : waitingHead || showLocalWait ? [...messages] : messages;
   if (waitingHead && !messages.some((item) => item.id === waitingHead.id)) {
     visibleMessages.push({
       id: waitingHead.id, role: "user", content: waitingHead.visibleContent, sticker: waitingHead.userSticker,
@@ -2090,7 +2114,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
     const requestId = ++sidebarSelectionRequest.current;
     void navActionsRef.current.selectSession(sessionId, modeToSelect).then(() => {
       if (sidebarSelectionRequest.current === requestId && activeSessionIdsRef.current[modeToSelect] === sessionId) {
-        void chatStore()?.setActiveSession(sessionId, modeToSelect);
+        void persistSelection(sessionId, modeToSelect);
       }
     });
   }, []);
@@ -2213,6 +2237,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
         <>
         {(mode === "work" || mode === "learn") && (
           <TodoPanel
+            compact={visibleMessages.length > 0}
             state={activeSessionId ? todoStateBySession[activeSessionId] : null}
             mode={mode}
             containerRef={workspaceRef}
@@ -2220,6 +2245,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
         )}
         {mode === "code" && activeSessionId && (
           <CodeGitPanel
+            compact={visibleMessages.length > 0}
             sessionId={activeSessionId}
             projectName={workspaceNames.code}
             todoState={todoStateBySession[activeSessionId] ?? null}
@@ -2343,6 +2369,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
             onSubmit={(value) => void sendMessage(value)}
             onCancel={() => void cancelCurrentRun()}
             onQueueMessage={(value) => void queueCurrentDraft(value)}
+            onSteerMessage={steerRunId ? (value) => void sendMessage(value, steerRunId) : undefined}
             onRemoveQueuedMessage={(id) => activeSessionId && void queueFlow.removeMessage(mode, activeSessionId, id)}
             onEditQueuedMessage={(id, content) => activeSessionId
               ? editQueuedMessage(activeSessionId, mode, id, content)

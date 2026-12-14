@@ -85,11 +85,11 @@ describe("ChatPage 首条消息暂存工作区绑定", () => {
   // 复现"新开对话 → 最近项目选了历史工作区 → 发消息却报未绑定工作区"：
   // 欢迎页暂存路径不验证目录存在，sendMessage 里 setWorkspace 失败（如目录已被
   // 移动/删除）时若静默跳过，消息仍会入队，随后被主进程派发守卫拒绝。
-  const start = chatPageSource.indexOf("async function sendMessage(content: string)");
+  const start = chatPageSource.indexOf("async function enqueueAndConsumeDraft(");
   const end = chatPageSource.indexOf("async function submitTextToSession", start);
   const sendMessageSource = chatPageSource.slice(start, end);
 
-  it("sendMessage 中暂存工作区绑定必须存在失败分支", () => {
+  it("草稿入队前暂存工作区绑定必须存在失败分支", () => {
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);
     expect(sendMessageSource).toContain("setWorkspace(");
