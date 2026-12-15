@@ -41,6 +41,7 @@ import { proactivePersona, buildProactiveComposeMessages, buildProactiveMessages
 import { canCommitProactiveMessage, canStartProactiveGeneration } from "./proactive-policy";
 import { loadProactiveState, saveProactiveState } from "./proactive-state-store";
 import { createProactiveTrigger, formatLocalDate, getZonedDateParts, type ProactiveOpportunity, type ProactiveTriggerController } from "./proactive-trigger";
+import { conversationExamples, draftProblem, openingCue, openingDirection, revisionInstruction } from "./conversation-opening";
 import { runProactiveModel } from "./proactive-model";
 import { DEFAULT_PROACTIVE_DAILY_LIMIT, DEFAULT_PROACTIVE_TARGET_SCORE, normalizeProactiveDensity } from "../../shared/preferences";
 import { COMPANION_PRESENCE_SOURCE, companionPresenceOpportunity } from "./companion-presence";
@@ -136,7 +137,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
     history: ProactiveHistoryTurn[]; ordinary: ProactiveHistoryTurn[]; worldShare: boolean; careStale?: boolean;
     continuityCandidate?: ProactiveCandidate;
     /** Material for the compose step, frozen with the decision prompt. */
-    compose?: { persona: string; personMemory: string; history: ProactiveHistoryTurn[]; timezone: string; replyBurden?: ProactiveCandidate["replyBurden"]; replyFollowup?: boolean; bilibiliVideo?: BilibiliVideoEvidence; sourceContext?: string };
+    compose?: { candidate: ProactiveCandidate; epoch: number; direction: string; persona: string; personMemory: string; history: ProactiveHistoryTurn[]; timezone: string; replyBurden?: ProactiveCandidate["replyBurden"]; replyFollowup?: boolean; bilibiliVideo?: BilibiliVideoEvidence; sourceContext?: string };
     /** 主动自拍：先生成图片，再写配文。 */
     selfie?: { scene: string; conversationId: string };
   } = { history: [], ordinary: [], worldShare: false };
@@ -465,7 +466,14 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
       generationShares.continuityCandidate = candidate;
       if (!thread || initiative.sourceEventId !== thread.opportunity.sourceEventId) generationShares.careStale = true;
     }
-    const sourceContext = thread?.context ?? moment?.summary ?? candidate.momentSummary;
+    const presence = initiative?.source === COMPANION_PRESENCE_SOURCE;
+    const sourceContext = presence ? undefined : thread?.context ?? moment?.summary ?? candidate.momentSummary;
+    const cue = presence && histories.careAllowed ? openingCue({
+      ...histories, now: snapshot.now, localHour: snapshot.localHour, unanswered: state.unansweredCount,
+      questionsToday: state.dailyMessageDate === snapshot.localDate ? state.dailyQuestionCount ?? 0 : 0,
+    }) : undefined;
+    const replyBurden = presence && !cue?.allowQuestion ? "none" : candidate.replyBurden;
+    const direction = openingDirection(histories.proactive, snapshot.now, cue);
     generationDeliveryContext.timezone = snapshot.timezone;
     const memoryConversationId = histories.conversationId ?? historyTarget?.conversationId;
     const memoryScope = target === "local" ? "owner" : generationRecipient?.recipientScope;
@@ -488,11 +496,13 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
     const rememberedAtom = initiative?.source === MEMORY_FOLLOWUP_SOURCE ? personAtoms.find(atom => atom.id === initiative.sourceEventId) : undefined;
     if (initiative?.source === MEMORY_FOLLOWUP_SOURCE && !isMemoryFollowupAtomOpen(rememberedAtom, snapshot.now)) generationShares.careStale = true;
     const channelSystem = target === "local" ? "" : buildChannelSystem(target as RelationshipChannel);
-    const expressionQuery = ["日常聊天 接话", moment?.bilibiliVideo?.title].filter(Boolean).join(" ").slice(0, 300);
+    const conversationStyle = cue?.playful ? "私聊 接梗 打趣 玩笑" : cue ? "日常聊天 分享兴趣 接话" : "日常聊天 接话";
+    const expressionQuery = [conversationStyle, moment?.bilibiliVideo?.title].filter(Boolean).join(" ").slice(0, 300);
     const expression = await selectProactiveExpression(expressionQuery, generationDeliveryContext, target);
     if (expression) generationDeliveryContext.expression = { query: expressionQuery, evidenceKey: expression.evidenceKey };
-    const composeHistory = [...histories.ordinary, ...histories.proactive];
+    const composeHistory = conversationExamples(histories.ordinary, histories.proactive, snapshot.now);
     generationShares.compose = {
+      candidate, epoch: state.proactiveEpoch,
       persona: [buildProactivePersonaPrompt(), channelSystem, PRIVATE_CHAT_EXPRESSION, relationshipContext,
         expression?.text,
         buildRecentPhrasingHint(composeHistory.slice().sort((a, b) => a.at - b.at).map(turn => ({ role: turn.role, content: turn.content })), target === "local" ? companion.relationship.userLabel : undefined)]
@@ -500,7 +510,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
       personMemory: [personMemory, followup || initiative?.source === "user_care" || initiative?.source === MEMORY_FOLLOWUP_SOURCE || standaloneCare ? "" : memoryContext, mentions?.context].filter(Boolean).join("\n\n"),
       history: composeHistory,
       timezone: snapshot.timezone,
-      replyBurden: candidate.replyBurden,
+      replyBurden, direction,
       replyFollowup: initiative?.source === REPLY_FOLLOWUP_SOURCE,
       bilibiliVideo: moment?.bilibiliVideo,
       sourceContext,
@@ -547,7 +557,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
       localNow: new Date(snapshot.now),
       idleSec: snapshot.idleSec,
       unansweredCount: state.unansweredCount,
-      replyBurden: candidate.replyBurden,
+      replyBurden, direction,
       timezone: snapshot.timezone,
       careContext,
       bilibiliVideo: moment?.bilibiliVideo,
@@ -921,37 +931,56 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
             return { kind: "error", reason: "selfie_generation_failed" };
           }
         }
-        // Step two: write the message as an ordinary turn of this private chat.
-        if (generationShares.continuityCandidate && !await hasCurrentReplyFollowupSource(generationShares.continuityCandidate, target))
-          return { kind:"drop",reason:"source_no_longer_current" };
-        if (!await frozenExpressionIsCurrent(generationDeliveryContext, target)) return { kind: "drop", reason: "expression_source_changed" };
-        const composingContextChange = changedContextReason();
-        if (composingContextChange) return { kind: "drop", reason: composingContextChange };
-        const result = await runProactiveModel({
-          settings: vendorSettings,
-          messages: buildProactiveComposeMessages({
-            persona: compose.persona, personMemory: compose.personMemory, history: compose.history,
-            plan: selfie ? `${plan}\n${SELFIE_CAPTION_NOTE}` : plan,
-            localNow: new Date(), timezone: compose.timezone, replyBurden: compose.replyBurden,
-            replyFollowup: compose.replyFollowup,
-            continuity: !!generationShares.continuityCandidate,
-            bilibiliVideo: compose.bilibiliVideo,
-            sourceContext: compose.sourceContext,
-          }),
-          timeoutMs,
-          parse: "message",
-        });
-        if (result.kind === "invalid") return { kind: "error", reason: `compose_${result.reason}` };
-        if (result.kind !== "send") return result;
-        const composedContextChange = changedContextReason();
-        if (composedContextChange) return { kind: "drop", reason: composedContextChange };
-        const prose = video ? bilibiliShareProse(result.text) : result.text;
-        if (compose.replyBurden === "none" && /[?？]|(?:请|记得|记着|一定要)(?:你)?(?:回我|回复|告诉我|说一声)/u.test(prose)) return { kind: "hold", resumeOn: "user_message", reason: "reply_required" };
-        if (!prose) return { kind: "drop", reason: "empty_message" };
-        if (repeatsRecentProactiveMessage(prose, generationShares.history, Date.now(), generationShares.worldShare)) return { kind: "drop", reason: "duplicate_proactive" };
-        if (restatesRecentReply(prose, generationShares.ordinary, Date.now())) return { kind: "drop", reason: "restates_recent_reply" };
-        const text = video ? prose + "\n\n" + bilibiliVideoSource(video) : prose;
-        return { ...result, text, ...(attachments ? { attachments } : {}) };
+        // A single rewrite can change wording, never the plan, source, image or delivery route.
+        let revision: string | undefined;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          if (attempt && (!getProactiveCommitDecision(compose.candidate, compose.epoch).allowed
+            || !await hasCurrentMemoryInitiativeSource(compose.candidate, target)
+            || !await hasCurrentReplyFollowupSource(compose.candidate, target)))
+            return { kind: "drop", reason: "source_no_longer_current" };
+          if (generationShares.continuityCandidate && !attempt && !await hasCurrentReplyFollowupSource(generationShares.continuityCandidate, target))
+            return { kind: "drop", reason: "source_no_longer_current" };
+          if (!await frozenExpressionIsCurrent(generationDeliveryContext, target)) return { kind: "drop", reason: "expression_source_changed" };
+          const composingContextChange = changedContextReason();
+          if (composingContextChange) return { kind: "drop", reason: composingContextChange };
+          if (loadProactiveState().proactiveEpoch !== compose.epoch) return { kind: "drop", reason: "source_no_longer_current" };
+          const result = await runProactiveModel({
+            settings: vendorSettings,
+            messages: buildProactiveComposeMessages({
+              persona: compose.persona, personMemory: compose.personMemory, history: compose.history,
+              plan: selfie ? `${plan}\n${SELFIE_CAPTION_NOTE}` : plan,
+              localNow: new Date(), timezone: compose.timezone, replyBurden: compose.replyBurden,
+              replyFollowup: compose.replyFollowup, direction: compose.direction, revision,
+              continuity: !!generationShares.continuityCandidate,
+              bilibiliVideo: compose.bilibiliVideo,
+              sourceContext: compose.sourceContext,
+            }),
+            timeoutMs,
+            parse: "message",
+          });
+          if (result.kind === "invalid") return { kind: "error", reason: `compose_${result.reason}` };
+          if (result.kind !== "send") return result;
+          const composedContextChange = changedContextReason();
+          if (composedContextChange) return { kind: "drop", reason: composedContextChange };
+          const prose = video ? bilibiliShareProse(result.text) : result.text;
+          if (!prose) return { kind: "drop", reason: "empty_message" };
+          const now = Date.now();
+          if (repeatsRecentProactiveMessage(prose, generationShares.history, now, generationShares.worldShare)) return { kind: "drop", reason: "duplicate_proactive" };
+          if (restatesRecentReply(prose, generationShares.ordinary, now)) return { kind: "drop", reason: "restates_recent_reply" };
+          const problem = draftProblem(prose, generationShares.ordinary, now);
+          if (problem === "pressure" || problem === "meta") return { kind: "drop", reason: "reply_pressure" };
+          if (compose.replyBurden === "none" && /[?？]|(?:请|记得|记着|一定要)(?:你)?(?:回我|回复|告诉我|说一声)/u.test(prose))
+            return { kind: "hold", resumeOn: "user_message", reason: "reply_required" };
+          if (problem) {
+            if (attempt || !(compose.history.length || compose.sourceContext || video || selfie))
+              return { kind: "drop", reason: "formulaic_draft" };
+            revision = revisionInstruction(problem);
+            continue;
+          }
+          const text = video ? prose + "\n\n" + bilibiliVideoSource(video) : prose;
+          return { ...result, text, ...(attachments ? { attachments } : {}) };
+        }
+        return { kind: "drop", reason: "formulaic_draft" };
       },
       // Model failure is fail-closed: the proactive service cancels this
       // attempt instead of sending a generic canned message.
@@ -1072,7 +1101,13 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
                 now: ctx.now, localDate: ctx.localDate, localHour: ctx.localHour, localMinute: ctx.snapshot.localMinute,
                 lastActivity: histories.ordinary.at(-1)?.at,
               });
-              if (presence) opportunities.push(presence);
+              if (presence) {
+                const cue = openingCue({
+                  ...histories, now: ctx.now, localHour: ctx.localHour, unanswered: ctx.state.unansweredCount,
+                  questionsToday: ctx.state.dailyMessageDate === ctx.localDate ? ctx.state.dailyQuestionCount ?? 0 : 0,
+                });
+                opportunities.push(cue?.allowQuestion ? { ...presence, replyBurden: "question" } : presence);
+              }
             }
             if (histories.careAllowed && ctx.state.unansweredCount === 0) {
               const replyFollowup = replyFollowupOpportunity(histories.ordinary, histories.proactive, histories.conversationId,

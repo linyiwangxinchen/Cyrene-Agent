@@ -80,8 +80,8 @@ describe("proactive prompt", () => {
       timezone: TIMEZONE,
     });
     expect(String(messages[0].content)).toContain("[followup_system]");
-    expect(String(messages[0].content)).toContain("这不是催回复的理由");
-    expect(String(messages[0].content)).toContain("不要机械地重复");
+    expect(String(messages[0].content)).toContain("尊重这个停顿");
+    expect(String(messages[0].content)).toContain("别提等待或猜对方在做什么");
   });
 
   it("asks for strict JSON without tool instructions", () => {
@@ -133,7 +133,7 @@ describe("proactive prompt", () => {
     const system = String(messages[0].content);
     expect(system).not.toContain("[ambient_system]");
     expect(system).toContain("不要从历史里另找一个借口填补频率");
-    expect(system).toContain("只允许分享一件新的、无需回复也成立的小事");
+    expect(system).toContain("只分享独立的新内容");
     expect(system).toContain("不提问、不追问旧话题");
   });
 
@@ -205,7 +205,8 @@ describe("proactive prompt", () => {
     expect(system).toContain("不要把计划写成已经完成");
     expect(system).toContain("缺少具体可分享的信息，就返回 drop");
     expect(system).toContain("可留到用户回来或事情有进展时再说");
-    expect(system).toContain("一句无需回复也成立的关心或分享就够了");
+    expect(system).toContain("说到想分享的那一点就停");
+    expect(system).not.toMatch(/无需回复|不用回/u);
   });
 });
 

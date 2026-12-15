@@ -405,7 +405,8 @@ describe("Bilibili video shares in the shared lifecycle", () => {
     expect(decisionCall.messages[0].content).toContain("计划只记这个分享点和你想说的感受");
     expect(composeCall.parse).toBe("message");
     expect(composeCall.messages.at(-1).content).toContain("开口就聊那一处细节");
-    expect(composeCall.messages.at(-1).content).toContain("说一句对方不用回也成立的话");
+    expect(composeCall.messages.at(-1).content).toContain("直接分享你的想法，别用问句收尾");
+    expect(composeCall.messages.at(-1).content).not.toContain("不用回");
     const sent = prose + "\n\n" + source;
     expect(appendAssistant).toHaveBeenCalledOnce();
     expect(appendAssistant).toHaveBeenCalledWith({ message: { role: "assistant", content: sent }, roundId: "proactive" });
@@ -548,6 +549,41 @@ describe("world initiative in the shared lifecycle", () => {
     await tick(NOW + 20 * minute);
     await tick(NOW + 21 * minute);
     expect(mocks.runModel).not.toHaveBeenCalled();
+  });
+
+  it.each(["improved", "again", "interrupt", "pressure"] as const)("rechecks one conversational rewrite in the destination, outcome %s", async (mode) => {
+    const chats = await import("../chats/chats-store");
+    const listing = vi.spyOn(chats, "listSessions").mockResolvedValue([{ id: "bound", mode: "chat" }] as Awaited<ReturnType<typeof chats.listSessions>>);
+    const record = vi.spyOn(chats, "getSessionRecord").mockResolvedValue({ id: "bound", mode: "chat" } as Awaited<ReturnType<typeof chats.getSessionRecord>>);
+    const thought = "两个鼓手的话，第二个人是不是也得等四拍才进去呀？";
+    try {
+      mocks.history = [
+        { role: "user", at: NOW - 180 * minute, content: "我最近在学爵士鼓，那首曲子居然有两个鼓手" },
+        { role: "model", at: NOW - 145 * minute, content: "难怪节奏那么密。" },
+      ];
+      random.mockReturnValue(0.9999);
+      setup();
+      mocks.runModel.mockResolvedValueOnce({ kind: "send", text: "爵士鼓合作" })
+        .mockImplementationOnce(async () => {
+          if (mode === "interrupt") lifecycle.proactiveConversationLifecycle.onUserMessage();
+          return { kind: "send", text: mode === "pressure" ? "怎么又不理我？" : "刚想到鼓手的事，你不用回呀。" };
+        })
+        .mockResolvedValueOnce({ kind: "send", text: mode === "again" ? "我再想想，先不吵你。" : thought });
+      await tick(NOW);
+      await tick(NOW + minute);
+      expect(entries().find(o => o.source === "companion_presence")?.replyBurden).toBe("question");
+      expect(mocks.runModel).toHaveBeenCalledTimes(mode === "interrupt" || mode === "pressure" ? 2 : 3);
+      expect(JSON.stringify(mocks.runModel.mock.calls[1][0].messages)).toContain("接着说新的那一点");
+      if (mode === "improved") {
+        const revision = mocks.runModel.mock.calls[2][0];
+        expect(revision.parse).toBe("message");
+        expect(revision.messages.at(-1).content).toContain("替对方安排的结尾");
+        expect(JSON.stringify(revision.messages)).not.toContain("你不用回呀");
+        expect(appendAssistant).toHaveBeenCalledOnce();
+        expect(appendPresentationNext).toHaveBeenCalledWith("bound", "assistant-fixture", expect.any(String), expect.objectContaining({ content: thought }));
+        expect(mocks.loadState().dailyQuestionCount).toBe(1);
+      } else expect(appendAssistant).not.toHaveBeenCalled();
+    } finally { listing.mockRestore(); record.mockRestore(); }
   });
 
   it("can initiate a grounded private conversation after two unanswered messages in active mode", async () => {
