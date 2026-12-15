@@ -5,6 +5,79 @@ Cyrene-Agent 的版本变更记录。格式参考 [Keep a Changelog](https://kee
 
 > 本文件由 `pnpm run release` 生成，请勿手工编辑；需要调整措辞请改写对应的提交信息。
 
+## [2.0.0](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7...v2.0.0) (2026-12-15)
+
+### 新增
+
+* **表达学习:** 从贴吧与视频对话中归纳可迁移的接话习惯 ([817d98d](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/817d98d883f73cb46aceaf69d98e81c1b8f8f225))
+* **表达学习:** 支持从历史阅读记录补学表达 ([639e6b3](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/639e6b338e67df0fafe23b255c65a303c5a90332))
+* **对话学习:** 根据个人反馈调整跨场景接话节奏 ([7da851d](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/7da851db15d1e23f485867f763da6b2d8dca67fe))
+* **工作区:** 保持后台任务运行并在重返会话时恢复状态 ([a50e626](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/a50e6263a3ffb5cd318bcf758ba4b241b045c4ae))
+* **工作区:** 在侧栏预览图片、音视频和表格 ([a9cf7c9](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/a9cf7c997495f3e59e64581bccea5b143ce20223))
+* **会话交互:** 完善聊天状态与工作插件协作 ([289df9e](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/289df9e12e91aeb0e07bc8ce9704a840ab490e03))
+* **会话交互:** 完善自然聊天与跨模式协作 ([5b37de6](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/5b37de61aca1491a38211d854d6863150a7d8be7))
+* **记忆:** 添加魔搭本地模型一键配置 ([5a62ede](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/5a62edea4b50aee3df171308ee35c559029a5aa3))
+* **技能:** 支持任务自主检索和按权限安装经校验的技能 ([4164531](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/41645315d06c325fc7d1c6121ccfb9cccde669a9))
+* **角色交互:** 完善昔涟的判断接话与经验学习 ([db9ccca](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/db9cccadfea73e9e98c2e33c7b9e46355034559e))
+* **模型调用:** 拆分统一的主模型调用和独立的 GPT Image 成图服务 ([3e67188](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/3e671888d4c8a70cef4bb29fba6f2bfe15551faf))
+* **模型调用:** 自动跟随 Codex 稳定版并在连接测试与回复中显示服务商错误原文 ([d59d202](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/d59d20244c300f6111bcb3433346a2467397ed14))
+* **模型兼容:** 引入上游 Astra 和 MiniMax 协议适配 ([e789ece](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/e789ececdb1e2898d38d37b63f7ff921ee2b6334))
+* **模型设置:** 自动读取各接口的可用模型并保留手动配置 ([561b15a](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/561b15aaa4a0d8128ae0656dee1a7d6838222a9e))
+* **陪伴:** 改善视频分享并增加贴吧随机巡游 ([f72cfef](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/f72cfefb4dc53349b2885eb43f3ec4743f942805))
+* **陪伴交互:** 完善角色连续性与跨端互动 ([848bf8a](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/848bf8a6a4b45db84ce92d503f441cdb0323e47e))
+* **陪伴:** 完善昔涟的对话连续性 ([d989ff6](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/d989ff68e1d4270936514158db6142d8d65cd402))
+* **任务表达:** 为工作与代码回复加入昔涟风格 ([3053550](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/3053550097701104e25d70e56eb7e86883d60492))
+* **任务引导:** 支持在工作、编程与学习任务中直接插话 ([5360038](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/5360038400e783120ab40a489c22492d3683928a))
+* **任务执行:** 根据工具回执跟踪进展并处理重复调用 ([65b8f1e](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/65b8f1e32f0962140216896d0a297f558c121548))
+* **设置:** 按用途整理面板并支持搜索直达具体控件 ([aa1564b](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/aa1564b729d424610623da8a1e921da51e7a7b9d))
+* **事件记忆:** 结合原话时间和证据强度区分改口与临时例外 ([045f7be](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/045f7be48280a778c5bb7b9bb4274b3a4a83ef04))
+* **文件操作:** 支持从回复的文件变更列表右键打开和定位 ([d541d91](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/d541d9116cac84c1aa4ad66511d5e48c33149d21))
+* **昔涟:** 让原著经历与日常相处延续到后续对话 ([e7ef3bc](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/e7ef3bc24512be2fc77c56458c8526b3fae5398b))
+* **相处记忆:** 沿原会话中的称呼和事件回想事情的来龙去脉 ([dbf3341](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/dbf33418f6347295026e58a236aa66a14e32253a))
+* **语音合成:** 接入 AI Hobbyist 本地角色语音并支持情感切换 ([d4ddba2](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/d4ddba2f1be97990fc215fa738867240009b904b))
+* **长期记忆:** 完善可追溯的跨会话回忆 ([826c16d](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/826c16da5ca953976bfcb91ffb50f2562558d76a))
+* **主动聊天:** 从私聊接续兴趣并在发送前收住客套和催促 ([f581db3](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/f581db3ff223eb0ddde9aaf7b29c2f8622538a45))
+* **主动聊天:** 增加聊天停顿后的主动追问 ([87bae14](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/87bae141c7b1f3b8daef883deff79d3255e7e93f))
+* **主动陪伴:** 完善主动联系的频率与时间上下文 ([4912eba](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/4912ebaae96fb3a1cc7e575634ed2cf42bfd8f9d))
+
+### 修复
+
+* **办事经验:** 接通文件写入和测试复验的学习证据 ([6a37159](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/6a3715910a23aefbd9a73d030e5d823ddd7ff5a2))
+* **飞书:** 修复连接重试状态并显示失败原因 ([24d310d](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/24d310d00e53c84fa7b8f8e9848240264d64b3b3))
+* **工作区权限:** 恢复受限程序执行档位 ([b13fd20](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/b13fd2055fd0ccf2a4ca37b6197e8e07ba3784cb))
+* **工作区执行:** 修复子任务 Shell 与运行时目录授权 ([ac87fab](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/ac87fab389cd70b2e5d64a2e014b6cea5034f2ad))
+* **会话运行:** 在断流和临时故障后安全恢复模型与工具调用 ([7ba58bc](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/7ba58bcd0c415ca700788be4ca37f38e78790da8))
+* **记忆:** 读取脱敏后的模型错误摘要并限制日志输出 ([78f5acd](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/78f5acd7e54254d1a25c12ae71454cacb5a737a4))
+* **记忆:** 恢复自动整理并接入渠道私聊 ([be09d4b](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/be09d4b257cb8ac9e26f917f4d561c9344b3204d))
+* **记忆:** 修复向量索引同步与旧会话查阅 ([1329fe6](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/1329fe64c7d3f139e353926466f242f8956bcb7d))
+* **技能:** 根据实时权限展示安装选项和执行结果 ([ea4cc5f](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/ea4cc5f932bf2d8559f76ba22501054aec66edeb))
+* **跨会话通知:** 修复手机渠道投递与重连回执 ([85ca5fc](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/85ca5fce7c1a9b415ed03cbfab6350eadfbb7bfe))
+* **聊天:** 修复主动消息与手机私聊表达 ([ae27e21](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/ae27e216ebec425505a6f338abeac90caafc902e))
+* **模型调用:** 按设置重试中断或上游失败的模型响应 ([8811fef](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/8811fef0f21f5cc5f9b980d1dbf06177629f8faa))
+* **模型调用:** 隔离异常中的请求和响应并保留流式重试信号 ([d84a4c4](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/d84a4c48acf5207fb1193be4e830a8d2422ef8ab))
+* **模型调用:** 修复流式中转与客户端兼容配置 ([4561717](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/45617175fda286b572af319098a8644b7c969a9f))
+* **模型设置:** 在窄屏完整显示兼容版本并支持复制服务商错误原文 ([765571f](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/765571f7ace4b20d447a071ffb80ada34af01520))
+* **模型:** 修复跨模式上下文超限及压缩后续答 ([ac9d34f](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/ac9d34fa9ff0cb650fc76d8287b47291b2d133d0))
+* **上下文:** 修复 DeepSeek Messages 压缩响应解析 ([683c7a9](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/683c7a96f00ff9ed09a576f9e417797b9bd40a36))
+* **上游同步:** 修复渠道竞态与任务恢复并更新模型兼容 ([76ab593](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/76ab5933a7845d30f0c535a21dec002b2b93fb5d))
+* **设置:** 统一响应式标题与记忆图谱导航 ([27c968b](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/27c968b11dda04cdc4dc8898ed3ae74c1b90a495))
+* **数据迁移:** 保护冲突备份失败时的原始数据 ([d17968b](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/d17968be2d8b0c7ab082084bf1f09991a50ce62e))
+* **网页连接:** 恢复断线期间的事件并核对丢失的请求回执 ([998467d](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/998467d254dc89bdead834adf484509bffa00fbf))
+* **网页聊天:** 让联想接话参考同一私聊的近期对话 ([f372544](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/f372544d3869c78512ac6a12866aadeebd6076fc))
+* **文件预览:** 识别二进制变更并展示 Office 文档正文 ([73168b4](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/73168b45e08bde8ffa65be55e08c2440bb05e92d))
+* **运行时:** 修复模型响应诊断与沙箱初始化恢复 ([457cf49](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/457cf499fd12417c912c2ffc6b65f91fed6ea9cb))
+* **QQ机器人:** 修复凭证保存与官方网关测试 ([cb811c1](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/cb811c129c0a58a3d1c55139514a25408da61485))
+* **QQ机器人:** 支持沙箱收发并提示白名单拦截 ([aa1c2a8](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/aa1c2a85b423da6b75efb726f40fb3aa424df4a2))
+
+### 性能
+
+* **聊天记录:** 按页读取持久化消息并校验后台恢复 ([b2b712d](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/b2b712d557f2bf7d907e434cc33df040efd1f6bb))
+
+### 构建
+
+* **发行包:** 支持在 Ubuntu 上构建 CentOS 7 便携服务 ([ccf2e72](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/ccf2e72d0c4802d467ead1a65cc7611936237667))
+* **模拟器:** 对齐会话核心的严格类型检查 ([109f32d](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/109f32dccdd2b3c0429eb17ead52057f608b14df))
+
 ## [1.3.7-27](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7-26...v1.3.7-27) (2026-12-15)
 
 ### 新增
