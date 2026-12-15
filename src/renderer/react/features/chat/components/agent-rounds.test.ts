@@ -21,6 +21,19 @@ function tool(
 }
 
 describe("agent round presentation", () => {
+  it("shows the skill lifecycle and never counts refused installs as completed", () => {
+    const round = startAgentRound([], "round-0", 100)[0];
+    expect(resolveAgentRoundTitle(round, [tool("a", "skill_discover", "running")])).toBe("昔涟正在查找技能");
+    const completed = finishAgentRound([round], "round-0", 200)[0];
+    expect(resolveAgentRoundTitle(completed, [
+      tool("a", "skill_discover"), tool("b", "skill_acquire"), tool("c", "invoke_skill"),
+      tool("d", "skill_install", "error"),
+    ])).toBe("昔涟已完成 · 查找技能 1 次 · 安装 1 项技能 · 加载技能 1 次 · 1 项失败");
+    expect(describeToolExecution({
+      ...tool("a", "skill_acquire"), argsText: JSON.stringify({ id: "frontend-design" }),
+    })).toMatchObject({ label: "安装技能", detail: "frontend-design" });
+  });
+
   it("keeps terminal error text attached to the interrupted active round", () => {
     expect(createRoundProcessMessage("error-1", "模型请求失败", 3, "round-2")).toEqual({
       id: "error-1",

@@ -258,13 +258,7 @@ function isValidLevel(value: unknown): value is AgentFileAccessLevel {
   return value === "project-read-only" || value === "read-only" || value === "scoped" || value === "per-action" || value === "full";
 }
 
-/**
- * 一站式权限检查：根据当前档位 + 工具危险等级，决定执行/审批/拒绝。
- * - allow → 返回 true
- * - ask   → 触发审批，等用户回应
- * - deny  → 返回 false
- */
-export async function checkPermission(input: {
+interface PermissionCheckInput {
   toolId: string;
   toolName: string;
   toolDescription: string;
@@ -281,8 +275,12 @@ export async function checkPermission(input: {
   bypassBasePolicy?: boolean;
   /** 工具声明必须逐次审批：任何档位、allow_all 渠道都不能跳过；无交互界面时直接拒绝。 */
   requireApproval?: boolean;
-}): Promise<{ allowed: boolean; reason?: string; needsApproval?: boolean; denialCode?: "git_scoped_write" }> {
-  if (input.signal?.aborted) throw createAbortError();
+}
+
+/** Query the same live policies as execution, without requesting or granting approval. */
+export function currentToolPermission(input: Pick<PermissionCheckInput,
+  "toolId" | "risk" | "effect" | "bypassBasePolicy" | "bypassCompanionApproval" | "requireApproval"
+>): { level: AgentFileAccessLevel; policy: "allow" | "ask" | "deny"; companionDenied: boolean } {
   const level = currentLevel;
   const profile = getRelationshipStore().getControls().permissions;
   const companionPolicy = companionToolPolicy(profile, input);
@@ -294,11 +292,24 @@ export async function checkPermission(input: {
   const extra = allowConfiguredAction && companionPolicy === "ask" && !input.requireApproval
     ? "inherit"
     : companionPolicy;
-  if (extra === "deny") return { allowed: false, reason: "昔涟能力限制已暂停或禁止此工具，请在昔涟设置中查看。" };
+  if (extra === "deny") return { level, policy: "deny", companionDenied: true };
   const basePolicy = input.bypassBasePolicy ? "allow" : policyFor(level, input.risk);
   const policy = basePolicy === "deny"
     ? "deny"
     : extra === "ask" || input.requireApproval ? "ask" : basePolicy;
+  return { level, policy, companionDenied: false };
+}
+
+/**
+ * 一站式权限检查：根据当前档位 + 工具危险等级，决定执行/审批/拒绝。
+ * - allow → 返回 true
+ * - ask   → 触发审批，等用户回应
+ * - deny  → 返回 false
+ */
+export async function checkPermission(input: PermissionCheckInput): Promise<{ allowed: boolean; reason?: string; needsApproval?: boolean; denialCode?: "git_scoped_write" }> {
+  if (input.signal?.aborted) throw createAbortError();
+  const { level, policy, companionDenied } = currentToolPermission(input);
+  if (companionDenied) return { allowed: false, reason: "昔涟能力限制已暂停或禁止此工具，请在昔涟设置中查看。" };
   console.log(LOG_PREFIX, "checkPermission:", input.toolId, "risk=" + input.risk, "level=" + level, "→", policy);
 
   if (policy === "allow") return { allowed: true };
@@ -309,7 +320,7 @@ export async function checkPermission(input: {
     if (gitReason) return { allowed: false, reason: gitReason, denialCode: "git_scoped_write" };
     return {
       allowed: false,
-      reason: "当前档位「" + ACCESS_LEVEL_LABEL[level] + "」不允许此操作（risk=" + input.risk + "）。请到设置 → 昔涟 → 本地文件权限提升档位。",
+      reason: "当前档位「" + ACCESS_LEVEL_LABEL[level] + "」不允许此操作（risk=" + input.risk + "）。可在设置 → 工具配置中查看当前权限。",
     };
   }
   if (input.allowPrompt === false) {

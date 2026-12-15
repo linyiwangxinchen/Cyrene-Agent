@@ -25,9 +25,14 @@ export function isSkillAllowedForRun(id: string, allowedSkillIds?: ReadonlySet<s
 
 const pageProperty = { type: "integer", minimum: 1, description: "从 1 开始的页码。仅在需要继续阅读时使用返回的下一页。" } as const;
 
+function validPage(text: string, size: number, page: number): boolean {
+  return Number.isSafeInteger(page) && page >= 1 && (page === 1 || (page - 1) * size < text.length);
+}
+const PAGE_ERROR = "[错误] [E_SKILL_PAGE] 页码超出范围。";
+
 export function documentPage(text: string, size: number, page: number): string {
+  if (!validPage(text, size, page)) return PAGE_ERROR;
   const start = (page - 1) * size;
-  if (!Number.isSafeInteger(page) || page < 1 || start >= text.length && page !== 1) return "[E_SKILL_PAGE] 页码超出范围。";
   const boundary = (i: number) => i > 0 && /[\uDC00-\uDFFF]/u.test(text[i] ?? "") ? i - 1 : i;
   const part = text.slice(boundary(start), boundary(start + size));
   if (text.length <= size) return part;
@@ -103,19 +108,20 @@ export function registerSkillTools(): void {
     execute: async (args, ctx?: ToolContext) => {
       const id = String(args.skill_id || "");
       if (!isSkillAllowedForRun(id, ctx?.allowedSkillIds, ctx?.skillSession)) {
-        return `[invoke_skill] E_SKILL_UNAVAILABLE_IN_MODE: ${id}`;
+        return `[拒绝] [invoke_skill] E_SKILL_UNAVAILABLE_IN_MODE: ${id}`;
       }
       const skill = skillRegistry.getById(id);
       if (!skill || !skill.enabled || !skillRegistry.isAvailable(id)) {
         const available = skillRegistry.getEnabled().filter(s => isSkillAllowedForRun(s.id, ctx?.allowedSkillIds, ctx?.skillSession))
           .map(s => s.id).join(", ") || "(无)";
-        return `[invoke_skill] skill not found: ${id}。可用 skill: ${available}`;
+        return `[错误] [invoke_skill] skill not found: ${id}。可用 skill: ${available}`;
       }
       const body = skillRegistry.getBody(id);
       if (body === null) {
-        return `[invoke_skill] 读取 skill 正文失败: ${id}`;
+        return `[错误] [invoke_skill] 读取 skill 正文失败: ${id}`;
       }
       const page = Number(args.page ?? 1);
+      if (!validPage(body, SKILL_BODY_MAX_CHARS, page)) return PAGE_ERROR;
       const refList = page === 1 && skill.references.length > 0
         ? `\n\n可用 references（需要详情时调 read_skill_reference 读取）：\n${skill.references.map(r => "- " + r).join("\n")}`
         : "";
@@ -153,11 +159,11 @@ export function registerSkillTools(): void {
       const id = String(args.skill_id || "");
       const ref = String(args.ref || "");
       if (!isSkillAllowedForRun(id, ctx?.allowedSkillIds, ctx?.skillSession)) {
-        return `[read_skill_reference] E_SKILL_UNAVAILABLE_IN_MODE: ${id}`;
+        return `[拒绝] [read_skill_reference] E_SKILL_UNAVAILABLE_IN_MODE: ${id}`;
       }
       const skill = skillRegistry.getById(id);
       if (!skill || !skill.enabled || !skillRegistry.isAvailable(id)) {
-        return `[read_skill_reference] skill not found: ${id}`;
+        return `[错误] [read_skill_reference] skill not found: ${id}`;
       }
       // 去重：同一轮内同一 reference 不重复返回（内容已在对话历史里，再读浪费轮数+token）
       // 主代理与各子任务独立去重，各自的上下文需要各自读取一次。
@@ -170,12 +176,14 @@ export function registerSkillTools(): void {
       }
       const content = skillRegistry.getReference(id, ref);
       if (content === null) {
-        return `[read_skill_reference] 读取失败（ref 不在清单或文件不存在）: ${ref}。可用: ${skill.references.join(", ") || "(无)"}`;
+        return `[错误] [read_skill_reference] 读取失败（ref 不在清单或文件不存在）: ${ref}。可用: ${skill.references.join(", ") || "(无)"}`;
       }
+      if (!validPage(content, SKILL_REF_MAX_CHARS, page)) return PAGE_ERROR;
       const part = documentPage(content, SKILL_REF_MAX_CHARS, page);
-      if (!part.startsWith("[E_SKILL_PAGE]")) reads.add(readKey);
+      reads.add(readKey);
       console.log(LOG_PREFIX, "read_skill_reference:", id, ref, "len=" + content.length);
-      return part;
+      // Keep literal document text (including JSON examples) separate from status markers.
+      return `[已读取 skill 附件]\n${part}`;
     },
   });
 

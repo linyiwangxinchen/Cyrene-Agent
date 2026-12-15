@@ -205,6 +205,7 @@ export function SkillSettingsPanel() {
   const [catalog, setCatalog] = useState<SkillCatalogItem[]>([]);
   const [overrides, setOverrides] = useState<Overrides>({});
   const [policy, setPolicy] = useState<Policy>("manual");
+  const [accessLevel, setAccessLevel] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState("");
   const [notice, setNotice] = useState<{ text: string; error: boolean }>();
@@ -218,12 +219,14 @@ export function SkillSettingsPanel() {
     const seq = ++latest.current;
     const api = window.settings;
     if (!api) throw new Error(t("settingsPage.loadFailed"));
-    const [cat, ov, general] = await Promise.all([
+    const [cat, ov, general, permission] = await Promise.all([
       api.getSkillCatalog(),
       api.getSkillModeOverrides(),
       api.getGeneral(),
+      api.getPermissionLevel?.().catch(() => undefined),
     ]);
     if (seq !== latest.current) return;
+    setAccessLevel(permission?.level);
     setCatalog(cat as SkillCatalogItem[]);
     setOverrides(ov as Overrides);
     setPolicy((general as { skillDiscoveryPolicy?: Policy })?.skillDiscoveryPolicy ?? "manual");
@@ -301,6 +304,10 @@ export function SkillSettingsPanel() {
             <div className="cy-settings-row__copy">
               <strong data-settings-search-id="skillPanel.policy">{t("skillPanel.policy")}</strong>
               <span>{t("skillPanel." + policy + "Hint")}</span>
+            {policy !== "manual" && (accessLevel === "read-only" || accessLevel === "project-read-only") && (
+              <span>{t("skillPanel.readOnlyHint")}</span>
+            )}
+            {policy === "verified" && accessLevel === "per-action" && <span>{t("skillPanel.approvalHint")}</span>}
             </div>
             <SettingsSelect<Policy>
               value={policy}

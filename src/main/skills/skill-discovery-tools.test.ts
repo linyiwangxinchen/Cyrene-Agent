@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as os from "node:os";
+import { executeToolDefinition } from "../orchestrator/tools/registry/tool-executor";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { buildTarball } from "./testing/tarball";
@@ -132,6 +133,66 @@ describe("current-run Skill routing", () => {
     expect(await acquire.execute({ id: "recipe" }, ctx)).toContain("E_SKILL_CONTEXT");
     expect(fetcher).not.toHaveBeenCalled();
   });
+  it("returns only actions available under the live permission level", async () => {
+    const { discover, acquire } = tools();
+    const ctx = session();
+    ctx.skillSession!.installationPolicy = () => "deny";
+    const args = { query: "报告" };
+    const blocked = JSON.parse(await discover.execute(args, ctx));
+    expect(blocked.choices[0]).toMatchObject({ action: "view_only" });
+    expect(blocked.next).toContain("仅供查看");
+    expect(ctx.skillSession!.suggested.size).toBe(0);
+    expect(await executeToolDefinition(acquire, { id: "recipe" }, ctx)).toMatchObject({
+      status: "failed",
+      category: "permission_denied",
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+    ctx.skillSession!.installationPolicy = () => "ask";
+    expect(JSON.parse(await discover.execute(args, ctx)).choices[0]).toMatchObject({
+      action: "skill_acquire",
+      requiresConfirmation: true,
+    });
+    ctx.skillSession!.installationPolicy = () => "deny";
+    expect(await acquire.execute({ id: "recipe" }, ctx)).toContain("E_SKILL_ACCESS_CHANGED");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each(["deny", "ask"] as const)("honors permission changing from allow to %s while downloading", async (level) => {
+    const { discover, acquire } = tools();
+    const ctx = session();
+    ctx.skillSession!.installationPolicy = () => "allow";
+    await discover.execute({ query: "报告" }, ctx);
+    fetcher.mockImplementationOnce(async () => {
+      ctx.skillSession!.installationPolicy = () => level;
+      return archive();
+    });
+    const result = await executeToolDefinition(acquire, { id: "recipe" }, ctx);
+    expect(result.status).toBe("failed");
+    expect(result.output).toContain("E_SKILL_ACCESS_CHANGED");
+    expect(fs.existsSync(path.join(root, "skills", "recipe"))).toBe(false);
+  });
+
+  it("reports untrusted downloads and invalid pages as failures to the dispatcher", async () => {
+    const { discover, acquire } = tools();
+    const ctx = session();
+    await discover.execute({ query: "报告" }, ctx);
+    fetcher.mockImplementationOnce(
+      async () => new Response(buildTarball([{ name: "docs/skills/recipe/SKILL.md", data: "bad" }]))
+    );
+    const result = await executeToolDefinition(acquire, { id: "recipe" }, ctx);
+    expect(result.status).toBe("failed");
+    expect(result.output).toContain("E_SKILL_INTEGRITY");
+    const next = session();
+    await discover.execute({ query: "报告" }, next);
+    expect((await executeToolDefinition(acquire, { id: "recipe" }, next)).status).toBe("succeeded");
+    for (const tool of ["invoke_skill", "read_skill_reference"]) {
+      const args = { skill_id: "recipe", page: 42, ref: "demo.md" };
+      const outcome = await executeToolDefinition(toolRegistry.getById(tool)!, args, next);
+      expect(outcome.status).toBe("failed");
+      expect(outcome.output).toContain("E_SKILL_PAGE");
+    }
+  });
+
   it.each(["review", "manual"] as const)(
     "observes the %s policy before suggesting and when a request is in flight",
     async (policy) => {

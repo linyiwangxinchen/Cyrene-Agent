@@ -11,6 +11,12 @@ import type {
 // 以响应运行时语言切换（t() 不能出现在模块顶层常量里）。
 
 const LIVE_TOOL_LABEL_KEYS: Record<string, string> = {
+  skill_discover: "agentRounds.toolSkillSearch",
+  skill_acquire: "agentRounds.toolSkillInstall",
+  skill_install: "agentRounds.toolSkillInstall",
+  invoke_skill: "agentRounds.toolSkillInvoke",
+  read_skill_reference: "agentRounds.toolSkillReference",
+  skill_write: "agentRounds.toolSkillWrite",
   Read: "agentRounds.liveReadFile",
   Write: "agentRounds.liveWriteFile",
   Edit: "agentRounds.liveEditFile",
@@ -26,6 +32,12 @@ const LIVE_TOOL_LABEL_KEYS: Record<string, string> = {
 };
 
 const TOOL_LABEL_KEYS: Record<string, string> = {
+  skill_discover: "agentRounds.toolSkillSearch",
+  skill_acquire: "agentRounds.toolSkillInstall",
+  skill_install: "agentRounds.toolSkillInstall",
+  invoke_skill: "agentRounds.toolSkillInvoke",
+  read_skill_reference: "agentRounds.toolSkillReference",
+  skill_write: "agentRounds.toolSkillWrite",
   Read: "agentRounds.toolReadFile",
   Write: "agentRounds.toolWriteFile",
   Edit: "agentRounds.toolStrReplace",
@@ -44,6 +56,12 @@ const TOOL_LABEL_KEYS: Record<string, string> = {
 };
 
 const SUMMARY_TOOL_KEYS: Record<string, string> = {
+  skill_discover: "agentRounds.summarySkillSearch",
+  skill_acquire: "agentRounds.summarySkillInstall",
+  skill_install: "agentRounds.summarySkillInstall",
+  invoke_skill: "agentRounds.summarySkillInvoke",
+  read_skill_reference: "agentRounds.summarySkillReference",
+  skill_write: "agentRounds.summarySkillWrite",
   Read: "agentRounds.summaryReadFile",
   Write: "agentRounds.summaryWriteFile",
   Edit: "agentRounds.summaryEditFile",
@@ -126,7 +144,11 @@ export function describeToolExecution(tool: ToolExecutionRecord): ToolExecutionP
   const result = parseToolArgs(tool.result);
   const detail = tool.name === "run_shell"
     ? firstStringArg(args, ["command"])
-    : firstStringArg(args, ["path", "filePath", "file_path", "directory", "dir"]);
+    : tool.name === "skill_acquire" || tool.name === "skill_install" || tool.name === "skill_write"
+      ? firstStringArg(args, ["id"])
+      : tool.name === "invoke_skill" || tool.name === "read_skill_reference"
+        ? firstStringArg(args, ["skill_id"])
+        : firstStringArg(args, ["path", "filePath", "file_path", "directory", "dir"]);
   const label = toolDisplayLabel(tool.name, tool.displayName);
   const action = toolActionLabel(tool.name, tool.displayName);
   const statusText = tool.name === "run_shell" && tool.status === "error" && result?.timedOut === true
@@ -207,7 +229,10 @@ export function applyAgentRoundBoundary(
 function completedSummary(tools: readonly ToolExecutionRecord[]): string[] {
   const successful = tools.filter((tool) => tool.status === "success");
   const counts = new Map<string, number>();
-  for (const tool of successful) counts.set(tool.name, (counts.get(tool.name) ?? 0) + 1);
+  for (const tool of successful) {
+    const id = tool.name === "skill_acquire" ? "skill_install" : tool.name;
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
 
   const facts = Object.entries(SUMMARY_TOOL_KEYS).flatMap(([name, key]) => {
     const count = counts.get(name) ?? 0;

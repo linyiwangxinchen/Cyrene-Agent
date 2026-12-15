@@ -3,7 +3,7 @@ import { app } from "electron";
 import type { BaseEvent } from "@ag-ui/core";
 import type { ToolDefinition } from "../../tools/registry/tool-registry";
 import { resolveEffectKind, toolRegistry } from "../../tools/registry/tool-registry";
-import { checkPermission, type ToolRiskLevel } from "../../../permission";
+import { checkPermission, currentToolPermission, type ToolRiskLevel } from "../../../permission";
 import { isPlanReadOnly } from "../../plan-mode";
 import { contextRefRegistry, extractLastUserQuery, type ToolContext } from "../../tools/registry/tool-context";
 import type { HarnessInput } from "../index";
@@ -111,7 +111,20 @@ export async function prepareToolRuntime(input: {
     resolvedWorkspaceRoot: options.resolvedWorkspaceRoot,
     mode: options.conversationMode,
     allowedSkillIds: options.capabilities?.skillIds,
-    skillSession: { suggested: new Set(), acquired: new Set(), grants: new Map() },
+    skillSession: {
+      suggested: new Set(), acquired: new Set(), grants: new Map(),
+      installationPolicy: (toolId) => {
+        const tool = tools.find((t) => t.id === toolId);
+        if (!tool || !tool.risk || (options.conversationMode === "code" && isPlanReadOnly(threadId))) return "deny";
+        const { policy } = currentToolPermission({
+          toolId, risk: tool.risk, effect: tool.effectKind,
+          requireApproval: tool.requiresApproval === true,
+          bypassBasePolicy: options.permissionMode === "allow_all",
+          bypassCompanionApproval: options.bypassCompanionApproval,
+        });
+        return policy === "ask" && options.allowPermissionPrompt === false ? "deny" : policy;
+      },
+    },
     permissionMode: options.permissionMode,
     channelContext: options.channelContext,
     allowUserInteraction: options.harnessInteractiveTools,

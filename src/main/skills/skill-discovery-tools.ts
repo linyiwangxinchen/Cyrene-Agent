@@ -107,12 +107,12 @@ export function createDiscoveryTools(
       required: ["query"],
     },
     execute: async (args, ctx) => {
-      if (!foreground(ctx)) return "[skill_discover] E_SKILL_CONTEXT: 仅当前 Work 或 Code 主任务可以搜索。";
+      if (!foreground(ctx)) return "[拒绝] [skill_discover] E_SKILL_CONTEXT: 仅当前 Work 或 Code 主任务可以搜索。";
       const prefs = preferences(deps);
       if (prefs.skillDiscoveryPolicy === "manual" || prefs.toolModeOverrides?.skill_discover?.[ctx.mode] === false)
-        return "[skill_discover] E_SKILL_DISABLED: 已关闭自动发现。";
+        return "[拒绝] [skill_discover] E_SKILL_DISABLED: 已关闭自动发现。";
       const query = typeof args.query === "string" ? args.query.trim() : "";
-      if (!query || query.length > 180) return "[skill_discover] E_SKILL_QUERY: 请给出简短的领域或方法。";
+      if (!query || query.length > 180) return "[错误] [skill_discover] E_SKILL_QUERY: 请给出简短的领域或方法。";
       try {
         const found = await searchSkills({
           query,
@@ -128,37 +128,49 @@ export function createDiscoveryTools(
           live.skillDiscoveryPolicy === "manual" ||
           live.toolModeOverrides?.skill_discover?.[ctx.mode] === false
         )
-          return "[skill_discover] E_SKILL_DISABLED: 搜索已取消。";
+          return "[拒绝] [skill_discover] E_SKILL_DISABLED: 搜索已取消。";
         const blocked = blockedIds(ctx, live);
         const choices = found.candidates
           .filter((s) => !blocked.has(s.id))
           .map((s) => {
             const info = { id: s.id, summary: s.summary };
             if (s.source === "installed") return { ...info, action: "invoke_skill", skill_id: s.id };
-            const verified =
-              s.automatic &&
-              live.skillDiscoveryPolicy === "verified" &&
-              !ctx.readOnly &&
-              live.toolModeOverrides?.skill_acquire?.[ctx.mode] !== false &&
-              ctx.skillSession.acquired.size < CAP;
+            const verified = s.automatic && live.skillDiscoveryPolicy === "verified";
+            const action = verified ? "skill_acquire" : "skill_install";
+            const permission = ctx.skillSession.installationPolicy?.(action) ?? (verified ? "allow" : "ask");
+            if (
+              ctx.readOnly ||
+              permission === "deny" ||
+              live.toolModeOverrides?.[action]?.[ctx.mode] === false ||
+              (verified && (ctx.skillSession.acquired.has(s.id) || ctx.skillSession.acquired.size >= CAP))
+            ) {
+              return {
+                ...info,
+                action: "view_only",
+                reason: "此任务当前不可安装该技能。继续用已有方法，不改用其他工具安装。",
+              };
+            }
             if (verified) ctx.skillSession.suggested.add(s.id);
             return {
               ...info,
               from: s.source,
               source: s.repository + "/" + s.path,
               ref: s.commit,
-              action: verified ? "skill_acquire" : "skill_install",
-              requiresConfirmation: !verified,
+              action,
+              requiresConfirmation: !verified || permission === "ask",
             };
           });
         return JSON.stringify({
           choices,
           ...(found.unavailable ? { note: "部分在线目录暂时不可用或被限流，已保留可用结果。不要反复请求。" } : {}),
-          next: choices.length
-            ? "只选与目标直接相关的一项。安装后用 invoke_skill 加载，再继续用户任务。"
-            : args.online === true
-              ? "没有匹配项，继续用已有方法。"
-              : "可换领域关键词或使用 online=true 搜索一次。",
+          next:
+            choices.length && choices.every((c) => c.action === "view_only")
+              ? "当前结果仅供查看，继续用已有能力完成任务。"
+              : choices.length
+                ? "只选与目标直接相关的一项。安装后用 invoke_skill 加载，再继续用户任务。"
+                : args.online === true
+                  ? "没有匹配项，继续用已有方法。"
+                  : "可换领域关键词或使用 online=true 搜索一次。",
         });
       } catch (e) {
         return error("skill_discover", e);
@@ -182,7 +194,7 @@ export function createDiscoveryTools(
     },
     execute: async (args, ctx) => {
       if (!foreground(ctx) || ctx.readOnly || ctx.signal?.aborted)
-        return "[skill_acquire] E_SKILL_CONTEXT: 只能在可写的 Work 或 Code 主任务安装。";
+        return "[拒绝] [skill_acquire] E_SKILL_CONTEXT: 只能在可写的 Work 或 Code 主任务安装。";
       const id = typeof args.id === "string" ? args.id : "";
       const { skillSession: session } = ctx;
       if (
@@ -190,13 +202,17 @@ export function createDiscoveryTools(
         !session.suggested.has(id) ||
         !SKILL_DIRECTORY.some((s) => s.id === id && s.digest)
       )
-        return "[skill_acquire] E_SKILL_NOT_SUGGESTED: 仅接受本轮 skill_discover 推荐的已校验 id。";
+        return "[拒绝] [skill_acquire] E_SKILL_NOT_SUGGESTED: 仅接受本轮 skill_discover 推荐的已校验 id。";
       if (session.grants.get(id)?.()) return "[skill_acquire] 已可以用 invoke_skill 加载 " + id;
       if (session.acquired.has(id) || session.acquired.size >= CAP)
-        return "[skill_acquire] E_SKILL_LIMIT: 本轮已尝试安装，请继续使用现有能力。";
+        return "[拒绝] [skill_acquire] E_SKILL_LIMIT: 本轮已尝试安装，请继续使用现有能力。";
+      const initial = session.installationPolicy?.("skill_acquire") ?? "allow";
       const stillAllowed = () => {
         const prefs = preferences(deps);
+        const current = session.installationPolicy?.("skill_acquire") ?? "allow";
         return (
+          initial !== "deny" &&
+          (current === "allow" || (current === "ask" && initial === "ask")) &&
           prefs.skillDiscoveryPolicy === "verified" &&
           prefs.toolModeOverrides?.skill_acquire?.[ctx.mode] !== false &&
           prefs.toolModeOverrides?.skill_discover?.[ctx.mode] !== false &&
@@ -206,7 +222,7 @@ export function createDiscoveryTools(
           !skillRegistry.getById(id)
         );
       };
-      if (!stillAllowed()) return "[skill_acquire] E_SKILL_ACCESS_CHANGED: 该技能已存在或当前不可安装。";
+      if (!stillAllowed()) return "[拒绝] [skill_acquire] E_SKILL_ACCESS_CHANGED: 该技能已存在或当前不可安装。";
       session.acquired.add(id);
       try {
         const result = await installDirectorySkill({

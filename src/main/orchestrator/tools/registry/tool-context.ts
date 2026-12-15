@@ -65,6 +65,8 @@ export interface ToolContext {
     suggested: Set<string>;
     acquired: Set<string>;
     grants: Map<string, () => boolean>;
+    /** Live hint only. The dispatcher still checks and requests approval before execution. */
+    installationPolicy?: (id: "skill_acquire" | "skill_install") => "allow" | "ask" | "deny";
   };
   /** 本轮工具执行权限策略；allow_all 仅用于用户显式开启的无审批渠道。 */
   permissionMode?: "normal" | "allow_all";

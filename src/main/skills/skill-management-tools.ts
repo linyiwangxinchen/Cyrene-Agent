@@ -23,17 +23,17 @@ export interface SkillManagementDeps {
 }
 
 function formatError(toolId: string, error: unknown): string {
-  if (error instanceof SkillAuthoringError) return `[${toolId}] ${error.code}: ${error.message}`;
+  if (error instanceof SkillAuthoringError) return `[错误] [${toolId}] ${error.code}: ${error.message}`;
   if ((error as Error)?.name === "AbortError" || (error as Error)?.name === "TimeoutError") {
-    return `[${toolId}] E_SKILL_FETCH_ABORTED: 网络请求超时或已取消。`;
+    return `[错误] [${toolId}] E_SKILL_FETCH_ABORTED: 网络请求超时或已取消。`;
   }
-  return `[${toolId}] 失败: ${error instanceof Error ? error.message : String(error)}`;
+  return `[错误] [${toolId}] 失败: ${error instanceof Error ? error.message : String(error)}`;
 }
 
 /** 无交互界面的运行（渠道后台、定时任务、子任务）不执行，审批不能被绕过。 */
 function rejectWithoutUser(toolId: string, ctx?: ToolContext): string | null {
   if (ctx?.allowUserInteraction === false || ctx?.channelContext || ctx?.readOnly) {
-    return `[${toolId}] E_APPROVAL_REQUIRED: 需要在桌面或 Web 会话里由用户确认后才能修改 Skill，当前运行没有交互界面。`;
+    return `[拒绝] [${toolId}] E_APPROVAL_REQUIRED: 需要在桌面或 Web 会话里由用户确认后才能修改 Skill，当前运行没有交互界面。`;
   }
   return null;
 }
