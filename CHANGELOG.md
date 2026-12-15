@@ -5,6 +5,12 @@ Cyrene-Agent 的版本变更记录。格式参考 [Keep a Changelog](https://kee
 
 > 本文件由 `pnpm run release` 生成，请勿手工编辑；需要调整措辞请改写对应的提交信息。
 
+## [2.0.1](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v2.0.0...v2.0.1) (2026-12-15)
+
+### 修复
+
+* **会话:** 保留历史刷新前当前轮次的服务商错误原文 ([a40a549](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/a40a549245b6d3e94ff689d8ab364cae38eb3f91))
+
 ## [2.0.0](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7...v2.0.0) (2026-12-15)
 
 ### 新增
