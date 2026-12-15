@@ -90,6 +90,58 @@ describe("session runtime presentation state", () => {
     expect(next["session-a"]).toBe(live);
   });
 
+  describe("keeping provider errors on the failed turn during a late session read", () => {
+    const user: ChatMessageItem = { id: "u", role: "user", content: "检查目录" };
+    const diagnostic = { message: "Upstream request failed <b>403</b>", status: 403 };
+    const failure: ChatMessageItem = {
+      id: "a", role: "assistant", content: "", runId: "r1",
+      runStage: { kind: "failed" }, providerError: diagnostic, loading: false,
+    };
+    const state = { current: [user, failure] };
+
+    it("retains the failed segment across repeated reads without touching storage", () => {
+      const stored = [{ ...user }];
+      const first = hydrateSessionMessages(state, "current", stored, false);
+      const next = hydrateSessionMessages(first, "current", stored, false);
+      expect(next.current).toEqual([user, failure]);
+      expect(next.current[0]).toBe(stored[0]);
+      expect(stored).toEqual([user]);
+      expect(hydrateSessionMessages(state, "other", stored, false).other).toEqual([user]);
+    });
+
+    it("discards an earlier loading state and uses the matching terminal checkpoint", () => {
+      const pending: ChatMessageItem = { id: "a", role: "assistant", content: "", loading: true };
+      expect(hydrateSessionMessages(state, "current", [user, pending], false).current).toEqual([user, failure]);
+      const snapshot = { id: "a", role: "assistant" as const, content: "", runId: "r1",
+        runSnapshot: { status: "terminal" as const, terminalStatus: "runtime_error" as const, updatedAt: 123 } };
+      const stored = [user, snapshot];
+      const next = hydrateSessionMessages(state, "current", stored, false).current;
+      expect(next[1]).toMatchObject({ ...snapshot, providerError: diagnostic, runStage: { kind: "failed" } });
+      expect(JSON.stringify(stored)).not.toContain(diagnostic.message);
+    });
+
+    it("does not revive an edited, removed, replaced, completed or unrelated turn", () => {
+      const alternate: ChatMessageItem = { id: "a", role: "assistant", content: "", runId: "r1" };
+      const histories: ChatMessageItem[][] = [
+        [], [{ ...user, id: "new" }], [{ ...user, content: "改口了" }],
+        [user, { ...alternate, id: "other" }], [user, { ...alternate, runId: "r2" }],
+        [user, { ...alternate, content: "已完成" }], [user, { ...alternate, sticker: "smile" }],
+        [user, { ...alternate, runSnapshot: { status: "terminal", terminalStatus: "success", updatedAt: 123 } }],
+        [user, { ...user, id: "new" }],
+      ];
+      for (const history of histories) {
+        expect(hydrateSessionMessages(state, "current", history, false).current).toBe(history);
+      }
+    });
+
+    it("keeps only the latest failed segment after steering", () => {
+      const steer: ChatMessageItem = { role: "user", id: "steer", content: "等等" };
+      const live = { current: [user, steer, failure] };
+      expect(hydrateSessionMessages(live, "current", [user, steer], false).current).toEqual(live.current);
+      expect(hydrateSessionMessages(live, "current", [user], false).current).toEqual([user]);
+    });
+  });
+
   it("reads the active-run record from the real session map", () => {
     const activeRuns = {
       "session-a": { runId: "run-a" },

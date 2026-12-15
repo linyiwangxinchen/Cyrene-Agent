@@ -74,8 +74,37 @@ export function hydrateSessionMessages(
   storedMessages: ChatMessageItem[],
   hasActiveRun: boolean,
 ): Record<string, ChatMessageItem[]> {
-  if (hasActiveRun && state[sessionId]) return state;
-  return { ...state, [sessionId]: storedMessages };
+  const previous = state[sessionId];
+  if (hasActiveRun && previous) return state;
+  return { ...state, [sessionId]: retainTerminalDiagnostic(previous, storedMessages) };
+}
+
+/**
+ * A failed run can end with an interruption and no persisted assistant turn.
+ * A late session read must not erase the UI-only diagnostic. Match both the
+ * owning user turn and the assistant segment, and never write to stored items.
+ */
+function retainTerminalDiagnostic(
+  previous: readonly ChatMessageItem[] | undefined,
+  stored: ChatMessageItem[],
+): ChatMessageItem[] {
+  const failed = previous?.at(-1);
+  if (!failed?.providerError?.message || failed.role !== "assistant" || failed.loading || failed.streaming) return stored;
+  const anchor = previous?.findLast(item => item.role === "user");
+  const user = stored.findLast(item => item.role === "user");
+  if (!anchor || !user || anchor.id !== user.id || anchor.content !== user.content) return stored;
+
+  const tail = stored.at(-1);
+  if (tail === user) return [...stored, failed];
+  if (!tail || tail.role !== "assistant" || tail.id !== failed.id || tail.content || tail.sticker
+    || (tail.runId && failed.runId && tail.runId !== failed.runId)
+    || (tail.runSnapshot?.terminalStatus && tail.runSnapshot.terminalStatus !== "runtime_error")) return stored;
+
+  // The session read can also contain the pre-error, still-loading placeholder.
+  // Keep the settled process records until the store has a terminal snapshot.
+  if (tail.runSnapshot?.status !== "terminal") return [...stored.slice(0, -1), failed];
+  const restored = { ...tail, providerError: failed.providerError, runStage: failed.runStage };
+  return [...stored.slice(0, -1), restored];
 }
 
 export function recoverInterruptedMessage(
