@@ -14,6 +14,7 @@ import { revisit } from "./revisit";
 import { recommendationRecall } from "./recommendation";
 import { readyToTell } from "./return-visit";
 import { lastChat, previousProgress } from "./last-chat";
+import { associatedExperience } from "./associations";
 import { ownWords } from "./own-words";
 
 /** Internal only. Callers pass a host-verified recipient and the final memory switch. */
@@ -139,6 +140,8 @@ export function personalContinuityPrompt(
   }
   const said=ownWords(previous,text,now,timeZone);
   if (said && !view.tastes.some(t=>t && commonSubject(t,said))) return said;
+  const association = associatedExperience(turns,text,conversation,now,timeZone,spontaneous);
+  if (association && !view.tastes.some(t=>t && commonSubject(t,association))) return association;
   const updates = changedSubject(previous,text,now);
   if(updates!==undefined) return updates;
   const threads = projectThreads(turns, now, timeZone);

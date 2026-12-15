@@ -36,6 +36,18 @@ describe("continuity from current visible conversation pairs", () => {
     return store.recordTurn({ mode:"chat", channel:"desktop", privateContext:true, speechScope:"owner", conversationId, companionTurnId:turn,
       sourceEventId:"answer-"+turn, userText, assistantText, cyreneFeeling:"平静", ...patch });
   }
+  it("reconstructs a linked episode after restart and drops a forgotten bridge on the next read",async()=>{
+    const history=["我把旧相机取名叫小枫。","我今天洗了衣服。","小枫的镜头卡住了，送去一家店，店名是蓝桥。","蓝桥说已经修好了，花了两天。"];
+    const records=[];
+    for(const [i,text] of history.entries()) records.push(await append("tr"+i,{userText:text,assistantText:"哦。"}));
+    await db().close();
+    bind();
+    const find=async()=>personalContinuityPrompt(await view(),"还记得那台相机后来怎么样了吗？","first",Date.now());
+    expect(await find()).toContain("花了两天");
+    await store.command({type:"delete_record",id:records[2]!.id,expectedRevision:store.getControls().revision});
+    expect(await find()).not.toContain("花了两天");
+    expect((await view()).turns).toHaveLength(3);
+  });
   it("survives restart with a traceable answer, while keep_user invalidates only the old response", async ()=>{
     await append();
     await db().close();

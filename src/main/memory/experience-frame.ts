@@ -31,7 +31,7 @@ export function describeExperience(quote: string, basis?: MemoryBasis) {
 }
 
 const segmenter = new Intl.Segmenter("zh", {granularity:"word"});
-const generic = new Set(("一杯 那台 那家 最爱 哪儿 叫作 帮我 记不记得 上回 上次 那个 第一 这是 前面 还要 这是 记得 一个 就是 叫做 名字 讨论 这件 上个 似的 那么 一点 其实 这个 其实 变了 最近 这会 还会 经常 记住 提过 之前 提到 平常 往常 通常 经常 因此 今天 昨天 明天 昨晚 现在 以后 以前 后来 最近 当时 之前 还有 不过 开始 最后 过去 今年 这次 那次 那天 这么 怎么 什么 什么样 为什么 哪里 时候 那个 这个 事情 东西 名字 哪里 那个 已经 之前 其实 但是 一下 刚才 还是 不要 不再 有个 现在 刚刚 觉得 想起 有点 似乎 记得 记住 记错 知道 喜欢 讨厌 真的 偏好 平时 最爱 通常 准备 习惯 一直 一起 很多 更喜欢 没有 想要 不是 一般 常用 每天 每周 后来 一直 自己 我们 你们 一个 这些 那些 之前 人家 用户 能不能 需要 说过 提到 继续 还有 然后 结果 到底 那么 本来 打算 因为 如何 干嘛 原来 哪个 最初 现在 经常 可以 应该 这样 最好 总算 完成 最后 我的 选择 从来 最近 换成 换了 改成 变成 about like usually your what that this used when the how did want before myself from because they told have can't today would now previous only").split(" "));
+const generic = new Set(("一杯 那台 那家 最爱 哪儿 叫作 帮我 记不记得 上回 上次 那个 第一 这是 前面 还要 记得 一个 就是 叫做 名字 讨论 这件 上个 似的 那么 一点 其实 这个 变了 最近 这会 还会 经常 记住 提过 之前 提到 平常 往常 通常 因此 今天 昨天 明天 昨晚 现在 以后 以前 后来 当时 还有 不过 开始 最后 过去 今年 这次 那次 那天 这么 怎么 什么 什么样 为什么 哪里 时候 事情 东西 已经 但是 一下 刚才 还是 不要 不再 有个 刚刚 觉得 想起 有点 似乎 记错 知道 喜欢 讨厌 真的 偏好 平时 准备 习惯 一直 一起 很多 更喜欢 没有 想要 不是 一般 常用 每天 每周 自己 我们 你们 这些 那些 人家 用户 能不能 需要 说过 继续 然后 结果 到底 本来 打算 因为 如何 干嘛 原来 哪个 最初 可以 应该 这样 最好 总算 完成 我的 选择 从来 换成 换了 改成 变成 about like usually your what that this used when the how did want before myself from because they told have can't today would now previous only 我把 名叫 取名 起名 改名 店名 说到 昵称 说话").split(" "));
 
 /** Complete words prevent a loose two-character overlap from establishing
  * identity, e.g. “咖啡” vs “咖啡机”. Rare titles and identifiers stay intact. */
