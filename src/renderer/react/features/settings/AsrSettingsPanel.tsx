@@ -1,3 +1,4 @@
+import { ModelCatalogPicker } from "./ModelCatalogPicker";
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, AudioLines, Headphones, LoaderCircle, Mic2, X } from "lucide-react";
 import { siAlibabacloud, siMinimax } from "simple-icons";
@@ -182,6 +183,8 @@ export function AsrSettingsPanel() {
         <div className="cy-settings-section__heading"><h2 data-settings-search-id="settingsPage.asr.localTitle"><Headphones size={18} />{t("settingsPage.asr.localTitle")}</h2><p>填写服务器可访问的 OpenAI 兼容转写接口；可对接 Whisper 等服务。</p></div>
         <Card className="cy-asr-fields">
           <label><span>转写 Endpoint URL</span><SettingsInput aria-label="转写 Endpoint URL" value={values.asrLocalUrl} onChange={event => update("asrLocalUrl", event.target.value)} onBlur={() => flushSecret("asrLocalUrl")} /></label>
+          <ModelCatalogPicker query={{purpose:"transcription",baseUrl:values.asrLocalUrl,apiKey:values.asrLocalKey,allowAnonymous:true}}
+            onPick={choice => update("asrLocalModel",choice.id)} />
           <label><span>ASR 模型</span><SettingsInput aria-label="ASR 模型" value={values.asrLocalModel} onChange={event => update("asrLocalModel", event.target.value)} onBlur={() => flushSecret("asrLocalModel")} /></label>
           <label><span>API Key（可选）</span><SettingsPasswordInput showLabel={t("settingsPage.asr.showSecret")} hideLabel={t("settingsPage.asr.hideSecret")} value={values.asrLocalKey} onChange={event => update("asrLocalKey", event.target.value)} onBlur={() => flushSecret("asrLocalKey")} autoComplete="off" /></label>
         </Card>

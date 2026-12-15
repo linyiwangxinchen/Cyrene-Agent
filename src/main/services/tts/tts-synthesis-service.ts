@@ -241,6 +241,7 @@ export function createTtsSynthesisService(
         endpointUrl: settings.ttsCustomCloudEndpointUrl,
         apiKey: settings.ttsCustomCloudApiKey,
         voiceId: settings.ttsCustomCloudVoiceId,
+        model: settings.ttsCustomCloudModel,
         text: request.speechText,
         speed: settings.ttsSpeed,
         volume: settings.ttsVolume,
@@ -348,7 +349,7 @@ export function createTtsSynthesisService(
             : cfg.ttsEngine === "custom-cloud"
               ? cfg.ttsCustomCloudVoiceId
               : cfg.ttsMinimaxVoiceId,
-        model: cfg.ttsEngine === "mossland" ? cfg.ttsMosslandModel : cfg.ttsMinimaxModel,
+        model: cfg.ttsEngine === "custom-cloud" ? cfg.ttsCustomCloudModel : cfg.ttsEngine === "mossland" ? cfg.ttsMosslandModel : cfg.ttsMinimaxModel,
         baseUrl: cfg.ttsGptsovitsBaseUrl,
         refAudioPath: cfg.ttsGptsovitsRefAudioPath,
         promptText: cfg.ttsGptsovitsPromptText,

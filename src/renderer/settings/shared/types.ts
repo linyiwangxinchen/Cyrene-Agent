@@ -354,6 +354,7 @@ export interface SettingsApi {
   onPlanStateChanged?: (
     callback: (payload: { conversationId: string; state: string }) => void,
   ) => (() => void) | void;
+  discoverModels?: (query: import("../../../shared/model-discovery").ModelCatalogQuery) => Promise<import("../../../shared/model-discovery").ModelCatalogResult>;
   testConnection?: (config: { provider: string; baseUrl: string; model: string; apiKey: string; explicitTransport?: ApiTransport; responsesNative?: boolean; responsesClient?: import("../../../shared/responses-client").ResponsesClientConfig; reasoning?: ReasoningPreference; manualReasoning?: import("../../../shared/manual-reasoning").ManualReasoningConfig }) => Promise<{ ok: boolean; latency: number; sample?: string; error?: string }>;
   previewReasoning?: (config: { provider: string; baseUrl: string; model: string; apiKey: string; explicitTransport?: ApiTransport; responsesNative?: boolean; responsesClient?: import("../../../shared/responses-client").ResponsesClientConfig; reasoning?: ReasoningPreference; manualReasoning?: import("../../../shared/manual-reasoning").ManualReasoningConfig }) => Promise<Record<string, unknown>>;
   testVision?: (config: VisionModelConfig) => Promise<{ ok: boolean; latency: number; sample?: string; error?: string }>;

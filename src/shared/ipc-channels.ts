@@ -151,6 +151,7 @@ export const IPC = {
   SETTINGS_MODEL_PROFILE_SAVE: "settings:model-profiles:save",
   SETTINGS_MODEL_PROFILE_DELETE: "settings:model-profiles:delete",
   SETTINGS_MODEL_PROFILE_SET_DEFAULT: "settings:model-profiles:set-default",
+  SETTINGS_MODELS_DISCOVER: "settings:models:discover",
   SETTINGS_RESPONSES_VERSION: "settings:responses-version",
   SETTINGS_TEST_CONNECTION: "settings:test-connection",
   SETTINGS_PREVIEW_REASONING: "settings:preview-reasoning",

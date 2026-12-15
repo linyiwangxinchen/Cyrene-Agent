@@ -141,6 +141,7 @@ interface SettingsWindowApi extends Pick<import("./settings/shared/types").Setti
   }>;
   saveConfig: (config: Record<string, unknown>) => Promise<unknown>;
   getResponsesVersion?: (force?: boolean) => Promise<import("../shared/responses-client").ResponsesVersionInfo>;
+  discoverModels?: (query: import("../shared/model-discovery").ModelCatalogQuery) => Promise<import("../shared/model-discovery").ModelCatalogResult>;
   testConnection: (config: {
     provider: string;
     baseUrl: string;

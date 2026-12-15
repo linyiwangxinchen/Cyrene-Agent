@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ModelCatalogPicker } from "./ModelCatalogPicker";
 import { imageEndpoint, type ImageGenerationSettings } from "../../../../shared/image-generation";
 import { isValidContextWindowTokens, type VisionModelConfig } from "../../../../shared/vision-model";
 import {
@@ -1036,6 +1037,15 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
                 </div>}
                 <div className="cy-model-field">
                   <span data-settings-search-id="settingsPage.modelSettings.modelList">{t("settingsPage.modelSettings.modelList")}</span>
+                  <ModelCatalogPicker key={activeId ?? "draft"} query={{purpose:"text",baseUrl,apiKey,transport,provider,
+                    responsesClient,allowAnonymous:customMode === "local"}}
+                    configured={models}
+                    onPick={choice => {
+                      if (models.includes(choice.id)) { openEditModelOptionModal(choice.id); return; }
+                      openModelOptionModal(choice.id);
+                      if (choice.contextWindowTokens) setModelOptionContextWindow(String(choice.contextWindowTokens));
+                      if (choice.multimodal !== undefined) setModelOptionMultimodal(choice.multimodal);
+                    }} />
                   <div className="cy-model-list-editor">
                     <Radio.Group
                       className="cy-model-list-options"
@@ -1143,6 +1153,13 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
                   {image.hasApiKey && <Button type="link" size="small" onClick={() => setImage(current =>
                     ({ ...current, enabled: false, apiKey: "", hasApiKey: false, clearApiKey: true }))}>{t("settingsPage.modelSettings.imageGenerationKeyClear")}</Button>}
                 </div>
+                {image.enabled && <ModelCatalogPicker key={"image-"+(activeId ?? "draft")}
+                  query={{purpose:"image",baseUrl:image.baseUrl ?? "",apiKey:image.apiKey,provider:"OpenAI",
+                    imageProfileId:image.hasApiKey && !image.clearApiKey ? activeId : undefined,
+                    transport:imageTarget?.kind === "responses" ? "responses" : "openai",responsesClient:image.responsesClient}}
+                  onPick={choice => setImage(current => ({...current,model:choice.id}))}
+                  onPickHost={imageTarget?.kind === "responses"
+                    ? choice => setImage(current => ({...current,responsesModel:choice.id})) : undefined} />}
                 <label className="cy-model-field">
                   <span data-settings-search-id="settingsPage.modelSettings.imageGenerationModel">{t("settingsPage.modelSettings.imageGenerationModel")}</span>
                   <SettingsInput value={image.model} placeholder="gpt-image-2.5-flare" disabled={!image.enabled}
@@ -1161,6 +1178,11 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
               <div className="cy-model-fields cy-model-fields--two">
                 <label className="cy-model-field"><span>{t("settingsPage.modelSettings.baseUrl")}</span><SettingsInput value={vision.baseUrl} onChange={(event) => setVision((current) => ({ ...current, baseUrl: event.target.value }))} placeholder="https://api.openai.com/v1" /></label>
                 <label className="cy-model-field"><span>{t("settingsPage.modelSettings.apiKey")}</span><SettingsPasswordInput showLabel={t("settingsPage.asr.showSecret")} hideLabel={t("settingsPage.asr.hideSecret")} value={vision.apiKey} onChange={(event) => setVision((current) => ({ ...current, apiKey: event.target.value }))} autoComplete="new-password" /></label>
+                <ModelCatalogPicker query={{purpose:"vision",baseUrl:vision.baseUrl,apiKey:vision.apiKey}}
+                  onPick={choice => {
+                    setVision(current => ({...current,model:choice.id}));
+                    if (!visionContextWindow.trim() && choice.contextWindowTokens) setVisionContextWindow(String(choice.contextWindowTokens));
+                  }} />
                 <label className="cy-model-field"><span data-settings-search-id="settingsPage.modelSettings.visionModel">{t("settingsPage.modelSettings.visionModel")}</span><SettingsInput value={vision.model} onChange={(event) => setVision((current) => ({ ...current, model: event.target.value }))} placeholder="gpt-4o / qwen-vl-max" /></label>
                 <label className="cy-model-field">
                   <span data-settings-search-id="settingsPage.modelSettings.visionContextWindow">{t("settingsPage.modelSettings.visionContextWindow")}</span>

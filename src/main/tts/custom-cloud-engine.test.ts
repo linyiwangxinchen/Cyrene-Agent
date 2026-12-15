@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { buildCustomCloudCacheKey } from "./tts-cache";
 import { synthesize } from "./custom-cloud-engine";
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("custom-cloud-engine synthesize", () => {
@@ -53,6 +55,26 @@ describe("custom-cloud-engine synthesize", () => {
       voiceId: "cyrene-voice",
       format: "mp3",
     });
+  });
+
+  it("isolates model caches and only switches to the speech wire format on explicit opt-in", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: unknown, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return new Response(Buffer.from("ID3fake"), { headers: { "Content-Type":"audio/mpeg" } });
+    }));
+    const voice = { endpointUrl:"https://tts.test/v1/audio/speech",text:"hi",voiceId:"warm",speed:1.2,format:"mp3" as const };
+    const selected = { ...voice, model:"gpt-voice" };
+    await synthesize(voice);
+    await synthesize(selected);
+    await synthesize({ ...selected, endpointUrl:"https://tts.test/custom" });
+    expect(bodies[0]).not.toHaveProperty("model");
+    expect(bodies[0]).toMatchObject({ text:"hi", voiceId:"warm" });
+    expect(bodies[1]).toEqual({ model:"gpt-voice", input:"hi", voice:"warm", speed:1.2, response_format:"mp3" });
+    expect(bodies[2]).toEqual({ ...bodies[0], model:"gpt-voice" });
+    expect(buildCustomCloudCacheKey(voice)).toBe(buildCustomCloudCacheKey({...voice,model:" "}));
+    expect(buildCustomCloudCacheKey(selected)).not.toBe(buildCustomCloudCacheKey(voice));
+    expect(buildCustomCloudCacheKey(selected)).not.toBe(buildCustomCloudCacheKey({...voice,model:"gpt-voice-2"}));
   });
 
   it("parses JSON base64 responses", async () => {

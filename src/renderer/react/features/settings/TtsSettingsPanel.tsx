@@ -1,3 +1,4 @@
+import { ModelCatalogPicker } from "./ModelCatalogPicker";
 import { WebTtsPreview } from "../../../web/WebTtsPreview";
 import { useEffect, useState } from "react";
 import { Alert, Button, Input } from "antd";
@@ -36,6 +37,7 @@ type TtsValues = GsviSettings & {
   ttsGptsovitsTimeoutMs: number;
   ttsCustomCloudEndpointUrl: string;
   ttsCustomCloudApiKey: string;
+  ttsCustomCloudModel: string;
   ttsCustomCloudVoiceId: string;
   ttsCustomCloudFormat: "wav" | "mp3";
   ttsCustomCloudTimeoutMs: number;
@@ -58,7 +60,7 @@ type TtsApi = {
   synthesizeGptsovits: (payload: { baseUrl: string; refAudioPath: string; promptText: string; text: string; format?: "wav" | "mp3" }) => Promise<{ base64: string; format: "wav" | "mp3" }>;
   listGsviModels: (payload: { baseUrl: string; version: string }) => Promise<GsviCatalog>;
   synthesizeGsvi: (payload: GsviSynthesizeRequest) => Promise<TtsSynthesizeResult>;
-  synthesizeCustomCloud: (payload: { endpointUrl: string; apiKey?: string; voiceId?: string; text: string; speed?: number; volume?: number; format?: "wav" | "mp3"; timeoutMs?: number }) => Promise<{ base64: string; format: "wav" | "mp3" }>;
+  synthesizeCustomCloud: (payload: { endpointUrl: string; apiKey?: string; voiceId?: string; model?: string; text: string; speed?: number; volume?: number; format?: "wav" | "mp3"; timeoutMs?: number }) => Promise<{ base64: string; format: "wav" | "mp3" }>;
   synthesizeMimo: (payload: { apiKey: string; voiceAudioPath?: string; text: string; stylePrompt?: string }) => Promise<{ base64: string; format: "wav" }>;
   synthesizeMossland: (payload: { apiKey: string; voiceId: string; text: string; model?: string; format?: MosslandSyncFormat }) => Promise<{ base64: string; format: MosslandSyncFormat }>;
   upload: (apiKey: string, filePath: string, purpose: "voice_clone" | "prompt_audio") => Promise<{ file_id: string }>;
@@ -87,6 +89,7 @@ const defaults: TtsValues = {
   ttsGptsovitsTimeoutMs: 180000,
   ttsCustomCloudEndpointUrl: "",
   ttsCustomCloudApiKey: "",
+  ttsCustomCloudModel: "",
   ttsCustomCloudVoiceId: "",
   ttsCustomCloudFormat: "mp3",
   ttsCustomCloudTimeoutMs: 30000,
@@ -104,7 +107,7 @@ const providerFields: Record<Provider, Array<keyof TtsValues>> = {
   gsvi: Object.keys(DEFAULT_GSVI_SETTINGS) as (keyof GsviSettings)[],
   minimax: ["ttsMinimaxKey", "ttsMinimaxVoiceId"],
   gptsovits: ["ttsGptsovitsBaseUrl", "ttsGptsovitsRefAudioPath", "ttsGptsovitsPromptText", "ttsGptsovitsTimeoutMs"],
-  "custom-cloud": ["ttsCustomCloudEndpointUrl", "ttsCustomCloudApiKey", "ttsCustomCloudVoiceId", "ttsCustomCloudTimeoutMs"],
+  "custom-cloud": ["ttsCustomCloudEndpointUrl", "ttsCustomCloudApiKey", "ttsCustomCloudModel", "ttsCustomCloudVoiceId", "ttsCustomCloudTimeoutMs"],
   mimo: ["ttsMimoKey", "ttsMimoVoiceAudioPath", "ttsMimoStylePrompt"],
   mossland: ["ttsMosslandKey", "ttsMosslandVoiceId", "ttsMosslandModel", "ttsMosslandTestText", "ttsMosslandFormat"],
 };
@@ -311,7 +314,7 @@ export function TtsSettingsPanel() {
         playAudio(result.base64, "wav");
       } else if (provider === "custom-cloud") {
         if (!value.ttsCustomCloudEndpointUrl.trim()) throw new Error(t("settingsPage.tts.missingEndpoint"));
-        const result = await api.synthesizeCustomCloud({ endpointUrl: value.ttsCustomCloudEndpointUrl.trim(), apiKey: value.ttsCustomCloudApiKey.trim(), voiceId: value.ttsCustomCloudVoiceId.trim(), text: testText, speed: value.ttsSpeed, volume: value.ttsVolume, format: value.ttsCustomCloudFormat, timeoutMs: value.ttsCustomCloudTimeoutMs });
+        const result = await api.synthesizeCustomCloud({ endpointUrl: value.ttsCustomCloudEndpointUrl.trim(), apiKey: value.ttsCustomCloudApiKey.trim(), voiceId: value.ttsCustomCloudVoiceId.trim(), model: value.ttsCustomCloudModel.trim() || undefined, text: testText, speed: value.ttsSpeed, volume: value.ttsVolume, format: value.ttsCustomCloudFormat, timeoutMs: value.ttsCustomCloudTimeoutMs });
         playAudio(result.base64, result.format);
       } else if (provider === "mimo") {
         if (!value.ttsMimoKey.trim() || !value.ttsMimoVoiceAudioPath.trim()) throw new Error(t("settingsPage.tts.missingMimo"));
@@ -513,6 +516,12 @@ export function TtsSettingsPanel() {
         <Card className="cy-tts-fields">
           <label><span>{t("settingsPage.tts.endpointUrl")}</span><SettingsInput value={values.ttsCustomCloudEndpointUrl} onChange={(event) => updateProvider("custom-cloud", "ttsCustomCloudEndpointUrl", event.target.value)} /></label>
           <label><span>{t("settingsPage.tts.apiKey")}</span><SettingsPasswordInput showLabel={t("settingsPage.tts.showSecret")} hideLabel={t("settingsPage.tts.hideSecret")} value={values.ttsCustomCloudApiKey} onChange={(event) => updateProvider("custom-cloud", "ttsCustomCloudApiKey", event.target.value)} autoComplete="off" /></label>
+          <ModelCatalogPicker query={{purpose:"speech",baseUrl:values.ttsCustomCloudEndpointUrl,apiKey:values.ttsCustomCloudApiKey}}
+            onPick={choice => updateProvider("custom-cloud","ttsCustomCloudModel",choice.id)} />
+          <label><span>{t("settingsPage.modelSettings.catalogSpeech")}</span>
+            <SettingsInput value={values.ttsCustomCloudModel} placeholder={t("settingsPage.modelSettings.ttsModelHint")}
+              onChange={event => updateProvider("custom-cloud","ttsCustomCloudModel",event.target.value)} />
+          </label>
           <label><span>{t("settingsPage.tts.voiceIdOptional")}</span><SettingsInput value={values.ttsCustomCloudVoiceId} onChange={(event) => updateProvider("custom-cloud", "ttsCustomCloudVoiceId", event.target.value)} /></label>
           <label><span>{t("settingsPage.tts.format")}</span><SettingsSelect ariaLabel={t("settingsPage.tts.format")} value={values.ttsCustomCloudFormat} options={[{ value: "mp3", label: "mp3" }, { value: "wav", label: "wav" }]} onChange={(value) => updateImmediate("ttsCustomCloudFormat", value)} /></label>
           <label><span>{t("settingsPage.tts.timeoutMs")}</span><SettingsInput type="number" min={1} value={values.ttsCustomCloudTimeoutMs} onChange={(event) => updateProvider("custom-cloud", "ttsCustomCloudTimeoutMs", Number(event.target.value))} /></label>

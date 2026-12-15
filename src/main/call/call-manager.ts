@@ -86,7 +86,7 @@ interface CallTtsSettings extends GsviSettings {
   ttsGptsovitsBaseUrl: string; ttsGptsovitsRefAudioPath: string;
   ttsGptsovitsPromptText: string; ttsGptsovitsFormat: "wav" | "mp3";
   ttsGptsovitsTimeoutMs: number;
-  ttsCustomCloudEndpointUrl: string; ttsCustomCloudApiKey: string; ttsCustomCloudVoiceId: string;
+  ttsCustomCloudEndpointUrl: string; ttsCustomCloudApiKey: string; ttsCustomCloudModel?: string; ttsCustomCloudVoiceId: string;
   ttsCustomCloudFormat: "wav" | "mp3"; ttsCustomCloudTimeoutMs: number;
   ttsMimoKey: string; ttsMimoVoiceAudioPath: string; ttsMimoStylePrompt: string;
   ttsMosslandKey?: string; ttsMosslandVoiceId?: string; ttsMosslandModel?: string; ttsMosslandFormat?: "mp3" | "wav";
@@ -333,7 +333,7 @@ async function processFinalTranscript(text: string, generation: number): Promise
           : tts.ttsEngine === "custom-cloud"
             ? tts.ttsCustomCloudVoiceId
             : tts.ttsEngine === "mossland" ? tts.ttsMosslandVoiceId : tts.ttsMinimaxVoiceId,
-        model: tts.ttsEngine === "mossland" ? tts.ttsMosslandModel : tts.ttsMinimaxModel,
+        model: tts.ttsEngine === "custom-cloud" ? tts.ttsCustomCloudModel : tts.ttsEngine === "mossland" ? tts.ttsMosslandModel : tts.ttsMinimaxModel,
         mosslandFormat: tts.ttsMosslandFormat,
         // gptsovits
         baseUrl: tts.ttsGptsovitsBaseUrl,

@@ -1,4 +1,6 @@
 import { responsesVersion } from "../orchestrator/vendors/responses-version";
+import { createModelCatalog } from "./model-discovery";
+import type { ModelCatalogQuery } from "../../shared/model-discovery";
 import { maskImageKey } from "../../shared/image-generation";
 import { maskImageSettings, mergeImageSettings } from "./image-settings-ipc";
 import { registerSurfaceSettingsIpc } from "./surface-settings-ipc";
@@ -226,6 +228,12 @@ export function registerSettingsIpc(deps: SettingsIpcDependencies): void {
     return maskImageSettings(saved);
   });
 
+  const discoverModels = createModelCatalog();
+  ipc.handle(IPC.SETTINGS_MODELS_DISCOVER, (_event, request: ModelCatalogQuery) => {
+    const storedImage = request?.purpose === "image" && request.imageProfileId
+      ? listSavedModelProfiles(getModelSettings()).find(p => p.id === request.imageProfileId)?.imageGeneration : undefined;
+    return discoverModels(request, { storedImage });
+  });
   ipc.handle(IPC.SETTINGS_RESPONSES_VERSION, async (_event, force?: boolean) => responsesVersion.get(force === true));
   ipc.handle(IPC.SETTINGS_TEST_CONNECTION, async (_event, cfg: VendorConfig) => testVendorConnection({ ...cfg, testTimeoutMs: getTimeoutSettings().testTimeout }));
   ipc.handle(IPC.SETTINGS_PREVIEW_REASONING, (_event, cfg: VendorConfig) => {

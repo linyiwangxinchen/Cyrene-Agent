@@ -365,6 +365,7 @@ const settingsApi = {
   saveModelProfile: (profile: unknown) => ipcRenderer.invoke(IPC.SETTINGS_MODEL_PROFILE_SAVE, profile),
   deleteModelProfile: (id: string) => ipcRenderer.invoke(IPC.SETTINGS_MODEL_PROFILE_DELETE, id),
   setDefaultModelProfile: (id: string) => ipcRenderer.invoke(IPC.SETTINGS_MODEL_PROFILE_SET_DEFAULT, id),
+  discoverModels: (query: import("../shared/model-discovery").ModelCatalogQuery) => ipcRenderer.invoke(IPC.SETTINGS_MODELS_DISCOVER, query),
   getResponsesVersion: (force = false) => ipcRenderer.invoke(IPC.SETTINGS_RESPONSES_VERSION, force),
   testConnection: (config: { provider: string; baseUrl: string; model: string; apiKey: string; explicitTransport?: "openai" | "anthropic" | "responses"; responsesNative?: boolean; responsesClient?: import("../shared/responses-client").ResponsesClientConfig; reasoning?: ReasoningPreference; manualReasoning?: import("../shared/manual-reasoning").ManualReasoningConfig }) => ipcRenderer.invoke(IPC.SETTINGS_TEST_CONNECTION, config),
   previewReasoning: (config: { provider: string; baseUrl: string; model: string; apiKey: string; explicitTransport?: "openai" | "anthropic" | "responses"; responsesNative?: boolean; responsesClient?: import("../shared/responses-client").ResponsesClientConfig; reasoning?: ReasoningPreference; manualReasoning?: import("../shared/manual-reasoning").ManualReasoningConfig }) => ipcRenderer.invoke(IPC.SETTINGS_PREVIEW_REASONING, config),
@@ -1042,11 +1043,11 @@ const ttsApi = {
   }) => ipcRenderer.invoke(IPC.TTS_SYNTHESIZE_CACHED_GPTSOVITS, payload),
   // 自定义云端 TTS（固定 HTTP 合约）
   synthesizeCustomCloud: (payload: {
-    endpointUrl: string; apiKey?: string; voiceId?: string; text: string;
+    endpointUrl: string; apiKey?: string; voiceId?: string; model?: string; text: string;
     speed?: number; volume?: number; format?: "wav" | "mp3"; timeoutMs?: number;
   }) => ipcRenderer.invoke(IPC.TTS_SYNTHESIZE_CUSTOM_CLOUD, payload),
   synthesizeCachedCustomCloud: (payload: {
-    endpointUrl: string; apiKey?: string; voiceId?: string; text: string;
+    endpointUrl: string; apiKey?: string; voiceId?: string; model?: string; text: string;
     speed?: number; volume?: number; format?: "wav" | "mp3"; timeoutMs?: number;
     expectedCacheKey?: string;
   }) => ipcRenderer.invoke(IPC.TTS_SYNTHESIZE_CACHED_CUSTOM_CLOUD, payload),

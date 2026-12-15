@@ -128,6 +128,7 @@ export interface GeneralSettings extends GsviSettings {
   // 自定义云端 TTS
   ttsCustomCloudEndpointUrl: string;
   ttsCustomCloudApiKey: string;
+  ttsCustomCloudModel?: string;
   ttsCustomCloudVoiceId: string;
   ttsCustomCloudFormat: "wav" | "mp3";
   ttsCustomCloudTimeoutMs: number;

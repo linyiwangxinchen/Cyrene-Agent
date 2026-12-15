@@ -119,6 +119,24 @@ it("loads roles on demand, cascades reference language and emotion, and reloads 
   expect(input("角色名称").value).toBe("第三角色");
 });
 
+it("discovers voices automatically without changing a hand-entered selection", async () => {
+  loadSettings.mockResolvedValueOnce({ ttsEngine:"gsvi", ttsGsviModelName:"自有音色", ttsGsviEmotion:"闲聊" });
+  vi.useFakeTimers();
+  try {
+    await render();
+    await edit("服务地址", "http://localhost:8001/");
+    await act(async()=>{await vi.advanceTimersByTimeAsync(1300);});
+    expect(listGsviModels).toHaveBeenCalledTimes(1);
+    expect(listGsviModels.mock.calls[0][0].baseUrl).toBe("http://localhost:8001/");
+    expect(saveSettings).not.toHaveBeenCalled();
+    await click("手动填写");
+    expect(input("角色名称").value).toBe("自有音色");
+    expect(input("情感").value).toBe("闲聊");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("retains the existing voice for an empty catalog and still allows loading another version", async () => {
   loadSettings.mockResolvedValueOnce({ ttsEngine: "gsvi", ttsGsviModelName: "手填角色", ttsGsviVersion: "v4" });
   listGsviModels.mockResolvedValueOnce({ ...catalog, version: "v4", models: {} });

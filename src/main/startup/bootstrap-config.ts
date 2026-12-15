@@ -148,6 +148,7 @@ export function bootstrapConfigGetters(ctx: BootstrapConfigContext): void {
         ...normalizeGsviSettings(s),
         ttsCustomCloudEndpointUrl: s.ttsCustomCloudEndpointUrl,
         ttsCustomCloudApiKey: s.ttsCustomCloudApiKey,
+        ttsCustomCloudModel: s.ttsCustomCloudModel,
         ttsCustomCloudVoiceId: s.ttsCustomCloudVoiceId,
         ttsCustomCloudFormat: s.ttsCustomCloudFormat,
         ttsCustomCloudTimeoutMs: s.ttsCustomCloudTimeoutMs,

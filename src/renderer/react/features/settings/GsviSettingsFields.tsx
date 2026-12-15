@@ -1,3 +1,4 @@
+import { isModelAddress } from "../../../../shared/model-discovery";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "antd";
 import { RefreshCw } from "lucide-react";
@@ -44,6 +45,15 @@ export function GsviSettingsFields({ values, onChange, testText, onTestTextChang
 
   useEffect(() => () => { request.current++; }, []);
 
+  useEffect(() => {
+    if (!listModels || !isModelAddress(values.ttsGsviBaseUrl)) return;
+    const initial = request.current;
+    const timer = window.setTimeout(() => {
+      if (initial === request.current) void loadCatalog(values.ttsGsviVersion, true);
+    }, 1100);
+    return () => window.clearTimeout(timer);
+  }, [values.ttsGsviBaseUrl]);
+
   function resetCatalog() {
     request.current++;
     setCatalog(undefined);
@@ -51,10 +61,10 @@ export function GsviSettingsFields({ values, onChange, testText, onTestTextChang
     setStatus("");
   }
 
-  async function loadCatalog(version: string) {
+  async function loadCatalog(version: string, automatic = false) {
     if (!listModels) return setStatus(t("settingsPage.tts.unavailable"));
     const id = ++request.current;
-    setLoading(true);
+    setLoading(!automatic);
     setStatus(t("settingsPage.tts.loadingVoices"));
     try {
       const result = await listModels({ baseUrl: values.ttsGsviBaseUrl.trim(), version: version.trim() });
@@ -67,7 +77,7 @@ export function GsviSettingsFields({ values, onChange, testText, onTestTextChang
         return;
       }
       setCatalog(result);
-      if (Object.entries(selection).some(([key, value]) => values[key as keyof GsviSettings] !== value)) onChange(selection);
+      if (!automatic && Object.entries(selection).some(([key, value]) => values[key as keyof GsviSettings] !== value)) onChange(selection);
       setStatus(t("settingsPage.tts.voicesLoaded", { count: Object.keys(result.models).length }));
     } catch (error) {
       if (id === request.current) setStatus(t("settingsPage.tts.gsviListFailed", { error: error instanceof Error ? error.message : String(error) }));
@@ -86,7 +96,7 @@ export function GsviSettingsFields({ values, onChange, testText, onTestTextChang
       <span>{label}</span>
       {choices.length
         ? <SettingsSelect ariaLabel={label} value={value} options={choices.map((item) => ({ value: item, label: item }))} onChange={change} disabled={disabled} />
-        : <SettingsInput aria-label={label} value={value} onChange={(event) => change(event.target.value)} disabled={disabled} />}
+        : <SettingsInput aria-label={label} value={value} onChange={(event) => { request.current++; setStatus(""); change(event.target.value); }} disabled={disabled} />}
     </label>;
   }
 

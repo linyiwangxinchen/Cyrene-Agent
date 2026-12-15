@@ -6,6 +6,7 @@ import { resolveTimeoutPolicy } from "../runtime-policy";
 export interface CustomCloudSynthesizeOptions {
   signal?: AbortSignal;
   endpointUrl: string;
+  model?: string;
   apiKey?: string;
   voiceId?: string;
   text: string;
@@ -58,6 +59,8 @@ export async function synthesize(opts: CustomCloudSynthesizeOptions): Promise<Cu
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
+  const model = opts.model?.trim() || undefined;
+  const speech = model && /\/audio\/speech\/?(?:\?|$)/i.test(endpointUrl);
   const apiKey = opts.apiKey?.trim();
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
@@ -74,7 +77,10 @@ export async function synthesize(opts: CustomCloudSynthesizeOptions): Promise<Cu
     resp = await fetch(endpointUrl, {
       method: "POST",
       headers,
-      body: JSON.stringify({
+      body: JSON.stringify(speech ? {
+        model, input: text, voice: opts.voiceId?.trim() || "alloy", speed: opts.speed ?? 1, response_format: format,
+      } : {
+        model,
         text,
         voiceId: opts.voiceId?.trim() || undefined,
         speed: opts.speed ?? 1,

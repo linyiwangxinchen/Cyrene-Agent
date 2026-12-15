@@ -111,6 +111,7 @@ export async function synthesizeByEngine(
     }
     const result = await customCloudSynthesize({
       endpointUrl: payload.endpointUrl,
+      model: payload.model,
       apiKey: payload.apiKey,
       voiceId: payload.voiceId,
       text: payload.text,

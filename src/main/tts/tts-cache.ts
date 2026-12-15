@@ -125,6 +125,7 @@ export function buildGsviCacheKey(payload: GsviSynthesizeRequest): string {
 
 export function buildCustomCloudCacheKey(payload: {
   endpointUrl: string;
+  model?: string;
   voiceId?: string;
   text: string;
   speed?: number;
@@ -135,6 +136,7 @@ export function buildCustomCloudCacheKey(payload: {
     version: 1,
     engine: "custom-cloud",
     endpointUrl: payload.endpointUrl,
+    model: payload.model?.trim() || undefined,
     voiceId: payload.voiceId ?? "",
     speed: payload.speed ?? 1,
     volume: payload.volume ?? 1,

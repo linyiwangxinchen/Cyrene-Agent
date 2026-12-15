@@ -374,7 +374,7 @@ export function registerTtsIpc(deps: RegisterTtsIpcDeps): void {
 
   // 自定义云端 TTS 合成 → base64 音频（测试发音用，不缓存）
   ipc.handle(IPC.TTS_SYNTHESIZE_CUSTOM_CLOUD, async (_event, payload: {
-    endpointUrl: string; apiKey?: string; voiceId?: string; text: string;
+    endpointUrl: string; apiKey?: string; voiceId?: string; model?: string; text: string;
     speed?: number; volume?: number; format?: "wav" | "mp3"; timeoutMs?: number;
   }) => {
     if (!payload?.endpointUrl || !payload?.text) {
@@ -395,7 +395,7 @@ export function registerTtsIpc(deps: RegisterTtsIpcDeps): void {
 
   // 自定义云端 TTS 合成 + 本地缓存（聊天朗读用）
   ipc.handle(IPC.TTS_SYNTHESIZE_CACHED_CUSTOM_CLOUD, async (_event, payload: {
-    endpointUrl: string; apiKey?: string; voiceId?: string; text: string;
+    endpointUrl: string; apiKey?: string; voiceId?: string; model?: string; text: string;
     speed?: number; volume?: number; format?: "wav" | "mp3"; timeoutMs?: number;
     expectedCacheKey?: string;
   }) => {
@@ -435,6 +435,7 @@ export function registerTtsIpc(deps: RegisterTtsIpcDeps): void {
 
     const result = await customCloudSynthesize({
       endpointUrl: payload.endpointUrl,
+      model: payload.model,
       apiKey: payload.apiKey,
       voiceId: payload.voiceId,
       text: payload.text,
