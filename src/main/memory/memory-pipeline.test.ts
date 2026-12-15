@@ -214,7 +214,10 @@ it.each(["unchanged", "regenerate", "edit", "delete"])("keeps run ownership thro
 
   let release: ((result: MemoryJudgeResult) => void) | undefined
   state.judge.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
-  state.judge.mockResolvedValue({ candidates: [{ layer: "L2", content: "current", triggerText: "U6", confidence: 0.9 }], entities: [] } as MemoryJudgeResult)
+  // The retried extraction must cite the replacement, never the superseded U6.
+  state.judge.mockImplementation(async turns => ({ candidates: [
+    { layer: "L2", content: "current", triggerText: turns.at(-1)?.userInput, confidence: 0.9 },
+  ], entities: [] } as MemoryJudgeResult))
   async function finish(runId: string, userTurnId: string, replyId: string, text: string, input = userTurnId.toUpperCase()) {
     const sink = createTranscriptSink({ store: new ConversationTranscriptStore(state.root), conversationId: session.id, runId, assistantTurnId: replyId })
     await sink.appendAssistant({ message: { role: "assistant", content: text }, roundId: "final" })
@@ -258,6 +261,10 @@ it.each(["unchanged", "regenerate", "edit", "delete"])("keeps run ownership thro
   expect(await client.call("memory.count")).toBe(change === "delete" ? 5 : 6)
   const persisted = JSON.parse(fs.readFileSync(path.join(state.root, "memory.json"), "utf8"))
   expect(persisted.l2.map((item: {content:string}) => item.content)).toEqual(change === "delete" ? [] : ["current"])
+  if (change === "edit") {
+    expect(persisted.l2[0].triggerText).toBe("edited")
+    expect(persisted.l2[0].sourceMessageIds).toHaveLength(1)
+  }
   expect(state.judge).toHaveBeenCalledTimes(["regenerate", "edit"].includes(change) ? 2 : 1)
   expect(await client.call("memory.batch", session.id)).toBeNull()
 })

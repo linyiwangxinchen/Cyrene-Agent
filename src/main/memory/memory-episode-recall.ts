@@ -1,3 +1,4 @@
+import { rankEpisodes, verifiedExcerpt } from "./episode-priority";
 import { searchMemoryEntries } from "../rag";
 import { getMemoryModeVersion, isPersonalMemoryEnabled } from "./memory-mode";
 import { activeMemorySourceFacts, selectOwnerL2Memories } from "./memory-owner-recall";
@@ -47,36 +48,44 @@ export async function readMemoryEpisodes(input: { query: string; plan: RecallQue
   // The local clauses give each topic a search surface. Keep the existing one
   // embedding request rather than multiplying network or model calls.
   const semantic = input.semantic && input.plan.from === undefined
-    ? await searchMemoryEntries(input.query, "user_memory", 4, {
+    ? await searchMemoryEntries(input.query, "user_memory", 8, {
       allowedL2Ids: new Set(candidates.map(memory => memory.id)), recordRecall: false,
     }).catch(() => []) : [];
-  const semanticIds = semantic.flatMap(({ metadata, score }) => typeof metadata?.l2Id === "string" && score >= 0.28 ? [metadata.l2Id] : []);
-  const ids = [...new Set([...localIds, ...semanticIds])];
+  const similarities = new Map<string,number>();
+  for (const { metadata, score } of semantic) {
+    const id = metadata?.l2Id;
+    if (typeof id === "string" && Number.isFinite(score) && score >= 0.28)
+      similarities.set(id, Math.max(similarities.get(id) ?? 0,score));
+  }
+  const ids = [...new Set([...localIds, ...similarities.keys()])];
   if (!ids.length || getMemoryModeVersion() !== version) return [];
   const byId = new Map(ranked.map(row => [row.item.id, row]));
   const current = new Map((await selectOwnerL2Memories(await memoryStore.load(), new Set(ids))).map(memory => [memory.id, memory]));
-  const facts = new Map<string, { at: number; text: string } | undefined>();
-  if (input.plan.from !== undefined) {
-    const sources = [...new Map([...current.values()].flatMap(candidateSources).map(source => [memorySourceKey(source), source])).values()];
-    (await activeMemorySourceFacts(sources)).forEach((fact, index) => facts.set(memorySourceKey(sources[index]), fact));
-  }
+  const sources = [...new Map([...current.values()].flatMap(candidateSources)
+    .map(source => [memorySourceKey(source), source])).values()];
+  const active = await activeMemorySourceFacts(sources);
+  const facts = new Map(sources.map((source,index)=>[memorySourceKey(source), active[index]]));
   const checked = ids.flatMap(id => {
     const memory = current.get(id);
     const previous = byId.get(id);
-    if (!memory || memory.content !== previous?.item.content || (input.plan.from !== undefined
-      && !memoryDateMatches(memory, input.plan, candidateSources(memory).map(source => facts.get(memorySourceKey(source))), input.timeZone))) return [];
-    const text = presentRecallDetail(memory.content, previous.score, {
-      gist: memory.gist, preferGist: !memory.isPinned && memory.status === "aging" && previous.score < 4,
-    }) + (memory.conflictWith?.length ? "（存在矛盾记录）" : "");
-    return [{ ...previous, text }];
+    if (!memory || memory.content !== previous?.item.content) return [];
+    const origin = candidateSources(memory).map(source => facts.get(memorySourceKey(source)));
+    if (!origin.length || origin.some(f => !f) || (input.plan.from !== undefined
+      && !memoryDateMatches(memory, input.plan, origin, input.timeZone))) return [];
+    const live = origin.filter((f): f is NonNullable<typeof f> => !!f);
+    const at = live.length === 1 && Number.isSafeInteger(live[0].at) ? live[0].at : undefined;
+    return [{ ...previous, item: memory, at, excerpt: verifiedExcerpt(memory, live), similarity: similarities.get(id) }];
   });
   if (getMemoryModeVersion() !== version) return [];
-  const selected = selectRecallByTopic(checked, 4);
-  const missingSources = [...new Map(selected.flatMap(({ item }) => candidateSources(item))
-    .filter(source => !facts.has(memorySourceKey(source))).map(source => [memorySourceKey(source), source])).values()];
-  (await activeMemorySourceFacts(missingSources)).forEach((fact, index) => facts.set(memorySourceKey(missingSources[index]), fact));
-  return getMemoryModeVersion() === version ? selected.map(item => {
-    input.onFact?.({ text: item.text, sources: candidateSources(item.item), kind: item.item.mentionKind ?? "unknown" });
-    return `${memoryTimeLabel(item.item.createdAt, candidateSources(item.item).map(source => facts.get(memorySourceKey(source))), input.timeZone)} ${item.text}`;
-  }) : [];
+  const ordered = rankEpisodes(checked,input.query,input.plan.from !== undefined);
+  const selected = selectRecallByTopic(ordered,4);
+  return selected.map(({item,quality,note}) => {
+    const sources = candidateSources(item);
+    const text = presentRecallDetail(item.content,quality,{
+      gist:item.gist, preferGist: !item.isPinned && item.status === "aging" && quality < 4,
+    }) + (note ? "（"+note+"）" : "") + (item.conflictWith?.length ? "（存在矛盾记录）" : "");
+    input.onFact?.({ text, sources, kind:item.mentionKind ?? "unknown" });
+    return `${memoryTimeLabel(item.createdAt, sources.map(source => facts.get(memorySourceKey(source))), input.timeZone)} ${text}`;
+  });
+
 }

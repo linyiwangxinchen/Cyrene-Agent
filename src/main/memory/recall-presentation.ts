@@ -30,7 +30,7 @@ export function presentRecallDetail(text: string, score: number, options?: { gis
   return `（简短线索）${gist ?? truncate(text, GIST_LIMIT)}`;
 }
 
-interface RecallMatch { score: number; topics: number[] }
+export interface RecallMatch { score: number; topics: number[] }
 
 function exactRecallPhrase(phrase: string): RegExp {
   const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

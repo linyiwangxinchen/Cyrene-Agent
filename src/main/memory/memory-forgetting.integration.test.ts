@@ -45,6 +45,7 @@ async function context() {
 describe("provenance-bound forgetting", () => {
   it("links only one exact user entry in this conversation, never duplicate text or assistant speculation", () => {
     const turn = { conversationId: "chat", userEntryId: "entry1", userTurnId: "turn1", assistantEntryId: "a1", seq: 1, userInput: "我喜欢画画", assistantReply: "你可能喜欢旅行" };
+    expect(attachCandidateSources({ ...candidate(),triggerText:"我喜欢画画",sourceQuote:turn.assistantReply }, "chat", [turn]).sourceQuote).toBe("我喜欢画画");
     expect(attachCandidateSources(candidate(), "chat", [turn]).sourceMessageIds).toEqual(["entry1"]);
     expect(attachCandidateSources(candidate(), "chat", [turn, { ...turn, userEntryId: "entry2" }]).sourceMessageIds).toEqual([]);
     expect(attachCandidateSources(candidate(), "different", [turn]).sourceMessageIds).toEqual([]);

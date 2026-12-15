@@ -28,7 +28,12 @@ export interface L1Profile {
 
 export type L2SyncStatus = "pending_sync" | "synced" | "sync_failed"
 
+/** The extractor's assessment is retained as a constraint, never as proof.
+ * Legacy memories remain usable without claiming they were explicitly stated. */
+export type MemoryBasis = Pick<MemoryCandidate, "stability" | "certainty" | "attribution">
+
 export interface L2Memory {
+  basis?: MemoryBasis
   mentionKind?: import("./memory-mention-types").MemoryMentionKind
   id: string
   content: string

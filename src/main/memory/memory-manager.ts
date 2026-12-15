@@ -6,14 +6,19 @@ import { scoreMemoryConflict, type ConflictEvidenceLevel } from "./memory-confli
 import { wasRecentlyInjectedMemory } from "./recent-injected-memory"
 import { validMemoryGist } from "./recall-presentation"
 import { addL2MemoryVector, searchMemoryEntries } from "../rag/index"
-import { candidateSources, isForgottenFact, isForgottenSource } from "./memory-source-policy"
+import { candidateSources, isForgottenFact, isForgottenSource, memorySourceKey } from "./memory-source-policy"
 
 type L1Field = "recentGoals" | "recentPreferences" | "currentProject"
 
 const VALID_L1_FIELDS: ReadonlySet<string> = new Set(["recentGoals", "recentPreferences", "currentProject"])
 
-function preview(content: string, maxLength: number): string {
-  return content.slice(0, maxLength)
+function alreadyRecorded(candidate: MemoryCandidate, rows: L2Memory[]): boolean {
+  const keys = new Set(candidateSources(candidate).map(memorySourceKey))
+  return keys.size > 0 && rows.some(row => {
+    if (row.content.trim() !== candidate.content.trim() || row.isSummary || row.consolidationPending) return false
+    const references = candidateSources(row)
+    return references.length === keys.size && references.every(source => keys.has(memorySourceKey(source)))
+  })
 }
 
 /** 兜底分流：当 LLM 没有返回 field 时，用关键词猜测 L1 字段 */
@@ -40,7 +45,14 @@ function getImpactScope(memory: L2Memory): "low" | "medium" | "high" {
 }
 
 function shouldSkipCandidate(candidate: MemoryCandidate): boolean {
-  return candidate.shouldWrite === false || Boolean(candidate.forbiddenOverclaims && candidate.forbiddenOverclaims.length > 0)
+  if (candidate.shouldWrite === false || candidate.forbiddenOverclaims?.length) return true
+  // An empty list from the scheduler means that the words could not be
+  // resolved to an unambiguous user entry. Never clear a good profile with it.
+  if (candidate.sourceMessageIds !== undefined && !candidateSources(candidate).length) return true
+  if (candidate.attribution === "assistant_inferred") return true
+  if (candidate.layer !== "L2" && (candidate.certainty === "uncertain" || candidate.certainty === "inferred"
+    || candidate.attribution === "mixed" || candidate.stability === "one_off")) return true
+  return candidate.layer === "L0" && candidate.stability === "situational"
 }
 
 function canWriteCoreProfile(candidate: MemoryCandidate): boolean {
@@ -99,13 +111,14 @@ export class MemoryManager {
         // 情况三：合法字段，直接写入
         await memoryStore.upsertL0Field(candidate.field as L0WritableField, candidate.content, assertSourceCurrent, sources)
         written++
-        console.log(`[PMRS/Manager] L0 更新字段: ${candidate.field} = "${candidate.content.slice(0, 20)}"`)
+        console.log(`[PMRS/Manager] L0 更新字段: ${candidate.field}`)
       } else if (candidate.layer === "L1") {
         const field = resolveL1Field(candidate.field, candidate.content)
         await memoryStore.replaceL1Field(field, candidate.content, assertSourceCurrent, sources)
         written++
         console.log(`[PMRS/Manager] L1 更新字段: ${field}`)
       } else if (candidate.layer === "L2") {
+        if (alreadyRecorded(candidate, awaitedStore.l2)) continue
         if (!await this.writeL2(candidate, assertSourceCurrent)) syncFailed++
         written++
       }
@@ -117,6 +130,9 @@ export class MemoryManager {
     const gist = validMemoryGist(candidate.gist, candidate.content)
     const l2Input: Omit<L2Memory, "id" | "createdAt" | "lastAccessedAt" | "accessCount" | "weight" | "status"> = {
       content: candidate.content,
+      ...((candidate.stability || candidate.certainty || candidate.attribution) ? {
+        basis: { stability: candidate.stability, certainty: candidate.certainty, attribution: candidate.attribution },
+      } : {}),
       ...(candidate.mentionKind ? { mentionKind: candidate.mentionKind } : {}),
       ...(gist ? { gist } : {}),
       ...(candidate.eventDate && candidate.sourceMessageIds?.length ? { eventDate: candidate.eventDate } : {}),
@@ -150,7 +166,7 @@ export class MemoryManager {
       return false
     }
 
-    console.log(`[PMRS/Manager] L2 写入: "${preview(candidate.content, 30)}"（l2Id: ${l2.id}, ragId: ${ragId}）`)
+    console.log(`[PMRS/Manager] L2 写入（l2Id: ${l2.id}, ragId: ${ragId}）`)
 
     // ── 冲突检测：检查新记忆是否与现有记忆矛盾 ──
     try {
@@ -216,7 +232,7 @@ export class MemoryManager {
             impactScope: getImpactScope(existing),
           })
           await memoryStore.scoreConflictLog(log.id, score)
-          console.log(`[PMRS/Manager] ⚠️ 发现疑似记忆冲突候选: "${preview(existing.content, 30)}" ↔ "${preview(content, 30)}"`)
+          console.log(`[PMRS/Manager] 发现待核对的冲突候选（${existing.id}）`)
         }
       }
     }

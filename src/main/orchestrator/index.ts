@@ -8,6 +8,7 @@ import { toolRegistry } from "./tools/registry/tool-registry";
 import { isMemoryEnabled, isPersonalMemoryEnabled } from "../memory/memory-mode";
 import { activeMemorySourceFacts, selectOwnerL2Memories, selectOwnerProfileFields } from "../memory/memory-owner-recall";
 import { memoryTimeLabel, MEMORY_CHRONOLOGY_RULE } from "../memory/memory-time-context";
+import { rankEpisodes, verifiedExcerpt } from "../memory/episode-priority";
 import { readMemoryEpisodes } from "../memory/memory-episode-recall";
 import { buildRecallQueryPlan, type RecallQueryPlan } from "../memory/recall-query-plan";
 import type { MemoryFactObserver } from "../memory/memory-mention-types";
@@ -27,7 +28,7 @@ export { buildToneInjection } from "./tone-injector";
  * 构建相关记忆注入：返回经 V5 DMAE 排序后的 active L2 记忆，以及实体关系。
  * L2 DMAE 状态更新由调用方（call-prompt-builder.ts）在调用本函数前完成。
  */
-export async function buildMemoryInjection(_userInput: string, onFact?: MemoryFactObserver, timezone?: string): Promise<string> {
+export async function buildMemoryInjection(userInput: string, onFact?: MemoryFactObserver, timezone?: string): Promise<string> {
   if (!isMemoryEnabled()) return "";
   const parts: string[] = [];
 
@@ -35,18 +36,33 @@ export async function buildMemoryInjection(_userInput: string, onFact?: MemoryFa
     // V5 L2：直接读取 DMAE 引擎中 activation >= promptThreshold 的条目，按 activation 降序
     const allL2 = await selectOwnerL2Memories(await memoryStore.load());
     const activeL2 = await l2DmaeManager.getActiveL2ForPrompt(allL2, 4);
-    recordRecentMemoryInjection(activeL2.map((l2) => l2.id));
+    if (!activeL2.length) recordRecentMemoryInjection([]);
     if (activeL2.length > 0) {
       const sources = [...new Map(activeL2.flatMap(candidateSources).map(source => [memorySourceKey(source), source])).values()];
       const sourceFacts = await activeMemorySourceFacts(sources);
       const facts = new Map(sources.map((source, index) => [memorySourceKey(source), sourceFacts[index]]));
-      const annotated = activeL2.map((l2) => {
+      const available = activeL2.flatMap((item,index) => {
+        const current = candidateSources(item).map(source => facts.get(memorySourceKey(source)));
+        if (!current.length || current.some(fact => !fact)) return [];
+        const live = current.filter((fact): fact is NonNullable<typeof fact> => Boolean(fact));
+        return [{ item, score:2 - index * 0.1, topics:[], at:live.length === 1 ? live[0].at : undefined,
+          excerpt:verifiedExcerpt(item,live) }];
+      });
+      if (!isMemoryEnabled()) return "";
+      const ordered = rankEpisodes(available,userInput,false);
+      recordRecentMemoryInjection(ordered.map(row => row.item.id));
+      if (!ordered.length) return "";
+      const annotated = ordered.map(({item:l2,note}) => {
         onFact?.({ text: l2.content, kind: l2.mentionKind ?? "unknown", sources: candidateSources(l2) });
-        const sourceQuote = l2.sourceQuote ?? l2.triggerText;
+        const sourceQuote = [l2.sourceQuote, l2.triggerText].find(text => text && text.length <= 500
+          && candidateSources(l2).some(source => {
+            const active = facts.get(memorySourceKey(source));
+            return active?.role === "user" && active.text.includes(text);
+          }));
         const hasConflict = !!(l2.conflictWith && l2.conflictWith.length > 0);
         const conflictSuffix = hasConflict ? " ⚠️（该信息可能存在矛盾记录）" : "";
         const quoteSuffix = sourceQuote ? `（原文：${sourceQuote}）` : "";
-        return `· ${memoryTimeLabel(l2.createdAt, candidateSources(l2).map(source => facts.get(memorySourceKey(source))), timezone)} ${l2.content}${conflictSuffix}${quoteSuffix}`;
+        return `· ${memoryTimeLabel(l2.createdAt, candidateSources(l2).map(source => facts.get(memorySourceKey(source))), timezone)} ${l2.content}${conflictSuffix}${quoteSuffix}${note ? "（"+note+"）" : ""}`;
       });
       parts.push("【相关记忆】\n以下是历史背景，仅在与当前问题相关时引用；以最新用户消息及明确纠正为准，不把旧目标当作本轮任务。\n" + MEMORY_CHRONOLOGY_RULE + "\n" + annotated.join("\n"));
     }

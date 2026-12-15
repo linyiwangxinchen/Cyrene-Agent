@@ -423,6 +423,7 @@ class MemoryStoreManager {
     delete mem.gist
     delete mem.eventDate
     delete mem.mentionKind
+    delete mem.basis
     mem.keywords = extractMemoryKeywords(`${content} ${mem.triggerText}`)
     mem.syncStatus = "pending_sync"
     await this.save(store)

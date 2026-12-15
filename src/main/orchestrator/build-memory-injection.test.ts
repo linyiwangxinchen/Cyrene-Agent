@@ -23,7 +23,10 @@ const l2DmaeManagerMock = vi.hoisted(() => ({
 vi.mock("../rag", () => ragMock)
 vi.mock("../memory/memory-store", () => ({ memoryStore: memoryStoreMock }))
 vi.mock("../memory/memory-owner-recall", () => ({
-  activeMemorySourceFacts: async (sources: unknown[]) => sources.map(() => ({ at: Date.parse("2026-01-02T01:00:00Z"), text: "原消息" })),
+  activeMemorySourceFacts: async (sources: { messageId:string }[]) => sources.map(({messageId}) => ({
+    role:"user", at:Date.parse("2026-01-02T01:00:00Z"),
+    text:messageId === "run" ? "我每周都去跑步，雷打不动" : "我用 React 做前端",
+  })),
   selectOwnerL2Memories: async (state: { l2: unknown[] }) => state.l2,
   selectOwnerProfileFields: async () => new Set<string>(),
 }))
@@ -43,10 +46,10 @@ describe("buildMemoryInjection", () => {
 
   it("records injected user memory l2 ids from DMAE active L2", async () => {
     memoryStoreMock.load.mockResolvedValue({ l2: [
-      { id: "l2_run", content: "用户喜欢跑步", triggerText: "我喜欢跑步" },
+      { id: "l2_run", sourceConversationId:"chat", sourceMessageIds:["run"], content: "用户喜欢跑步", triggerText: "我喜欢跑步" },
     ] })
     l2DmaeManagerMock.getActiveL2ForPrompt.mockResolvedValue([
-      { id: "l2_run", content: "用户喜欢跑步", triggerText: "我喜欢跑步" },
+      { id: "l2_run", sourceConversationId:"chat", sourceMessageIds:["run"], content: "用户喜欢跑步", triggerText: "我喜欢跑步" },
     ])
     const { buildMemoryInjection } = await import("./index")
 
@@ -59,12 +62,12 @@ describe("buildMemoryInjection", () => {
 
   it("appends sourceQuote as 原文 suffix when L2 has one, falls back to triggerText otherwise", async () => {
     memoryStoreMock.load.mockResolvedValue({ l2: [
-      { id: "l2_run", content: "用户喜欢跑步", triggerText: "我喜欢跑步", sourceQuote: "我每周都去跑步，雷打不动" },
-      { id: "l2_react", content: "用户用 React 做前端", triggerText: "我用 React 做前端" },
+      { id: "l2_run", sourceConversationId:"chat", sourceMessageIds:["run"], content: "用户喜欢跑步", triggerText: "我喜欢跑步", sourceQuote: "我每周都去跑步，雷打不动" },
+      { id: "l2_react", sourceConversationId:"chat", sourceMessageIds:["react"], content: "用户用 React 做前端", triggerText: "我用 React 做前端" },
     ] })
     l2DmaeManagerMock.getActiveL2ForPrompt.mockResolvedValue([
-      { id: "l2_run", content: "用户喜欢跑步", triggerText: "我喜欢跑步", sourceQuote: "我每周都去跑步，雷打不动" },
-      { id: "l2_react", content: "用户用 React 做前端", triggerText: "我用 React 做前端" },
+      { id: "l2_run", sourceConversationId:"chat", sourceMessageIds:["run"], content: "用户喜欢跑步", triggerText: "我喜欢跑步", sourceQuote: "我每周都去跑步，雷打不动" },
+      { id: "l2_react", sourceConversationId:"chat", sourceMessageIds:["react"], content: "用户用 React 做前端", triggerText: "我用 React 做前端" },
     ])
     const { buildMemoryInjection } = await import("./index")
 
@@ -77,9 +80,21 @@ describe("buildMemoryInjection", () => {
     expect(context).toContain("用户用 React 做前端（原文：我用 React 做前端）")
   })
 
+  it("does not attribute an unverified excerpt or inference to the owner", async () => {
+    l2DmaeManagerMock.getActiveL2ForPrompt.mockResolvedValue([
+      { id:"story",sourceConversationId:"chat", sourceMessageIds:["run"],
+        content:"上次聊了运动",triggerText:"田径",sourceQuote:"我已经拿到了世界冠军",basis:{stability:"one_off"} },
+    ])
+    const { buildMemoryInjection } = await import("./index")
+    const context = await buildMemoryInjection("运动")
+    expect(context).not.toContain("世界冠军")
+    expect(context).not.toContain("原文")
+    expect(context).toContain("仅限那一次")
+  })
+
   it("returns empty when no active L2", async () => {
     memoryStoreMock.load.mockResolvedValue({ l2: [
-      { id: "l2_run", content: "用户喜欢跑步", triggerText: "我喜欢跑步" },
+      { id: "l2_run", sourceConversationId:"chat", sourceMessageIds:["run"], content: "用户喜欢跑步", triggerText: "我喜欢跑步" },
     ] })
     l2DmaeManagerMock.getActiveL2ForPrompt.mockResolvedValue([])
     const { buildMemoryInjection } = await import("./index")

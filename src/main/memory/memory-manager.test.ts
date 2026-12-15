@@ -46,6 +46,41 @@ describe("MemoryManager L2 sync", () => {
     vi.resetModules()
   })
 
+  it("protects an existing profile and declines unlinked or self-inferred memories",async()=>{
+    const { memoryManager } = await import("./memory-manager")
+    const { memoryStore } = await import("./memory-store")
+    const profile: MemoryCandidate = { layer:"L0", field:"preferredName", certainty:"explicit", attribution:"user_explicit",
+      content:"阿南", triggerText:"叫我阿南", sourceConversationId:"local", sourceMessageIds:["user1"], confidence:1 }
+    await memoryManager.writeMemory([profile])
+    const bad = await memoryManager.writeMemory([
+      {...profile,content:"旧昵称",sourceMessageIds:[]},
+      {...profile,content:"临时称呼",stability:"one_off"},
+      {...profile,layer:"L2",content:"引用了被替换的消息",sourceMessageIds:[]},
+      {...profile,layer:"L2",content:"助手说错的称呼",attribution:"assistant_inferred"},
+      {...profile,layer:"L1",content:"模型的猜测",certainty:"inferred"},
+    ])
+    expect(bad.written).toBe(0)
+    expect((await memoryStore.getL0()).preferredName).toBe("阿南")
+    expect(ragMock.addL2MemoryVector).not.toHaveBeenCalled()
+  })
+
+  it("retains the limits of a one-off observation across restarts, deduplicating the same source only",async()=>{
+    const { memoryManager } = await import("./memory-manager")
+    ragMock.addL2MemoryVector.mockResolvedValue("stored")
+    const row: MemoryCandidate = { layer:"L2",content:"聚会时点了冰茶",triggerText:"今天喝冰茶",
+      certainty:"explicit",attribution:"user_explicit",stability:"one_off",confidence:0.97,
+      sourceConversationId:"local",sourceMessageIds:["user1"] }
+    expect((await memoryManager.writeMemory([row,row])).written).toBe(1)
+    expect((await memoryManager.writeMemory([{...row,sourceMessageIds:["user2"]}])).written).toBe(1)
+    expect(ragMock.addL2MemoryVector).toHaveBeenCalledTimes(2)
+    vi.resetModules()
+    const { memoryStore } = await import("./memory-store")
+    const rows=await memoryStore.getAllL2()
+    expect(rows).toHaveLength(2)
+    expect(rows[0].basis).toEqual({certainty:"explicit",attribution:"user_explicit",stability:"one_off"})
+    expect((await memoryStore.updateL2Content(rows[0].id,"另有说明"))?.basis).toBeUndefined()
+  })
+
   it("checks the source again at the store boundary before mutating L2", async () => {
     const { memoryManager } = await import("./memory-manager")
     const { memoryStore } = await import("./memory-store")
