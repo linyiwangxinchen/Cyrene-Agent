@@ -50,6 +50,16 @@ export interface CyreneRunTerminalResult {
  */
 export type AguiCancelTarget = string | { sessionId: string; messageId: string } | { sessionId: string; assistantTurnId: string };
 
+/** 只读工作区任务。重新打开页面只观察既有运行，不重新提交指令。 */
+export interface ActiveWorkspaceRun {
+  sessionId: string;
+  mode: "work" | "code" | "learn";
+  runId: string;
+  assistantId: string;
+  /** 仅明确请求当前会话时返回正在等待的澄清卡。 */
+  clarification?: unknown;
+}
+
 export interface AguiRunAck {
   /** A prior request returns its durable receipt rather than starting again. */
   duplicate?: boolean;

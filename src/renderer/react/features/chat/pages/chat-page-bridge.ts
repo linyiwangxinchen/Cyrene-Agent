@@ -139,6 +139,7 @@ export interface SidebarApi {
 }
 
 export interface AguiEvent {
+  code?: string;
   type?: string;
   runId?: string;
   messageId?: string;
@@ -165,6 +166,7 @@ export type CandidateTextEventValue =
   | { action: "superseded"; roundId: string; reasoningMessageId: string };
 
 export interface AguiApi {
+  listTasks?: (sessionId?: string) => Promise<import("../../../../../shared/run-terminal").ActiveWorkspaceRun[]>;
   run: (input: {
     currentUser: {
       turnId: string;

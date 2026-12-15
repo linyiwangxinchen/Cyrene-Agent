@@ -2,19 +2,76 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ConversationDatabaseClient } from "../storage/conversation-database-client";
+import { createConversationSessionMigration } from "./conversation-session-migration";
+import { closeConversationDatabases, ConversationDatabaseClient } from "../storage/conversation-database-client";
 import { ConversationDatabase } from "../storage/conversation-database";
 import { withConversationDatabase } from "../../test-utils/conversation-storage";
 import { reduceTranscriptProjection } from "./conversation-transcript-projection";
 let root: string, client: ConversationDatabaseClient;
 beforeEach(() => { root=fs.mkdtempSync(path.join(os.tmpdir(),"cyrene-session-migration-")); client=new ConversationDatabaseClient(root); });
-afterEach(async () => { await client.close(); fs.rmSync(root,{recursive:true,force:true}); });
+afterEach(async () => { await closeConversationDatabases(); await client.close(); fs.rmSync(root,{recursive:true,force:true}); });
 function legacySession(extra: Record<string,unknown> = {}) {
   const record={id:"c1",schemaVersion:1,title:"old",identityId:null,mode:"chat",createdAt:1,updatedAt:2,
     messages:[{id:"u1",role:"user",content:"hello",at:1},{id:"a1",role:"model",content:"world",at:2}],...extra};
   const dir=path.join(root,"cyrene-chats","sessions");fs.mkdirSync(dir,{recursive:true});
   const file=path.join(dir,"c1.json"),original=JSON.stringify(record);fs.writeFileSync(file,original);return {file,original};
 }
+describe("background task receipts", () => {
+  it("后台插话后新回复即使没有页面快照，也按真实轮次恢复文件审阅的运行编号", async () => {
+    const { id } = await client.call<{ id: string }>("chats.createSession", { mode: "code" });
+    await client.call("runs.admit", id, "u1", { mode: "code", assistantTurnId: "a1",
+      currentUser: { turnId: "u1", text: "hello", visibleContent: "hello" } }, "r1");
+    await client.call("transcript.append", id, { id: "followup", kind: "user", turnId: "u2", revision: 1,
+      at: 2, payload: { text: "补充要求" } });
+    await client.call("transcript.append", id, { id: "answer", kind: "assistant", turnId: "adjusted", runId: "r1",
+      at: 3, payload: { role: "assistant", content: "调整后的结果" } });
+    const refs = [{ messageId: "adjusted" }];
+    expect(await client.call("runs.terminalSnapshots", id, refs)).toEqual([]);
+    expect(await client.call("runs.terminal", "r1", "completed", 4)).toMatchObject({ status: "completed" });
+    expect(await client.call("runs.terminalSnapshots", "other", refs)).toEqual([]);
+    expect(await client.call("runs.terminalSnapshots", id, refs)).toMatchObject([{ messageId: "adjusted", runId: "r1" }]);
+    const migration = createConversationSessionMigration(root, {
+      getSessionRecord: sessionId => client.call("chats.getSessionRecord", sessionId),
+    });
+    const before = await client.call("transcript.audit", id);
+    const full = await migration.loadComposedSession(id);
+    const page = await migration.loadComposedSessionPage(id, null, 1);
+    for (const view of [full, page]) {
+      expect(view?.messages.at(-1)).toMatchObject({ content: "调整后的结果", runSnapshot: {
+        status: "terminal", runId: "r1", terminalStatus: "success", updatedAt: 4,
+      } });
+    }
+    expect(await client.call("transcript.audit", id)).toEqual(before);
+  });
+
+  it.each([
+    ["completed", "success"], ["cancelled", "cancelled"], ["failed", "runtime_error"], ["interrupted", undefined],
+  ] as const)("restores %s for both full and paged reads without changing journal entries", async (status, terminalStatus) => {
+    const { id } = await client.call<{ id: string }>("chats.createSession", { mode: "work" });
+    await client.call("runs.admit", id, "u1", { mode: "work", assistantTurnId: "a1",
+      currentUser: { turnId: "u1", text: "hello", visibleContent: "hello" } }, "r1");
+    await client.call("transcript.append", id, { id: "answer", kind: "assistant", turnId: "a1", runId: "r1",
+      at: 2, payload: { role: "assistant", content: "final answer" } });
+    await client.call("transcript.presentation", id, "a1", "before-disconnect", {
+      runSnapshot: { status: "running", runId: "r1", updatedAt: 3 },
+    }, 3);
+    expect(await client.call("runs.terminalSnapshots", id, [{ messageId: "a1", runId: "r1" }])).toEqual([]);
+    await client.call("runs.terminal", "r1", status, 4);
+    const before = await client.call("transcript.audit", id);
+    expect(await client.call("runs.terminalSnapshots", "other", [{ messageId: "a1", runId: "r1" }])).toEqual([]);
+    const migration = createConversationSessionMigration(root, {
+      getSessionRecord: sessionId => client.call("chats.getSessionRecord", sessionId),
+    });
+    const full = await migration.loadComposedSession(id);
+    const page = await migration.loadComposedSessionPage(id, null, 20);
+    for (const view of [full, page]) {
+      expect(view?.messages.at(-1)).toMatchObject({ content: "final answer", runSnapshot: terminalStatus
+        ? { status: "terminal", runId: "r1", terminalStatus, updatedAt: 4 } : { status: "running", runId: "r1" } });
+    }
+    expect(await client.call("transcript.audit", id)).toEqual(before);
+  });
+});
+
 describe("atomic legacy conversation import",()=>{
   it("imports v1 metadata and UI history once without modifying the source",async()=>{
     const source=legacySession();

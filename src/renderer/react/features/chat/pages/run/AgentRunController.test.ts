@@ -967,6 +967,83 @@ describe("AgentRunController", () => {
     await promise;
   });
 
+  it.each(["work", "code", "learn"] as const)("切走 %s 后即使窗口不绘制帧也能结算并继续队列", async targetMode => {
+    installManualAnimationFrame();
+    let foreground = true;
+    const api = createFakeApi({ success: true, runId: "run-1" });
+    const store = createFakeStore();
+    const { host } = createRecordingHost();
+    const { promise, controller } = launch(createInput({ targetMode }), {
+      api, store, host: { ...host, isForeground: () => foreground }, registries: createRegistries(),
+    });
+    await flush();
+    api.emit(RUN_STARTED_EVENT);
+    api.emit({ type: "CUSTOM", name: "cyrene.round", runId: "run-1", value: { action: "start", roundId: "round-0" } });
+    api.emit({ type: "CUSTOM", name: "cyrene.candidate_text", runId: "run-1",
+      value: { action: "delta", roundId: "round-0", delta: "逐字显示的长段落".repeat(80) } });
+    expect(window.requestAnimationFrame).toHaveBeenCalled();
+    foreground = false;
+    controller.flushBackgroundReveal();
+    api.emit({ type: "TEXT_MESSAGE_START", runId: "run-1", messageId: "m-1" });
+    api.emit({ type: "TEXT_MESSAGE_CONTENT", runId: "run-1", delta: "后台完成" });
+    api.emit({ type: "TEXT_MESSAGE_END", runId: "run-1", messageId: "m-1" });
+    api.emit({ type: "RUN_FINISHED", runId: "run-1", result: { status: "success" } });
+    await promise;
+    expect(store.upsert.mock.calls.at(-1)?.[1]).toMatchObject({ content: "后台完成", runSnapshot: { terminalStatus: "success" } });
+    expect(host.onRunFinished).toHaveBeenCalledExactlyOnceWith({ mode: targetMode, sessionId: "session-1", queuePaused: false });
+  }, 2000);
+
+  it("已隐藏的页面不依赖动画帧和渐显定时器完成 Work 正文", async () => {
+    installManualAnimationFrame();
+    const api = createFakeApi({ success: true, runId: "run-1" });
+    const store = createFakeStore();
+    const { host } = createRecordingHost();
+    const { promise } = launch(createInput({ targetMode: "work" }), {
+      api, store, host: { ...host, isForeground: () => false }, registries: createRegistries(),
+    });
+    await flush();
+    api.emit(RUN_STARTED_EVENT);
+    api.emit({ type: "TEXT_MESSAGE_START", runId: "run-1", messageId: "m-1" });
+    api.emit({ type: "TEXT_MESSAGE_CONTENT", runId: "run-1", delta: "这是无人查看的任务" });
+    api.emit({ type: "TEXT_MESSAGE_CONTENT", runId: "run-1", delta: "最终结果" });
+    api.emit({ type: "TEXT_MESSAGE_END", runId: "run-1", messageId: "m-1" });
+    api.emit({ type: "RUN_FINISHED", runId: "run-1", result: { status: "success" } });
+    await promise;
+    expect(window.requestAnimationFrame).not.toHaveBeenCalled();
+    expect(store.upsert.mock.calls.at(-1)?.[1].content).toBe("这是无人查看的任务最终结果");
+  });
+
+  it.each(["unknown", "duplicate"])("工作区回执丢失或重复时不等待另一页面的事件或改写任务 (%s)", async kind => {
+    const api = createFakeApi({ success: true, duplicate: true, status: "running", runId: "run-1" });
+    if (kind === "unknown") vi.mocked(api.run).mockRejectedValueOnce(Object.assign(new Error("lost"), { code: "E_RECEIPT_UNCERTAIN" }));
+    const store = createFakeStore();
+    const { host } = createRecordingHost();
+    await launch(createInput({ targetMode: "work" }), { api, store, host, registries: createRegistries() }).promise;
+    expect(api.run).toHaveBeenCalledOnce();
+    expect(api.cancel).not.toHaveBeenCalled();
+    expect(store.upsert).not.toHaveBeenCalled();
+    expect(host.onRunFinished).toHaveBeenCalledWith(expect.objectContaining({ detached: true, queuePaused: true }));
+  });
+
+  it("浏览器失去事件游标时交回任务，不写伪失败、不取消、不提前消费队列", async () => {
+    installManualAnimationFrame();
+    const api = createFakeApi({ success: true, runId: "run-1" });
+    const store = createFakeStore();
+    const { host } = createRecordingHost();
+    const registries = createRegistries();
+    const { promise } = launch(createInput({ targetMode: "learn" }), { api, store, host, registries });
+    await flush();
+    api.emit(RUN_STARTED_EVENT);
+    api.emit({ type: "RUN_ERROR", code: "E_REALTIME_INTERRUPTED", runId: "run-1" });
+    await promise;
+    expect(api.cancel).not.toHaveBeenCalled();
+    expect(store.upsert.mock.calls.some(call => call[1].runSnapshot?.status === "terminal")).toBe(false);
+    expect(host.onRunFinished).toHaveBeenCalledExactlyOnceWith({
+      sessionId: "session-1", mode: "learn", queuePaused: true, detached: true,
+    });
+    expect(registries.activeRuns.current).toEqual({});
+  });
+
   it("已有候选预览时先收齐权威最终全文，只在成功终态原地提交", async () => {
     const { flushAllFrames } = installManualAnimationFrame();
     const api = createFakeApi({ success: true, runId: "run-1" });

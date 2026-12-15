@@ -32,17 +32,36 @@ export class ConversationSessionMigration {
       throw new ConversationStoreError("CONVERSATION_STORE_INTEGRITY_ERROR", { source: "unimported_session" });
     return record;
   }
+  /** 页面退出后仍由主进程结算。只校正展示快照，不重发模型请求或覆盖已提交的正文。 */
+  private async restoreTaskStatus(record: ChatSessionRecordV2, messages: ChatMessage[]): Promise<void> {
+    if (record.mode === "chat") return;
+    const pending = messages.filter(message => message.role === "model" && !message.compaction
+      && (!message.runSnapshot || message.runSnapshot.status === "running" || message.runSnapshot.status === "waiting_user"));
+    if (!pending.length) return;
+    const refs = pending.map(message => ({ messageId: message.id, runId: message.runSnapshot?.runId }));
+    const results = await this.options.store.terminalSnapshots(record.id, refs);
+    const receipts = new Map(results.map(({ messageId, ...receipt }) => [messageId, receipt]));
+    for (const message of pending) {
+      const receipt = receipts.get(message.id);
+      if (!receipt) continue; // 进程崩溃遗留的 interrupted 仍走原有恢复流程。
+      message.runSnapshot = { ...message.runSnapshot, ...receipt, status: "terminal" };
+      if (message.runActivity) message.runActivity = { ...message.runActivity, completedAt: receipt.updatedAt, activeReasoningStartedAt: undefined };
+    }
+  }
   async loadComposedSession(id: string): Promise<ChatSession | null> {
     const record = await this.ensureConversationMigrated(id);
     if (!record)
       return null;
-    return chatsStore.composeSession(record, (await this.options.journal.readProjection(id)).messages);
+    const { messages } = await this.options.journal.readProjection(id);
+    await this.restoreTaskStatus(record, messages);
+    return chatsStore.composeSession(record, messages);
   }
   async loadComposedSessionPage(id: string, before: number | null, limit: number): Promise<ComposedSessionPage | null> {
     const record = await this.ensureConversationMigrated(id);
     if (!record)
       return null;
     const page = await this.options.journal.readProjectionPage(id, before, limit);
+    await this.restoreTaskStatus(record, page.messages);
     const pageRecord = before === null ? record : { ...record,
       pendingMessages: record.pendingMessages?.filter((item) => item.adjustAcceptedAt === undefined) };
     const { messages, ...session } = chatsStore.composeSession(pageRecord, page.messages);

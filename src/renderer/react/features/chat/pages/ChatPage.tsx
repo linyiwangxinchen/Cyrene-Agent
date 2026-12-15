@@ -78,6 +78,7 @@ import { useSessionMessages } from "../hooks/useSessionMessages";
 import { useSchedulerEvents } from "../hooks/useSchedulerEvents";
 import { useChannelMirrorEvents } from "../hooks/useChannelMirrorEvents";
 import { useFeedback } from "../../../components/feedback/FeedbackProvider";
+import { useWorkspaceTasks } from "./use-workspace-tasks";
 import { AgentRunController, type AgentRunInput } from "./run/AgentRunController";
 import {
   clearSessionInteraction,
@@ -179,7 +180,9 @@ interface SubmittingDraft {
   stop: { requested: boolean; pendingId?: string; sessionId?: string };
 }
 
-export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onOpenSettings?: () => void; scheduledTasksNavigation?: number } = {}) {
+export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspaceVisible = true }: {
+  onOpenSettings?: () => void; scheduledTasksNavigation?: number; workspaceVisible?: boolean;
+} = {}) {
   const { t } = useTranslation();
   // 统一反馈入口：错误轻提示 / 需阅读的错误弹窗 / 危险确认
   const feedback = useFeedback();
@@ -308,6 +311,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
   const sidebarSelectionRequest = useRef(0);
 
   const activeRunsBySession = useRef<Record<string, { assistantId: string; runId?: string; mode: ConversationMode }>>({});
+  const workspaceTasks = useWorkspaceTasks(activeRunsBySession, setInteractionsBySession);
   const runCheckpointBySessionRef = useRef<Record<string, (status: "running" | "waiting_user") => void>>({});
   // bootstrap 标志：只由 cold-start finally 写入；模式切换 effect 仅检查
   const [bootstrapCompleted, setBootstrapCompleted] = useState(false);
@@ -355,11 +359,12 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
       const currentMode = activeModeRef.current;
       const currentSessionId = activeSessionIdsRef.current[currentMode];
       const ownerSessionId = findSessionIdForRun(activeRunsBySession.current, request.runId)
-        ?? currentSessionId;
+        ?? findSessionIdForRun(workspaceTasks.observed.current, request.runId)
+        ?? (request.runId ? undefined : currentSessionId);
       // 路由不到会话时先丢弃：主进程每 10s 幂等重播，会话就绪后卡片自然出现。
       if (!ownerSessionId) return;
       setInteractionForSession(ownerSessionId, permissionInteraction(request));
-      const activeRun = activeRunsBySession.current[ownerSessionId];
+      const activeRun = workspaceTasks.current(ownerSessionId);
       if (activeRun) {
         updateMessage(ownerSessionId, activeRun.assistantId, { runStage: { kind: "waiting_permission" } });
         runCheckpointBySessionRef.current[ownerSessionId]?.("waiting_user");
@@ -397,11 +402,12 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
       const currentMode = activeModeRef.current;
       const currentSessionId = activeSessionIdsRef.current[currentMode];
       const ownerSessionId = findSessionIdForRun(activeRunsBySession.current, card.runId)
-        ?? currentSessionId;
+        ?? findSessionIdForRun(workspaceTasks.observed.current, card.runId)
+        ?? (card.runId ? undefined : currentSessionId);
       // 路由不到会话时先丢弃：主进程每 10s 幂等重播，会话就绪后卡片自然出现。
       if (!ownerSessionId) return;
       setInteractionForSession(ownerSessionId, interaction);
-      const activeRun = activeRunsBySession.current[ownerSessionId];
+      const activeRun = workspaceTasks.current(ownerSessionId);
       if (activeRun) {
         updateMessage(ownerSessionId, activeRun.assistantId, { runStage: { kind: "waiting_user" } });
         runCheckpointBySessionRef.current[ownerSessionId]?.("waiting_user");
@@ -539,6 +545,11 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
   const messagesBySessionRef = useRef(messagesBySession);
   messagesBySessionRef.current = messagesBySession;
   const activeMailDraftControllersRef = useRef<Record<string, AgentRunController>>({});
+  const foregroundSession = useRef<string | undefined>(undefined);
+  foregroundSession.current = workspaceVisible && !activePanel ? activeSessionId : undefined;
+  useEffect(() => {
+    for (const controller of Object.values(activeMailDraftControllersRef.current)) controller.flushBackgroundReveal();
+  }, [activeSessionId, mode, workspaceVisible, activePanel]);
 
   // 待发队列流程：入队/认领/派发/恢复的页面链路（独立模块，便于流程级测试）。
   // host 经 ref 每次渲染刷新到最新闭包；流程实例与入队失败缓存跨渲染稳定。
@@ -643,6 +654,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
     const store = chatStore();
     if (!store) return;
     const refresh = () => {
+      if (draftModesRef.current.has(activeModeRef.current) || !activeSessionIdsRef.current[activeModeRef.current]) void workspaceTasks.refresh();
       void refreshSidebarData();
       void refreshSessions(activeModeRef.current, true).catch(() => console.warn("[ChatPage] 会话列表将在连接恢复后刷新"));
       // 队列投影对账：刷新当前各模式活跃会话与所有仍有投影的会话
@@ -656,7 +668,20 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
     const off = store.onChanged(refresh);
     const offOrganization = store.onSidebarOrganizationChanged(refreshSidebarData);
     void refreshSidebarData();
-    return () => { off(); offOrganization(); };
+    const resume = (event: Event) => {
+      if (event.type === "visibilitychange" && document.visibilityState === "hidden") return;
+      if (event.type === "cyrene:realtime" && !["online", "lost"].includes((event as CustomEvent<string>).detail)) return;
+      refresh();
+    };
+    window.addEventListener("cyrene:realtime", resume);
+    document.addEventListener("visibilitychange", resume);
+    void workspaceTasks.refresh(activeSessionIdsRef.current[activeModeRef.current]);
+    return () => {
+      off();
+      offOrganization();
+      window.removeEventListener("cyrene:realtime", resume);
+      document.removeEventListener("visibilitychange", resume);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -863,7 +888,8 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
     const store = chatStore();
     if (!store) return;
     const generation = ++sessionSelectionGeneration.current;
-    const session = await store.get(sessionId);
+    // 重载后先核对活动任务，再展示检查点或消费队列，不能重复派发原运行。
+    const [session] = await Promise.all([store.get(sessionId), workspaceTasks.refresh(sessionId)]);
     if (!session || generation !== sessionSelectionGeneration.current) return;
     draftModesRef.current.delete(targetMode);
     setActiveSession(session);
@@ -893,7 +919,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
       next.delete(sessionId);
       return next;
     });
-    const uiMessages = toUiMessages(session);
+    const uiMessages = toUiMessages(session, workspaceTasks.observed.current[sessionId]);
     const latestRunSnapshot = session.messages.findLast((message) => message.runSnapshot)?.runSnapshot;
     if (latestRunSnapshot?.todos) {
       setTodoStateBySession((current) => {
@@ -1047,6 +1073,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
       api: aguiApi(),
       store: chatStore(),
       host: {
+        isForeground: () => foregroundSession.current === input.sessionId,
         restoreSession: (sessionId, session) => {
           replaceSessionMessages(sessionId, toUiMessages(session));
           feedback.notice({ tone: "info", message: t("chatPage.lastTurnChanged") });
@@ -1122,7 +1149,13 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
           start: createEarlyTtsQueue,
           finish: finishEarlyTtsQueue,
         },
-        onRunFinished: ({ mode, sessionId, queuePaused }) => {
+        onRunFinished: ({ mode, sessionId, queuePaused, detached }) => {
+          if (detached) {
+            // 任务还可能在运行。只有服务端确认结束后才能恢复队列及批改状态。
+            void workspaceTasks.refresh(activeSessionIdsRef.current[activeModeRef.current]);
+            void refreshSessionsRef.current(activeModeRef.current, true).catch(() => {});
+            return;
+          }
           void (async () => {
             try {
               // 先修复本轮未完成的批改状态，再消费下一条队列，避免把下一轮的 grading 状态误判为本轮失败。
@@ -1161,7 +1194,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
   }
 
   function isSessionBusy(sessionId: string): boolean {
-    return hasActiveRunForSession(activeRunsBySession.current, sessionId);
+    return !!workspaceTasks.current(sessionId);
   }
 
   async function restartLastChatTurn(
@@ -1613,7 +1646,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
       await previous;
       if (steerRunId) {
         if (mode === "chat" || !activeSessionId || attachments.length || conversationReference
-          || companionReply || submission.stop.requested || activeRunsBySession.current[activeSessionId]?.runId !== steerRunId) {
+          || companionReply || submission.stop.requested || workspaceTasks.current(activeSessionId)?.runId !== steerRunId) {
           feedback.notice({ tone: "info", message: t("chatPage.steerUnavailable") });
           return;
         }
@@ -1642,7 +1675,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
     await modelSwitcher.barrier();
     if (submission.stop.requested) return;
     const message = parsedMessage.rawContent;
-    if (!activeSessionId || !activeRunsBySession.current[activeSessionId]) {
+    if (!activeSessionId || !workspaceTasks.current(activeSessionId)) {
       activeEarlyTtsRef.current?.queue.cancel();
       activeEarlyTtsRef.current = null;
     }
@@ -1814,7 +1847,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
 
   async function cancelCurrentRun() {
     const sessionId = activeSessionId;
-    const activeRun = sessionId ? activeRunsBySession.current[sessionId] : undefined;
+    const activeRun = sessionId ? workspaceTasks.current(sessionId) : undefined;
     if (!sessionId || !activeRun) {
       if (sessionId && waitingHead) {
         await stopPendingTurn(sessionId, waitingHead.id);
@@ -1827,7 +1860,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
       }
       return;
     }
-    updateMessage(activeRun.mode, activeRun.assistantId, {
+    updateMessage(sessionId, activeRun.assistantId, {
       streaming: false,
       loading: false,
       waitingForFirstEvent: false,
@@ -1863,7 +1896,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
     await sendMessage(value);
   }
 
-  const activeScopeRun = activeSessionId ? activeRunsBySession.current[activeSessionId] : undefined;
+  const activeScopeRun = activeSessionId ? workspaceTasks.current(activeSessionId) : undefined;
   const isCurrentScopeRunning = Boolean(activeScopeRun);
   const steerRunId = mode !== "chat" && activeScopeRun?.mode === mode ? activeScopeRun.runId : undefined;
   const localDrafts = submittingDrafts.filter((submission) => submission.scope === scopeKey);
@@ -2151,6 +2184,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
         onSaveSidebarOrganization={saveSidebarOrganization}
         activeSessionId={activeSessionId}
         unreadSessionIds={unreadSessionIds}
+        runningSessionIds={workspaceTasks.runningSessionIds}
         onToggleCollapsed={navToggleCollapsed}
         onModeChange={navModeChange}
         onNewTask={navNewTask}
@@ -2276,7 +2310,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0 }: { onO
             preferredAddress={preferredAddress}
             compacting={manualCompacting || autoCompactingSessionId === activeSessionId}
             stickerSize={stickerSize}
-            revisionBusy={Boolean(modelBusyByMode[mode]) || lastTurnRevisionStarting}
+            revisionBusy={isCurrentScopeRunning || Boolean(modelBusyByMode[mode]) || lastTurnRevisionStarting}
             onEditLastUserMessage={mode === "chat" ? editLastChatUserMessage : undefined}
             onRegenerateLastResponse={mode === "chat" ? regenerateLastChatResponse : undefined}
             onTtsCacheKey={activeSessionId ? handleTtsCacheKeyForActiveSession : undefined}

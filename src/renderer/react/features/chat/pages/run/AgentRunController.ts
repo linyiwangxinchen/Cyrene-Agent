@@ -139,7 +139,9 @@ export interface AgentRunHost {
    * queuePaused=true 表示 run 未被主进程接受且不能安全恢复队列（启动失败/守卫冲突挂起接管），
    * 该会话的队列消费必须停住：认领的消息尚未派发成功，先恢复它再说。
    */
-  onRunFinished(input: { mode: ConversationMode; sessionId: string; queuePaused: boolean }): void;
+  /** 不在当前会话时跳过逐字动画，避免把运行结算绑在浏览器绘制帧上。 */
+  isForeground?(): boolean;
+  onRunFinished(input: { mode: ConversationMode; sessionId: string; queuePaused: boolean; detached?: boolean }): void;
 }
 
 /** 跨 run 共享的可变注册表：由页面持有、按引用注入，语义与 ref 一致。 */
@@ -296,6 +298,9 @@ export class AgentRunController {
   private eventSequence = 0;
   private finalMessageCompleted = false;
   private revealCancelled = false;
+  private detached = false;
+  private finishFrameWait?: () => void;
+  private readonly onVisibilityChange = () => this.flushBackgroundReveal();
   private revealEpoch = 0;
   private revealChain: Promise<void> = Promise.resolve();
   /** 当前模型轮的临时候选正文；只用于界面预览，不进入检查点。 */
@@ -379,10 +384,18 @@ export class AgentRunController {
     };
 
     const eventGate = new RunEventGate<AguiEvent>();
-    const off = api.onEvent((event) => {
+    const unsubscribe = api.onEvent((event) => {
       for (const accepted of eventGate.accept(event)) this.handleEvent(accepted);
     });
+    let subscribed = true;
+    const off = () => {
+      if (!subscribed) return;
+      subscribed = false;
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onVisibilityChange);
+      unsubscribe();
+    };
     this.deps.registries.eventUnsubscribers.current.add(off);
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisibilityChange);
 
     let staleRewindRestored = false;
     try {
@@ -489,6 +502,12 @@ export class AgentRunController {
           );
         }
       }
+      if (ack.duplicate && this.input.targetMode !== "chat" && ack.status !== "completed") {
+        // 重载后取回了原运行的回执。新页面不会接收原连接的事件，只观察同一任务。
+        this.detached = true;
+        this.earlyTtsQueue?.cancel();
+        return;
+      }
       if (ack.duplicate && ack.status === "completed") {
         const session = await store.get(this.input.sessionId);
         const message = session?.messages.find(item => item.id === this.input.assistantId);
@@ -517,6 +536,7 @@ export class AgentRunController {
         }
       }
       const terminalError = await this.terminal;
+      if (this.detached) return;
       if (terminalError) throw terminalError;
       await this.revealChain;
 
@@ -556,6 +576,15 @@ export class AgentRunController {
     } catch (error) {
       this.earlyTtsQueue?.cancel();
       const errorMessage = error instanceof Error ? error.message : String(error);
+      // 服务端可能已准入。查询不到回执只解除本地占用，不能重派或覆盖服务端的成功记录。
+      if (!this.runAccepted && this.input.targetMode !== "chat" && error instanceof Error
+        && "code" in error && error.code === "E_RECEIPT_UNCERTAIN") {
+        this.detached = true;
+        this.deps.host.patchMessage(this.input.sessionId, this.input.assistantId, {
+          content: errorMessage, loading: false, waitingForFirstEvent: false, streaming: false, reasoningStreaming: false,
+        });
+        return;
+      }
       if (!this.runAccepted && this.input.transcriptRewind && errorMessage.includes("TRANSCRIPT_REWIND_STALE")) {
         // 未被接受的回退不能留下展示检查点；先恢复旧回复及并发到达的消息。
         try {
@@ -645,6 +674,7 @@ export class AgentRunController {
       // 错误终态的快照也已落盘：上报落盘确认（runId 未知时静默跳过）
       if (savedAssistant) this.reportRunPersisted();
     } finally {
+      this.finishFrameWait?.();
       this.cancelCandidateFrame();
       if (this.checkpointTimer !== undefined) window.clearTimeout(this.checkpointTimer);
       const checkpointCallbacks = { ...this.deps.registries.checkpointTriggers.current };
@@ -664,7 +694,8 @@ export class AgentRunController {
       this.deps.host.onRunFinished({
         mode: this.input.targetMode,
         sessionId: this.input.sessionId,
-        queuePaused: !this.runAccepted && (!staleRewindRestored || !!this.input.claimedPendingMessageId),
+        queuePaused: this.detached || (!this.runAccepted && (!staleRewindRestored || !!this.input.claimedPendingMessageId)),
+        ...(this.detached ? { detached: true } : {}),
       });
     }
   }
@@ -724,6 +755,7 @@ export class AgentRunController {
         return false;
       })
       .then(async () => {
+        if (this.detached) return false;
         const previous = this.persistedCheckpoint?.id === snapshot.id ? this.persistedCheckpoint : undefined;
         const patch = buildPresentationCheckpointPatch(previous, snapshot, status);
         if (!patch) {
@@ -791,6 +823,20 @@ export class AgentRunController {
     this.deps.host.patchMessage(this.input.sessionId, this.input.assistantId, { toolExecutions: this.toolExecutions });
   }
 
+  private isInBackground(): boolean {
+    return (typeof document !== "undefined" && document.visibilityState === "hidden")
+      || this.deps.host.isForeground?.() === false;
+  }
+
+  /** rAF 在后台标签中可以一直不执行。切换视图时主动解除已经排队的等待。 */
+  flushBackgroundReveal(): void {
+    if (!this.isInBackground()) return;
+    this.finishFrameWait?.();
+    this.cancelCandidateFrame();
+    this.publishCandidateChunk(this.candidateRevealQueue.drain());
+    this.completeCandidateDrain();
+  }
+
   /**
    * 公开正文渐显：chat 模式直接整段发布；
    * 其他模式按 chunk 串到渐显链上，等待前置内容展示完毕。
@@ -802,10 +848,23 @@ export class AgentRunController {
     }
     const epoch = this.revealEpoch;
     this.revealChain = this.revealChain.then(async () => {
-      for (const chunk of splitTextForReveal(content)) {
-        if (this.revealCancelled || epoch !== this.revealEpoch) break;
-        publish(chunk);
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 14));
+      if (this.revealCancelled || epoch !== this.revealEpoch) return;
+      if (this.isInBackground()) { publish(content); return; }
+      const chunks = splitTextForReveal(content);
+      for (let i = 0; i < chunks.length; i++) {
+        if (this.revealCancelled || epoch !== this.revealEpoch) return;
+        if (this.isInBackground()) { publish(chunks.slice(i).join("")); return; }
+        publish(chunks[i]);
+        if (i === chunks.length - 1) break;
+        await new Promise<void>(resolve => {
+          const finish = () => {
+            window.clearTimeout(timer);
+            this.finishFrameWait = undefined;
+            resolve();
+          };
+          const timer = window.setTimeout(finish, 14);
+          this.finishFrameWait = finish;
+        });
       }
     });
   }
@@ -843,7 +902,8 @@ export class AgentRunController {
   private appendCandidateDelta(delta: string): void {
     const immediate = this.candidateRevealQueue.push(delta);
     const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-    if (reduceMotion) {
+    if (reduceMotion || this.isInBackground()) {
+      this.cancelCandidateFrame();
       this.publishCandidateChunk(immediate + this.candidateRevealQueue.drain());
       this.completeCandidateDrain();
       return;
@@ -1075,13 +1135,24 @@ export class AgentRunController {
   }
 
   private handleEvent(event: AguiEvent): void {
+    if (this.detached) return;
+    // 超过 Web 事件重放窗口只表示本页面失去了流。不能用半截记录覆盖服务端的真实终态。
+    if (event.type === "RUN_ERROR" && event.code === "E_REALTIME_INTERRUPTED" && this.input.targetMode !== "chat") {
+      this.detached = true;
+      this.revealCancelled = true;
+      this.abortCandidateReveal();
+      this.finishFrameWait?.();
+      this.earlyTtsQueue?.cancel();
+      this.resolveTerminal();
+      return;
+    }
     if (event.type === "CUSTOM" && event.name === "cyrene.run.adjustment") {
       this.eventChain = (this.eventChain ?? Promise.resolve()).then(async () => {
         await this.revealChain;
-        await this.beginAdjustmentSegment(event.value);
+        if (!this.detached) await this.beginAdjustmentSegment(event.value);
       });
     } else if (this.eventChain) {
-      this.eventChain = this.eventChain.then(() => this.reduceEvent(event));
+      this.eventChain = this.eventChain.then(() => { if (!this.detached) this.reduceEvent(event); });
     } else this.reduceEvent(event);
     // 展示处理异常不能让终态 promise 永久悬挂。
     if (this.eventChain) this.eventChain = this.eventChain.catch((error) => {

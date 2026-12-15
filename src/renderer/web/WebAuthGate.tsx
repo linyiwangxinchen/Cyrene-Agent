@@ -83,7 +83,7 @@ export function WebAuthGate() {
         <AuthenticatedWorkspace username={state.username} onLogout={async () => { await webAuth.logout(); await refresh(); }} />
       </Suspense>
       {connection !== "online" && <div className="cy-web-realtime" role="status" aria-live="polite">
-        {connection === "lost" ? <>本次断线无法完整续接，请检查会话和工作区。
+        {connection === "lost" ? <>部分实时进度已丢失。工作区任务仍可能在后台执行，重连后请查看原会话。
           <button type="button" onClick={() => setConnection("online")}>知道了</button></>
           : connection === "offline" ? "网络已断开，恢复后将自动重连…" : "正在重新连接，尝试补收遗漏的消息…"}
       </div>}

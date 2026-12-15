@@ -14,6 +14,11 @@ export class ConversationTranscriptStore {
   private readonly database;
   private readonly now: () => number;
   constructor(root: string, options: ConversationTranscriptStoreOptions = {}) { this.database = getConversationDatabase(root); this.now = options.now ?? Date.now; }
+  async terminalSnapshots(id: string, refs: Array<{ messageId: string; runId?: string }>): Promise<Array<{
+    messageId: string; runId: string; updatedAt: number; terminalStatus: "success" | "cancelled" | "runtime_error";
+  }>> {
+    return this.database.call("runs.terminalSnapshots", id, refs);
+  }
   async append(id: string, input: TranscriptAppendInput): Promise<TranscriptEntry> {
     assertValidTranscriptDraft(input);
     return this.database.call('transcript.append', id, { ...input, at: input.at ?? this.now() });

@@ -173,7 +173,7 @@ export interface ChatMessage {
   toolExecutions?: ToolExecutionRecord[];
   /** 本轮处理与公开推理的展示指标。 */
   runActivity?: RunActivityRecord;
-  /** 活跃 Agent run 的可恢复检查点；非终态快照在重启后只能恢复为 interrupted。 */
+  /** 活跃 Agent run 的可恢复检查点；非终态快照优先与主进程运行记录核对。 */
   runSnapshot?: {
     runId?: string;
     status: "running" | "waiting_user" | "interrupted" | "terminal";

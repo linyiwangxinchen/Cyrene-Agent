@@ -907,6 +907,7 @@
     "lastModifiedLabel": "Last modified",
     "openProjectFolder": "Open folder",
     "unboundProject": "No project bound",
+    "taskRunning": "Task in progress",
     "defaultSessionTitle": "New chat",
     "timeJustNow": "Just now",
     "timeMinutesAgo": "{{n}}m ago",

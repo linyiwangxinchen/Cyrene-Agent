@@ -52,7 +52,7 @@ export function AppRouter() {
           aria-hidden={settingsOpen}
           inert={settingsOpen}
         >
-          <ChatPage onOpenSettings={openSettings} scheduledTasksNavigation={scheduledTasksNavigation} />
+          <ChatPage onOpenSettings={openSettings} scheduledTasksNavigation={scheduledTasksNavigation} workspaceVisible={!settingsOpen} />
         </div>
         {settingsOpen && (
           <div className="cy-app-router__view">

@@ -24,6 +24,7 @@ interface ConversationSidebarProps {
   onSaveOrganization: (draft: SidebarOrganizationDraft) => Promise<boolean>;
   activeSessionId?: string;
   unreadSessionIds?: ReadonlySet<string>;
+  runningSessionIds?: ReadonlySet<string>;
   onSelect: (sessionId: string, mode?: ConversationMode) => void;
   onOpenProject: (workspaceRoot: string) => void;
   onRename: (sessionId: string, newTitle: string) => void | Promise<void>;
@@ -288,10 +289,16 @@ function SessionTimeTag({ updatedAt }: { updatedAt: number }) {
   );
 }
 
+export function SessionActivity({ runningLabel, unread }: { runningLabel?: string; unread?: boolean }) {
+  if (runningLabel) return <span className="cy-session-running" role="img" aria-label={runningLabel} title={runningLabel} />;
+  return unread ? <span className="cy-session-unread-dot" /> : null;
+}
+
 function SidebarSessionRow({
   session,
   active,
   unread,
+  runningLabel,
   title,
   editingValue,
   onEditingChange,
@@ -303,6 +310,7 @@ function SidebarSessionRow({
   session: ChatSessionMeta;
   active: boolean;
   unread?: boolean;
+  runningLabel?: string;
   title: string;
   editingValue?: string;
   onEditingChange?: (value: string) => void;
@@ -320,7 +328,7 @@ function SidebarSessionRow({
       onContextMenu={onContextMenu}
       title={title}
     >
-      {editingValue === undefined && unread && <span className="cy-session-unread-dot" />}
+      {editingValue === undefined && <SessionActivity runningLabel={runningLabel} unread={unread} />}
       {editingValue !== undefined ? (
         <input
           autoFocus
@@ -408,6 +416,7 @@ export const ConversationSidebar = memo(function ConversationSidebar({
   onSaveOrganization,
   activeSessionId,
   unreadSessionIds,
+  runningSessionIds,
   onSelect,
   onOpenProject,
   onRename,
@@ -868,7 +877,7 @@ export const ConversationSidebar = memo(function ConversationSidebar({
             />
           ) : (
             <span className="cy-session-label">
-              {unreadSessionIds?.has(session.id) && <span className="cy-session-unread-dot" />}
+              <SessionActivity runningLabel={runningSessionIds?.has(session.id) ? t("sidebar.taskRunning") : undefined} unread={unreadSessionIds?.has(session.id)} />
               <span className="cy-session-label__title">{session.title || t("sidebar.defaultSessionTitle")}</span>
               {session.pinned && <PushpinOutlined className="cy-session-label__pin" />}
               <SessionTimeTag updatedAt={session.updatedAt} />
@@ -877,7 +886,7 @@ export const ConversationSidebar = memo(function ConversationSidebar({
         icon: <ConversationIcon />,
         ...(supportsProjects ? { group: session.workspaceRoot ?? `unbound:${session.id}` } : {}),
       })),
-    [sortedSessions, editing, t, supportsProjects, onRename, unreadSessionIds],
+    [sortedSessions, editing, t, supportsProjects, onRename, unreadSessionIds, runningSessionIds],
   );
 
   function openContextMenu(event: React.MouseEvent, sessionId: string) {
@@ -948,6 +957,7 @@ export const ConversationSidebar = memo(function ConversationSidebar({
         session={session}
         active={session.id === activeSessionId}
         unread={unreadSessionIds?.has(session.id) ?? false}
+        runningLabel={runningSessionIds?.has(session.id) ? t("sidebar.taskRunning") : undefined}
         title={session.title || t("sidebar.defaultSessionTitle")}
         editingValue={editing?.sessionId === session.id ? editing.value : undefined}
         onEditingChange={(value) => setEditing({ sessionId: session.id, value })}

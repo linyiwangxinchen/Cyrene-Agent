@@ -20,6 +20,25 @@ describe("parseSessionRunActiveError", () => {
 });
 
 describe("chat page normalizers", () => {
+  it("重进正在执行的会话时只恢复一个助手占位，插话前的回复保持已结算", () => {
+    const task = { mode: "work" as const, sessionId: "work", assistantId: "a2", runId: "r" };
+    const session: ChatSession = { id: "work", mode: "work", schemaVersion: 1, identityId: null, createdAt: 1, updatedAt: 3,
+      title: "测试", messages: [
+        { id: "a1", role: "model", content: "前一段", at: 1, runSnapshot: { runId: "r", status: "terminal", updatedAt: 2 } },
+        { id: "u", role: "user", content: "继续", at: 3 },
+      ] };
+    const restored = toUiMessages(session, task);
+    expect(restored.map(message => message.id)).toEqual(["a1", "u", "a2"]);
+    expect(restored[0]?.runStage).toBeUndefined();
+    expect(restored.at(-1)).toMatchObject({ runId: "r", loading: true, runStage: { kind: "executing" } });
+    session.messages.push({ id: "a2", role: "model", content: "", at: 4,
+      runSnapshot: { runId: "r", status: "waiting_user", updatedAt: 5 } });
+    const waiting = toUiMessages(session, task);
+    expect(waiting).toHaveLength(3);
+    expect(waiting.at(-1)?.runStage?.kind).toBe("waiting_user");
+    expect(toUiMessages(session, { ...task, sessionId: "elsewhere" }).at(-1)?.runStage?.kind).toBe("failed");
+  });
+
   it("preserves channel source metadata while hydrating a bound conversation", () => {
     const session: ChatSession = {
       id: "conversation-1",

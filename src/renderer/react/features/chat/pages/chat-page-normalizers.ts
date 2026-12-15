@@ -1,3 +1,4 @@
+import type { ActiveWorkspaceRun } from "../../../../../shared/run-terminal";
 import type { ChatMessageChannelSource, ChatSession, ConversationMode } from "../../../../../shared/chat-types";
 import type { ChatMessageItem } from "../components/ChatMessageList";
 import {
@@ -76,8 +77,9 @@ export function stageForStep(stepName: string | undefined): AgentRunStage | unde
   return undefined;
 }
 
-export function toUiMessages(session: ChatSession): ChatMessageItem[] {
-  return session.messages.map((message) => {
+export function toUiMessages(session: ChatSession, observed?: ActiveWorkspaceRun): ChatMessageItem[] {
+  const task = observed?.sessionId === session.id ? observed : undefined;
+  const messages = session.messages.map((message) => {
     const item: ChatMessageItem = {
       id: message.id,
       role: message.role === "model" ? "assistant" : "user",
@@ -104,8 +106,23 @@ export function toUiMessages(session: ChatSession): ChatMessageItem[] {
       runId: message.runSnapshot?.runId,
       runSnapshot: message.runSnapshot,
     };
+    if (task && message.role === "model" && (task.assistantId === message.id || task.runId === message.runSnapshot?.runId)) {
+      // 插话前的已结算分段仍显示原文，不把它恢复成当前助手气泡。
+      if (task.assistantId === message.id || message.runSnapshot?.status !== "terminal") return item;
+    }
     return message.runSnapshot ? recoverInterruptedMessage(item, message.runSnapshot) : item;
   });
+  if (task) {
+    let current = messages.find(message => message.role === "assistant" && message.id === task.assistantId);
+    if (!current) {
+      current = { id: task.assistantId, role: "assistant", content: "" };
+      messages.push(current);
+    }
+    current.runId = task.runId;
+    current.loading = !current.content;
+    current.runStage = { kind: task.clarification || current.runSnapshot?.status === "waiting_user" ? "waiting_user" : "executing" };
+  }
+  return messages;
 }
 
 export function getInitialMode(): ConversationMode {

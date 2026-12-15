@@ -907,6 +907,7 @@
     "lastModifiedLabel": "上次修改时间",
     "openProjectFolder": "跳转对应文件夹",
     "unboundProject": "未绑定项目",
+    "taskRunning": "任务进行中",
     "defaultSessionTitle": "新对话",
     "timeJustNow": "刚刚",
     "timeMinutesAgo": "{{n}}分钟前",

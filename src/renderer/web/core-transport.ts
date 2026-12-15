@@ -41,7 +41,7 @@ const realtime = new RealtimeClient(
 export function connectCore(): Promise<void> { return realtime.connect(); }
 
 const READ_ONLY = new Set<string>([
-  IPC.WORKSPACE_FILES_LIST, IPC.WORKSPACE_FILES_READ, IPC.CHATS_GET, IPC.CHATS_GET_PAGE,
+  IPC.AGUI_LIST_TASKS, IPC.WORKSPACE_FILES_LIST, IPC.WORKSPACE_FILES_READ, IPC.CHATS_GET, IPC.CHATS_GET_PAGE,
   IPC.CHATS_LIST, IPC.CHATS_PENDING_LIST, IPC.CHATS_GET_WORKSPACE, IPC.SETTINGS_GET_GENERAL, IPC.UI_THEME_GET, IPC.UI_THEME_RADIUS_GET, IPC.REVIEW_GET,
 ]);
 
@@ -87,7 +87,7 @@ async function recoverAcknowledgement(receipt: string, session: string, deadline
     } catch { /* 由 WebSocket 重新协商会话，再查询原确认 */ }
     await new Promise(resolve => setTimeout(resolve, 750));
   }
-  throw new Error("未能确认本次请求是否已启动。请先检查会话和工作区，再决定是否继续。");
+  throw Object.assign(new Error("未能确认本次请求是否已启动。请先检查会话和工作区，再决定是否继续。"), { code: "E_RECEIPT_UNCERTAIN" });
 }
 
 function waitUntilOnline(): Promise<void> {
@@ -136,7 +136,10 @@ export async function coreRequest(operation: string, body: unknown): Promise<any
     }
     const { response, payload } = result;
     if (response.ok) {
-      if (session && session !== realtime.session) throw new Error("实时会话已更换，请重新检查会话状态。");
+      if (session && session !== realtime.session) {
+        const error = new Error("实时会话已更换，请重新检查会话状态。");
+        throw receipt ? Object.assign(error, { code: "E_RECEIPT_UNCERTAIN" }) : error;
+      }
       return present(payload);
     }
     // 409 is generated before reading or forwarding the RPC. Only this rejection guarantees no execution.

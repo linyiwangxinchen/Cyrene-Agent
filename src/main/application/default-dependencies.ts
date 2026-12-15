@@ -12,7 +12,8 @@ import { disposeAllShellJobs } from "../orchestrator/tools/builtin-tools/shell-j
  * 本文件内的闭包只做构造与委托；任何长期任务都必须由对应启动阶段显式启动。
  */
 
-import { app, BrowserWindow, screen, session } from "electron";
+import { app, BrowserWindow, powerSaveBlocker, screen, session } from "electron";
+import { createWorkspaceTaskLifetime } from "./workspace-task-lifetime";
 import http from "node:http";
 import * as fs from "fs";
 import * as path from "path";
@@ -794,6 +795,7 @@ export async function createRuntimeDependencies(
           services.proactive.proactiveConversationLifecycle,
           ipc,
           pendingTurnLifecycle,
+          createWorkspaceTaskLifetime(app, powerSaveBlocker, () => reactChatWindow),
         );
 
         // 应用更新 IPC：安装走受控退出；autoUpdater 兜底路径进入同一协调器

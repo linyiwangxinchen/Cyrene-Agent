@@ -67,6 +67,14 @@ body { min-width: 320px; background: var(--rb-bg, #fff8fb); }
 .cy-web-host-dialog__files button { width: 100%; text-align: left; border: 0; }
 .cy-web-host-dialog__actions { display: flex; justify-content: flex-end; gap: 12px; }
 .cy-web-notifications { position: fixed; right: 20px; bottom: 20px; z-index: 1100; width: min(360px, calc(100vw - 40px)); display: grid; gap: 10px; }
+/* 重返后台任务时，待办提醒不能挡住面板右下方的提交和批准按钮。 */
+.cy-web-auth__workspace:has(.cy-interaction-panel) .cy-web-notifications {
+  top: 64px;
+  bottom: auto;
+  max-height: min(26dvh, 240px);
+  overflow-y: auto;
+  border-radius: var(--rb-radius-lg, 14px);
+}
 .cy-web-notifications article { display: flex; background: var(--rb-card-bg, white); border: 1px solid var(--rb-border-soft, #ddd); border-radius: var(--rb-radius-lg, 14px); box-shadow: 0 6px 24px #0002; padding: 12px; }
 .cy-web-notifications button { border: 0; background: transparent; color: inherit; cursor: pointer; text-align: left; display: flex; gap: 10px; }
 .cy-web-notifications button:first-child { flex: 1; }

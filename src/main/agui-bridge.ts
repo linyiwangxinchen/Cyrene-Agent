@@ -27,7 +27,7 @@ import {
   type CyreneRunResult,
 } from "./orchestrator/cyrene-agent";
 import { RunSettlementGate } from "./orchestrator/run-settlement";
-import type { AguiCancelTarget, AguiRunAck, CyreneRunTerminalResult } from "../shared/run-terminal";
+import type { ActiveWorkspaceRun, AguiCancelTarget, AguiRunAck, CyreneRunTerminalResult } from "../shared/run-terminal";
 import type { CacheDiagnostic } from "../shared/cache-diagnostic";
 import { indexConversationTurn } from "./orchestrator/tools/history-tools";
 import { getRelationshipStore, type RelationshipChannel } from "./relationship/relationship-log";
@@ -284,6 +284,8 @@ export function __hasActiveRunForTest(runId: string): boolean {
 // 无论 IPC 时序如何（如 F5 后立即发消息），正确性不依赖渲染端调度顺序。
 
 interface SessionActiveRun {
+  task?: ActiveWorkspaceRun;
+  releaseDesktop?: () => void;
   steering: RunSteering;
   messageId?: string;
   assistantTurnId?: string;
@@ -377,8 +379,11 @@ let takeoverSettleTimeoutMs = 5_000;
 
 /** compare-and-delete 释放：迟到的旧生命周期清理不误删新 run 的守卫。 */
 function releaseSessionGuardEntry(sessionId: string, runId: string, resolveSettled?: () => void): void {
-  if (sessionActiveRuns.get(sessionId)?.runId === runId) {
+  const guard = sessionActiveRuns.get(sessionId);
+  if (guard?.runId === runId) {
     sessionActiveRuns.delete(sessionId);
+    guard.releaseDesktop?.();
+    if (guard.task) broadcastChatsChanged();
   }
   resolveSettled?.();
 }
@@ -421,10 +426,20 @@ export function registerAgUiIpc(
   lifecycle?: AguiConversationLifecycle,
   ipcOption?: IpcScope,
   pendingTurns?: PendingTurnLifecycle,
+  beginDesktopTask?: () => () => void,
 ): void {
   const ipc = ipcOption ?? createIpcScope();
   buildOptionsFn = buildOptions;
   getChatWindowFn = getChatWindow;
+  ipc.handle(IPC.AGUI_LIST_TASKS, (_event, focus?: unknown): ActiveWorkspaceRun[] => {
+    const tasks: ActiveWorkspaceRun[] = [];
+    for (const { task } of sessionActiveRuns.values()) {
+      if (!task) continue;
+      const { clarification, ...info } = task;
+      tasks.push(clarification && info.sessionId === focus ? { ...info, clarification } : info);
+    }
+    return tasks;
+  });
   const sessionMigration = createConversationSessionMigration(app.getPath("userData"));
   const transcriptStore = getConversationTranscriptStore(app.getPath("userData"));
   // Journal（会话日志服务）与 migration（迁移器）共享同一底层 store；
@@ -753,6 +768,13 @@ export function registerAgUiIpc(
       guard.runId = runId;
       admitted = true;
       runAbortController.signal.throwIfAborted();
+      if (mode !== "chat") {
+        guard.releaseDesktop = beginDesktopTask?.();
+        if (!background && input.assistantTurnId) {
+          guard.task = { sessionId, runId, mode, assistantId: input.assistantTurnId };
+          broadcastChatsChanged(sender);
+        }
+      }
       if (background) {
         if (!inbox.canWake(sessionId)) throw new Error("SHELL_COMPLETION_CANCELLED");
         backgroundRunControllers.set(runAbortController, guard.settled);
@@ -1109,8 +1131,16 @@ export function registerAgUiIpc(
       },
     );
     options.requestUserClarification = background ? undefined : (card) => requestUserClarification(card, (cardData) => {
+      if (ownedGuard.task) {
+        ownedGuard.task.clarification = cardData;
+        broadcastChatsChanged(sender);
+      }
       send({ type: "CUSTOM", name: "cyrene.choice", value: cardData, threadId, runId });
     }, (settlement) => {
+      if (ownedGuard.task) {
+        delete ownedGuard.task.clarification;
+        broadcastChatsChanged(sender);
+      }
       send({ type: "CUSTOM", name: "cyrene.choice.dismiss", value: settlement, threadId, runId });
     }, { runId, revision: 1 });
     options.onCacheDiagnostic = (diagnostic: CacheDiagnostic) => {
@@ -1263,6 +1293,13 @@ export function registerAgUiIpc(
     const sub = agent.runWithEvents(options).subscribe({
       next: (baseEvent) => {
         const eventType = (baseEvent as { type?: string })?.type;
+        if (ownedGuard.task && eventType === "CUSTOM" && (baseEvent as { name?: string }).name === "cyrene.run.adjustment") {
+          const id = (baseEvent as { value?: { assistantMessageId?: unknown } }).value?.assistantMessageId;
+          if (typeof id === "string" && id && id !== ownedGuard.task.assistantId) {
+            ownedGuard.task.assistantId = id;
+            broadcastChatsChanged(sender);
+          }
+        }
 
         // sticker / memory 等副作用在 complete 回调里执行。前端收到 RUN_FINISHED 后会收尾并取消监听，
         // 所以必须把 RUN_FINISHED 延后到副作用事件之后发送，否则 cyrene.sticker 会晚到而被丢掉。

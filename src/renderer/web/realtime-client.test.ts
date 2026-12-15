@@ -109,6 +109,19 @@ it("queries a lost run acknowledgement without resending the run or replaying an
   expect(fetchMock).toHaveBeenCalledTimes(3);
 });
 
+it("marks an ambiguous run receipt without resubmitting the instruction", async () => {
+  const transport = await import("./core-transport");
+  const fetchMock = vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockImplementation(async () => Response.json({}, { status: 404 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const pending = transport.ipcRenderer.invoke(IPC.AGUI_RUN, { sessionId: "test" });
+  const check = expect(pending).rejects.toMatchObject({ code: "E_RECEIPT_UNCERTAIN" });
+  Socket.all[0].open();
+  await vi.advanceTimersByTimeAsync(2_000);
+  await check;
+  expect(fetchMock.mock.calls.map(args => args[0])).toEqual(["/api/core/invoke", "/api/core/run-receipt", "/api/core/run-receipt"]);
+});
+
 it.each([IPC.AGUI_RUN, IPC.CHATS_PENDING_ENQUEUE, IPC.CHATS_PENDING_ADJUST])("bounds stalled %s and receipt reads without executing a second request", async channel => {
   const transport = await import("./core-transport");
   const stall = (_url: string, { signal }: { signal: AbortSignal }) => new Promise((_resolve, reject) => {

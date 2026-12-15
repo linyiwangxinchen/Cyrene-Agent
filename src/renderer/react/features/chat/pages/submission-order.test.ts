@@ -46,7 +46,7 @@ it("keeps the selected source and original destination if the user switches chat
   const enqueueMessage = vi.fn(async () => true);
   const consume = vi.fn();
   const deps = {
-    modelSwitcher: { barrier: async () => {} }, activeSessionId: "original-chat", activeRunsBySession: { current: {} },
+    modelSwitcher: { barrier: async () => {} }, activeSessionId: "original-chat", workspaceTasks: { current: vi.fn() },
     activeEarlyTtsRef: { current: null }, mode: "chat", companionReply: undefined, activeSessionIdsRef: target,
     ensureSession: spawnSession, pendingWorkspaceByMode: {}, enqueueComposerMessage: enqueueMessage,
     scopeKey: "original-chat", setDrafts: vi.fn(), setConversationReferenceDrafts: vi.fn(), clearScopeAttachments: vi.fn(),

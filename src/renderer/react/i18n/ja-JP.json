@@ -907,6 +907,7 @@
     "lastModifiedLabel": "最終更新日時",
     "openProjectFolder": "該当フォルダーを開く",
     "unboundProject": "未連携のプロジェクト",
+    "taskRunning": "タスクを実行中",
     "defaultSessionTitle": "新しい会話",
     "timeJustNow": "たった今",
     "timeMinutesAgo": "{{n}}分前",

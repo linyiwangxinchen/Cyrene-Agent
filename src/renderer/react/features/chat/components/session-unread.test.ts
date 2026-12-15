@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { ChatSessionMeta } from "../../../../../shared/chat-types";
@@ -97,8 +99,18 @@ describe("session unread integration", () => {
   });
 
   it("侧栏两条渲染路径（项目视图行 + 普通对话列表）都渲染未读圆点", () => {
-    expect(sidebarSource.match(/cy-session-unread-dot/g)?.length).toBeGreaterThanOrEqual(2);
-    expect(sidebarSource).toContain('unread={unreadSessionIds?.has(session.id) ?? false}');
-    expect(sidebarSource).toContain("unreadSessionIds?.has(session.id) && <span className=\"cy-session-unread-dot\" />");
+    expect(sidebarSource.match(/<SessionActivity\b/g)).toHaveLength(2);
+    expect(sidebarSource.match(/unread=\{unreadSessionIds\?\.has\(session\.id\)/g)).toHaveLength(2);
+    expect(sidebarSource.match(/runningLabel=\{runningSessionIds\?\.has\(session\.id\)/g)).toHaveLength(2);
+  });
+
+  it("运行期间优先显示可读的任务标记，结束后仍保留未读提示", async () => {
+    const { SessionActivity } = await import("./ConversationSidebar");
+    const render = (unread: boolean, runningLabel?: string) =>
+      renderToStaticMarkup(createElement(SessionActivity, { unread, runningLabel }));
+    expect(render(true, "任务进行中")).toContain('aria-label="任务进行中"');
+    expect(render(true, "任务进行中")).not.toContain("cy-session-unread-dot");
+    expect(render(true)).toContain("cy-session-unread-dot");
+    expect(render(false)).toBe("");
   });
 });

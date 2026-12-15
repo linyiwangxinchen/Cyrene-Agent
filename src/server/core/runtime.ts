@@ -297,7 +297,9 @@ export async function startHeadlessCore() {
     const sender = invocation.getStore();
     // The invoking browser is the chat target. Returning the aggregate broadcast
     // port here would deliver every delta twice to that browser.
-    return sender && !sender.isDestroyed() ? { isDestroyed: () => sender.isDestroyed(), webContents: sender } as any : chatWindow as any;
+    // 原浏览器已离线时继续执行并写入会话。禁止把私有增量改为广播给其他标签页。
+    if (sender?.isDestroyed()) return null;
+    return sender ? { isDestroyed: () => sender.isDestroyed(), webContents: sender } as any : chatWindow as any;
   }, proactive.proactiveConversationLifecycle, ipc, pending);
   ipc.handle(IPC.PLAN_GET_STATE, (_event, payload: any) => ({ state: payload?.conversationId ? getPlanState(payload.conversationId) : "NORMAL" }));
   ipc.handle(IPC.PLAN_SET_MODE, (_event, payload: any) => {

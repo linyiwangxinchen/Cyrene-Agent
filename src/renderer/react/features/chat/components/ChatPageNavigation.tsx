@@ -27,6 +27,7 @@ export interface ChatPageNavigationProps {
   sidebarOrganization: SidebarOrganizationSnapshot | null;
   activeSessionId?: string;
   unreadSessionIds: ReadonlySet<string>;
+  runningSessionIds?: ReadonlySet<string>;
   onToggleCollapsed: () => void;
   onModeChange: (mode: string) => void;
   onNewTask: () => void;
@@ -53,6 +54,7 @@ export const ChatPageNavigation = React.memo(function ChatPageNavigation({
   sidebarOrganization,
   activeSessionId,
   unreadSessionIds,
+  runningSessionIds,
   onToggleCollapsed,
   onModeChange,
   onNewTask,
@@ -133,6 +135,7 @@ export const ChatPageNavigation = React.memo(function ChatPageNavigation({
             onSaveOrganization={onSaveSidebarOrganization}
             activeSessionId={activeSessionId}
             unreadSessionIds={unreadSessionIds}
+            runningSessionIds={runningSessionIds}
             onSelect={onSelectSession}
             onOpenProject={onOpenProject}
             onRename={onRenameSession}

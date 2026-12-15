@@ -988,6 +988,57 @@ describe("agui-bridge sticker event ordering", () => {
     expect(sent.some((event) => event.type === "CUSTOM" && event.name === "cyrene.sticker")).toBe(false);
   });
 
+  it.each(["chat", "work", "code", "learn"] as const)(
+    "%s 断开页面不取消任务，控制权按运行标识恢复，结束后准确释放", async mode => {
+      vi.resetModules();
+      mocks.handlers.clear();
+      mocks.runCyreneAgent.mockClear();
+      mocks.skipDefaultRunFinished = true;
+      mocks.neverComplete = true;
+      const sessionId = mode + "-background";
+      mocks.getSession.mockReturnValue({ id: sessionId, mode,
+        workspaceBinding: { workspaceRoot: mocks.userDataRoot, displayName: "test", boundAt: 1 } });
+      const { registerAgUiIpc } = await import("./agui-bridge");
+      const release = vi.fn();
+      const keepAlive = vi.fn(() => release);
+      registerAgUiIpc(async () => ({
+        options: {
+          settings: { provider: "test", baseUrl: "", model: "", apiKey: "", contextWindowTokens: 256000 },
+          messages: [], timeoutMs: 60000, toolSystemContent: "TOOL", soulSystemBaseContent: "SOUL",
+        },
+        latestUserText: "测试",
+      }), async () => {}, () => null, undefined, undefined, undefined, keepAlive);
+      let closed = false;
+      const sender = { isDestroyed: () => closed, send: vi.fn() };
+      const { runId } = await mocks.handlers.get(IPC.AGUI_RUN)!({ sender }, {
+        assistantTurnId: "answer", messages: [{ role: "user", content: "测试" }], sessionId,
+      }) as { runId: string };
+      const list = (focus?: string) => mocks.handlers.get(IPC.AGUI_LIST_TASKS)!({}, focus);
+      closed = true;
+      const options = mocks.runCyreneAgent.mock.calls[0]![0];
+      expect(options.signal.aborted).toBe(false);
+      const info = { sessionId, runId, mode, assistantId: "answer" };
+      expect(await list()).toEqual(mode === "chat" ? [] : [info]);
+      expect(keepAlive).toHaveBeenCalledTimes(mode === "chat" ? 0 : 1);
+      if (mode !== "chat") {
+        const card = { interactionId: "q", runId, revision: 1, intro: "选择格式" };
+        mocks.requestUserClarification.mockImplementationOnce(async (_input, send, done) => {
+          send(card);
+          expect(await list("another")).toEqual([info]);
+          expect(await list(sessionId)).toEqual([{ ...info, clarification: card }]);
+          done({ id: "q", runId, revision: 1, reason: "submitted" });
+        });
+        await options.requestUserClarification({});
+        expect(await list(sessionId)).toEqual([info]);
+      }
+      expect(release).not.toHaveBeenCalled();
+      mocks.finishRuns.get(runId)!({ status: "success" });
+      await vi.waitFor(async () => expect(await list()).toEqual([]));
+      expect(release).toHaveBeenCalledTimes(mode === "chat" ? 0 : 1);
+      expect(mocks.runCyreneAgent).toHaveBeenCalledOnce();
+    },
+  );
+
   // ── cancellation propagation（取消传播）───────────────────────────────
 
   it("AGUI_CANCEL aborts the run's AbortController (not just unsubscribe)", async () => {

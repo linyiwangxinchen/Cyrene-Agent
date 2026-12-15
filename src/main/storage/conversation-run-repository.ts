@@ -88,6 +88,26 @@ export function runCommand(database: ConversationDatabase, method: string, args:
       if (request?.run_id && !request.dispatch_json && request.status === 'admitted')
         return runCommand(database, 'runs.terminal', [request.run_id, 'failed', Date.now(), args[2]]);
     });
+  if (method === "runs.terminalSnapshots") {
+    const [conversationId, refs] = args as [string, Array<{ messageId: string; runId?: string }>];
+    // 页面退出后收到插话时，新回复可能从未写过展示快照。按会话和轮次索引
+    // 查询实际的 assistant 记录，不从可见文本或消息编号猜测 runId。
+    const byTurn = db.prepare(`SELECT json_extract(entry_json, '$.runId') AS run_id
+      FROM transcript_entries WHERE conversation_id=? AND kind='assistant' AND turn_id=?
+      ORDER BY seq DESC LIMIT 1`);
+    const query = db.prepare("SELECT status,record_json FROM runs WHERE conversation_id=? AND run_id=?");
+    const results = [];
+    for (const ref of refs) {
+      const runId = ref.runId ?? byTurn.get(conversationId, ref.messageId)?.run_id;
+      if (typeof runId !== "string" || !runId) continue;
+      const row = query.get(conversationId, runId);
+      if (!row || !["completed", "failed", "cancelled"].includes(row.status as string)) continue;
+      const record = JSON.parse(row.record_json as string) as HarnessRunSession;
+      results.push({ messageId: ref.messageId, runId, updatedAt: record.completedAt ?? record.updatedAt,
+        terminalStatus: row.status === "completed" ? "success" : row.status === "cancelled" ? "cancelled" : "runtime_error" });
+    }
+    return results;
+  }
   if (method === "runs.all")
     return db.prepare("SELECT record_json FROM runs").all().map(row => JSON.parse(row.record_json as string));
   if (method === "runs.lookup" || method === "runs.admit") {
