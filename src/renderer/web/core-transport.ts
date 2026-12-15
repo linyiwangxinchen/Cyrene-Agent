@@ -244,6 +244,30 @@ export async function uploadFile(file: File): Promise<string> {
   const payload = await result.json(); if (!result.ok) throw new Error(payload.error); return payload.path;
 }
 let bridgeInstalled = false;
+/** Web 沿用已授权的工作区文件端点。浏览器只能下载或浏览目录，不让服务器运行桌面应用。 */
+export async function webWorkspaceFileAction(sessionId: string, file: string, action: "open" | "reveal") {
+  const binding = await ipcRenderer.invoke(IPC.CHATS_GET_WORKSPACE, sessionId);
+  if (!binding?.workspaceRoot || !file) return { ok: false, error: "NO_WORKSPACE" };
+  const root = String(binding.workspaceRoot).replaceAll("\\", "/").replace(/\/+$/, "");
+  const name = file.replaceAll("\\", "/");
+  if (name.includes("\0") || name.split("/").includes("..")) return { ok: false, error: "OUT_OF_ROOT" };
+  const path = /^(?:\/|[a-z]:\/)/i.test(name) ? name : root + "/" + name;
+  if (!path.startsWith(root + "/")) return { ok: false, error: "OUT_OF_ROOT" };
+  if (action === "reveal") {
+    dispatch("host:open-directory", path.slice(0, path.lastIndexOf("/")) || "/", path);
+    return { ok: true };
+  }
+  const url = "/api/core/file?path=" + encodeURIComponent(path);
+  const check = await fetch(url, { credentials: "same-origin", headers: { Range: "bytes=0-0" } });
+  await check.body?.cancel();
+  if (!check.ok && check.status !== 416) return { ok: false, error: "READ_FAILED" };
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = path.split("/").at(-1) || "download";
+  link.click();
+  return { ok: true };
+}
+
 export async function installSharedBridge(): Promise<void> {
   installRandomUuidFallback();
   await import("../../preload/index");
@@ -261,6 +285,7 @@ export async function installSharedBridge(): Promise<void> {
   const moments = (window as any).moments;
   const createPost = moments.createPost;
   moments.createPost = (input: import("../../shared/moments-types").MomentCreatePostInput) => publishWebMoment(input, createPost);
+  (window as any).chatStore.shellFile = webWorkspaceFileAction;
   (window as any).chatStore.openInReactChatWindow = async (sessionId: string) => {
     const existing = await ipcRenderer.invoke(IPC.CHATS_GET, sessionId);
     if (!existing) throw new Error("原对话已删除");

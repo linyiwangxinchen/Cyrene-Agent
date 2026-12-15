@@ -834,8 +834,11 @@
     "kindModified": "変更",
     "kindDeleted": "削除",
     "kindRenamed": "名前変更",
-    "menuOpen": "開く",
-    "menuReveal": "エクスプローラーで表示",
+    "menuOpen": "既定のアプリで開く",
+    "menuReveal": "ファイルの場所を開く",
+    "menuDownload": "ダウンロード",
+    "menuBrowse": "サーバー上のフォルダーを開く",
+    "actionFailed": "ファイルにアクセスできません。移動または削除されていないか確認してください。",
     "menuCopyRelPath": "相対パスをコピー",
     "menuCopyAbsPath": "絶対パスをコピー"
   },

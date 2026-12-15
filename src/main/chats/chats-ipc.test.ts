@@ -932,7 +932,15 @@ describe("chats IPC mode filtering", () => {
       .resolves.toEqual({ ok: false, error: "OUT_OF_ROOT" });
     expect(mocks.openPath).toHaveBeenCalledTimes(1);
 
-    // 已删除文件 → NOT_FOUND（FileChangeCard 里 kind=deleted 的预期路径）
+    // 删除后仅允许定位仍存在的目录，不能执行文件或越过根目录。
+    await expect(shellFile(event, { sessionId: session.id, relPath: "missing.txt", action: "reveal" }))
+      .resolves.toEqual({ ok: true });
+    expect(mocks.openPath).toHaveBeenLastCalledWith(fs.realpathSync(workspaceRoot));
+    await expect(shellFile(event, { sessionId: session.id, relPath: "../missing.txt", action: "reveal" }))
+      .resolves.toEqual({ ok: false, error: "OUT_OF_ROOT" });
+    await expect(shellFile(event, { sessionId: session.id, relPath: "a.txt/missing.txt", action: "reveal" }))
+      .resolves.toEqual({ ok: false, error: "NOT_FOUND" });
+    expect(mocks.openPath).toHaveBeenCalledTimes(2);
     await expect(shellFile(event, { sessionId: session.id, relPath: "missing.txt", action: "open" }))
       .resolves.toEqual({ ok: false, error: "NOT_FOUND" });
   });

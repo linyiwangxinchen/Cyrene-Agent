@@ -834,8 +834,11 @@
     "kindModified": "Modified",
     "kindDeleted": "Deleted",
     "kindRenamed": "Renamed",
-    "menuOpen": "Open",
-    "menuReveal": "Reveal in File Explorer",
+    "menuOpen": "Open with default app",
+    "menuReveal": "Show in folder",
+    "menuDownload": "Download file",
+    "menuBrowse": "Browse server folder",
+    "actionFailed": "Could not access this file. Check whether it was moved or deleted.",
     "menuCopyRelPath": "Copy relative path",
     "menuCopyAbsPath": "Copy absolute path"
   },

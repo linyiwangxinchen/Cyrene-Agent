@@ -3,6 +3,7 @@
 // 样式复用 RunExperience.css 里的 .cy-file-change-card__menu（跨组件共用同一视觉）。
 
 import { useEffect } from "react";
+import { createPortal } from "react-dom";
 import type { ReactNode } from "react";
 
 export interface FileContextMenuItem {
@@ -14,8 +15,8 @@ export interface FileContextMenuItem {
 /** 右键触发点坐标 → 贴边收缩后的菜单坐标（防止被窗口边缘裁掉） */
 export function clampMenuPosition(clientX: number, clientY: number): { x: number; y: number } {
   return {
-    x: Math.min(clientX, window.innerWidth - 200),
-    y: Math.min(clientY, window.innerHeight - 160),
+    x: Math.max(4, Math.min(clientX, window.innerWidth - 206)),
+    y: Math.max(4, Math.min(clientY, window.innerHeight - 160)),
   };
 }
 
@@ -45,13 +46,13 @@ export function FileContextMenu({ x, y, items, onClose }: {
     };
   }, [onClose]);
 
-  return (
+  return createPortal(
     <div className="cy-file-change-card__menu" style={{ position: "fixed", left: x, top: y }} role="menu">
       {items.map((item) => (
         <button key={item.key} type="button" role="menuitem" onClick={() => { onClose(); void item.run(); }}>
           {item.label}
         </button>
       ))}
-    </div>
+    </div>, document.body,
   );
 }

@@ -3,6 +3,11 @@ import { coreRequest, ipcRenderer, uploadFile } from "./core-transport";
 import { IPC } from "../../shared/ipc-channels";
 
 interface HostDialog { id: string; kind: "open" | "save" | "message" | "browse"; options: { title?: string; message?: string; detail?: string; defaultPath?: string; buttons?: string[]; properties?: string[]; filters?: Array<{ extensions: string[] }> } }
+/** Windows 服务返回反斜线，Web 工作区路径统一使用正斜线。 */
+function displayPath(path: string) {
+  return /^[a-z]:[\\/]/i.test(path) ? path.replaceAll("\\", "/").toLowerCase() : path;
+}
+
 export function WebHostDialogs() {
   const [dialog, setDialog] = useState<HostDialog | null>(null);
   const [directory, setDirectory] = useState("");
@@ -29,7 +34,12 @@ export function WebHostDialogs() {
   }, []);
   useEffect(() => {
     const file = (_event: unknown, filePath: string) => { window.open(`/api/core/file?path=${encodeURIComponent(filePath)}`, "_blank", "noopener,noreferrer"); };
-    const folder = (_event: unknown, filePath: string) => { setDialog({ id: "", kind: "browse", options: { title: "服务器文件浏览" } }); setSelected([]); void browse(filePath); };
+    const folder = (_event: unknown, filePath: string, highlight?: string) => {
+      setDialog({ id: "", kind: "browse", options: { title: "服务器文件浏览" } });
+      setEntries([]);
+      setSelected(highlight ? [highlight] : []);
+      void browse(filePath);
+    };
     const url = (_event: unknown, value: string) => { window.open(value, "_blank", "noopener,noreferrer"); };
     ipcRenderer.on("host:open-file", file); ipcRenderer.on("host:open-url", url);
     ipcRenderer.on("host:open-directory", folder);
@@ -51,13 +61,16 @@ export function WebHostDialogs() {
   if (!dialog) return null;
   const chooseDirectory = dialog.options.properties?.includes("openDirectory");
   const multiple = dialog.options.properties?.includes("multiSelections");
+  const highlight = dialog.kind === "browse" && selected[0] ? displayPath(selected[0]) : undefined;
   async function finish(value: unknown) { setBusy(true); try { await coreRequest("dialog", { dialogId: dialog!.id, value }); setDialog(null); } catch (cause) { setError(String(cause)); } finally { setBusy(false); } }
   return <div className="cy-web-host-dialog__backdrop"><section className="cy-web-host-dialog" role="dialog" aria-modal="true" aria-label={dialog.options.title || "选择服务器文件"}>
     <h2>{dialog.options.title || (chooseDirectory ? "选择服务器目录" : "选择服务器文件")}</h2>
     {dialog.kind === "message" ? <><p>{dialog.options.message}</p><p>{dialog.options.detail}</p><div className="cy-web-host-dialog__actions">{(dialog.options.buttons || ["确定"]).map((label, response) => <button type="button" key={label} onClick={() => void finish({ response })}>{label}</button>)}</div></> : <>
       <form onSubmit={event => { event.preventDefault(); void browse(directory); }}><input aria-label="服务器路径" value={directory} onChange={event => setDirectory(event.target.value)} /><button type="submit">打开路径</button></form>
       <div className="cy-web-host-dialog__files">{entries.map(entry => <div key={entry.path}>
-        <button type="button" onClick={() => entry.directory ? void browse(entry.path) : dialog.kind === "browse" ? window.open(`/api/core/file?path=${encodeURIComponent(entry.path)}`, "_blank", "noopener,noreferrer") : setSelected(multiple ? selected.includes(entry.path) ? selected.filter(item => item !== entry.path) : [...selected, entry.path] : [entry.path])}>{entry.directory ? "📁" : dialog.kind === "browse" ? "↓" : selected.includes(entry.path) ? "☑" : "□"} {entry.name}</button>
+        <button type="button" aria-current={highlight === displayPath(entry.path) ? "true" : undefined}
+          ref={node => { if (node && highlight === displayPath(entry.path)) node.scrollIntoView?.({ block: "nearest" }); }}
+          onClick={() => entry.directory ? void browse(entry.path) : dialog.kind === "browse" ? window.open(`/api/core/file?path=${encodeURIComponent(entry.path)}`, "_blank", "noopener,noreferrer") : setSelected(multiple ? selected.includes(entry.path) ? selected.filter(item => item !== entry.path) : [...selected, entry.path] : [entry.path])}>{entry.directory ? "📁" : dialog.kind === "browse" ? "↓" : selected.includes(entry.path) ? "☑" : "□"} {entry.name}</button>
       </div>)}</div>
       {!chooseDirectory && dialog.kind === "open" && <label>从浏览器上传文件<input type="file" multiple={multiple} accept={dialog.options.filters?.flatMap(filter => filter.extensions.map(extension => `.${extension}`)).join(",")} onChange={event => { const files = [...(event.target.files ?? [])]; setBusy(true); void Promise.all(files.map(uploadFile)).then(setSelected).catch(cause => setError(String(cause))).finally(() => setBusy(false)); }} /></label>}
       {dialog.kind === "save" && <input aria-label="保存文件名" placeholder="文件名" onChange={event => setSelected([`${directory.replace(/[\\/]$/, "")}/${event.target.value}`])} />}

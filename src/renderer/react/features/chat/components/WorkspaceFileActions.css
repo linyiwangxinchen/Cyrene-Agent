@@ -1,0 +1,29 @@
+.cy-workspace-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 10px;
+  flex: none;
+}
+.cy-workspace-file-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--rb-border-default, #e3dee2);
+  background: var(--rb-surface-elevated, #fff);
+  color: var(--rb-text-primary, #292528);
+  border-radius: 8px;
+  padding: 6px 9px;
+  font: 500 12px/1.4 var(--rb-font-sans, sans-serif);
+  cursor: pointer;
+}
+.cy-workspace-file-actions button:hover {
+  background: var(--rb-surface-hover, #f9f3f6);
+}
+.cy-file-action-error {
+  display: block;
+  padding: 5px 10px;
+  font-size: 12px;
+  color: var(--rb-text-secondary, #807681);
+}

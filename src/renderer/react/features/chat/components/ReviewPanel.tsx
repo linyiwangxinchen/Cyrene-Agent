@@ -9,6 +9,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "../../../i18n";
 import type { ReviewFileChange, ReviewRestoreOutcome, ReviewSnapshot } from "../../../../../shared/review-types";
 import reminderIconUrl from "../../../assets/status-moods/提醒.png?url";
+import { useWorkspaceFileMenu } from "./WorkspaceFileActions";
 import "./ReviewPanel.css";
 
 // 只存 i18n key（t() 不能出现在模块顶层常量里），展示文案在组件内求值。
@@ -46,6 +47,7 @@ export function ReviewPanel({
   const { t } = useTranslation();
   const [snapshot, setSnapshot] = useState<ReviewSnapshot | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const { open, menu } = useWorkspaceFileMenu();
 
   // 恢复到运行前：两步确认（idle → confirm → 执行），结果内联展示
   const [restoreConfirming, setRestoreConfirming] = useState(false);
@@ -164,6 +166,8 @@ export function ReviewPanel({
                 type="button"
                 className="cy-review-panel__file-item"
                 onClick={() => onOpenInspector?.(runId, index, file.newPath)}
+                onContextMenu={event => open(event, file.newPath, file.kind === "deleted" || (!!file.before && !file.after))}
+                aria-haspopup="menu"
                 title={file.newPath}
               >
                 <span className={`cy-review-panel__kind ${KIND_CLASS[file.kind]}`}>
@@ -183,6 +187,7 @@ export function ReviewPanel({
               </button>
             );
           })}
+          {menu}
           {/* 恢复入口：两步确认，恢复后展示结果摘要 */}
           <div className="cy-review-panel__restore">
             {restoreSummary ? (

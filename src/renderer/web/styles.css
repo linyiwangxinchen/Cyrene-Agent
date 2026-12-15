@@ -65,6 +65,12 @@ body { min-width: 320px; background: var(--rb-bg, #fff8fb); }
 .cy-web-host-dialog button { padding: 8px 12px; background: transparent; border: 1px solid #ddd; border-radius: 6px; cursor: pointer; color: inherit; }
 .cy-web-host-dialog__files { max-height: 40vh; overflow: auto; margin: 16px 0; }
 .cy-web-host-dialog__files button { width: 100%; text-align: left; border: 0; }
+.cy-web-host-dialog__files button[aria-current="true"] {
+  background: var(--rb-surface-hover, #faeaf2);
+  color: var(--rb-accent, #bf4971);
+  box-shadow: inset 3px 0 var(--rb-accent, #bf4971);
+  font-weight: 600;
+}
 .cy-web-host-dialog__actions { display: flex; justify-content: flex-end; gap: 12px; }
 .cy-web-notifications { position: fixed; right: 20px; bottom: 20px; z-index: 1100; width: min(360px, calc(100vw - 40px)); display: grid; gap: 10px; }
 /* 重返后台任务时，待办提醒不能挡住面板右下方的提交和批准按钮。 */

@@ -545,7 +545,7 @@ export async function registerChatsIpc(
 
   // FileChangeCard 右键菜单：用本机默认方式打开 / 在资源管理器中定位工作区内的文件。
   // 路径解析复用 workspace-files 的安全校验（realpath 防 symlink 越界）；
-  // 已删除文件解析为 NOT_FOUND 属预期，渲染层静默即可。
+  // 已删除的工作区文件只能打开仍存在的父目录，必须重新校验父目录。
   ipc.handle(
     IPC.CHATS_SHELL_FILE,
     async (_event, payload: { sessionId?: unknown; relPath?: unknown; action?: unknown }) => {
@@ -571,6 +571,14 @@ export async function registerChatsIpc(
         }
       } else {
         const resolved = await resolveSessionWorkspaceFile(sessionId, relPath);
+        if (action === "reveal" && !resolved.ok && resolved.code === "NOT_FOUND") {
+          const parent = await resolveSessionWorkspaceFile(sessionId, path.posix.dirname(relPath.replaceAll("\\", "/")));
+          if (!parent.ok) return { ok: false as const, error: parent.code };
+          const stat = await fs.promises.stat(parent.absPath).catch(() => null);
+          if (!stat?.isDirectory()) return { ok: false as const, error: "NOT_FOUND" as const };
+          const error = await shell.openPath(parent.absPath);
+          return error ? { ok: false as const, error } : { ok: true as const };
+        }
         if (!resolved.ok) return { ok: false as const, error: resolved.code };
         absPath = resolved.absPath;
       }

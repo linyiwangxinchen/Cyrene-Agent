@@ -10,6 +10,8 @@ vi.mock("antd", () => ({
 }));
 
 import { FilePreviewContent } from "./FileTreePanel";
+import { ReviewPanel } from "./ReviewPanel";
+import { FileLinkContext } from "./FileLinkContext";
 import { readDelimitedPreview } from "./DelimitedPreview";
 
 let host: HTMLDivElement;
@@ -84,6 +86,43 @@ describe("Harness 工作区预览", () => {
     await act(async () => host.querySelector<HTMLButtonElement>(".cy-file-preview__md-btn:last-child")!.click());
     expect(host.querySelector("pre")?.textContent).toContain("<script>bad()</script>");
     expect(host.querySelector("script")).toBeNull();
+  });
+
+  it("回复的已更改文件可以右键打开、定位、取消，左键仍看差异，已删除项仅能定位", async () => {
+    const shellFile = vi.fn().mockResolvedValue({ ok: true });
+    const inspect = vi.fn();
+    vi.stubGlobal("chatStore", { shellFile });
+    vi.stubGlobal("review", { get: async () => ({ files: [
+      { kind: "renamed", oldPath: "a.docx", newPath: "C:\\work\\报告 1.docx", additions: 0, deletions: 0 },
+      { kind: "deleted", oldPath: "b.txt", newPath: "b.txt", additions: 0, deletions: 1 },
+    ] }) });
+    await act(async () => root.render(createElement(FileLinkContext.Provider,
+      { value: { sessionId: "s", workspaceRoot: "C:/work" } },
+      createElement(ReviewPanel, { runId: "r", onOpenInspector: inspect }))));
+    await act(async () => host.querySelector<HTMLButtonElement>(".cy-review-panel__header")!.click());
+    const [row, deleted] = host.querySelectorAll<HTMLButtonElement>(".cy-review-panel__file-item");
+    const open = async (item: HTMLButtonElement) => {
+      const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 33, clientY: 12 });
+      await act(async () => { item.dispatchEvent(event); });
+      expect(event.defaultPrevented).toBe(true);
+      return [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+    };
+    const actions = await open(row);
+    expect(actions.slice(0, 2).map(item => item.textContent)).toEqual(["用默认应用打开", "打开文件所在位置"]);
+    await act(async () => actions[0].click());
+    expect(shellFile).toHaveBeenLastCalledWith("s", "报告 1.docx", "open");
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    const again = await open(row);
+    await act(async () => again[1].click());
+    expect(shellFile).toHaveBeenLastCalledWith("s", "报告 1.docx", "reveal");
+    const removed = await open(deleted);
+    expect(removed[0].textContent).toBe("打开文件所在位置");
+    expect(removed.some(item => item.textContent === "用默认应用打开")).toBe(false);
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(inspect).not.toHaveBeenCalled();
+    await act(async () => row.click());
+    expect(inspect).toHaveBeenCalledWith("r", 0, "C:\\work\\报告 1.docx");
   });
 
   it("CSV/TSV 按有界文本解析，保留引用、换行和双引号，绝不运行公式", async () => {

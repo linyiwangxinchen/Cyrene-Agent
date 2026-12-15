@@ -308,8 +308,8 @@ function StreamdownAnchor({ href, children }: { href?: string; children?: ReactN
     const relPath = workspaceRoot ? relativePathInsideWorkspace(target.absPath, workspaceRoot) : null;
     const menuItems: FileContextMenuItem[] = menu ? [
       ...(sessionId ? [
-        { key: "open", label: t("fileChange.menuOpen"), run: () => runMenuAction("open", menu) },
-        { key: "reveal", label: t("fileChange.menuReveal"), run: () => runMenuAction("reveal", menu) },
+        { key: "open", label: t(window.__cyreneWeb ? "fileChange.menuDownload" : "fileChange.menuOpen"), run: () => runMenuAction("open", menu) },
+        { key: "reveal", label: t(window.__cyreneWeb ? "fileChange.menuBrowse" : "fileChange.menuReveal"), run: () => runMenuAction("reveal", menu) },
       ] : []),
       ...(menu.relPath ? [
         { key: "copyRel", label: t("fileChange.menuCopyRelPath"), run: () => runMenuAction("copyRel", menu) },

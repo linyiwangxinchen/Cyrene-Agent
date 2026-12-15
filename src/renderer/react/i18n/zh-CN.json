@@ -834,8 +834,11 @@
     "kindModified": "修改",
     "kindDeleted": "删除",
     "kindRenamed": "重命名",
-    "menuOpen": "打开",
-    "menuReveal": "在资源管理器中打开",
+    "menuOpen": "用默认应用打开",
+    "menuReveal": "打开文件所在位置",
+    "menuDownload": "下载文件",
+    "menuBrowse": "打开服务器所在目录",
+    "actionFailed": "无法访问文件，请检查文件是否已移动或删除。",
     "menuCopyRelPath": "复制相对路径",
     "menuCopyAbsPath": "复制绝对路径"
   },
