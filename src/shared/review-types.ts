@@ -79,11 +79,11 @@ export interface ReviewFileChange {
   after?: ReviewFileMeta;
 }
 
-/** 文件元信息：大小 + SHA-1 内容哈希 */
+/** 文件元信息：大小 + SHA-256 内容哈希 */
 export interface ReviewFileMeta {
   /** 文件大小（字节） */
   size: number;
-  /** SHA-1 哈希（十六进制） */
+  /** SHA-256 哈希（十六进制）；超大文件不读取内容时为空 */
   hash: string;
 }
 

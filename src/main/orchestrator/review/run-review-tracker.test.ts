@@ -322,6 +322,42 @@ describe("RunReviewTracker.finalizeReview", () => {
     expect(file.deletions).toBe(1);
   });
 
+  it.each(["报告.docx", "表格.xlsx", "幻灯片.pptx", "图片.jpg", "文件.pdf", "无后缀"])(
+    "新建 %s 后按最终内容分类，不往快照写二进制 diff", name => {
+      const file = path.join(tmpRoot, name);
+      tracker.captureBefore("new", file, name);
+      fs.writeFileSync(file, Buffer.from([80, 75, 3, 4, 0, 255, 252, 2]));
+      const result = tracker.finalizeReview("new", Date.now(), "completed")!.files[0];
+      expect(result).toMatchObject({ kind: "binary", additions: 0, deletions: 0, after: { size: 8 } });
+      expect(result.hunks).toBeUndefined();
+      expect(result.before).toBeUndefined();
+      expect(fs.readFileSync(tracker.getSnapshotPath("new"), "utf8")).not.toContain("PK");
+    },
+  );
+
+  it("原先是文本，写入无 NUL 的无效编码后不再做文本差异", () => {
+    const file = path.join(tmpRoot, "note.txt");
+    fs.writeFileSync(file, "old");
+    tracker.captureBefore("overwrite", file, "note.txt");
+    fs.writeFileSync(file, Buffer.from([255, 254, 254]));
+    expect(tracker.finalizeReview("overwrite", Date.now(), "completed")?.files[0]).toMatchObject({
+      kind: "binary", before: { size: 3 }, after: { size: 3 },
+    });
+  });
+
+  it("旧快照里误存的 Word 字节不再返回给界面，也不改写磁盘快照", () => {
+    const file = path.join(tmpRoot, "report.docx");
+    tracker.captureBefore("legacy", file, "report.docx");
+    const saved = tracker.getSnapshotPath("legacy");
+    const snapshot = JSON.stringify({ files: [{ kind: "created", newPath: "report.docx", additions: 99,
+      hunks: [{ lines: [{ text: "PK\x03\x04乱码" }] }] }] });
+    fs.writeFileSync(saved, snapshot);
+    const view = tracker.loadReview("legacy")!;
+    expect(view.files[0]).toMatchObject({ kind: "binary", additions: 0 });
+    expect(view.files[0].hunks).toBeUndefined();
+    expect(fs.readFileSync(saved, "utf8")).toBe(snapshot);
+  });
+
   it("binary 文件:kind=binary,只存 metadata 不生成 hunks", () => {
     const filePath = path.join(tmpRoot, "model.bin");
     fs.writeFileSync(filePath, Buffer.from([0x00, 0x01, 0x02, 0x00, 0x03]));

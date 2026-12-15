@@ -33,6 +33,8 @@ import type {
   ReviewRestoreOutcome,
 } from "../../../shared/review-types";
 
+import { isBinaryContent, isBinaryFileName } from "../../chats/workspace-binary";
+
 // ── 常量 ────────────────────────────────────────────────
 
 /** 大型文本阈值：超过此大小不自动 diff，但仍存 content */
@@ -40,9 +42,6 @@ const LARGE_TEXT_THRESHOLD = 1 * 1024 * 1024; // 1MB
 
 /** 二进制/超大文件阈值：超过此大小只存 metadata，不读 content */
 const BINARY_SIZE_THRESHOLD = 5 * 1024 * 1024; // 5MB
-
-/** 二进制检测采样大小 */
-const BINARY_SAMPLE_SIZE = 8192;
 
 /** Review 目录保留天数：超过即清理 */
 const RETENTION_MAX_AGE_DAYS = 30;
@@ -56,6 +55,9 @@ const RETENTION_MAX_BYTES = 500 * 1024 * 1024;
 // ── 类型 ────────────────────────────────────────────────
 
 type CapturedFileKind = "text" | "large-text" | "binary";
+type FileAfter =
+  | { exists: false; content: null; kind?: undefined; meta?: undefined }
+  | { exists: true; content: string | null; kind: CapturedFileKind; meta: ReviewFileMeta };
 
 interface JournalCaptureEvent {
   type: "capture";
@@ -105,7 +107,7 @@ function errorMessage(err: unknown): string {
 /**
  * 检测文件类型并读取内容。
  * - >5MB：binary（不读 content）
- * - 含 null byte：binary（不存 content）
+ * - 已知二进制格式、控制字节或无效编码：binary（不存 content）
  * - >1MB 文本：large-text（存 content，finalizeReview 时不自动 diff）
  * - 其他：text（存 content，finalizeReview 时 diff）
  */
@@ -124,9 +126,7 @@ function detectFileKind(absPath: string): {
 
   const content = fs.readFileSync(absPath);
 
-  // 二进制检测：前 8KB 是否包含 null byte（git 的做法）
-  const sample = content.subarray(0, BINARY_SAMPLE_SIZE);
-  if (sample.includes(0)) {
+  if (isBinaryContent(absPath, content)) {
     return { kind: "binary", content: null, size, contentHash: sha256(content) };
   }
 
@@ -342,7 +342,6 @@ export class RunReviewTracker {
         after,
         ren.fromDisplayPath,
         ren.toDisplayPath,
-        ren.toAbsPath,
         "renamed",
       );
       if (change) {
@@ -363,12 +362,9 @@ export class RunReviewTracker {
       if (!cap.exists && after.exists) kind = "created";
       else if (cap.exists && !after.exists) kind = "deleted";
       else if (cap.exists && after.exists) {
-        // 内容没变则跳过（binary 用 hash 比较，text 用内容比较）
-        if (cap.fileKind === "binary" && cap.contentHash) {
-          if (cap.contentHash === this.computeFileMeta(cap.absPath).hash) continue;
-        } else if (beforeContent === after.content) {
-          continue;
-        }
+        // 按原始字节比较，避免把两个没有正文的二进制快照都当成空文件。
+        if (cap.contentHash && cap.contentHash === after.meta.hash) continue;
+        if (!cap.contentHash && beforeContent !== null && beforeContent === after.content) continue;
         kind = "modified";
       } else continue; // beforeExists=false && afterExists=false：不可能
 
@@ -378,7 +374,6 @@ export class RunReviewTracker {
         after,
         cap.displayPath,
         cap.displayPath,
-        cap.absPath,
         kind,
       );
       if (change) files.push(change);
@@ -409,7 +404,17 @@ export class RunReviewTracker {
     const snapshotPath = this.getSnapshotPath(runId);
     if (!fs.existsSync(snapshotPath)) return null;
     try {
-      return JSON.parse(fs.readFileSync(snapshotPath, "utf8")) as ReviewSnapshot;
+      const snapshot = JSON.parse(fs.readFileSync(snapshotPath, "utf8")) as ReviewSnapshot;
+      // 旧版新建文件可能把压缩字节写成整份文本 diff。只修正返回视图，不重写历史或回退基线。
+      for (const file of snapshot.files) {
+        if (!file.hunks?.length) continue;
+        if (!isBinaryFileName(file.newPath) && !file.hunks.some(hunk =>
+          hunk.lines.some(line => /\x00|^PK\x03\x04|\uFFFD{3}/.test(line.text)))) continue;
+        file.kind = "binary";
+        file.additions = file.deletions = 0;
+        delete file.hunks;
+      }
+      return snapshot;
     } catch {
       return null;
     }
@@ -600,11 +605,12 @@ export class RunReviewTracker {
 
   // ── 内部辅助 ────────────────────────────────────────────
 
-  /** 安全读文件：返回 { exists, content }，ENOENT 时不抛 */
-  private readFileSafe(absPath: string): { exists: boolean; content: string | null } {
+  // 新建、覆盖和重命名都要独立检测最终文件。空基线无法推断写入后的格式。
+  private readFileSafe(absPath: string): FileAfter {
     try {
-      const content = fs.readFileSync(absPath, "utf8");
-      return { exists: true, content };
+      const { kind, content, size, contentHash } = detectFileKind(absPath);
+      return { exists: true, kind, content: kind === "text" && content ? content.toString("utf8") : null,
+        meta: { size, hash: contentHash } };
     } catch {
       return { exists: false, content: null };
     }
@@ -621,39 +627,24 @@ export class RunReviewTracker {
   private buildFileChange(
     cap: JournalCaptureEvent | null,
     beforeContent: string | null,
-    after: { exists: boolean; content: string | null },
+    after: FileAfter,
     oldDisplayPath: string,
     newDisplayPath: string,
-    afterAbsPath: string,
     kind: ReviewFileChange["kind"],
   ): ReviewFileChange | null {
     const beforeExists = cap?.exists ?? false;
-    const afterExists = after.exists;
-    const fileKind = cap?.fileKind;
+    const fileKind = cap?.fileKind === "binary" || after.kind === "binary" ? "binary"
+      : cap?.fileKind === "large-text" || after.kind === "large-text" ? "large-text" : "text";
 
-    // ── binary：只存 metadata ──
-    if (fileKind === "binary") {
+    if (fileKind !== "text") {
       return {
-        kind: "binary",
+        kind: fileKind,
         oldPath: oldDisplayPath,
         newPath: newDisplayPath,
         additions: 0,
         deletions: 0,
         before: beforeExists && cap ? { size: cap.size, hash: cap.contentHash } : undefined,
-        after: afterExists ? this.computeFileMeta(afterAbsPath) : undefined,
-      };
-    }
-
-    // ── large-text：存 metadata，不自动 diff ──
-    if (fileKind === "large-text") {
-      return {
-        kind: "large-text",
-        oldPath: oldDisplayPath,
-        newPath: newDisplayPath,
-        additions: 0,
-        deletions: 0,
-        before: beforeExists && cap ? { size: cap.size, hash: cap.contentHash } : undefined,
-        after: afterExists ? this.computeFileMeta(afterAbsPath) : undefined,
+        after: after.meta,
       };
     }
 
@@ -790,12 +781,6 @@ export class RunReviewTracker {
       additions: type === "add" ? lines.length : 0,
       deletions: type === "remove" ? lines.length : 0,
     };
-  }
-
-  /** 计算文件 metadata（size + SHA-256） */
-  private computeFileMeta(absPath: string): ReviewFileMeta {
-    const content = fs.readFileSync(absPath);
-    return { size: content.length, hash: sha256(content) };
   }
 
   /** 原子写 snapshot.json（.tmp + rename） */

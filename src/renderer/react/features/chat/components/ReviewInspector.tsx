@@ -7,6 +7,9 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "../../../i18n";
 import type { ReviewFileChange, ReviewLine, ReviewSnapshot } from "../../../../../shared/review-types";
+import { isWorkspaceMedia, isWorkspaceOffice } from "../../../../../shared/workspace-files-types";
+import { FilePreviewContent } from "./FileTreePanel";
+import { workspacePreviewPath, WorkspaceFileActions } from "./WorkspaceFileActions";
 import "./ReviewInspector.css";
 
 // 只存 i18n key（t() 不能出现在模块顶层常量里），展示文案在组件内求值。
@@ -31,15 +34,22 @@ const KIND_CLASS: Record<ReviewFileChange["kind"], string> = {
 export function ReviewDiffContent({
   runId,
   fileIndex,
+  sessionId,
+  workspaceRoot,
+  active = true,
 }: {
   runId: string;
   fileIndex: number;
+  sessionId?: string;
+  workspaceRoot?: string;
+  active?: boolean;
 }) {
   const { t } = useTranslation();
   const [snapshot, setSnapshot] = useState<ReviewSnapshot | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    setSnapshot(null);
     const fetchData = async () => {
       if (cancelled) return;
       try {
@@ -57,7 +67,14 @@ export function ReviewDiffContent({
     return () => { cancelled = true; };
   }, [runId]);
 
-  const file = snapshot?.files[fileIndex];
+  const file = snapshot?.runId === runId ? snapshot.files[fileIndex] : undefined;
+  const available = file?.kind === "binary" && (!file.before || !!file.after);
+  const relPath = available && workspaceRoot ? workspacePreviewPath(file.newPath, workspaceRoot) : null;
+  // 二进制快照只存摘要。预览明确标示为工作区当前版本，不能冒充历史内容。
+  if (relPath && sessionId && (isWorkspaceMedia(relPath) || isWorkspaceOffice(relPath))) {
+    return <FilePreviewContent key={sessionId + ":" + relPath} active={active} sessionId={sessionId}
+      relPath={relPath} displayPath={t("fileTree.currentFile") + " · " + relPath} />;
+  }
 
   return (
     <div className="cy-review-diff-content">
@@ -72,6 +89,7 @@ export function ReviewDiffContent({
       <div className="cy-review-inspector__body">
         {!file && <div className="cy-review-inspector__loading">{t("common.loading")}</div>}
         {file && <DiffView file={file} />}
+        {sessionId && available && <WorkspaceFileActions sessionId={sessionId} file={file.newPath} />}
       </div>
     </div>
   );

@@ -12,10 +12,12 @@ import type { DataNode, EventDataNode } from "antd/es/tree";
 import { FileText } from "lucide-react";
 import type { ThemedToken } from "shiki";
 import { useTranslation } from "../../../i18n";
-import { isWorkspaceMedia, WORKSPACE_MEDIA_MAX_MIB, type WorkspaceFileEntry, type WorkspaceFileErrorCode,
+import { isWorkspaceMedia, isWorkspaceOffice, WORKSPACE_MEDIA_MAX_MIB, type WorkspaceDocumentPreview, type WorkspaceFileEntry, type WorkspaceFileErrorCode,
   type WorkspaceMediaMime } from "../../../../../shared/workspace-files-types";
 import { isOverHandwrittenSvgLimit, sanitizeSvg, stripFontImports, svgImageSrc } from "./svg-sanitize";
 import { PreviewError, ReloadFile, WorkspaceMediaPreview } from "./WorkspaceMediaPreview";
+import { WorkspaceDocument } from "./WorkspaceDocument";
+import { WorkspaceFileActions } from "./WorkspaceFileActions";
 import { DelimitedPreview } from "./DelimitedPreview";
 import { MarkdownContent } from "./ChatMessageList";
 import { releaseFocusedDescendant } from "./focus-handoff";
@@ -60,6 +62,7 @@ const ERROR_KEYS: Record<WorkspaceFileErrorCode, string> = {
   TOO_LARGE: "fileTree.errTooLarge",
   BINARY: "fileTree.errBinary",
   MEDIA_TOO_LARGE: "fileTree.errMediaTooLarge",
+  DOCUMENT_TOO_LARGE: "fileTree.errDocumentTooLarge",
   INVALID_MEDIA: "fileTree.errMedia",
   LIST_FAILED: "fileTree.errListFailed",
   READ_FAILED: "fileTree.errReadFailed",
@@ -246,12 +249,13 @@ export function FilePreviewContent({
   const { t } = useTranslation();
   const [revision, refresh] = useState(0);
   const reload = () => refresh(value => value + 1);
-  const shouldLoad = active || !isWorkspaceMedia(relPath);
+  const shouldLoad = active || !(isWorkspaceMedia(relPath) || isWorkspaceOffice(relPath));
   const [uiTheme, setUiTheme] = useState(() => typeof document === "undefined" ? "pearl-white" : document.documentElement.dataset.uiTheme ?? "pearl-white");
   const [state, setState] = useState<
     | { phase: "loading" }
     | { phase: "error"; code: WorkspaceFileErrorCode }
     | { phase: "ok"; content: string; size: number }
+    | { phase: "document"; document: WorkspaceDocumentPreview; size: number }
     | { phase: "media"; src: string; mime: WorkspaceMediaMime; size: number }
   >({ phase: "loading" });
   // shiki 高亮结果（null = 未高亮/不支持，先按纯文本渲染）
@@ -305,6 +309,8 @@ export function FilePreviewContent({
         if (result.media) {
           const { mime, base64 } = result.media;
           setState({ phase: "media", mime, src: `data:${mime};base64,${base64}`, size: result.size });
+        } else if (result.document) {
+          setState({ phase: "document", document: result.document, size: result.size });
         } else {
           setState({ phase: "ok", content: result.content, size: result.size });
         }
@@ -359,7 +365,17 @@ export function FilePreviewContent({
     return <div className="cy-file-preview is-state">{t("fileTree.previewLoading")}</div>;
   }
   if (state.phase === "error") {
-    return <PreviewError message={t(ERROR_KEYS[state.code], { size: WORKSPACE_MEDIA_MAX_MIB })} onReload={reload} />;
+    const message = t(ERROR_KEYS[state.code], { size: WORKSPACE_MEDIA_MAX_MIB });
+    if (["BINARY", "TOO_LARGE", "DOCUMENT_TOO_LARGE", "MEDIA_TOO_LARGE", "INVALID_MEDIA"].includes(state.code)) {
+      return <div className="cy-file-preview is-state" role="status">
+        <FileText size={32} aria-hidden="true" />
+        <strong>{relPath.split(/[\\/]/).at(-1)}</strong>
+        <span>{message}</span>
+        <WorkspaceFileActions sessionId={sessionId} file={relPath} />
+        <ReloadFile onReload={reload} />
+      </div>;
+    }
+    return <PreviewError message={message} onReload={reload} />;
   }
 
   const fileName = relPath.split(/[\\/]/).at(-1) ?? relPath;
@@ -370,6 +386,13 @@ export function FilePreviewContent({
     <span className="cy-file-preview__size">{fileSize}</span>
     {contentOverride === undefined && <ReloadFile onReload={reload} />}
   </>;
+  if (state.phase === "document") {
+    return <div className="cy-file-preview">
+      <div className="cy-file-preview__header">{fileMeta}</div>
+      <WorkspaceDocument preview={state.document} />
+      <WorkspaceFileActions sessionId={sessionId} file={relPath} />
+    </div>;
+  }
   if (state.phase === "media") {
     return <div className="cy-file-preview">
       <div className="cy-file-preview__header">{fileMeta}</div>

@@ -163,7 +163,8 @@ export function ChatPageInspector({
       id: tab.id,
       label: tab.filePath ? fileBaseName(tab.filePath) : "Diff",
       icon: tab.filePath ? fileTabIcon(tab.filePath) : <FileText size={15} strokeWidth={1.8} aria-hidden="true" />,
-      content: <ReviewDiffContent runId={tab.runId} fileIndex={tab.fileIndex} />,
+      content: <ReviewDiffContent runId={tab.runId} fileIndex={tab.fileIndex} sessionId={sessionId}
+        workspaceRoot={workspaceRoot} active={activeTabId === tab.id || (activeTabId === null && tabs.length === 0)} />,
     });
   }
   for (const tab of taskTabs) {

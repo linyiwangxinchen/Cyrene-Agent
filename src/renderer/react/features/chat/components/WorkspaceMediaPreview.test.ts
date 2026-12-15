@@ -88,6 +88,32 @@ describe("Harness 工作区预览", () => {
     expect(host.querySelector("script")).toBeNull();
   });
 
+  it("Office 以纯文本显示，可切换工作表，旧格式保留系统操作", async () => {
+    const shellFile = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("chatStore", { shellFile });
+    read.mockResolvedValueOnce({ ok: true, content: "", size: 200, document: {
+      kind: "word", sections: [{ blocks: [{ kind: "heading", text: "标题" }, { kind: "paragraph", text: "<b>字面值</b>" }] }],
+    } }).mockResolvedValueOnce({ ok: true, content: "", size: 250, document: {
+      kind: "sheets", truncated: true, sections: ["摘要", "详细"].map(title => ({
+        title, blocks: [{ kind: "table", rows: [[title]] }],
+      })),
+    } }).mockResolvedValueOnce({ ok: false, code: "BINARY" });
+    await render("报告.docx");
+    expect(host.querySelector("h3")?.textContent).toBe("标题");
+    expect(host.querySelector("p")?.textContent).toBe("<b>字面值</b>");
+    expect(host.querySelector("b")).toBeNull();
+    await render("表格.xlsx");
+    const select = host.querySelector("select")!;
+    expect(host.querySelector("td")?.textContent).toBe("摘要");
+    await act(async () => { select.value = "1"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(host.querySelector("td")?.textContent).toBe("详细");
+    expect(host.querySelector('[role="status"]')).not.toBeNull();
+    await render("旧版.doc");
+    expect(host.querySelector("pre, table, article")).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>(".cy-workspace-file-actions button")!.click());
+    expect(shellFile).toHaveBeenCalledWith("s", "旧版.doc", "open");
+  });
+
   it("回复的已更改文件可以右键打开、定位、取消，左键仍看差异，已删除项仅能定位", async () => {
     const shellFile = vi.fn().mockResolvedValue({ ok: true });
     const inspect = vi.fn();

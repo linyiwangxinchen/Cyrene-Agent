@@ -21,9 +21,10 @@ export type WorkspaceFileErrorCode =
   | "IS_DIRECTORY"
   /** 文件超过预览大小上限 */
   | "TOO_LARGE"
+  | "DOCUMENT_TOO_LARGE"
   | "MEDIA_TOO_LARGE"
   | "INVALID_MEDIA"
-  /** 二进制文件（前 4KB 出现大量 \0） */
+  /** 非文本或暂不支持预览的二进制文件 */
   | "BINARY"
   /** 列目录失败 */
   | "LIST_FAILED"
@@ -49,7 +50,22 @@ export function isWorkspaceMedia(file: string): boolean {
   return isWorkspaceImage(file) || /\.(?:wav|mp3|ogg|oga|opus|ogv|flac|mp4|m4v|m4a|webm|weba)$/i.test(file);
 }
 
+export function isWorkspaceOffice(file: string): boolean {
+  return /\.(?:docx|docm|dotx|dotm|xlsx|xlsm|xltx|xltm|pptx|pptm|ppsx|ppsm|potx|potm)$/i.test(file);
+}
+
+/** Office 预览只传输提取出的纯文本。不包含原文件、公式、HTML、关系地址或可执行对象。 */
+export type WorkspaceDocumentBlock =
+  | { kind: "paragraph" | "heading"; text: string }
+  | { kind: "table"; rows: string[][] };
+
+export interface WorkspaceDocumentPreview {
+  kind: "word" | "sheets" | "slides";
+  sections: Array<{ title?: string; blocks: WorkspaceDocumentBlock[] }>;
+  truncated: boolean;
+}
+
 export type WorkspaceReadResult =
-  | { ok: true; content: string; size: number; media?: undefined }
+  | { ok: true; content: string; size: number; media?: undefined; document?: WorkspaceDocumentPreview }
   | { ok: true; media: { mime: WorkspaceMediaMime; base64: string }; size: number }
   | { ok: false; code: WorkspaceFileErrorCode; error?: string };

@@ -18,17 +18,16 @@ import type {
 } from "../../shared/workspace-files-types";
 import { createIpcScope, type IpcScope } from "../application/ipc-scope";
 import * as chatsStore from "./chats-store";
-import { isWorkspaceMedia, WORKSPACE_MEDIA_MAX_MIB } from "../../shared/workspace-files-types";
+import { isBinaryContent, isBinaryFileName } from "./workspace-binary";
+import { isWorkspaceMedia, isWorkspaceOffice, WORKSPACE_MEDIA_MAX_MIB } from "../../shared/workspace-files-types";
 import { detectWorkspaceMedia } from "./workspace-media";
 
 /** 目录条目上限：防超大目录一次性拖垮渲染层 */
 const LIST_MAX_ENTRIES = 1000;
 /** 预览文件大小上限 1MB */
 const READ_MAX_BYTES = 1024 * 1024;
-/** 二进制启发：只检查文件前 4KB */
+/** 用于校验媒体文件头 */
 const BINARY_HEAD_BYTES = 4096;
-/** 二进制启发：\0 字节占比超过 5% 判为二进制 */
-const BINARY_NULL_RATIO = 0.05;
 
 /** 判断 target 是否位于 root 内（Windows 路径大小写不敏感） */
 function isWithinRoot(root: string, target: string): boolean {
@@ -110,8 +109,10 @@ export async function readFile(root: string, relPath: string): Promise<Workspace
   if (stat.isDirectory()) return { ok: false, code: "IS_DIRECTORY" };
   if (!stat.isFile()) return { ok: false, code: "BINARY" };
   const media = isWorkspaceMedia(relPath);
-  const limit = media ? WORKSPACE_MEDIA_MAX_MIB * 1024 * 1024 : READ_MAX_BYTES;
-  const tooLarge = media ? "MEDIA_TOO_LARGE" : "TOO_LARGE";
+  const office = isWorkspaceOffice(relPath);
+  if (!media && !office && isBinaryFileName(relPath)) return { ok: false, code: "BINARY" };
+  const limit = media || office ? WORKSPACE_MEDIA_MAX_MIB * 1024 * 1024 : READ_MAX_BYTES;
+  const tooLarge = media ? "MEDIA_TOO_LARGE" : office ? "DOCUMENT_TOO_LARGE" : "TOO_LARGE";
   if (stat.size > limit) return { ok: false, code: tooLarge };
 
   let buf: Buffer;
@@ -136,21 +137,23 @@ export async function readFile(root: string, relPath: string): Promise<Workspace
     return { ok: false, code: "READ_FAILED", error: err instanceof Error ? err.message : String(err) };
   }
 
-  // 二进制启发：前 4KB 出现大量 \0 → 拒绝预览
   const head = buf.subarray(0, Math.min(buf.length, BINARY_HEAD_BYTES));
   if (media) {
     const mime = detectWorkspaceMedia(relPath, head);
     if (!mime) return { ok: false, code: "INVALID_MEDIA" };
     return { ok: true, media: { mime, base64: buf.toString("base64") }, size: buf.length };
   }
-  if (head.subarray(0, 5).toString("latin1") === "%PDF-" || head.subarray(0, 4).equals(Buffer.from("PK\x03\x04"))) {
-    return { ok: false, code: "BINARY" };
+  if (office) {
+    try {
+      const { readOfficePreview } = await import("./workspace-office.js");
+      const document = await readOfficePreview(relPath, buf);
+      return { ok: true, document, content: "", size: buf.length };
+    } catch {
+      // 加密、损坏、不支持的格式一律不给代码预览器。
+      return { ok: false, code: "BINARY" };
+    }
   }
-  let nullCount = 0;
-  for (let i = 0; i < head.length; i++) if (head[i] === 0) nullCount++;
-  if (head.length > 0 && nullCount / head.length > BINARY_NULL_RATIO) {
-    return { ok: false, code: "BINARY" };
-  }
+  if (isBinaryContent(relPath, buf)) return { ok: false, code: "BINARY" };
 
   return { ok: true, content: buf.toString("utf8"), size: buf.length };
 }

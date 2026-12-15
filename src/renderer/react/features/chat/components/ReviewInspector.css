@@ -16,7 +16,7 @@
   gap: 8px;
   padding: 8px 14px;
   border-bottom: 1px solid var(--rb-border-default, #f0ebee);
-  background: #faf8f9;
+  background: var(--rb-surface-elevated, #faf8f9);
   flex-shrink: 0;
   min-width: 0;
 }
