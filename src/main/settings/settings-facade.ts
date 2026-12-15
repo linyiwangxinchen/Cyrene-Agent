@@ -151,6 +151,7 @@ const DEFAULT_GENERAL_SETTINGS: GeneralSettings = {
   toolModeOverrides: {},
   chatToolsEnabled: false,
   skillModeOverrides: {},
+  skillDiscoveryPolicy: "verified",
   lspServerOverrides: [],
   recentProjects: [],
   disclaimerAcceptedVersion: "",
@@ -390,6 +391,8 @@ export function normalizeGeneralSettings(
     chatToolsEnabled: Boolean(input?.chatToolsEnabled),
     ...(toolDeferral ? { toolDeferral } : {}),
     skillModeOverrides: normalizeSkillModeOverrides(input?.skillModeOverrides),
+    skillDiscoveryPolicy: input?.skillDiscoveryPolicy === "manual" || input?.skillDiscoveryPolicy === "review"
+      ? input.skillDiscoveryPolicy : "verified",
     lspServerOverrides: normalizeLspServerOverrides(input?.lspServerOverrides),
     recentProjects: normalizeRecentProjects(input?.recentProjects),
     disclaimerAcceptedVersion: typeof input?.disclaimerAcceptedVersion === "string"

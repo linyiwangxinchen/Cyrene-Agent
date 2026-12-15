@@ -60,6 +60,12 @@ export interface ToolContext {
   mode?: ConversationMode;
   /** 本次 Run 允许加载的 Skill ID；缺失时仅兼容旧的非 bridge 调用。 */
   allowedSkillIds?: ReadonlySet<string>;
+  /** Host-owned per-run additions. Never supplied through tool arguments or shared with background tasks. */
+  skillSession?: {
+    suggested: Set<string>;
+    acquired: Set<string>;
+    grants: Map<string, () => boolean>;
+  };
   /** 本轮工具执行权限策略；allow_all 仅用于用户显式开启的无审批渠道。 */
   permissionMode?: "normal" | "allow_all";
   /** 当前运行是否具备用户交互界面；与工具权限档位相互独立。 */

@@ -47,6 +47,8 @@ export const DEFAULT_ALWAYS_LOADED_TOOL_IDS: readonly string[] = [
   "git_diff",
   "web_search",
   "fetch_url",
+  "skill_discover",
+  "skill_acquire",
   "invoke_skill",
   "read_skill_reference",
   "channel_send_file",

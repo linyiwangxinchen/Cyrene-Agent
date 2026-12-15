@@ -19,6 +19,7 @@ export interface SkillEntry {
   enabled: boolean;      // 运行时状态，持久化到 settings.json
   source: "builtin" | "user";  // 来源
   manifest?: SkillManifest;
+  origin?: import("./skill-origin").SkillOrigin;
   /** Skill 声明的工作流效果类型；加载指令本身只读，实际操作由各工具检查权限。 */
   effectKind?: ToolEffectKind;
   /** Skill 默认可用的会话模式白名单。未设置 = 全模式通用（向后兼容）。

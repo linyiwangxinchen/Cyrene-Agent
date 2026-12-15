@@ -4,6 +4,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import type { SkillEntry, SkillMode, SkillModeOverrides } from "./types";
+import { unchangedDocumentation } from "./skill-origin";
 import { parseSkillFrontmatter } from "./skill-scanner";
 
 export class SkillRegistry {
@@ -69,6 +70,9 @@ export class SkillRegistry {
    * 返回 null 表示 skill 不存在或读取失败。
    */
   getBody(id: string): string | null {
+    const origin = this.skills.get(id)?.origin;
+    if (origin?.origin === "github" && origin.directoryDigest &&
+      !unchangedDocumentation(this.skills.get(id)!.dirPath, origin.directoryDigest)) return null;
     const cached = this.bodyCache.get(id);
     if (cached !== undefined) return cached;
     const s = this.skills.get(id);
@@ -93,6 +97,7 @@ export class SkillRegistry {
   getReference(id: string, ref: string): string | null {
     const s = this.skills.get(id);
     if (!s) return null;
+    if (s.origin?.origin === "github" && s.origin.directoryDigest && !unchangedDocumentation(s.dirPath, s.origin.directoryDigest)) return null;
     if (!s.references.includes(ref)) return null;
     if (ref.includes("/") || ref.includes("\\") || ref.includes("..")) return null;
     const refPath = path.join(s.dirPath, "references", ref);

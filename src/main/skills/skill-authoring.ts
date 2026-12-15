@@ -10,25 +10,15 @@ import * as fs from "fs";
 import * as path from "path";
 import matter from "gray-matter";
 import { parseSkillFrontmatter } from "./skill-scanner";
+import { SKILL_SOURCE_MARKER, readSkillOrigin, type SkillOrigin } from "./skill-origin";
 import type { SkillMode } from "./types";
 
 /** Skill id：小写字母/数字，以短横线连接（不允许首尾或连续短横线），最长 64。 */
 export const SKILL_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const SKILL_ID_MAX_LENGTH = 64;
-export const SKILL_SOURCE_MARKER = ".cyrene-source.json";
+export { SKILL_SOURCE_MARKER, readSkillOrigin, type SkillOrigin };
 export const SKILL_BODY_MAX_CHARS = 100_000;
 export const SKILL_DESCRIPTION_MAX_CHARS = 1024;
-
-export type SkillOrigin =
-  | { origin: "authored"; createdAt: string; updatedAt: string }
-  | {
-    origin: "github";
-    repository: string;
-    path: string;
-    ref?: string;
-    commit: string;
-    installedAt: string;
-  };
 
 export class SkillAuthoringError extends Error {
   constructor(readonly code: string, message: string) {
@@ -46,15 +36,6 @@ export interface SkillDirectories {
 
 export function isValidSkillId(id: string): boolean {
   return id.length > 0 && id.length <= SKILL_ID_MAX_LENGTH && SKILL_ID_PATTERN.test(id);
-}
-
-export function readSkillOrigin(skillDir: string): SkillOrigin | null {
-  try {
-    const value = JSON.parse(fs.readFileSync(path.join(skillDir, SKILL_SOURCE_MARKER), "utf8")) as SkillOrigin;
-    return value && (value.origin === "authored" || value.origin === "github") ? value : null;
-  } catch {
-    return null;
-  }
 }
 
 export interface SkillTargetCheck {
@@ -87,7 +68,7 @@ export function checkSkillTarget(
       throw new SkillAuthoringError("E_SKILL_TARGET_INVALID", `目标路径不是普通目录，拒绝写入: ${targetDir}`);
     }
   } catch (error) {
-    if (error instanceof SkillAuthoringError) throw error;
+    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
   }
   const origin = exists ? readSkillOrigin(targetDir) : null;
   if (exists && !origin) {

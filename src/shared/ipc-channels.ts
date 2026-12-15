@@ -401,6 +401,7 @@ export const IPC = {
   SKILL_RESCAN: "skill:rescan",
   // 从 GitHub 安装 Skill（owner/repo[/path] 或仓库 URL），装完自动重扫
   SKILL_INSTALL: "skill:install",
+  SKILL_DIRECTORY_ACTION: "skill:directory-action",
 
   // scheduled tasks
   SCHEDULER_LIST: "scheduler:list",

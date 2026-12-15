@@ -1,0 +1,286 @@
+[
+  {
+    "id": "aspnet-core",
+    "repository": "openai/skills",
+    "path": "skills/.curated/aspnet-core",
+    "commit": "49f948faa9258a0c61caceaf225e179651397431",
+    "summary": "开发和改造 ASP.NET Core 服务",
+    "keywords": "dotnet .net C# razor blazor webapi aspnet 后端 接口 微服务",
+    "digest": "4de513127d33b227b7d1be58f21cc8920528e6616c51016083e1eacef172e2d2"
+  },
+  {
+    "id": "cli-creator",
+    "repository": "openai/skills",
+    "path": "skills/.curated/cli-creator",
+    "commit": "49f948faa9258a0c61caceaf225e179651397431",
+    "summary": "设计可脚本化的命令行工具和参数规范",
+    "keywords": "CLI 命令行 终端 脚手架 console flags",
+    "digest": "dcb58764bbe4cddf6bed0100ee219849e298ef2a1a83749c6d801cfc5a4bd78b"
+  },
+  {
+    "id": "define-goal",
+    "repository": "openai/skills",
+    "path": "skills/.curated/define-goal",
+    "commit": "49f948faa9258a0c61caceaf225e179651397431",
+    "summary": "为复杂目标拆解可验证的完成条件",
+    "keywords": "目标 需求 验收 指标 追踪 成功标准 衡量 OKR",
+    "digest": "8f90dd430c7b598267e551734e27f445d347368aa9274df6cc3de73efaedcd8c"
+  },
+  {
+    "id": "pdf",
+    "repository": "openai/skills",
+    "path": "skills/.curated/pdf",
+    "commit": "49f948faa9258a0c61caceaf225e179651397431",
+    "summary": "阅读、生成并逐页检查 PDF 版式",
+    "keywords": "pdf portable document 排版 转换 报告 打印 文档",
+    "digest": "528ecbc4a5522685a5c0149894b08c7a27592413d128e0bb4eea7e8acf0de309"
+  },
+  {
+    "id": "figma-implement-design",
+    "repository": "openai/skills",
+    "path": "skills/.curated/figma-implement-design",
+    "commit": "49f948faa9258a0c61caceaf225e179651397431",
+    "summary": "按 Figma 设计稿实现页面",
+    "keywords": "figma 设计稿 切图 UI 组件"
+  },
+  {
+    "id": "chatgpt-apps",
+    "repository": "openai/skills",
+    "path": "skills/.curated/chatgpt-apps",
+    "commit": "49f948faa9258a0c61caceaf225e179651397431",
+    "summary": "构建 ChatGPT Apps SDK 应用",
+    "keywords": "mcp openai chatgpt apps sdk"
+  },
+  {
+    "id": "jupyter-notebook",
+    "repository": "openai/skills",
+    "path": "skills/.curated/jupyter-notebook",
+    "commit": "49f948faa9258a0c61caceaf225e179651397431",
+    "summary": "创建和编辑 Jupyter 分析笔记本",
+    "keywords": "Jupyter notebook ipynb 数据分析 Python 实验"
+  },
+  {
+    "id": "gh-fix-ci",
+    "repository": "openai/skills",
+    "path": "skills/.curated/gh-fix-ci",
+    "commit": "49f948faa9258a0c61caceaf225e179651397431",
+    "summary": "排查 GitHub Actions 的 CI 失败",
+    "keywords": "CI 流水线 构建失败 github actions"
+  },
+  {
+    "id": "gh-address-comments",
+    "repository": "openai/skills",
+    "path": "skills/.curated/gh-address-comments",
+    "commit": "49f948faa9258a0c61caceaf225e179651397431",
+    "summary": "跟进 GitHub 拉取请求中的审查意见",
+    "keywords": "PR pull request 代码评审 GitHub"
+  },
+  {
+    "id": "playwright",
+    "repository": "openai/skills",
+    "path": "skills/.curated/playwright",
+    "commit": "49f948faa9258a0c61caceaf225e179651397431",
+    "summary": "用 Playwright 做浏览器端到端测试",
+    "keywords": "浏览器 测试 自动化 Playwright e2e 截图"
+  },
+  {
+    "id": "winui-app",
+    "repository": "openai/skills",
+    "path": "skills/.curated/winui-app",
+    "commit": "49f948faa9258a0c61caceaf225e179651397431",
+    "summary": "Windows 桌面应用开发与布局",
+    "keywords": "winui Windows 桌面 XAML"
+  },
+  {
+    "id": "transcribe",
+    "repository": "openai/skills",
+    "path": "skills/.curated/transcribe",
+    "commit": "49f948faa9258a0c61caceaf225e179651397431",
+    "summary": "把音频或视频转录为文本",
+    "keywords": "语音 音频 文字 转写 转录 字幕 ASR"
+  },
+  {
+    "id": "notion-research-documentation",
+    "repository": "openai/skills",
+    "path": "skills/.curated/notion-research-documentation",
+    "commit": "49f948faa9258a0c61caceaf225e179651397431",
+    "summary": "汇集 Notion 资料撰写研究文档",
+    "keywords": "notion 笔记 调研 文档"
+  },
+  {
+    "id": "openai-docs",
+    "repository": "openai/skills",
+    "path": "skills/.curated/openai-docs",
+    "commit": "49f948faa9258a0c61caceaf225e179651397431",
+    "summary": "查阅 OpenAI 官方开发文档",
+    "keywords": "OpenAI GPT API 参考文档"
+  },
+  {
+    "id": "frontend-design",
+    "repository": "anthropics/skills",
+    "path": "skills/frontend-design",
+    "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+    "summary": "设计并实现有辨识度的前端界面",
+    "keywords": "前端 网页 页面 网站 网站设计 网站开发 交互 界面 美化 仪表盘 frontend UI UX landing dashboard CSS HTML",
+    "digest": "89a6e59de80320a32e8b4c597a329ef3c503f624a2e68874bb0475dfb66dbf4b"
+  },
+  {
+    "id": "doc-coauthoring",
+    "repository": "anthropics/skills",
+    "path": "skills/doc-coauthoring",
+    "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+    "summary": "协作撰写设计文档、方案和决策记录",
+    "keywords": "文档 文案 提案 建议书 报告 说明书 技术方案 设计文档 协作 写作 润色 规范 文档编写 spec RFC proposal documentation",
+    "digest": "4d0f87156a34eda3df7d19b6a941f73998af6236658458907b69bdaf6127791b"
+  },
+  {
+    "id": "internal-comms",
+    "repository": "anthropics/skills",
+    "path": "skills/internal-comms",
+    "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+    "summary": "组织内部沟通、周报、公告和 FAQ",
+    "keywords": "沟通 进展 周报 月报 汇报 内部 公告 复盘 通知 新闻 邮件 FAQ newsletter",
+    "digest": "811b70d8f141d2345321af126260c235074e7827e0060a417ca5c7396800290b"
+  },
+  {
+    "id": "pptx",
+    "repository": "anthropics/skills",
+    "path": "skills/pptx",
+    "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+    "summary": "制作、修改和检查 PowerPoint 演示文稿",
+    "keywords": "PPT pptx powerpoint 幻灯片 演示文稿 演讲"
+  },
+  {
+    "id": "xlsx",
+    "repository": "anthropics/skills",
+    "path": "skills/xlsx",
+    "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+    "summary": "分析和编辑 Excel 电子表格",
+    "keywords": "Excel xlsx 表格 工作簿 透视 数据分析 公式 csv"
+  },
+  {
+    "id": "docx",
+    "repository": "anthropics/skills",
+    "path": "skills/docx",
+    "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+    "summary": "创建、编辑和排版 Word 文档",
+    "keywords": "Word docx 文档 排版 修订"
+  },
+  {
+    "id": "mcp-builder",
+    "repository": "anthropics/skills",
+    "path": "skills/mcp-builder",
+    "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+    "summary": "设计和构建 MCP 服务器",
+    "keywords": "MCP server SDK 工具集成 服务端"
+  },
+  {
+    "id": "webapp-testing",
+    "repository": "anthropics/skills",
+    "path": "skills/webapp-testing",
+    "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+    "summary": "验证本地 Web 应用的页面和交互",
+    "keywords": "前端 页面 验证 浏览器 测试 Playwright 自动化 e2e"
+  },
+  {
+    "id": "canvas-design",
+    "repository": "anthropics/skills",
+    "path": "skills/canvas-design",
+    "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+    "summary": "创作海报和静态视觉设计",
+    "keywords": "艺术 平面 海报 图片 插画 排版 canvas poster"
+  },
+  {
+    "id": "algorithmic-art",
+    "repository": "anthropics/skills",
+    "path": "skills/algorithmic-art",
+    "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+    "summary": "生成算法艺术",
+    "keywords": "p5js p5.js 生成艺术 粒子 流场"
+  },
+  {
+    "id": "skill-creator",
+    "repository": "anthropics/skills",
+    "path": "skills/skill-creator",
+    "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+    "summary": "设计、测试并改进可复用的 Agent Skill",
+    "keywords": "技能 创建 编写 skill 评估 迭代"
+  },
+  {
+    "id": "vercel-composition-patterns",
+    "repository": "vercel-labs/agent-skills",
+    "path": "skills/composition-patterns",
+    "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+    "summary": "重构 React 组件的组合方式与 API",
+    "keywords": "React 组件 组合 复用 context 重构 props compound",
+    "digest": "2b23680b924e1ca35397b7d724113e6899035d859106f9c96395c3b06fc15cdd"
+  },
+  {
+    "id": "vercel-react-best-practices",
+    "repository": "vercel-labs/agent-skills",
+    "path": "skills/react-best-practices",
+    "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+    "summary": "优化 React 和 Next.js 页面渲染与数据加载",
+    "keywords": "React Next.js nextjs 性能 优化 渲染 慢 缓存 bundle performance rerender",
+    "digest": "3199cdc8f792c800255e223187989cf4c0ca49abb3d4967187d19853b5c05e2c"
+  },
+  {
+    "id": "vercel-react-native-skills",
+    "repository": "vercel-labs/agent-skills",
+    "path": "skills/react-native-skills",
+    "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+    "summary": "优化 React Native 和 Expo 移动端体验",
+    "keywords": "React Native RN Expo 移动端 iOS Android 动画 列表",
+    "digest": "8b57c6b2037b20af37e4b378b0e178e0f26b6afcc82363966df4496ada76d1f5"
+  },
+  {
+    "id": "web-design-guidelines",
+    "repository": "vercel-labs/agent-skills",
+    "path": "skills/web-design-guidelines",
+    "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+    "summary": "检查网站可用性和无障碍访问",
+    "keywords": "网页 规范 审查 易用性 无障碍 可访问性 a11y accessibility"
+  },
+  {
+    "id": "receiving-code-review",
+    "repository": "obra/superpowers",
+    "path": "skills/receiving-code-review",
+    "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+    "summary": "核实代码评审意见并逐项处理",
+    "keywords": "评审 审查 审阅 修改意见 review 代码审查 反馈",
+    "digest": "9f9b9bf6d2d5c93c20c0fbda1b43b0c667ee7f628f7aaaa94bbc100bb9dcfd95"
+  },
+  {
+    "id": "verification-before-completion",
+    "repository": "obra/superpowers",
+    "path": "skills/verification-before-completion",
+    "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+    "summary": "在交付前实测变更并核对完成证据",
+    "keywords": "验证 测试 交付 验收 回归 证据 完成 verification",
+    "digest": "29d4bd654fdc57679501bf73b2821abf4ce035c536054a3e8e90ed7ed38644c7"
+  },
+  {
+    "id": "test-driven-development",
+    "repository": "obra/superpowers",
+    "path": "skills/test-driven-development",
+    "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+    "summary": "先写行为测试再实现功能",
+    "keywords": "TDD 测试驱动 单测 单元测试 红绿重构"
+  },
+  {
+    "id": "systematic-debugging",
+    "repository": "obra/superpowers",
+    "path": "skills/systematic-debugging",
+    "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+    "summary": "定位故障原因并验证修复",
+    "keywords": "debug debugging bug 除错 排障 调试 错误 根因 排查 定位 缺陷"
+  },
+  {
+    "id": "writing-plans",
+    "repository": "obra/superpowers",
+    "path": "skills/writing-plans",
+    "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+    "summary": "按验收目标设计开发计划",
+    "keywords": "计划 拆解 任务 规划 实施步骤"
+  }
+]

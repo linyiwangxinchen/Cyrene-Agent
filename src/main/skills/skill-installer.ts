@@ -12,6 +12,8 @@ import * as fs from "fs";
 import * as path from "path";
 import * as zlib from "zlib";
 import { randomUUID } from "crypto";
+import { readSkillOrigin, unchangedDocumentation } from "./skill-origin";
+import { pinnedEntry, verifiedDocumentation } from "./skill-directory";
 import { parseSkillFrontmatter } from "./skill-scanner";
 import {
   SKILL_SOURCE_MARKER,
@@ -254,7 +256,7 @@ export function selectSkillFiles(
 
 // ── 网络 ────────────────────────────────────────────────────────
 
-async function readBodyWithLimit(response: Response, maxBytes: number): Promise<Buffer> {
+export async function readBodyWithLimit(response: Response, maxBytes: number): Promise<Buffer> {
   const declared = Number(response.headers.get("content-length") ?? "");
   if (Number.isFinite(declared) && declared > maxBytes) {
     throw installError("E_SKILL_DOWNLOAD_TOO_LARGE", `下载内容超过上限 ${Math.round(maxBytes / 1024 / 1024)} MB。`);
@@ -374,6 +376,29 @@ export function skillStagingRoot(userSkillsDir: string): string {
   return path.join(path.dirname(path.resolve(userSkillsDir)), ".skill-staging");
 }
 
+/** The settings page may only remove an unchanged, previously pinned install.
+ * Check ownership again in a private staging location before deleting anything. */
+export function removeInstalledDocumentation(dirs: SkillDirectories, id: string, expectedDigest: string): void {
+  const item = pinnedEntry(id);
+  const target = checkSkillTarget(id, dirs, true);
+  const origin = target.origin;
+  const invalid = () => installError("E_SKILL_CHANGED", "技能已修改或未由目录安装，保留所有文件。可以在设置中禁用它。");
+  if (!fs.lstatSync(dirs.userSkillsDir).isDirectory() || origin?.origin !== "github"
+    || !expectedDigest || expectedDigest !== item.digest || expectedDigest !== origin.directoryDigest
+    || origin.repository !== item.repository || origin.commit !== item.commit || origin.path !== item.path
+    || !unchangedDocumentation(target.targetDir, expectedDigest)) throw invalid();
+  const temp = skillStagingRoot(dirs.userSkillsDir);
+  fs.mkdirSync(temp, { recursive: true });
+  if (!fs.lstatSync(temp).isDirectory()) throw invalid();
+  const staged = path.join(temp, "remove-" + randomUUID());
+  fs.renameSync(target.targetDir, staged);
+  if (!unchangedDocumentation(staged, expectedDigest)) {
+    fs.renameSync(staged, target.targetDir);
+    throw invalid();
+  }
+  fs.rmSync(staged, { recursive: true });
+}
+
 function writeStagedFiles(stagingDir: string, files: ExtractedSkillFile[]): void {
   const root = path.resolve(stagingDir);
   for (const file of files) {
@@ -386,7 +411,28 @@ function writeStagedFiles(stagingDir: string, files: ExtractedSkillFile[]): void
   }
 }
 
-export async function installSkillFromGitHub(options: InstallSkillOptions): Promise<InstallSkillResult> {
+export function installSkillFromGitHub(options: InstallSkillOptions): Promise<InstallSkillResult> {
+  return install(options);
+}
+
+export function installDirectorySkill(options: SkillDirectories & {
+  id: string; fetchImpl?: FetchLike; signal?: AbortSignal; stillAllowed: () => boolean;
+}): Promise<InstallSkillResult> {
+  const item = pinnedEntry(options.id);
+  // Neither the agent nor an IPC payload can override any component of a pin.
+  return install({
+    id: item.id, userSkillsDir: options.userSkillsDir, builtinSkillDir: options.builtinSkillDir,
+    source: item.repository + "/" + item.path, ref: item.commit, signal: options.signal, overwrite: false,
+    fetchImpl: options.fetchImpl,
+  }, { digest: item.digest!, allowed: options.stillAllowed });
+}
+
+async function install(options: InstallSkillOptions, pin?: { digest: string; allowed: () => boolean }): Promise<InstallSkillResult> {
+  function checkCurrent() {
+    options.signal?.throwIfAborted();
+    if (pin && !pin.allowed()) throw installError("E_SKILL_ACCESS_CHANGED", "自动安装权限已关闭或该 Skill 当前不可用。");
+  }
+  checkCurrent();
   const limits = { ...DEFAULT_SKILL_INSTALL_LIMITS, ...options.limits };
   const fetchImpl = options.fetchImpl ?? ((url, init) => fetch(url, init));
   const source = parseGitHubSkillSource(options.source, options.ref);
@@ -395,8 +441,12 @@ export async function installSkillFromGitHub(options: InstallSkillOptions): Prom
   if (options.id !== undefined && options.id.trim()) checkSkillTarget(options.id.trim(), dirs, options.overwrite === true);
 
   const commit = await resolveGitHubCommit(source, fetchImpl, options.signal);
-  const entries = await downloadGitHubTarball(source, commit, fetchImpl, limits, options.signal);
-  const files = selectSkillFiles(entries, source.path, limits);
+  checkCurrent();
+  const download = pin ? (url: string, init?: RequestInit) => fetchImpl(url, { ...init, redirect: "error" }) : fetchImpl;
+  const entries = await downloadGitHubTarball(source, commit, download, limits, options.signal);
+  checkCurrent();
+  const extracted = selectSkillFiles(entries, source.path, limits);
+  const files = pin ? verifiedDocumentation(extracted, pin.digest) : extracted;
   const skillMd = files.find((file) => file.relativePath === "SKILL.md")!;
   const parsed = parseSkillFrontmatter(skillMd.data.toString("utf8"));
   if (!parsed) {
@@ -409,6 +459,12 @@ export async function installSkillFromGitHub(options: InstallSkillOptions): Prom
   }
 
   const stagingRoot = skillStagingRoot(options.userSkillsDir);
+  if (pin) {
+    for (const dir of [stagingRoot, options.userSkillsDir]) {
+      fs.mkdirSync(dir, { recursive: true });
+      if (!fs.lstatSync(dir).isDirectory()) throw installError("E_SKILL_TARGET_INVALID", "自动安装目录不能是链接。");
+    }
+  }
   const stagingDir = path.join(stagingRoot, `install-${randomUUID()}`);
   fs.mkdirSync(stagingDir, { recursive: true });
   try {
@@ -420,9 +476,14 @@ export async function installSkillFromGitHub(options: InstallSkillOptions): Prom
       ...(source.ref ? { ref: source.ref } : {}),
       commit,
       installedAt: (options.now ?? new Date()).toISOString(),
+      ...(pin ? { directoryDigest: pin.digest } : {}),
     };
     fs.writeFileSync(path.join(stagingDir, SKILL_SOURCE_MARKER), JSON.stringify(origin, null, 2), "utf8");
-    replaceSkillDirectory(stagingDir, target.targetDir, stagingRoot);
+    checkCurrent();
+    if (pin) {
+      checkSkillTarget(id, dirs, false);
+      fs.renameSync(stagingDir, target.targetDir);
+    } else replaceSkillDirectory(stagingDir, target.targetDir, stagingRoot);
   } finally {
     fs.rmSync(stagingDir, { recursive: true, force: true });
   }

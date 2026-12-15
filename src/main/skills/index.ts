@@ -11,8 +11,9 @@ import type { SkillEntry } from "./types";
 import { logger, LogTag } from "../logger";
 import { getExternalContentPaths, resolveSkillScanSources, resolveSkillsSnapshotArchivePath } from "../external-content-paths";
 import { installSkillsSnapshot } from "./snapshot-install";
+import { loadGeneralSettings } from "../settings/settings-facade";
 import { registerSkillManagementTools } from "./skill-management-tools";
-import { installSkillFromGitHub, type InstallSkillResult } from "./skill-installer";
+import { installDirectorySkill, removeInstalledDocumentation, installSkillFromGitHub, type InstallSkillResult } from "./skill-installer";
 import type { SkillDirectories } from "./skill-authoring";
 
 const LOG_PREFIX = "[Skills]";
@@ -62,7 +63,14 @@ export async function initSkills(): Promise<void> {
   }
 
   registerSkillTools();
-  registerSkillManagementTools({ getDirectories: getSkillDirectories, rescan: rescanSkills });
+  registerSkillManagementTools({
+    getDirectories: getSkillDirectories, rescan: rescanSkills,
+    discovery: () => {
+      const { skillDiscoveryPolicy, skillModeOverrides, toolModeOverrides } = loadGeneralSettings();
+      const disabled = new Set(Object.entries(loadEnabledState()).filter(([, enabled]) => enabled === false).map(([id]) => id));
+      return { skillDiscoveryPolicy, skillModeOverrides, toolModeOverrides, disabled };
+    },
+  });
   logger.info(LogTag.Skills, "scan roots:", sources.map((source) => `${source.source}:${source.directory}`).join(" | "));
   logger.info(LogTag.Skills, `loaded ${map.size} skills:`, Array.from(map.keys()).join(", ") || "(none)");
 }
@@ -137,6 +145,23 @@ export function getSkillDirectories(): SkillDirectories {
 /** 用户级斜杠命令目录 `<userData>/commands`。 */
 export function getUserCommandsDirectory(): string {
   return path.join(app.getPath("userData"), "commands");
+}
+
+/** Only the interactive settings page can explicitly restore a removed item. */
+export async function installPinnedForUser(id: string) {
+  const result = await installDirectorySkill({
+    id, ...getSkillDirectories(), stillAllowed: () => !skillRegistry.getById(id),
+  });
+  rescanSkills();
+  setSkillEnabled(id, true);
+  return result;
+}
+
+export function removePinnedForUser(id: string, digest: string) {
+  removeInstalledDocumentation(getSkillDirectories(), id, digest);
+  // Respect deliberate removal during future automatic discovery.
+  setSkillEnabled(id, false);
+  skillRegistry.unregister(id);
 }
 
 /** 设置页/IPC 发起的安装：用户点击即授权，装完重新扫描。 */

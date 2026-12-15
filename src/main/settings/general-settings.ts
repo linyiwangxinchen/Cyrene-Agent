@@ -212,6 +212,8 @@ export interface GeneralSettings extends GsviSettings {
    *  key = skillId，value = { mode: enabled }。覆盖优先于 skill 声明的 modes 字段。
    *  空对象 = 全部按默认（modes 字段或全可见），由设置面板 UI 写入。 */
   skillModeOverrides: SkillModeOverrides;
+  /** Work/Code 主任务可发现的技能与自动安装范围。 */
+  skillDiscoveryPolicy: "manual" | "review" | "verified";
   /** Code 模式使用的用户自管语言服务命令覆盖。 */
   lspServerOverrides: LspServerOverride[];
   /** 最近绑定的项目文件夹（绝对路径），按最近使用时间倒序，最多保留 10 个。 */

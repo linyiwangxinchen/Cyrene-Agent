@@ -9,6 +9,8 @@ import type { ParsedSkill, SkillEntry, SkillManifest, SkillMode } from "./types"
 import { logger } from "../../shared/logger";
 import { LogTag } from "../../shared/logger-tags";
 
+import { readSkillOrigin, unchangedDocumentation } from "./skill-origin";
+
 function readManifest(skillDir: string, id: string): SkillManifest | undefined {
   const manifestPath = path.join(skillDir, "manifest.json");
   if (!fs.existsSync(manifestPath)) return undefined;
@@ -99,6 +101,12 @@ export function scanSkills(dir: string, source: "builtin" | "user"): SkillEntry[
       console.warn("[Skills] 跳过无 SKILL.md 的目录:", skillDir);
       continue;
     }
+    const origin = source === "user" ? readSkillOrigin(skillDir) : null;
+    const digest = origin?.origin === "github" ? origin.directoryDigest : undefined;
+    if (digest !== undefined && !unchangedDocumentation(skillDir, digest)) {
+      logger.warn(LogTag.Skills, "Installed documentation changed, skipping", id);
+      continue;
+    }
     let content: string;
     try {
       content = fs.readFileSync(mdPath, "utf8");
@@ -137,7 +145,8 @@ export function scanSkills(dir: string, source: "builtin" | "user"): SkillEntry[
       source,
       manifest,
       effectKind: parsed.effectKind,
-      modes: parsed.modes,
+      ...(origin ? { origin } : {}),
+      modes: digest ? ["work", "code"] : parsed.modes,
       hiddenFromUi: parsed.hiddenFromUi,
     });
   }

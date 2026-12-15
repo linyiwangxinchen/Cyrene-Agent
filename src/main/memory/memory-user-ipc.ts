@@ -12,7 +12,7 @@ import { addMcpServer, reconnectMcpServer, removeMcpServer, listMcpServers, list
 import { toolRegistry } from "../orchestrator/tools/registry/tool-registry";
 import type { ConversationMode } from "../../shared/chat-types";
 import { loadGeneralSettings, saveGeneralSettings } from "../settings/settings-facade";
-import { listSkillsForUi, setSkillEnabled, skillRegistry, rescanSkills, getUserCommandsDirectory, installSkillForUser } from "../skills";
+import { listSkillsForUi, setSkillEnabled, skillRegistry, rescanSkills, getUserCommandsDirectory, installSkillForUser, installPinnedForUser, removePinnedForUser } from "../skills";
 import { listFileCommands } from "../skills/file-commands";
 import { SkillAuthoringError } from "../skills/skill-authoring";
 import type { SkillMode } from "../skills/types";
@@ -460,6 +460,9 @@ export function registerMemoryUserToolIpc(deps: MemoryUserToolIpcDependencies): 
         enabled: s.enabled,
         source: s.source,
         modes: s.modes ?? null,
+        ...(s.origin?.origin === "github" ? { github: {
+          repository: s.origin.repository, commit: s.origin.commit, path: s.origin.path, digest: s.origin.directoryDigest,
+        }} : {}),
         version: s.version,
         references: s.references,
       }));
@@ -504,6 +507,19 @@ export function registerMemoryUserToolIpc(deps: MemoryUserToolIpcDependencies): 
   ipc.handle(IPC.SKILL_RESCAN, () => {
     const count = rescanSkills();
     return { ok: true, count };
+  });
+
+  ipc.handle(IPC.SKILL_DIRECTORY_ACTION, async (_event, payload: unknown) => {
+    const p = payload as { id?: unknown; action?: unknown; digest?: unknown };
+    if (!p || typeof p.id !== "string" || !p.id) return { ok: false, error: "missing id" };
+    try {
+      if (p.action === "install") await installPinnedForUser(p.id);
+      else if (p.action === "remove" && typeof p.digest === "string") removePinnedForUser(p.id, p.digest);
+      else return { ok: false, error: "invalid action" };
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
   });
 
   // 从 GitHub 安装 Skill：用户在界面发起即视为授权；校验失败返回错误码，不落半个 Skill。

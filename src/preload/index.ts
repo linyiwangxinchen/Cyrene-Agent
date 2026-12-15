@@ -415,6 +415,8 @@ const settingsApi = {
   rescanSkills: () => ipcRenderer.invoke(IPC.SKILL_RESCAN),
   installSkill: (payload: { source: string; ref?: string; id?: string; overwrite?: boolean }) =>
     ipcRenderer.invoke(IPC.SKILL_INSTALL, payload),
+  skillDirectoryAction: (payload: { action: "install" | "remove"; id: string; digest?: string }) =>
+    ipcRenderer.invoke(IPC.SKILL_DIRECTORY_ACTION, payload),
   getSkillModeOverrides: () => ipcRenderer.invoke(IPC.SKILL_GET_MODE_OVERRIDES),
   setSkillModeOverride: (skillId: string, mode: string, enabled: boolean) =>
     ipcRenderer.invoke(IPC.SKILL_SET_MODE_OVERRIDE, { skillId, mode, enabled }),

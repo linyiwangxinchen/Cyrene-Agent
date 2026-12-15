@@ -111,6 +111,7 @@ export async function prepareToolRuntime(input: {
     resolvedWorkspaceRoot: options.resolvedWorkspaceRoot,
     mode: options.conversationMode,
     allowedSkillIds: options.capabilities?.skillIds,
+    skillSession: { suggested: new Set(), acquired: new Set(), grants: new Map() },
     permissionMode: options.permissionMode,
     channelContext: options.channelContext,
     allowUserInteraction: options.harnessInteractiveTools,

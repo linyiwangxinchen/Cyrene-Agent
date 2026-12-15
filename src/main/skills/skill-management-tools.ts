@@ -11,6 +11,7 @@ import {
   writeUserSkill,
   type SkillDirectories,
 } from "./skill-authoring";
+import { createDiscoveryTools, grantInstalledSkill, type DiscoveryPreferences } from "./skill-discovery-tools";
 import { installSkillFromGitHub, type FetchLike, type InstallSkillResult } from "./skill-installer";
 
 export interface SkillManagementDeps {
@@ -18,6 +19,7 @@ export interface SkillManagementDeps {
   /** 写入/安装后重新扫描，使新 Skill 立即生效。 */
   rescan: () => number;
   fetchImpl?: FetchLike;
+  discovery?: () => DiscoveryPreferences;
 }
 
 function formatError(toolId: string, error: unknown): string {
@@ -93,6 +95,7 @@ export function createSkillManagementTools(deps: SkillManagementDeps): ToolDefin
           overwrite: args.overwrite === true,
         }, deps.getDirectories());
         deps.rescan();
+        grantInstalledSkill(result.id, ctx, deps);
         return `[skill_write] 已${result.updated ? "更新" : "创建"} Skill: ${result.id}\n文件: ${result.skillPath}\n已重新扫描，之后可用 invoke_skill 或 /${result.id} 调用。`;
       } catch (error) {
         return formatError("skill_write", error);
@@ -106,8 +109,8 @@ export function createSkillManagementTools(deps: SkillManagementDeps): ToolDefin
     catalogHint: "从 GitHub 仓库安装 Skill 到用户 Skill 目录（需要用户审批）",
     description:
       "从 GitHub 下载并安装一个 Skill 到用户 Skill 目录，装完立即生效，并记录来源仓库与提交号。\n\n" +
-      "何时用：用户给了 GitHub 上的 Skill 地址并要求安装/更新。\n\n" +
-      "不要用于：非 GitHub 来源；用户没要求安装时自行安装。\n\n" +
+      "何时用：用户提供了 GitHub 地址并希望安装，或 skill_discover 找到适合任务且需要用户确认的技能。先说明用途和来源。\n\n" +
+      "不要用于非 GitHub 来源，不得绕过确认或替换已有技能。目录给出的 ref 是提交号，原样传递。\n\n" +
       "参数：source（必填：owner/repo、owner/repo/path/to/skill 或 https://github.com/owner/repo[/tree/<分支>/<目录>]）、" +
       "ref（可选分支/标签/提交）、id（可选，安装后的 id，缺省取 SKILL.md 的 name 或目录名）、overwrite（更新已安装的 Skill 时传 true）。\n\n" +
       "安装前会校验：必须有 SKILL.md、大小和文件数有上限、拒绝符号链接和路径穿越、不能覆盖内置 Skill。每次调用都会请求用户审批。",
@@ -143,14 +146,15 @@ export function createSkillManagementTools(deps: SkillManagementDeps): ToolDefin
           signal: ctx?.signal,
         });
         deps.rescan();
-        return formatInstallResult(result);
+        const granted = grantInstalledSkill(result.id, ctx, deps);
+        return formatInstallResult(result) + (granted ? "\n本轮可以调用 invoke_skill 加载。" : "");
       } catch (error) {
         return formatError("skill_install", error);
       }
     },
   };
 
-  return [skillWrite, skillInstall];
+  return [skillWrite, skillInstall, ...createDiscoveryTools(deps, formatError)];
 }
 
 export function registerSkillManagementTools(deps: SkillManagementDeps): void {

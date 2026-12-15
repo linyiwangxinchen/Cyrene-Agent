@@ -119,6 +119,7 @@ export interface ModelPreset {
 }
 
 export interface GeneralSettings {
+  skillDiscoveryPolicy?: "manual" | "review" | "verified";
   maxParallelToolCalls: number;
   citaEnabled: boolean;
   citaSemanticEngine: "remote" | "local";

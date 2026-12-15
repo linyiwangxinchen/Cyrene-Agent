@@ -65,6 +65,9 @@ interface SettingsWindowApi extends Pick<import("./settings/shared/types").Setti
   /** 请求主进程打开设置页并定位到指定标签（main 回推 onSwitchSection） */
   openSection?: (section?: string) => Promise<unknown>;
   getSkillCatalog: () => Promise<unknown>;
+  skillDirectoryAction?: (payload: { action: "install" | "remove"; id: string; digest?: string }) => Promise<{ ok: boolean; error?: string }>;
+  installSkill?: (payload: { source: string; ref?: string; id?: string; overwrite?: boolean }) => Promise<{ ok: boolean; error?: string }>;
+  setSkillEnabled?: (id: string, enabled: boolean) => Promise<{ ok: boolean; error?: string }>;
   getSkillModeOverrides: () => Promise<unknown>;
   /** 重新扫描技能目录；失败返回 ok=false + error */
   rescanSkills: () => Promise<{ ok: boolean; error?: string }>;
