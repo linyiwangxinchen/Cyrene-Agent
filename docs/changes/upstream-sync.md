@@ -2,9 +2,21 @@
 
 上游地址为 `https://github.com/Playa-Cyrene/Cyrene-Agent.git`，本仓库地址为 `https://github.com/linyiwangxinchen/Cyrene-Agent.git`。当前发布基线为本仓库 `master`，保留上游历史；没有重写或强推上游。
 
+## 2026 年 12 月 16 日审阅
+
+本次以本仓库的 `v1.3.7-27` 为起点，核对了上游 [1f0af396 到 a590675e 的 31 个提交](https://github.com/Playa-Cyrene/Cyrene-Agent/compare/1f0af396...a590675e)。发布前再次核对，上游 `master` 仍指向 [a590675e](https://github.com/Playa-Cyrene/Cyrene-Agent/commit/a590675e8b59be4abcc51530d2755e6c013230c6)。下列变更按功能移入 `2.0.0`，没有把整条上游分支合入本仓库。
+
+| 涉及部分 | 上游依据 | 本仓库采用的行为 |
+| --- | --- | --- |
+| 模型适配 | [GPT-6.3 Astra](https://github.com/Playa-Cyrene/Cyrene-Agent/pull/430)、[MiniMax M4](https://github.com/Playa-Cyrene/Cyrene-Agent/pull/426)、[Gemini 推荐项](https://github.com/Playa-Cyrene/Cyrene-Agent/pull/428) | `e789ecec` 在通用家族规则之前识别 Astra，限制可选推理档位，按协议传递 M4 的推理参数。保留已有 Argon 名称，移出推荐项。手动模型名和自定义中转地址仍有效。 |
+| 长会话 | [bbe25bdf](https://github.com/Playa-Cyrene/Cyrene-Agent/commit/bbe25bdf) | `b2b712d5` 读取历史时直接取持久化的消息分页。检查投影是否最新，缺失或过期时沿用原始记录重建路径。 |
+| 本地数据 | [冲突备份失败时保留用户数据](https://github.com/Playa-Cyrene/Cyrene-Agent/pull/393) | `d17968be` 对桌面启动和迁移脚本做相同保护。遇到文件冲突且备份未成功，保留双方原文件。 |
+
+微信连接生命周期和 [QQ 模块 API 1.1](https://github.com/Playa-Cyrene/Cyrene-Agent/pull/422) 同时改动通道进程、消息确认与退出顺序。本仓库还需要兼顾 Linux Web、私聊接收人校验和后台任务续跑。此次保留现有渠道实现，后续接入应在独立双账号环境里测试切换、断线、消息去重和撤销。
+
 ## 修改清单和提交主题
 
-最近一次上游同步：[2026-12-01 集成与验收记录](upstream-integration-20261201.md)。审计上游到 `1f0af396`，同步渠道改绑、QQ 入站与退出通知、子任务恢复和 Gemini 兼容更新，fork 版本更新至 `1.3.7-8`。[2026-11-02 集成记录](upstream-integration-20261102.md)、[2026-11-01 集成记录](upstream-integration-20261101.md)、[小花园集成记录](upstream-garden-integration-20261101.md)、[2026-10-31 集成记录](upstream-integration-20261031.md)及更早日期的记录用于追溯。
+上一次同步见 [2026-12-01 集成与验收记录](upstream-integration-20261201.md)。审计上游到 `1f0af396`，同步渠道改绑、QQ 入站与退出通知、子任务恢复和 Gemini 兼容更新，fork 版本更新至 `1.3.7-8`。[2026-11-02 集成记录](upstream-integration-20261102.md)、[2026-11-01 集成记录](upstream-integration-20261101.md)、[小花园集成记录](upstream-garden-integration-20261101.md)、[2026-10-31 集成记录](upstream-integration-20261031.md)及更早日期的记录用于追溯。
 
 [linux-web-changes.md](linux-web-changes.md) 给出每一个新增/修改文件的作用。提交按 10 个主题组织，commit body 也逐文件描述用途：
 
