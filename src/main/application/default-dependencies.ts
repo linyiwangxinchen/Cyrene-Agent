@@ -620,7 +620,7 @@ export async function createRuntimeDependencies(
           scheduleSummaryTurn: (input) => scheduleSummaryTurn(input),
           scheduleWikiTurn: (input) => scheduleWikiTurn(input),
           socialAtomStore: services.social.store,
-          buildPluginPromptContext: async (input, scope) => pluginPromptRegistry.build(input, input.privateCompanion && input.conversationId ? await getRelationshipStore().getVerifiedBlockedExpressions(input.conversationId, input.userText, scope) : undefined, loadGeneralSettings().conversationExpressionSources),
+          buildPluginPromptContext: async (input, scope, history) => pluginPromptRegistry.build(input, input.privateCompanion && input.conversationId ? await getRelationshipStore().getVerifiedBlockedExpressions(input.conversationId, input.userText, scope) : undefined, loadGeneralSettings().conversationExpressionSources, history),
           publishPluginHostEvent: (event, payload) => pluginManager
             ? pluginManager.publishHostEvent(event, payload)
             : Promise.resolve(),

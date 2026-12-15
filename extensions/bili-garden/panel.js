@@ -530,7 +530,11 @@
       );
     if (d.expressions?.length) {
       box.append(h("h2", {}, "从视频学到的表达"), ...d.expressions.map(s => h("div",{class:"entry"},
-        h("strong",{},s.quote), h("p",{},s.scene), h("small",{},s.source),
+        h("strong",{},s.quote), h("p",{},s.scene),
+        ...(s.lesson ? [h("small",{},s.lesson.relation === "comment_reply" ? "评论对话" : "相邻台词 · 说话人未核实"),
+          h("p",{},"对方在说什么　"+s.lesson.occasion), h("p",{},"可以学的接法　"+s.lesson.move),
+          h("p",{class:"muted"},"先别这样接　"+s.lesson.avoid)] : s.delivery ? [h("p",{},s.delivery)] : []),
+        h("small",{},s.source),
         button("忘记表达",safely(()=>action("expression-delete",{id:s.id},"已忘记这条表达"))))));
     }
     box.append(h("div", { class: "section-head" }, h("h2", {}, "记住的小事")));

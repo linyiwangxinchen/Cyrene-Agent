@@ -1,4 +1,4 @@
-import { locateVideoExpression, rememberExpression } from "./expressions.mjs";
+import { locateVideoExpression, rememberExpression, readCommentChain, videoLesson } from "./expressions.mjs";
 import { learnReadExpressions } from "./expression-learning.mjs";
 import { videoId } from "./config.mjs";
 import { evidenceView, saveReport, validateCitations } from "./content.mjs";
@@ -246,13 +246,18 @@ export class GardenRunner {
             callOptions,
           );
           const rows = Array.isArray(result) ? result : result?.comments;
-          commentEvidence.set(videoId(a.bvid), Array.isArray(rows) ? rows.map(row=>({id:String(row.rpid??""),text:row.content?.message??row.content??row.text})).filter(row=>typeof row.text==="string") : []);
+          commentEvidence.set(videoId(a.bvid), readCommentChain(rows));
           signal.throwIfAborted();
           this.store.put("comments", videoId(a.bvid), { bvid: videoId(a.bvid), rows: commentEvidence.get(videoId(a.bvid)), readAt: Date.now() });
           return result;
         },
       ),
-      ...(cfg.learnExpressions && run.kind !== "guard" ? [tool("learn_expression", "从已读字幕、转写或评论中选一段真实日常口语，学习人怎样回应上一句。优先看顺着细节接话、赞同或保留意见、停顿与收尾，略过口号、旁白和单独的热梗。", { bvid: str("BV号"), quote: str("逐字引用"), scene: str("他们正在谈什么，这句为什么适合当时的场景"), cue: str("可迁移的接话场景，如庆祝、惊讶、接梗、鼓励"), style: str("选一种接话方式：acknowledge 承接进展或感受，detail 接一个细节，playful 接玩笑，reassure 打气，pacing 短答或自然收尾，surprise 对具体意外表示好奇"), delivery: str("一句话概括怎样接话，让昔涟可以用自己的话表达"), commentId: str("评论 ID（可选）") }, ["bvid","quote","scene"], async a => {
+      ...(cfg.learnExpressions && run.kind !== "guard" ? [tool("learn_expression", "从已读字幕、转写或评论中选一段真实日常口语，学习人怎样回应上一句。优先看顺着细节接话、赞同或保留意见、停顿与收尾，略过口号、旁白和单独的热梗。", { bvid: str("BV号"), quote: str("逐字引用"), scene: str("他们正在谈什么，这句为什么适合当时的场景"), cue: str("可迁移的接话场景，如庆祝、惊讶、接梗、鼓励"), style: str("选一种接话方式：acknowledge 承接进展或感受，detail 接一个细节，playful 接玩笑，reassure 打气，pacing 短答或自然收尾，surprise 对具体意外表示好奇"), delivery: str("一句话概括怎样接话，让昔涟可以用自己的话表达"), commentId: str("评论 ID（可选）"),
+        lead: str("真实上句原文（2 至 64 字）。只取上级评论或相邻的前一句台词"),
+        occasion: str("抛开人名、话题，上一句的说话意图和留白"),
+        move: str("这一句怎么接住细节、表达态度或停顿，换个话题仍能借用的具体做法"),
+        avoid: str("换成哪种意图或关系就不合适"),
+      }, ["bvid","quote","scene"], async a => {
         signal.throwIfAborted();
         if (!this.config().learnExpressions) throw new Error("表达学习已关闭");
         const bvid = videoId(a.bvid);
@@ -260,7 +265,10 @@ export class GardenRunner {
         const match = locateVideoExpression(bvid, quote, { video: this.store.get("evidence", bvid),
           comments: commentEvidence.get(bvid), commentId: a.commentId });
         if (!match) throw new Error("该原句无法定位到已读视频或评论");
-        const sample = rememberExpression(this.store, match.source.url, quote, a.scene, match.text, a, match.source);
+        const lesson = videoLesson({ quote, lesson:{ lead:a.lead, occasion:a.occasion, move:a.move, avoid:a.avoid } },
+          match.source, { segments:videosRead.get(bvid)?.excerpts ?? [], comments:commentEvidence.get(bvid) ?? [] },
+          this.store.get("evidence", bvid));
+        const sample = rememberExpression(this.store, match.source.url, quote, a.scene, match.text, a, match.source, { lesson });
         learnedExpressions.add(sample.id);
         return sample;
       }, "mutation")] : []),

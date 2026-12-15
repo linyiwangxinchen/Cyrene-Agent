@@ -367,7 +367,12 @@
   function sampleEntry(sample) {
     const card = h("article", "sample");
     card.append(h("h3", "quote", "「" + sample.quote + "」"), h("p", "", sample.scene));
-    if (sample.delivery) card.append(h("p", "muted", sample.delivery));
+    if (sample.lesson) {
+      card.append(h("p", "meta", sample.lesson.relation === "floor_reply" ? "楼中楼对话" : "回应一楼"),
+        h("p", "", "对方在说什么　" + sample.lesson.occasion),
+        h("p", "", "可以学的接法　" + sample.lesson.move),
+        h("p", "muted", "先别这样接　" + sample.lesson.avoid));
+    } else if (sample.delivery) card.append(h("p", "muted", sample.delivery));
     card.append(h("p", "meta", [sample.bar ? barLabel(sample.bar) : "", localTime(sample.at)].filter(Boolean).join(" · ")));
     rowActions(card, sourceLink(sample.source, "查看出处"), busyButton("忘记", () => {
       pendingForget = sample.id;

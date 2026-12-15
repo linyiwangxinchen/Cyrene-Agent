@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 import { learnReadExpressions } from "./expression-learning.mjs";
 
-const REVISION = 1;
+const REVISION = 2;
 const KEY = "expression-history-learning";
 
 export class HistoryExpressionLearning {
@@ -51,10 +51,12 @@ export class HistoryExpressionLearning {
         this.update({ processed: this.progress.processed + 1, skipped: this.progress.skipped + 1 });
         continue;
       }
-      // 从保留字幕的前、中、后段取样，避免每次只看视频开场。
-      const segments = (video?.segments ?? []).filter(row => typeof row.text === "string" && row.to > row.from);
-      const count = Math.min(20, segments.length);
-      const excerpts = Array.from({ length: count }, (_, index) => segments[Math.floor(index * (segments.length - 1) / Math.max(1, count - 1))]);
+      // 取分布在全片的连续窗口，不能把等距抽出的两句当成紧邻的对话。
+      const segments = (video?.segments ?? []).map((row, index) => ({ ...row, index }));
+      const excerpts = (segments.length <= 20 ? segments : Array.from({ length: 5 }, (_, n) => {
+        const offset = Math.floor(n * (segments.length - 4) / 4);
+        return segments.slice(offset, offset + 4);
+      }).flat()).filter(row => typeof row.text === "string" && row.to > row.from);
       let result;
       try {
         result = await learnReadExpressions({ store: this.store, llm: this.llm, config: this.config, signal,

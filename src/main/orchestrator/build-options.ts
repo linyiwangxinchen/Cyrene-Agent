@@ -1,3 +1,4 @@
+import { recentSpeakingTurns } from "./conversation-evidence-core";
 import { buildStylePromptBlock } from "./expression-context-core";
 import { buildConversationExpressionLayers } from "./conversation-expression-core";
 import type { ContinuityRequest, ContinuityView } from "../relationship/continuity/view";
@@ -250,7 +251,7 @@ export interface BuildOptionsDeps {
     userText: string;
     conversationId?: string;
     channel?: string;
-  }, speechScope?: string) => Promise<string>;
+  }, speechScope?: string, history?: import("../../plugins/dialogue-learning").DialogueHistory) => Promise<string>;
   /** Summary rules stay stable. Relevant text belongs to the runtime tail. */
   buildSummaryMemoryContext?: (conversationId: string, plan?: RecallQueryPlan, timeZone?: string) => Promise<{
     stablePrompt: string;
@@ -1022,14 +1023,19 @@ export async function buildAgentRunOptions(
 
   let pluginPromptContext = "";
   try {
+    const canLearn = relationshipScope && currentUserMoodText && !input.skipLearnedCompanionStyle
+      && !input.transcriptRewind && (input.promptSource ?? "conversation") === "conversation";
+    const recent = canLearn ? recentSpeakingTurns(transcriptMessages).slice(-5) : [];
+    const hostContext: [scope?: string, history?: typeof recent] = !relationshipScope ? []
+      : recent.length ? [relationshipScope, recent] : [relationshipScope];
     const building = deps.buildPluginPromptContext?.({
       source: input.promptSource ?? "conversation",
       mode: resolvedMode,
-      ...(relationshipScope && currentUserMoodText && !input.skipLearnedCompanionStyle && !input.transcriptRewind && { privateCompanion: true as const }),
+      ...(canLearn && { privateCompanion: true as const }),
       userText: latestUserText,
       conversationId,
       channel: input.promptChannel ?? input.channel,
-    }, ...(relationshipScope ? [relationshipScope] as const : []));
+    }, ...hostContext);
     if (building) {
       await waitForStartupTask(building, input.signal);
       pluginPromptContext = await building;

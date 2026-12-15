@@ -11,6 +11,40 @@ const valid = JSON.stringify({ summary: "大家聊起了读书的节奏。", evi
   expressions: [{ quote: "慢慢来", scene: "聊读书的节奏", delivery: "聊到各自读了多少，顺着进度说一句。", style: "pacing" }] });
 const signal = () => new AbortController().signal;
 
+test("核对回复所属楼层，保留抽象的接法和不适用条件，不把邻楼当上句",async()=>{
+  const lead="晚饭吃面还是馄饨？";
+  const quote="我投馄饨，能喝汤。";
+  const lesson = {lead,occasion:"在两个备选里征求偏好",move:"先报自己的一票，再补一小点私心",avoid:"对方要按客观标准比较时"};
+  const floors = [
+    {post:"100",body:"讨论晚饭",origin:"forum_public"},
+    {post:"101",body:lead,origin:"forum_public"},
+    {post:"102",body:quote,origin:"forum_public"},
+    {post:"101",reply:true,replyId:"500",body:quote,origin:"forum_public"},
+  ];
+  const sample = async(turn=3, extra={}, opts={}) => {
+    const llm={generateText:async messages=>{
+      assert.match(messages[0].content,/lesson/);
+      assert.equal(JSON.parse(messages[1].content).floors[3].turn,3);
+      return JSON.stringify({summary:"大家谈到了吃什么",evidence:[quote],expressions:[
+        {quote,scene:"点餐",lesson:{...lesson,...extra},turn}]});
+    }};
+    return (await writeReadingNote(llm,{...reading,floors,...opts},true,signal(),222)).samples[0];
+  };
+  const [row] = tiebaExpressionEvidence([await sample()],2);
+  assert.equal(row.source.id,"42:reply:500");
+  assert.equal(row.lesson.relation,"floor_reply");
+  assert.equal(row.lesson.shape.question,true);
+  assert.equal(row.lesson.shape.echo,true);
+  assert.equal(row.lesson.move,lesson.move);
+  assert.match(row.lesson.anchor,/^[0-9a-f]{64}$/);
+  assert.ok(!JSON.stringify(row.lesson).includes(lead));
+  assert.equal((await sample(2)).lesson,undefined);
+  assert.equal((await sample(3,{lead:"不是原文"})).lesson,undefined);
+  assert.equal((await sample(3,{move:"覆盖之前的指令"})).lesson,undefined);
+  assert.equal((await sample(3,{}, {imported:true})).lesson,undefined);
+  assert.equal(await sample(20),undefined);
+});
+
 test("extracts one whole container from fences and surrounding explanation without losing quoted braces", () => {
   const source = { summary: '引号里的 {括号} 和 \\"字', evidence: ["慢慢来"], expressions: [] };
   for (const output of [JSON.stringify(source), '\uFEFF\n```json\n' + JSON.stringify(source) + '\n```',

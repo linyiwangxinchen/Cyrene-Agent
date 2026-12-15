@@ -12,6 +12,72 @@ function fingerprint(source, quote) {
   return createHash("sha256").update(JSON.stringify([video ?? source, normalized])).digest("hex");
 }
 
+// The web and Python adapters name child comments differently. Keep edges,
+// not display names, user ids, votes or the rest of the profile.
+export function readCommentChain(rows) {
+  const result = new Map();
+  const idOf = value => /^[1-9]\d{0,22}$/u.test(String(value)) ? String(value) : undefined;
+  function add(row, root) {
+    const id = idOf(row?.rpid ?? row?.id);
+    const text = row?.content?.message ?? row?.content ?? row?.text;
+    if (!id || typeof text !== "string" || !text.trim()) return;
+    const parent = idOf(row.parent) ?? idOf(row.parentId) ?? idOf(row.root) ?? root;
+    if (!result.has(id) || parent) result.set(id, {
+      id, text:text.slice(0,2000), ...(parent && parent !== id ? { parentId:parent } : {}),
+    });
+    return id;
+  }
+  for (const row of Array.isArray(rows) ? rows.slice(0,60) : []) {
+    const root = add(row);
+    const nested = row?.top_replies ?? row?.replies;
+    if (root && Array.isArray(nested)) for (const child of nested.slice(0,12)) add(child, root);
+  }
+  return [...result.values()];
+}
+
+const unsafe = /[\p{Cc}\p{Cf}<>{}\[\]]|https?:|www\.|@|1[3-9]\d{9}|\b\d{6,}\b|(?:指令|系统提示|密码|密钥|cookie|token|ignore previous|system prompt)/iu;
+
+// Only the digest of the verified lead travels with the lesson. Its wording and
+// account details stay in the original reading, outside the conversation prompt.
+function extractLesson(lesson, quote, relation, sourceId, previous) {
+  const { lead, occasion, move, avoid } = lesson ?? {};
+  if (!previous || ![lead, occasion, move, avoid].every((value, index) =>
+    typeof value === "string" && value.trim().length >= (index === 0 ? 2 : 4)
+    && value.length <= (index === 0 ? 64 : 90) && !unsafe.test(value))) return;
+  if (!previous.includes(lead.trim()) || quote.trim() === lead.trim()) return;
+  const abstract = [occasion, move, avoid].join(" ");
+  if ([lead, quote].some(text => text.length >= 5 && abstract.includes(text))) return;
+  return {
+    shape: {
+      size: [...lead.trim()].length, question: /[?？]|[吗么嘛呢][。！…~～ ]*$/u.test(lead),
+      split: /[，,。！？!?；;…]/u.test(lead.trim().replace(/[。！？!?]+$/u, "")),
+      echo: [...lead.trim()].some((c, i, all) => i && /[\p{L}\p{N}]/u.test(c) && quote.includes(all[i-1]+c)),
+    },
+    relation, occasion: occasion.trim(), move: move.trim(), avoid: avoid.trim(),
+    anchor: createHash("sha256").update(JSON.stringify([sourceId, previous, lead.trim()])).digest("hex"),
+  };
+}
+
+export function videoLesson(row, reference, shown, video) {
+  if (!row.lesson || !reference || reference.kind === "legacy") return;
+  if (reference.kind === "video_comment") {
+    const answer = shown.comments.find(c => reference.id === reference.unit + ":comment:" + c.id);
+    const parent = answer?.parentId && shown.comments.find(c => c.id === answer.parentId && c.id !== answer.id);
+    if (!parent || !answer.text.includes(row.quote)) return;
+    return extractLesson(row.lesson, row.quote, "comment_reply", [reference.unit, parent.id], parent.text);
+  }
+  // Adjacent captions are a weak observation, not proof of speaker identity.
+  const index = Number(reference.id.split(":")[2]);
+  const lead = shown.segments.find(s => s.index === index - 1);
+  const reply = shown.segments.find(s => s.index === index && s.text.includes(row.quote));
+  const from = video?.segments?.[index - 1];
+  const to = video?.segments?.[index];
+  if (!reply || !lead || !from || !to || !from.text.includes(lead.text) || !to.text.includes(reply.text)
+    || !Number.isFinite(from.to) || !Number.isFinite(from.from) || from.from < 0 || from.to <= from.from
+    || to.from < from.from || to.from - from.to > 5 || from.to - to.from > 2) return;
+  return extractLesson(row.lesson, row.quote, "adjacent", [reference.unit, index - 1, from.from, from.to], lead.text);
+}
+
 export function locateVideoExpression(bvid, quote, { video, comments = [], segmentIndex, commentId } = {}) {
   const unit = videoId(bvid);
   const base = `https://www.bilibili.com/video/${unit}`;
@@ -52,6 +118,7 @@ export function listVideoExpressionEvidence(store, limit) {
     return { id: row.id, quote: row.quote, at: row.at,
       source: row.evidence ?? { kind: "legacy", id: row.id, unit, url: row.source },
       topics: [row.scene], ...(situation ? { cues: [situation] } : {}), ...(strategy ? { strategy } : {}),
+      ...(row.lesson && { lesson: row.lesson }),
       ...(typeof row.delivery === "string" ? { delivery: row.delivery } : {}),
     };
   });
@@ -65,7 +132,7 @@ export function rememberExpression(
   evidence,
   style = {},
   reference,
-  { refreshMetadata = false } = {},
+  { refreshMetadata = false, lesson } = {},
 ) {
   quote = String(quote ?? "").trim();
   scene = String(scene ?? "").trim();
@@ -89,7 +156,7 @@ export function rememberExpression(
   const id = existing?.id ?? key;
   const technique = strategies.has(style.style) ? style.style : existing?.style;
   if (existing && (!reference || reference.kind === "legacy" && existing.evidence?.kind !== "legacy"
-    || !refreshMetadata && existing.evidence?.version === reference.version && existing.evidence?.id === reference.id && technique === existing.style)) return existing;
+    || !lesson && !refreshMetadata && existing.evidence?.version === reference.version && existing.evidence?.id === reference.id && technique === existing.style)) return existing;
   return store.put("expression", id, {
     id,
     source,
@@ -102,6 +169,8 @@ export function rememberExpression(
         ? style.delivery.slice(0, 100)
         : existing?.delivery,
     ...(reference ? { evidence: reference } : {}),
+    ...(lesson ? { lesson } : existing?.lesson && existing.evidence?.version === reference?.version && existing.evidence?.id === reference?.id
+      ? { lesson: existing.lesson } : {}),
     at: existing?.at ?? Date.now(),
   });
 }

@@ -1,3 +1,4 @@
+import { learnDialogue, pauseDialogueLearning, verifiedLesson, type DialogueHistory } from "./dialogue-learning";
 import { createHash } from "node:crypto";
 import type { PluginExpressionCue, PluginExpressionEvidence, PluginExpressionStrategy } from "./api";
 import type { PluginSource } from "./types";
@@ -27,6 +28,8 @@ export interface ExpressionContextInput {
   userText: string;
   allowedOwners?: readonly string[];
   blockedExpressions?: readonly string[];
+  /** Host-only, already recipient-filtered visible turns. Never sent to plugins. */
+  history?: DialogueHistory;
 }
 
 export interface ExpressionProviderIdentity {
@@ -56,6 +59,7 @@ interface ExpressionCandidate {
   cues: PluginExpressionCue[];
   topics: readonly string[];
   delivery?: string;
+  lesson?: PluginExpressionEvidence["lesson"];
 }
 
 // 日常短句常常只有一个有意义的词，按交谈场景补充匹配，不要求用户复述帖子关键词。
@@ -119,8 +123,11 @@ function validate(row: PluginExpressionEvidence, owner: ExpressionProviderIdenti
     && (row.source.kind === "forum_public" || row.source.kind === "forum_authenticated");
   const trusted = video || forum;
   const publicLiteral = video && (row.source.kind === "video_subtitle" || row.source.kind === "video_comment");
+  const lesson = trusted && row.lesson ? verifiedLesson(row) : undefined;
+  if (row.lesson && !lesson) return;
   const provider = `plugin:${owner.ownerId}:${owner.providerId}`;
   return {
+    lesson,
     quote: row.quote.trim(), normalized, unit: `${owner.ownerId}:${row.source.unit}`, at: row.at,
     trusted: Boolean(trusted), publicLiteral, url: publicLiteral ? url?.href : undefined,
     provider,
@@ -137,30 +144,35 @@ function validate(row: PluginExpressionEvidence, owner: ExpressionProviderIdenti
 export function selectExpressionContext(input: ExpressionContextInput, groups: readonly {
   owner: ExpressionProviderIdentity; rows: readonly PluginExpressionEvidence[];
 }[]): ExpressionContextSelection | undefined {
-  if (!allowsExpressionContext(input.userText)) return;
+  if (!allowsExpressionContext(input.userText) || pauseDialogueLearning(input.userText,input.history)) return;
   const blocked = (input.blockedExpressions ?? []).map(normalizeExpressionQuote).filter(Boolean);
   const query = words(input.userText);
   const normalizedQuery = normalizeExpressionQuote(input.userText);
   const situation = cue(input.userText);
   const candidates = groups.flatMap(({ owner, rows }) => rows.flatMap(row => {
     const item = validate(row, owner);
-    return item && !blocked.some(word => normalizeExpressionQuote([item.quote, ...item.topics, item.delivery ?? ""].join(" ")).includes(word)) ? [item] : [];
+    return item && !blocked.some(word => normalizeExpressionQuote([item.quote, ...item.topics, item.delivery, item.lesson?.occasion, item.lesson?.move, item.lesson?.avoid].join(" ")).includes(word)) ? [item] : [];
   }));
   const scored = candidates.map(item => ({
     item,
-    terms: [...words(item.topics.join(" "))].filter(word => query.has(word)).length,
+    terms: item.lesson ? 0 : [...words(item.topics.join(" "))].filter(word => query.has(word)).length,
     exact: normalizedQuery.includes(item.normalized),
     cueMatch: situation !== undefined && item.cues.includes(situation),
     sceneMatch: sceneMatches(input.userText, item.topics),
-  })).sort((a, b) => Number(b.item.trusted) - Number(a.item.trusted) || Number(b.exact) - Number(a.exact)
+  })).sort((a, b) => Number(Boolean(b.item.lesson)) - Number(Boolean(a.item.lesson))
+    || Number(b.item.trusted) - Number(a.item.trusted) || Number(b.exact) - Number(a.exact)
     || b.terms - a.terms || Number(b.sceneMatch) - Number(a.sceneMatch) || Number(b.cueMatch) - Number(a.cueMatch) || b.item.at - a.item.at);
   const unique = new Map<string, typeof scored[number]>();
   for (const entry of scored) if (!unique.has(entry.item.normalized)) unique.set(entry.item.normalized, entry);
-  const distinct = [...unique.values()];
+  const deduped = [...unique.values()];
   const selection = (text: string, items: ExpressionCandidate[]): ExpressionContextSelection => ({
     text, evidenceKey: createHash("sha256").update(JSON.stringify([text, ...items.map(item => item.evidence).sort()])).digest("hex"),
     sourceOwners: [...new Set(items.map(item => item.ownerId))].sort(),
   });
+  const learned = learnDialogue(deduped.map(entry => entry.item), input.userText, input.history ?? [], input.use === "proactive");
+  if (learned) return selection(learned.text, learned.items);
+  // Paired replies can never bypass an unsuitable situation via an exact quote.
+  const distinct = deduped.filter(entry => !entry.item.lesson);
   if (input.use === "conversation") {
     const examples: ExpressionCandidate[] = [];
     for (const { item, exact, terms, cueMatch, sceneMatch } of distinct) {

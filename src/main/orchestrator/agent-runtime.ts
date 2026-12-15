@@ -124,7 +124,7 @@ export interface AgentRuntimeDeps {
   buildSummaryMemoryContext?: BuildOptionsDeps["buildSummaryMemoryContext"];
   scheduleSummaryTurn?: (input: Parameters<typeof scheduleSummaryTurn>[0]) => void;
   scheduleWikiTurn?: (input: Parameters<typeof scheduleWikiTurn>[0]) => void;
-  buildPluginPromptContext: (input: PluginPromptBuildInput, speechScope?: string) => Promise<string>;
+  buildPluginPromptContext: (input: PluginPromptBuildInput, speechScope?: string, history?: import("../../plugins/dialogue-learning").DialogueHistory) => Promise<string>;
   publishPluginHostEvent: <T>(event: string, payload: T) => Promise<void>;
   /** 工具完成事件发布入口；缺省不发布（早期装配与测试场景）。 */
   publishToolFinished?: (event: ToolFinishedInput) => void;
@@ -463,7 +463,8 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
         return (await rawDeps.chatsStore.getWorkspaceBinding(conversationId));
       },
       buildSummaryMemoryContext: rawDeps.buildSummaryMemoryContext,
-      buildPluginPromptContext: (input, scope) => scope ? rawDeps.buildPluginPromptContext(input, scope) : rawDeps.buildPluginPromptContext(input),
+      buildPluginPromptContext: (input, scope, history) => input.privateCompanion && scope && history
+        ? rawDeps.buildPluginPromptContext(input, scope, history) : scope ? rawDeps.buildPluginPromptContext(input, scope) : rawDeps.buildPluginPromptContext(input),
       // 权威轨迹上下文（CTA Phase 1）：桌面端与 bridge 共用同一 userData 根下的单例 store
       buildModelContext: (conversationId, retainTokens) => buildModelContext({
         store: transcriptStore,

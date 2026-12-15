@@ -6,7 +6,7 @@ import path from "node:path";
 import { GardenStore } from "../lib/store.mjs";
 import { GardenRunner } from "../lib/runner.mjs";
 import { learnReadExpressions } from "../lib/expression-learning.mjs";
-import { forgetExpression, listVideoExpressionEvidence } from "../lib/expressions.mjs";
+import { forgetExpression, listVideoExpressionEvidence, readCommentChain, videoLesson } from "../lib/expressions.mjs";
 
 const BV = "BV1JcnW6pEFT";
 const quote = "你可算来了";
@@ -24,6 +24,41 @@ function fixture(t) {
     signal: new AbortController().signal, llm: { supportsModelProfileSelection: true, generateText: async () => answer },
     reopen() { store.close(); store = new GardenStore(root); return store; } };
 }
+
+test("从 Python 楼中楼与网页回复中保留真实上级，不把账号资料交给表达学习",async t=>{
+  const f = fixture(t);
+  const lead="学了三天居然下赢了老师";
+  const lesson={lead,occasion:"当事人讲了意外的反转",move:"短短一句站到对手的视角接下去",avoid:"对方在认真求助时"};
+  const replies=readCommentChain([{rpid:"101",user:"原昵称",content:lead,mid:779,
+    top_replies:[{rpid:"102",root:"101",parent:"101",content:"老师决定明天请假。"}]},
+    {id:"103",text:"一起下棋",replies:[{id:"104",text:"来吧"}]}]);
+  assert.deepEqual(replies.map(row=>row.parentId),[undefined,"101",undefined,"103"]);
+  f.comments.set(BV,replies);
+  f.llm.generateText = async messages=>{
+    assert.match(messages[0].content,/lesson/);
+    assert.doesNotMatch(messages[1].content,/原昵称|779/);
+    return JSON.stringify({expressions:[{bvid:BV,quote:replies[1].text,commentId:"102",lesson,scene:"下棋"}]});
+  };
+  assert.equal((await learnReadExpressions(f)).count,1);
+  const reopened=f.reopen();
+  const [row]=listVideoExpressionEvidence(reopened,5);
+  assert.equal(row.lesson.relation,"comment_reply");
+  assert.equal(row.lesson.avoid,lesson.avoid);
+  assert.ok(!JSON.stringify(row.lesson).includes(lead));
+  assert.ok(forgetExpression(reopened,row.id));
+  assert.deepEqual(listVideoExpressionEvidence(reopened,5),[]);
+});
+
+test("相邻字幕必须在本轮读过、序号连续、时间相近，避免把跳剪当对话",()=>{
+  const lesson={lead:"三天了",occasion:"对方简单报告进展",move:"把等待天数换成一件做过的小事",avoid:"别人询问精确时长的时候"};
+  const row={quote,lesson};
+  const ref={kind:"video_subtitle",unit:BV,id:BV+":subtitle:1:4:7"};
+  const segments=[{index:0,from:0,to:2,text:lesson.lead},{index:1,from:4,to:7,text:quote}];
+  assert.equal(videoLesson(row,ref,{segments},{segments}).relation,"adjacent");
+  assert.equal(videoLesson(row,ref,{segments:segments.slice(1)},{segments}),undefined);
+  assert.equal(videoLesson(row,ref,{segments},{segments:[segments[0],{...segments[1],from:20,to:23}]}),undefined);
+  assert.equal(videoLesson({...row,lesson:{...lesson,lead:"编出来的"}},ref,{segments},{segments}),undefined);
+});
 
 test("学习保留原场景和接法，继承模型档案，重启后仍能供聊天取用", async t => {
   const f = fixture(t);

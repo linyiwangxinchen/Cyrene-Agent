@@ -673,6 +673,17 @@ export interface PluginExpressionEvidence {
   strategy?: PluginExpressionStrategy;
   cues?: readonly PluginExpressionCue[];
   topics?: readonly string[];
+  /** Source-specific explanation of how the reply fits its scene; treated as quoted data. */
+  delivery?: string;
+  /** De-identified transfer learned from a verified reply and its lead. */
+  lesson?: {
+    relation: "thread_reply" | "floor_reply" | "comment_reply" | "adjacent";
+    anchor: string;
+    occasion: string;
+    move: string;
+    avoid: string;
+    shape: { size: number; question: boolean; split: boolean; echo: boolean };
+  };
 }
 
 export interface PluginPromptProvider {

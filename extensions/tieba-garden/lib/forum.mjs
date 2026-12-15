@@ -201,7 +201,9 @@ export function createForum(ctx, { page, postReply = submitThreadReply, now = Da
           const sameLocation = sample.origin.id === existing.origin?.id;
           const reference = exactRead && (!previousExact || sameLocation && sample.origin.version !== existing.origin.version)
             ? { quote: sample.quote, source: sample.source, origin: sample.origin } : {};
-          if (expressionsOnly || reference.origin || !existing.style && sample.style) samples.set(existing.id, { ...existing, ...reference,
+          const lesson = sameLocation || reference.origin ? sample.lesson : undefined;
+          if (expressionsOnly || reference.origin || lesson || !existing.style && sample.style) samples.set(existing.id, { ...existing, ...reference,
+            ...(lesson || reference.origin ? { lesson } : {}),
             ...(expressionsOnly ? { scene: sample.scene, delivery: sample.delivery ?? existing.delivery, cue: sample.cue ?? existing.cue,
               style: sample.style ?? existing.style } : { style: existing.style ?? sample.style }) });
           acceptedIds.push(existing.id);
