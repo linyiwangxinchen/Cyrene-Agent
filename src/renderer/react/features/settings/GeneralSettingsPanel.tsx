@@ -75,7 +75,7 @@ export function GeneralSettingsPanel() {
   // 数据目录只读展示；取不到时整行隐藏，不影响其余设置
   useEffect(() => {
     let disposed = false;
-    void window.settings?.getDataDir?.().then((dir) => {
+    if (!window.__cyreneWeb) void window.settings?.getDataDir?.().then((dir) => {
       if (!disposed && typeof dir === "string") setDataDir(dir);
     }).catch(() => {});
     return () => { disposed = true; };
@@ -221,7 +221,7 @@ export function GeneralSettingsPanel() {
         </section>
 
         <div className="cy-settings-preferences-actions">
-          <div className="cy-settings-status" role="status" aria-live="polite">{status || t("settingsPage.preferences.unsaved")}</div>
+          <div className="cy-settings-status" role="status" aria-live="polite">{status || t("settingsPage.autoApply")}</div>
           <Button type="primary" loading={saving} onClick={() => void saveGeneral()}>{t("settingsPage.general.save")}</Button>
         </div>
       </>}

@@ -1,7 +1,9 @@
 import type { SettingsSection } from "./AppearanceSettingsPage";
 import { extendSettingsSearchIndex } from "./settings-search-fork";
 
-export type SettingsSearchCategory = "basic" | "agent" | "channels" | "voice" | "about";
+import { sectionGroup, sectionOrder, type SettingsGroup } from "./settings-groups";
+import { settingsAliases } from "./settings-search-aliases";
+export type SettingsSearchCategory = SettingsGroup;
 export interface SettingsSearchItem {
   id: string;
   section: SettingsSection;
@@ -16,13 +18,12 @@ export interface SettingsSearchItem {
 // 标题在查询时翻译，避免语言切换后仍匹配旧语言文案。
 const sections: {
   section: SettingsSection;
-  category: SettingsSearchCategory;
   titleKey: string;
   source: string;
   items: string[];
 }[] = [
   {
-    section: "general", category: "basic",
+    section: "general",
     titleKey: "settingsPage.general.title",
     source: "src/renderer/react/features/settings/GeneralSettingsPanel.tsx",
     items: [
@@ -39,7 +40,7 @@ const sections: {
     ],
   },
   {
-    section: "appearance", category: "basic",
+    section: "appearance",
     titleKey: "settingsPage.appearance",
     source: "src/renderer/react/features/settings/AppearanceSettingsPage.tsx",
     items: [
@@ -59,7 +60,7 @@ const sections: {
     ],
   },
   {
-    section: "preferences", category: "basic",
+    section: "preferences",
     titleKey: "settingsPage.preferencesLabel",
     source: "src/renderer/react/features/settings/PreferencesSettingsPanel.tsx",
     items: [
@@ -83,7 +84,7 @@ const sections: {
     ],
   },
   {
-    section: "models", category: "basic",
+    section: "models",
     titleKey: "settingsPage.modelSettings.title",
     source: "src/renderer/react/features/settings/ModelSettingsPanel.tsx",
     items: [
@@ -102,6 +103,9 @@ const sections: {
       "settingsPage.modelSettings.apiKey",
       "settingsPage.modelSettings.baseUrl",
       "settingsPage.modelSettings.transport",
+      "settingsPage.modelSettings.responsesNative",
+      "settingsPage.modelSettings.responsesClient",
+      "settingsFind.modelFinish",
       "settingsPage.modelSettings.modelList",
       "settingsPage.modelSettings.imageGenerationUrl",
       "settingsPage.modelSettings.imageGenerationKey",
@@ -113,17 +117,13 @@ const sections: {
     ],
   },
   {
-    section: "usage", category: "basic",
+    section: "usage",
     titleKey: "settingsPage.usage.title",
     source: "src/renderer/react/features/settings/UsageStatsPanel.tsx",
-    items: [
-      "settingsPage.usage.heatmapTitle",
-      "settingsPage.usage.trendsTitle",
-      "settingsPage.usage.modelsTitle",
-    ],
+    items: ["settingsPage.usage.heatmapTitle", "settingsPage.usage.trendsTitle", "settingsPage.usage.modelsTitle"],
   },
   {
-    section: "browser", category: "basic",
+    section: "browser",
     titleKey: "settingsPage.browserControl.navLabel",
     source: "src/renderer/react/features/settings/BrowserControlSettingsPanel.tsx",
     items: [
@@ -133,7 +133,7 @@ const sections: {
     ],
   },
   {
-    section: "email", category: "basic",
+    section: "email",
     titleKey: "settingsPage.emailSettings.title",
     source: "src/renderer/react/features/settings/EmailSettingsPanel.tsx",
     items: [
@@ -152,15 +152,13 @@ const sections: {
     ],
   },
   {
-    section: "toolToggle", category: "agent",
+    section: "toolToggle",
     titleKey: "settingsPage.toolToggle.title",
     source: "src/renderer/react/features/settings/ToolToggleSettingsPanel.tsx",
-    items: [
-      "toolPanel.chatEnhanceTitle",
-    ],
+    items: ["toolPanel.chatEnhanceTitle"],
   },
   {
-    section: "tools", category: "agent",
+    section: "tools",
     titleKey: "settingsPage.tools.title",
     source: "src/renderer/react/features/settings/ToolSettingsPanel.tsx",
     items: [
@@ -181,7 +179,7 @@ const sections: {
     ],
   },
   {
-    section: "subagents", category: "agent",
+    section: "subagents",
     titleKey: "settingsPage.subagents.title",
     source: "src/renderer/react/features/settings/SubagentSettingsPanel.tsx",
     items: [
@@ -192,14 +190,13 @@ const sections: {
     ],
   },
   {
-    section: "plugins", category: "agent",
+    section: "plugins",
     titleKey: "pluginPanel.title",
     source: "src/renderer/react/features/settings/PluginSettingsPanel.tsx",
-    items: [
-    ],
+    items: [],
   },
   {
-    section: "mcp", category: "agent",
+    section: "mcp",
     titleKey: "settingsPage.mcp.menuLabel",
     source: "src/renderer/react/features/settings/McpSettingsPanel.tsx",
     items: [
@@ -211,7 +208,7 @@ const sections: {
     ],
   },
   {
-    section: "memory", category: "agent",
+    section: "memory",
     titleKey: "settingsPage.memory.title",
     source: "src/renderer/react/features/settings/MemorySettingsPanel.tsx",
     items: [
@@ -231,20 +228,24 @@ const sections: {
     ],
   },
   {
-    section: "knowledge", category: "agent",
+    section: "knowledge",
     titleKey: "settingsPage.knowledgeBase.title",
     source: "src/renderer/react/features/settings/KnowledgeBaseSettingsPanel.tsx",
+    items: [],
+  },
+  {
+    section: "amphoreus",
+    titleKey: "settingsPage.amphoreus.title",
+    source: "src/renderer/react/features/settings/AmphoreusWorldPanel.tsx",
     items: [
+      "settingsPage.amphoreus.narrative",
+      "settingsPage.amphoreus.cyreneLife",
+      "settingsPage.amphoreus.residents",
+      "settingsPage.amphoreus.threads",
     ],
   },
   {
-    section: "amphoreus", category: "agent",
-    titleKey: "settingsPage.amphoreus.title",
-    source: "src/renderer/react/features/settings/AmphoreusWorldPanel.tsx",
-    items: ["settingsPage.amphoreus.narrative", "settingsPage.amphoreus.cyreneLife", "settingsPage.amphoreus.residents", "settingsPage.amphoreus.threads"],
-  },
-  {
-    section: "cyrene", category: "agent",
+    section: "cyrene",
     titleKey: "settingsPage.cyrene.title",
     source: "src/renderer/react/features/settings/CyreneSettingsPanel.tsx",
     items: [
@@ -261,14 +262,13 @@ const sections: {
     ],
   },
   {
-    section: "skill", category: "agent",
+    section: "skill",
     titleKey: "settingsPage.skill.title",
     source: "src/renderer/react/features/settings/SkillSettingsPanel.tsx",
-    items: [
-    ],
+    items: [],
   },
   {
-    section: "channels", category: "channels",
+    section: "channels",
     titleKey: "settingsPage.channels.title",
     source: "src/renderer/react/features/settings/ChannelsSettingsPanel.tsx",
     items: [
@@ -285,7 +285,7 @@ const sections: {
     ],
   },
   {
-    section: "tts", category: "voice",
+    section: "tts",
     titleKey: "settingsPage.tts.title",
     source: "src/renderer/react/features/settings/TtsSettingsPanel.tsx",
     items: [
@@ -306,7 +306,7 @@ const sections: {
     ],
   },
   {
-    section: "asr", category: "voice",
+    section: "asr",
     titleKey: "settingsPage.asr.title",
     source: "src/renderer/react/features/settings/AsrSettingsPanel.tsx",
     items: [
@@ -321,7 +321,7 @@ const sections: {
     ],
   },
   {
-    section: "disclaimer", category: "about",
+    section: "disclaimer",
     titleKey: "settingsPage.disclaimer.navLabel",
     source: "src/renderer/react/features/settings/DisclaimerSettingsPanel.tsx",
     items: [
@@ -341,20 +341,75 @@ const sections: {
       "settingsPage.disclaimer.sections.13.title",
     ],
   },
- ];
+];
 
-export const settingsSearchIndex: SettingsSearchItem[] = extendSettingsSearchIndex(sections.flatMap((section) => [
-  { id: `section:${section.section}`, section: section.section, category: section.category,
-    titleKey: section.titleKey, sectionKey: section.titleKey, source: section.source },
-  ...section.items.map((titleKey) => ({ id: titleKey, section: section.section,
-    category: section.category, titleKey, sectionKey: section.titleKey, source: section.source })),
-]));
+export const settingsSearchIndex: SettingsSearchItem[] = extendSettingsSearchIndex(
+  sections.flatMap((section) => {
+    const category = sectionGroup.get(section.section)!;
+    const info = { section: section.section, category, sectionKey: section.titleKey, source: section.source };
+    return [
+      { ...info, id: "section:" + section.section, titleKey: section.titleKey },
+      ...section.items.map((titleKey) => ({ ...info, id: titleKey, titleKey })),
+    ];
+  })
+)
+  .map((item) => ({
+    ...item,
+    category: sectionGroup.get(item.section)!,
+    keywords: [...(item.keywords ?? []), ...(settingsAliases[item.id] ?? [])],
+  }))
+  .sort((a, b) => sectionOrder.indexOf(a.section) - sectionOrder.indexOf(b.section));
+
+function compact(s: string): string {
+  return s
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[\s_\-./·:：]+/gu, "");
+}
 
 export function searchSettings(query: string, translate: (key: string) => string, category?: SettingsSearchCategory) {
-  const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  return settingsSearchIndex.filter((item) => {
-    if (category && item.category !== category) return false;
-    const text = [translate(item.titleKey), translate(item.sectionKey), ...(item.keywords ?? [])].join(" ").toLocaleLowerCase();
-    return words.every((word) => text.includes(word));
-  });
+  const pool = settingsSearchIndex.filter((item) => !category || item.category === category);
+  if (!query.trim()) return pool;
+  const text =
+    query
+      .trim()
+      .slice(0, 160)
+      .replace(/^(?:我想|我要|请问|怎么|如何|在哪(?:里|儿)?|哪里(?:能|可以)?|帮我找(?:一下)?)/u, "")
+      .replace(/(?:怎么(?:设置|修改|打开)|在哪里|在哪儿?|设置在哪)[？? ]*$/u, "")
+      .trim() || query.trim().slice(0, 160);
+  const phrase = compact(text);
+  if (!phrase) return [];
+  const terms = text.split(/\s+/u).map(compact).filter(Boolean);
+  return pool
+    .map((item) => {
+      const title = compact(translate(item.titleKey));
+      const section = compact(translate(item.sectionKey));
+      const tags = (item.keywords ?? []).map(compact);
+      const all = [title, section, ...tags];
+      let score =
+        title === phrase
+          ? 110
+          : tags.includes(phrase)
+            ? 104
+            : title.startsWith(phrase)
+              ? 90
+              : title.includes(phrase)
+                ? 82
+                : tags.some((tag) => tag.includes(phrase))
+                  ? 74
+                  : section === phrase
+                    ? 66
+                    : section.includes(phrase)
+                      ? 60
+                      : terms.every((word) => all.some((field) => field.includes(word)))
+                        ? 54
+                        : (section + title).includes(phrase)
+                          ? 46
+                          : 0;
+      if (score && item.id.startsWith("section:")) score += 2;
+      return { item, score };
+    })
+    .filter((result) => result.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .map((result) => result.item);
 }

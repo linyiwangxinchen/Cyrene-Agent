@@ -38,7 +38,7 @@ async function fill(value: string) {
 it("每次只显示当前层的列表项目，返回按钮逐层回退", async () => {
   await render();
   const categories = document.querySelectorAll(".cy-settings-search__categories button");
-  expect(categories).toHaveLength(5);
+  expect(categories).toHaveLength(6);
   await click(categories[3]);
   expect(document.querySelector(".cy-settings-search__back")?.textContent).toBe("搜索设置\\语音能力");
   const rows = () => [...document.querySelectorAll("[role=option]")];
@@ -60,7 +60,7 @@ it("每次只显示当前层的列表项目，返回按钮逐层回退", async (
   expect(document.querySelector(".cy-settings-search__back")?.textContent).toBe("搜索设置\\语音能力");
   expect(document.querySelector(".cy-settings-search__row-content")?.getAttribute("data-direction")).toBe("back");
   await click(document.querySelector(".cy-settings-search__back")!);
-  expect(document.querySelectorAll(".cy-settings-search__categories button")).toHaveLength(5);
+  expect(document.querySelectorAll(".cy-settings-search__categories button")).toHaveLength(6);
   expect(document.querySelector(".cy-settings-search__categories button")?.getAttribute("data-direction")).toBe("back");
 });
 it("回车进入下一层，仅选择具体设置项时跳转", async () => {
@@ -94,7 +94,7 @@ it("关键词只搜索当前页面，清空后恢复当前层级", async () => {
 });
 it("免责声明进入章节列表后可直接定位具体条款", async () => {
   await render();
-  await click(document.querySelectorAll(".cy-settings-search__categories button")[4]);
+  await click(document.querySelectorAll(".cy-settings-search__categories button")[5]);
   await click(document.querySelector("[role=option]")!);
   // 声明现已登记阅读提示和十三节，进入页面应先展示章节，不应直接跳走。
   expect(select).not.toHaveBeenCalled();
@@ -189,7 +189,7 @@ it("恢复历史并支持单条删除，重新打开时清空查询", async () =
   expect(readSearchHistory()).toEqual(["two"]);
   await fill("temporary"); await render(false); await render(true);
   expect(document.querySelector<HTMLInputElement>("input")?.value).toBe("");
-  expect(document.querySelectorAll(".cy-settings-search__categories button")).toHaveLength(5);
+  expect(document.querySelectorAll(".cy-settings-search__categories button")).toHaveLength(6);
 });
 it("清空历史需要确认，取消后保留原记录", async () => {
   writeSearchHistory(["one", "two"]); await render();

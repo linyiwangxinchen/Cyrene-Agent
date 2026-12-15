@@ -32,6 +32,22 @@ export function isSettingsSearchAvailable(id: string, state: SearchAvailability)
   return true;
 }
 
+/** A hidden control may have a visible parent switch. Navigating to it never
+ * changes the engine, consent or channel on behalf of the user. */
+export function settingsSearchFallback(id: string, state: SearchAvailability): string | undefined {
+  if (isSettingsSearchAvailable(id, state)) return id;
+  if (/^settingsPage\.preferences\.(?:proactive|deliveryTarget|companionPluginSharing)/.test(id)) return "settingsPage.preferences.proactiveChat";
+  if (id.startsWith("settingsPage.tts.")) return "settingsPage.tts.engineTitle";
+  if (id.startsWith("settingsPage.asr.")) return "settingsPage.asr.engineTitle";
+  if (id.startsWith("settingsPage.memory.") || id.startsWith("settingsPage.cyrene.embedding") ||
+    /^settingsPage\.cyrene\.(?:retrievalTitle|reranker)$/.test(id)) return "settingsPage.memory.modeLabel";
+  if (id === "settingsPage.tools.searchSource") return "settingsPage.tools.searchEnabled";
+  if (id === "settingsPage.tools.amapKey") return "settingsPage.tools.travel";
+  if (/^(?:settingsPage\.tools\.(?:smtp|fromName)|settingsPage\.emailSettings\.smtpIdentity)/.test(id)) return "settingsPage.tools.emailEnabled";
+  if (id.startsWith("settingsPage.usage.")) return "section:usage";
+  return undefined;
+}
+
 export function useSettingsSearchAvailability(open: boolean): SearchAvailability {
   const [state, setState] = useState<SearchAvailability>(() => ({ isWeb: window.__cyreneWeb === true }));
   useEffect(() => {

@@ -32,7 +32,7 @@ function readValues(config: Partial<Values>): Values {
 }
 
 export function CyreneSettingsPanel({ searchTarget }: { searchTarget?: { id: string } } = {}) {
-  const companionTarget = searchTarget?.id.startsWith("companionContinuity.") ? searchTarget : undefined;
+  const companionTarget = searchTarget && /^(?:companionContinuity|settingsFind)\./.test(searchTarget.id) ? searchTarget : undefined;
   const { t } = useTranslation();
   const [values, setValues] = useState<Values>(defaults);
   const [memoryMode, setMemoryMode] = useState<ModelSettings["memoryMode"]>("vector");

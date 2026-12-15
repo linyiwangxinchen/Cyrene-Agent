@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { locateSettingsSearchTarget } from "./settings-search-navigation";
 import { ModelCatalogPicker } from "./ModelCatalogPicker";
 import { imageEndpoint, type ImageGenerationSettings } from "../../../../shared/image-generation";
 import { isValidContextWindowTokens, type VisionModelConfig } from "../../../../shared/vision-model";
@@ -30,7 +31,6 @@ import {
   Zhipu,
 } from "@lobehub/icons";
 import {
-  ChevronDown,
   Cpu,
   ExternalLink,
   Eye,
@@ -140,7 +140,7 @@ function providerIcon(provider: string, size = 22): ReactNode {
   const icon = iconByProvider[iconKey];
   const Logo = icon?.color ?? icon?.mono;
   return Logo
-    ? <Logo size={size} style={iconKey === "kimi" ? { color: "var(--rb-text-primary)" } : icon.color ? undefined : { color: "#141413" }} />
+    ? <Logo size={size} style={iconKey === "kimi" || !icon.color ? { color: "var(--rb-text-primary)" } : undefined} />
     : <span className="cy-model-provider-fallback" aria-hidden="true">{shortName.slice(0, 1)}</span>;
 }
 
@@ -217,6 +217,16 @@ function parseContextWindow(value: string): number | undefined {
 function defaultModelOption(): ModelOptionDraft {
   return { multimodal: true, contextWindowTokens: "256000" };
 }
+
+const profileShortcuts = [
+  ["modelLink", "apiKey"],
+  ["quickProfiles", "modelList"],
+  ["modelImage", "imageGenerationEnable"],
+  ["modelVision", "visionModel"],
+  ["modelTune", "disableMaxToken"],
+  ["modelRun", "requestTimeout"],
+  ["modelFinish", "modelFinish"],
+] as const;
 
 const searchTargetPanels: Record<string, "advanced" | "runtime"> = {
   "settingsPage.modelSettings.disableMaxToken": "advanced",
@@ -311,6 +321,9 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
   const [thinkingOverride, setThinkingOverride] = useState<-1 | 0 | 1>(0);
   const [disableMaxToken, setDisableMaxToken] = useState(false);
   const [runtime, setRuntime] = useState(runtimeDefaults);
+  const profileRoot = useRef<HTMLDivElement>(null);
+  const disposeJump = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => disposeJump.current?.(), []);
   const [expandedPanels, setExpandedPanels] = useState<{ advanced: string[]; runtime: string[] }>({ advanced: [], runtime: [] });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -901,10 +914,20 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
     </div>
   );
 
+  function jumpWithinProfile(field: string) {
+    const root = profileRoot.current;
+    if (!root) return;
+    const id = field === "modelFinish" ? "settingsFind.modelFinish" : "settingsPage.modelSettings." + field;
+    const panel = searchTargetPanels[id];
+    if (panel) setExpandedPanels(current => ({ ...current, [panel]: [panel] }));
+    disposeJump.current?.();
+    disposeJump.current = locateSettingsSearchTarget(root, id, () => {}, { focus: true });
+  }
+
   if (loading) return <div className="cy-settings-loading"><Spin /></div>;
 
   return (
-    <div className="cy-model-settings">
+    <div className="cy-model-settings" ref={profileRoot}>
       <header className="cy-model-header">
         <div>
           <h1>{t("settingsPage.modelSettings.title")}</h1>
@@ -946,6 +969,12 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
             </div>
             <p className="cy-model-list__footnote">{t("settingsPage.modelSettings.localStorageNote")}</p>
           </aside>
+          <nav className="cy-model-jumps" aria-label={t("settingsFind.quickNav")}>
+            <strong>{t("settingsFind.quickNav")}</strong>
+            {profileShortcuts.map(([key, field]) => (
+              <button type="button" key={field} onClick={() => jumpWithinProfile(field)}>{t("settingsFind." + key)}</button>
+            ))}
+          </nav>
           {hasUnsavedProfileChanges && (
             <Alert
               className="cy-model-unsaved-alert"
@@ -1005,7 +1034,8 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
                   {endpointPreview && <small className="cy-model-endpoint-preview">{t("settingsPage.modelSettings.endpointPreview")}: <code>{endpointPreview}</code></small>}
                 </label>
                 <div className="cy-model-field">
-                  <span data-settings-search-id="settingsPage.modelSettings.transport">{t("settingsPage.modelSettings.transport")}</span>
+                  <span data-settings-search-id="settingsPage.modelSettings.transport"
+                    data-settings-search-alternative={transport !== "responses" ? "settingsPage.modelSettings.responsesNative settingsPage.modelSettings.responsesClient" : undefined}>{t("settingsPage.modelSettings.transport")}</span>
                   <Radio.Group value={transport} onChange={(event) => changeTransport(event.target.value)} optionType="button" buttonStyle="solid" className="cy-model-transport">
                     <Radio.Button value="openai"><span className="cy-model-transport-option"><OpenAI size={16} aria-hidden="true" /><code>{t("settingsPage.modelSettings.transportOpenAI")}</code></span></Radio.Button>
                     <Radio.Button value="anthropic"><span className="cy-model-transport-option"><Anthropic size={16} aria-hidden="true" /><code>{t("settingsPage.modelSettings.transportAnthropic")}</code></span></Radio.Button>
@@ -1013,7 +1043,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
                   </Radio.Group>
                 </div>
                 {transport === "responses" && <div className="cy-model-field">
-                  <span>{t("settingsPage.modelSettings.responsesClient")}</span>
+                  <span data-settings-search-id="settingsPage.modelSettings.responsesClient">{t("settingsPage.modelSettings.responsesClient")}</span>
                   <Select aria-label={t("settingsPage.modelSettings.responsesClient")} value={responsesClient?.mode ?? "auto"}
                     onChange={(mode: ResponsesClientConfig["mode"]) => setResponsesClient({ ...responsesClient, mode })}
                     options={["auto", "standard", "codex"].map((value) => ({ value, label: t(`settingsPage.modelSettings.responsesClientModes.${value}`) }))} />
@@ -1031,7 +1061,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
                 </div>}
                 {transport === "responses" && <div className="cy-model-field">
                   <div className="cy-settings-row">
-                    <div><strong>{t("settingsPage.modelSettings.responsesNative")}</strong><small>{t("settingsPage.modelSettings.responsesNativeHint")}</small></div>
+                    <div className="cy-settings-row__copy"><strong data-settings-search-id="settingsPage.modelSettings.responsesNative">{t("settingsPage.modelSettings.responsesNative")}</strong><small>{t("settingsPage.modelSettings.responsesNativeHint")}</small></div>
                     <SettingsSwitch ariaLabel={t("settingsPage.modelSettings.responsesNative")} checked={usesNativeOpenAIResponses({ baseUrl, model, responsesNative }, /chatgpt|openai/i.test(provider))} onChange={setResponsesNative} />
                   </div>
                 </div>}
@@ -1193,7 +1223,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
               </div>
               <Collapse className="cy-model-advanced" activeKey={expandedPanels.advanced} onChange={(keys) => setExpandedPanels((current) => ({ ...current, advanced: Array.isArray(keys) ? keys : [keys] }))} items={[{
                 key: "advanced",
-                label: <span className="cy-model-advanced__label"><ChevronDown size={15} />{t("settingsPage.modelSettings.advancedOptions")}</span>,
+                label: <span className="cy-model-advanced__label">{t("settingsPage.modelSettings.advancedOptions")}</span>,
                 children: <div className="cy-model-advanced__controls">
                   <div className="cy-model-switch-row"><div><strong data-settings-search-id="settingsPage.modelSettings.disableMaxToken">{t("settingsPage.modelSettings.disableMaxToken")}</strong><small>{t("settingsPage.modelSettings.disableMaxTokenDescription")}</small></div><SettingsSwitch ariaLabel={t("settingsPage.modelSettings.disableMaxToken")} checked={disableMaxToken} onChange={setDisableMaxToken} disabled={!customMode} /></div>
                   <div className="cy-model-field"><span data-settings-search-id="settingsPage.modelSettings.thinkingOverride">{t("settingsPage.modelSettings.thinkingOverride")}</span><Radio.Group value={thinkingOverride} onChange={(event) => setThinkingOverride(event.target.value)} optionType="button" buttonStyle="solid" disabled={!customMode}>
@@ -1205,7 +1235,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
           </Card>
 
           {status && <Alert className="cy-model-status" type={status.kind === "info" ? "info" : status.kind} showIcon message={<span className="cy-provider-diagnostic">{status.text}</span>} />}
-          <div className="cy-model-editor__actions">
+          <div className="cy-model-editor__actions" data-settings-search-id="settingsFind.modelFinish">
             {activeId && <Button danger loading={deleting} icon={<Trash2 size={15} />} onClick={() => void deleteProfile()}>{t("settingsPage.modelSettings.deleteProfile")}</Button>}
             <Button loading={testing} icon={<Sparkles size={15} />} onClick={() => void testConnection()}>{t("settingsPage.modelSettings.testConnection")}</Button>
             <Button type="primary" loading={saving} icon={<Save size={15} />} onClick={() => void saveProfile()}>{t("settingsPage.modelSettings.saveProfile")}</Button>

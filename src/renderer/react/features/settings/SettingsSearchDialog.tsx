@@ -1,20 +1,16 @@
 import { Input, Modal, type InputRef } from "antd";
-import { ArrowLeft, Bot, FileText, Search, Settings2, Smartphone, Trash2, Volume2, X } from "lucide-react";
+import { settingsGroups } from "./settings-groups";
+import { ArrowLeft, Heart, Bot, FileText, Search, Settings2, Smartphone, Trash2, Volume2, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "../../i18n";
-import { searchSettings, type SettingsSearchCategory, type SettingsSearchItem } from "./settings-search-index";
+import { searchSettings, settingsSearchIndex, type SettingsSearchCategory, type SettingsSearchItem } from "./settings-search-index";
 import { readSearchHistory, rememberSearch, writeSearchHistory } from "./settings-search-history";
 import { SettingsSearchResults, type SearchTransitionDirection } from "./SettingsSearchResults";
-import { isSettingsSearchAvailable, useSettingsSearchAvailability } from "./settings-search-availability";
+import { isSettingsSearchAvailable, settingsSearchFallback, useSettingsSearchAvailability } from "./settings-search-availability";
 import "./SettingsSearchDialog.css";
 
-const categories = [
-  { id: "basic", key: "settingsPage.basicSettings", icon: Settings2 },
-  { id: "agent", key: "settingsPage.agentAbilities", icon: Bot },
-  { id: "channels", key: "settingsPage.externalChannels", icon: Smartphone },
-  { id: "voice", key: "settingsPage.voiceAbilities", icon: Volume2 },
-  { id: "about", key: "settingsPage.usageNotice", icon: FileText },
-] as const;
+const icons = { basic: Settings2, companion: Heart, agent: Bot, channels: Smartphone, voice: Volume2, about: FileText };
+const categories = settingsGroups.map(group => ({ ...group, icon: icons[group.id] }));
 
 interface SettingsSearchDialogProps {
   open: boolean;
@@ -38,7 +34,18 @@ export function SettingsSearchDialog({ open, onClose, onSelect }: SettingsSearch
   const resultsRef = useRef<HTMLDivElement>(null);
   const availability = useSettingsSearchAvailability(open);
   const browsing = !!category && !query.trim();
-  const matches = query.trim() || category ? searchSettings(query, t, category).filter((item) => isSettingsSearchAvailable(item.id, availability)) : [];
+  const requested = query.trim() || category ? searchSettings(query, t, category) : [];
+  const matches = requested.filter((item) => isSettingsSearchAvailable(item.id, availability));
+  if (query.trim() && requested.length && !matches.includes(requested[0])) {
+    const id = settingsSearchFallback(requested[0].id,availability);
+    const parent = settingsSearchIndex.find(item=>item.id===id);
+    if (parent && !matches.includes(parent) && isSettingsSearchAvailable(parent.id, availability)) matches.unshift(parent);
+  }
+  const shortcuts = ["settingsPage.preferences.proactiveChat", "settingsPage.modelSettings.modelList",
+    "settingsPage.modelSettings.imageGenerationEnable", "settingsPage.modelSettings.retryCount",
+    "skillPanel.policy", "settingsPage.preferences.expressionSources"]
+    .map(id=>settingsSearchIndex.find(item=>item.id===id))
+    .filter((item):item is SettingsSearchItem=>!!item && isSettingsSearchAvailable(item.id,availability));
   const scoped = browseSection ? matches.filter((item) => item.section === browseSection.section) : matches;
   const results = browsing
     ? scoped.filter((item) => browseSection ? !item.id.startsWith("section:") : item.id.startsWith("section:"))
@@ -145,6 +152,12 @@ export function SettingsSearchDialog({ open, onClose, onSelect }: SettingsSearch
           {categories.map(({ id, key, icon: Icon }) => <button type="button" key={id} className="is-entering" data-direction={direction} style={{ animationDelay: `${categories.findIndex((item) => item.id === id) * 50}ms` }} onClick={() => chooseCategory(id)}><Icon size={20} strokeWidth={1.6} /><span>{t(key)}</span></button>)}
         </div> : <SettingsSearchResults key={viewKey} items={results} active={active} browsing={browsing} direction={direction}
           containerRef={resultsRef} translate={t} onActivate={activate} onActiveChange={setActive} />}
+        {!query.trim() && !category && <div className="cy-settings-search__quick">
+          <span>{t("settingsFind.quick")}</span>
+          <div>{shortcuts.map(item=><button type="button" key={item.id} onClick={()=>select(item)}>
+            {t(item.titleKey)}
+          </button>)}</div>
+        </div>}
         <section className="cy-settings-search__history" aria-label={t("settingsSearch.history")}>
           <div className="cy-settings-search__history-heading"><span>{t("settingsSearch.history")}</span><div>
             <button type="button" aria-pressed={managing} onClick={() => setManaging(!managing)}>{t(managing ? "settingsSearch.done" : "settingsSearch.manage")}</button>

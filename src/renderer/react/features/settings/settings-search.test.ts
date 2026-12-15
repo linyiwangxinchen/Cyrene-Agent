@@ -68,6 +68,16 @@ describe("设置搜索", () => {
     expect(readSearchHistory()).toEqual([]);
   });
 
+  it("不记录误粘贴的凭据和地址，并清除历史中的同类内容", () => {
+    const unsafe = ["https://example.org/v1", "sk-test-only", "Bearer abc", "API_KEY = abcd", "u@example.org", "a".repeat(40)];
+    const entries = ["GPT Image Key", "模型列表"];
+    for (const item of unsafe) expect(rememberSearch(entries, item)).toEqual(entries);
+    localStorage.setItem(SETTINGS_SEARCH_HISTORY_KEY, JSON.stringify([...unsafe, ...entries]));
+    expect(readSearchHistory()).toEqual(entries);
+    writeSearchHistory([...unsafe, ...entries]);
+    expect(JSON.parse(localStorage.getItem(SETTINGS_SEARCH_HISTORY_KEY)!)).toEqual(entries);
+  });
+
   it("历史损坏或存储不可用时不阻断搜索", () => {
     localStorage.setItem(SETTINGS_SEARCH_HISTORY_KEY, "broken json");
     expect(readSearchHistory()).toEqual([]);
@@ -77,6 +87,27 @@ describe("设置搜索", () => {
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("full"); });
     expect(readSearchHistory()).toEqual([]);
     expect(() => writeSearchHistory(["a"])).not.toThrow();
+  });
+
+  it("等运行面板展开后再滚动，页内快捷跳转跟随焦点", async () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    container.innerHTML = '<div class="ant-collapse-panel ant-motion-collapse-enter-prepare"><span data-settings-search-id="retry">重试</span></div>';
+    const scroll = vi.fn();
+    vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+    HTMLElement.prototype.scrollIntoView = scroll;
+    Object.defineProperty(container.firstElementChild!, "scrollHeight", { value: 300 });
+    const dispose = locateSettingsSearchTarget(container, "retry", vi.fn(), { focus: true });
+    try {
+      expect(scroll).not.toHaveBeenCalled();
+      container.firstElementChild!.className = "ant-collapse-panel ant-collapse-panel-active";
+      await Promise.resolve();
+      expect(scroll).toHaveBeenCalledOnce();
+      expect(document.activeElement).toBe(container.querySelector("span"));
+    } finally {
+      dispose();
+      container.remove();
+    }
   });
 
   it("等待异步目标挂载，离开页面后取消待执行定位", async () => {

@@ -40,6 +40,7 @@ import { BrowserControlSettingsPanel } from "./BrowserControlSettingsPanel";
 import { EmailSettingsPanel } from "./EmailSettingsPanel";
 import { useSettingsSearchSelection } from "./settings-search-selection";
 import { locateSettingsSearchTarget } from "./settings-search-navigation";
+import { settingsGroups } from "./settings-groups";
 import { SettingsSearchDialog } from "./SettingsSearchDialog";
 import type { SettingsSearchItem } from "./settings-search-index";
 import settingsLogoUrl from "../../../settings/100.png";
@@ -94,6 +95,30 @@ export interface AppearanceSettingsPageProps {
   musicSettingsNavigation?: number;
 }
 
+const navigation: Record<SettingsSection, {icon: ReactNode; label: string}> = {
+  general: { icon: <Settings2 size={18} strokeWidth={1.8} />, label: "settingsPage.general.title" },
+  appearance: { icon: <Palette size={18} strokeWidth={1.8} />, label: "settingsPage.appearance" },
+  preferences: { icon: <Monitor size={18} strokeWidth={1.8} />, label: "settingsPage.preferencesLabel" },
+  models: { icon: <Boxes size={18} strokeWidth={1.8} />, label: "settingsPage.modelSettings.title" },
+  usage: { icon: <BarChart3 size={18} strokeWidth={1.8} />, label: "settingsPage.usage.title" },
+  browser: { icon: <Globe size={18} strokeWidth={1.8} />, label: "settingsPage.browserControl.navLabel" },
+  email: { icon: <Mail size={18} strokeWidth={1.8} />, label: "settingsPage.emailSettings.title" },
+  toolToggle: { icon: <Power size={18} strokeWidth={1.8} />, label: "settingsPage.toolToggle.title" },
+  tools: { icon: <Wrench size={18} strokeWidth={1.8} />, label: "settingsPage.tools.title" },
+  subagents: { icon: <Bot size={18} strokeWidth={1.8} />, label: "settingsPage.subagents.title" },
+  plugins: { icon: <Puzzle size={18} strokeWidth={1.8} />, label: "pluginPanel.title" },
+  mcp: { icon: <MCP size={18} />, label: "settingsPage.mcp.menuLabel" },
+  memory: { icon: <Brain size={18} strokeWidth={1.8} />, label: "settingsPage.memory.title" },
+  knowledge: { icon: <BookOpen size={18} strokeWidth={1.8} />, label: "settingsPage.knowledgeBase.title" },
+  cyrene: { icon: <Heart size={18} strokeWidth={1.8} />, label: "settingsPage.cyrene.title" },
+  amphoreus: { icon: <Globe size={18} strokeWidth={1.8} />, label: "settingsPage.amphoreus.title" },
+  skill: { icon: <Sparkles size={18} strokeWidth={1.8} />, label: "settingsPage.skill.title" },
+  channels: { icon: <Smartphone size={18} strokeWidth={1.8} />, label: "settingsPage.channels.title" },
+  tts: { icon: <AudioLines size={18} strokeWidth={1.8} />, label: "settingsPage.tts.title" },
+  asr: { icon: <Headphones size={18} strokeWidth={1.8} />, label: "settingsPage.asr.title" },
+  disclaimer: { icon: <FileText size={18} strokeWidth={1.8} />, label: "settingsPage.disclaimer.navLabel" },
+};
+
 interface SettingsNavItemProps {
   section: SettingsSection;
   currentSection: SettingsSection;
@@ -111,7 +136,7 @@ function SettingsNavItem({ section, currentSection, icon, label, onSelect }: Set
       aria-current={active ? "page" : undefined}
       onClick={() => onSelect(section)}
     >
-      <span className="cy-side-action-icon">{icon}</span>
+      <span className="cy-side-action-icon" aria-hidden="true">{icon}</span>
       <span className="cy-side-action-label">{label}</span>
     </button>
   );
@@ -171,6 +196,26 @@ export function AppearanceSettingsPage({ section, onSelectSection, onBackToWorks
     const container = contentRef.current;
     if (!container) return;
     return locateSettingsSearchTarget(container, searchTarget.id, () => setSearchNotice(true));
+  }, [section, searchTarget]);
+
+  useEffect(() => {
+    const handle = (event: KeyboardEvent) => {
+      if (event.isComposing || event.defaultPrevented || event.shiftKey || event.altKey) return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        if (!searchOpen && document.querySelector('[role="dialog"]:not([aria-hidden="true"])')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setSearchOpen(true);
+      } else if (event.key === "Escape" && mobileNavOpen && !searchOpen) setMobileNavOpen(false);
+    };
+    window.addEventListener("keydown", handle, true);
+    return () => window.removeEventListener("keydown", handle, true);
+  }, [mobileNavOpen, searchOpen]);
+
+  useEffect(() => {
+    const current = document.querySelector<HTMLElement>('.cy-settings-nav-item[aria-current="page"]');
+    current?.scrollIntoView?.({block:"nearest"});
+    if (!searchTarget && contentRef.current?.parentElement) contentRef.current.parentElement.scrollTop = 0;
   }, [section, searchTarget]);
 
   function selectSection(next: SettingsSection) {
@@ -277,7 +322,7 @@ export function AppearanceSettingsPage({ section, onSelectSection, onBackToWorks
         {mobileNavOpen && <button type="button" className="cy-web-settings-backdrop" aria-label={t("settingsPage.navigation")} onClick={() => setMobileNavOpen(false)} />}
       </>}
       <header className="cy-page-windows cy-settings-titlebar">
-        {!window.__cyreneWeb && <button className="cy-settings-search-trigger" type="button" onClick={() => setSearchOpen(true)}><Search size={15} />{t("settingsSearch.title")}</button>}
+        {!window.__cyreneWeb && <button className="cy-settings-search-trigger" type="button" aria-keyshortcuts="Control+k Meta+k" onClick={() => setSearchOpen(true)}><Search size={15} />{t("settingsSearch.title")}<kbd aria-hidden="true">Ctrl K</kbd></button>}
         <WindowControls
           onMinimize={() => window.chat?.minimize()}
           onMaximize={() => window.chat?.toggleMaximize()}
@@ -289,38 +334,17 @@ export function AppearanceSettingsPage({ section, onSelectSection, onBackToWorks
 
       <aside className="cy-page-sidebar cy-settings-sidebar">
         <div className="cy-settings-brand"><img className="cy-settings-brand__logo" src={settingsLogoUrl} alt="" aria-hidden="true" /><span>昔涟</span></div>
-        {window.__cyreneWeb && <button className="cy-settings-search-trigger cy-settings-search-trigger--sidebar" type="button" onClick={() => setSearchOpen(true)}><Search size={15} />{t("settingsSearch.title")}</button>}
+        {window.__cyreneWeb && <button className="cy-settings-search-trigger cy-settings-search-trigger--sidebar" type="button" aria-keyshortcuts="Control+k Meta+k" onClick={() => setSearchOpen(true)}><Search size={15} />{t("settingsSearch.title")}<kbd aria-hidden="true">Ctrl K</kbd></button>}
         <Button className="cy-settings-back" type="text" icon={<ArrowLeft size={16} />} onClick={onBackToWorkspace}>
           {t("settingsPage.backToWorkspace")}
         </Button>
         <nav className="cy-settings-sidebar__nav" aria-label={t("settingsPage.navigation")}>
-        <div className="cy-settings-sidebar__group-title">{t("settingsPage.basicSettings")}</div>
-        <SettingsNavItem section="general" currentSection={section} icon={<Settings2 size={18} strokeWidth={1.8} />} label={t("settingsPage.general.title")} onSelect={selectSection} />
-        <SettingsNavItem section="appearance" currentSection={section} icon={<Palette size={18} strokeWidth={1.8} />} label={t("settingsPage.appearance")} onSelect={selectSection} />
-        <SettingsNavItem section="preferences" currentSection={section} icon={<Monitor size={18} strokeWidth={1.8} />} label={t("settingsPage.preferencesLabel")} onSelect={selectSection} />
-        <SettingsNavItem section="models" currentSection={section} icon={<Boxes size={18} strokeWidth={1.8} />} label={t("settingsPage.modelSettings.title")} onSelect={selectSection} />
-        <SettingsNavItem section="usage" currentSection={section} icon={<BarChart3 size={18} strokeWidth={1.8} />} label={t("settingsPage.usage.title")} onSelect={selectSection} />
-        <SettingsNavItem section="browser" currentSection={section} icon={<Globe size={18} strokeWidth={1.8} />} label={t("settingsPage.browserControl.navLabel")} onSelect={selectSection} />
-        <SettingsNavItem section="email" currentSection={section} icon={<Mail size={18} strokeWidth={1.8} />} label={t("settingsPage.emailSettings.title")} onSelect={selectSection} />
-        <div className="cy-settings-sidebar__group-title cy-settings-sidebar__group-title--spaced">{t("settingsPage.agentAbilities")}</div>
-        <SettingsNavItem section="toolToggle" currentSection={section} icon={<Power size={18} strokeWidth={1.8} />} label={t("settingsPage.toolToggle.title")} onSelect={selectSection} />
-        <SettingsNavItem section="tools" currentSection={section} icon={<Wrench size={18} strokeWidth={1.8} />} label={t("settingsPage.tools.title")} onSelect={selectSection} />
-        <SettingsNavItem section="subagents" currentSection={section} icon={<Bot size={18} strokeWidth={1.8} />} label={t("settingsPage.subagents.title")} onSelect={selectSection} />
-        <SettingsNavItem section="plugins" currentSection={section} icon={<Puzzle size={18} strokeWidth={1.8} />} label={t("pluginPanel.title")} onSelect={selectSection} />
-        <SettingsNavItem section="mcp" currentSection={section} icon={<MCP size={18} />} label={t("settingsPage.mcp.menuLabel")} onSelect={selectSection} />
-        <SettingsNavItem section="memory" currentSection={section} icon={<Brain size={18} strokeWidth={1.8} />} label={t("settingsPage.memory.title")} onSelect={selectSection} />
-        <SettingsNavItem section="knowledge" currentSection={section} icon={<BookOpen size={18} strokeWidth={1.8} />} label={t("settingsPage.knowledgeBase.title")} onSelect={selectSection} />
-        <SettingsNavItem section="cyrene" currentSection={section} icon={<Heart size={18} strokeWidth={1.8} />} label={t("settingsPage.cyrene.title")} onSelect={selectSection} />
-        <SettingsNavItem section="amphoreus" currentSection={section} icon={<Globe size={18} strokeWidth={1.8} />} label={t("settingsPage.amphoreus.title")} onSelect={selectSection} />
-        <SettingsNavItem section="skill" currentSection={section} icon={<Sparkles size={18} strokeWidth={1.8} />} label={t("settingsPage.skill.title")} onSelect={selectSection} />
-        <div className="cy-settings-sidebar__group-title cy-settings-sidebar__group-title--spaced">{t("settingsPage.externalChannels")}</div>
-        <SettingsNavItem section="channels" currentSection={section} icon={<Smartphone size={18} strokeWidth={1.8} />} label={t("settingsPage.channels.title")} onSelect={selectSection} />
-        <div className="cy-settings-sidebar__group-title cy-settings-sidebar__group-title--spaced">{t("settingsPage.voiceAbilities")}</div>
-        <SettingsNavItem section="tts" currentSection={section} icon={<AudioLines size={18} strokeWidth={1.8} />} label={t("settingsPage.tts.title")} onSelect={selectSection} />
-        <SettingsNavItem section="asr" currentSection={section} icon={<Headphones size={18} strokeWidth={1.8} />} label={t("settingsPage.asr.title")} onSelect={selectSection} />
-        <div className="cy-settings-sidebar__group-title cy-settings-sidebar__group-title--spaced">{t("settingsPage.usageNotice")}</div>
-        <SettingsNavItem section="disclaimer" currentSection={section} icon={<FileText size={18} strokeWidth={1.8} />} label={t("settingsPage.disclaimer.navLabel")} onSelect={selectSection} />
-        </nav>
+        {settingsGroups.map((group, index) => <div key={group.id} role="group" aria-label={t(group.key)}>
+          <div className={"cy-settings-sidebar__group-title" + (index ? " cy-settings-sidebar__group-title--spaced" : "")}>{t(group.key)}</div>
+          {group.sections.map(key => <SettingsNavItem key={key} section={key} currentSection={section}
+            icon={navigation[key].icon} label={t(navigation[key].label)} onSelect={selectSection} />)}
+        </div>)}
+      </nav>
         <div className="cy-settings-sidebar__footer">
           v{packageJson.version}
           {versionTitleKey && ` · ${t(versionTitleKey)}`}

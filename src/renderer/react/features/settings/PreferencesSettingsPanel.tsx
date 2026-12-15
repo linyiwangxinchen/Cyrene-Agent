@@ -346,6 +346,31 @@ export function PreferencesSettingsPanel() {
                 </div>
               </div>
               <div className="cy-settings-row">
+                <details className="cy-settings-row__copy cy-expression-sources">
+                  <summary data-settings-search-id="settingsPage.preferences.expressionSources">{t("settingsPage.preferences.expressionSources")}</summary>
+                  {!shownExpressionPlugins.length && <span>{t("settingsFind.noSources")}</span>}
+                  <span>{t("settingsPage.preferences.expressionSourcesDescription")}</span>
+                  {shownExpressionPlugins.map(plugin => (
+                    <div className="cy-settings-row" key={plugin.id}>
+                      <strong>{plugin.name}</strong>
+                      <div className="cy-settings-button-group">
+                        <label><input type="checkbox" checked={conversationSources.includes(plugin.id)} disabled={!plugin.expressionEvidenceAvailable && !conversationSources.includes(plugin.id)} onChange={event => toggleExpressionSource("conversationExpressionSources", plugin.id, event.target.checked)} /> {t("settingsPage.preferences.expressionChat")}</label>
+                        <label><input type="checkbox" checked={values.proactiveExpressionSources.includes(plugin.id)} disabled={!plugin.expressionEvidenceAvailable && !values.proactiveExpressionSources.includes(plugin.id)} onChange={event => toggleExpressionSource("proactiveExpressionSources", plugin.id, event.target.checked)} /> {t("settingsPage.preferences.expressionProactive")}</label>
+                      </div>
+                    </div>
+                  ))}
+                </details>
+              </div>
+            </Card>
+          </section>
+
+          <section className="cy-settings-section">
+            <div className="cy-settings-section__heading">
+              <h2>{t("settingsFind.reach")}</h2>
+              <p>{t("settingsFind.reachHint")}</p>
+            </div>
+            <Card>
+              <div className="cy-settings-row">
                 <div className="cy-settings-row__copy"><strong data-settings-search-id="settingsPage.preferences.proactiveChat">{t("settingsPage.preferences.proactiveChat")}</strong><span>{t("settingsPage.preferences.proactiveChatDescription")}</span></div>
                 <SettingsSegmented value={values.proactiveChatMode} options={[{ label: t("settingsPage.preferences.off"), value: "off" }, { label: t("settingsPage.preferences.on"), value: "on" }]} onChange={(value) => update("proactiveChatMode", value as ProactiveChatMode)} />
               </div>
@@ -361,21 +386,6 @@ export function PreferencesSettingsPanel() {
                   onChange={(value) => update("proactiveDeliveryTarget", value as ProactiveDeliveryTarget)}
                 />
               </div>}
-              {shownExpressionPlugins.length > 0 && (
-                <details className="cy-settings-row__copy">
-                  <summary>{t("settingsPage.preferences.expressionSources")}</summary>
-                  <span>{t("settingsPage.preferences.expressionSourcesDescription")}</span>
-                  {shownExpressionPlugins.map(plugin => (
-                    <div className="cy-settings-row" key={plugin.id}>
-                      <strong>{plugin.name}</strong>
-                      <div className="cy-settings-button-group">
-                        <label><input type="checkbox" checked={conversationSources.includes(plugin.id)} disabled={!plugin.expressionEvidenceAvailable && !conversationSources.includes(plugin.id)} onChange={event => toggleExpressionSource("conversationExpressionSources", plugin.id, event.target.checked)} /> {t("settingsPage.preferences.expressionChat")}</label>
-                        <label><input type="checkbox" checked={values.proactiveExpressionSources.includes(plugin.id)} disabled={!plugin.expressionEvidenceAvailable && !values.proactiveExpressionSources.includes(plugin.id)} onChange={event => toggleExpressionSource("proactiveExpressionSources", plugin.id, event.target.checked)} /> {t("settingsPage.preferences.expressionProactive")}</label>
-                      </div>
-                    </div>
-                  ))}
-                </details>
-              )}
               {values.proactiveChatMode === "on" && <>
                 <div className="cy-settings-row">
                   <div className="cy-settings-row__copy"><strong data-settings-search-id="settingsPage.preferences.proactivePresencePreset">{t("settingsPage.preferences.proactivePresencePreset")}</strong><span>{t("settingsPage.preferences.proactivePresencePresetDescription")}</span></div>
@@ -459,7 +469,7 @@ export function PreferencesSettingsPanel() {
           </section>
 
           <div className="cy-settings-preferences-actions">
-            <div className="cy-settings-status" role="status" aria-live="polite">{status || t("settingsPage.preferences.unsaved")}</div>
+            <div className="cy-settings-status" role="status" aria-live="polite">{status}</div>
             <Button type="primary" loading={saving} onClick={() => void savePreferences()}>{t("settingsPage.preferences.save")}</Button>
           </div>
         </>

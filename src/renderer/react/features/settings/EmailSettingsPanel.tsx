@@ -55,7 +55,8 @@ export function EmailSettingsPanel() {
 
   useEffect(() => {
     let disposed = false;
-    void Promise.all([window.settings?.getGeneral(), window.gmail?.getStatus(), window.gmail?.getClientConfig()])
+    void Promise.all([window.settings?.getGeneral(), window.__cyreneWeb ? undefined : window.gmail?.getStatus(),
+      window.__cyreneWeb ? undefined : window.gmail?.getClientConfig()])
       .then(([general, connection, clientConfig]) => {
         if (disposed) return;
         setSmtp(readSmtp(general));
@@ -144,10 +145,10 @@ export function EmailSettingsPanel() {
 
   return <>
     <h1 data-settings-search-loading={loading}>{t("settingsPage.emailSettings.title")}</h1>
-    <p className="cy-settings-intro">{t("settingsPage.emailSettings.description")}</p>
+    <p className="cy-settings-intro">{t(window.__cyreneWeb ? "settingsFind.smtpWeb" : "settingsPage.emailSettings.description")}</p>
     {error && <Alert className="cy-settings-alert" type="error" showIcon message={error} />}
     {loading ? <div className="cy-settings-loading"><Spin /></div> : <>
-      <section className="cy-settings-section">
+      {!window.__cyreneWeb && <section className="cy-settings-section">
         <div className="cy-settings-section__heading"><h2 data-settings-search-id="settingsPage.emailSettings.gmailTitle"><Mail size={18} />{t("settingsPage.emailSettings.gmailTitle")}</h2><p>{t("settingsPage.emailSettings.gmailDescription")}</p></div>
         <Card>
           <div className="cy-settings-row">
@@ -173,7 +174,7 @@ export function EmailSettingsPanel() {
             <Button type="primary" disabled={busy || !gmailClientConfig.secureStorageAvailable || !gmailClientId.trim()} loading={busy} onClick={() => void saveAndConnectGmail()}>{gmail.state === "reauthorization_required" ? t("settingsPage.emailSettings.saveAndReconnect") : t("settingsPage.emailSettings.saveAndConnect")}</Button>
           </div>
         </Card>
-      </section>
+      </section>}
       <section className="cy-settings-section">
         <div className="cy-settings-section__heading"><h2 data-settings-search-id="settingsPage.emailSettings.smtpTitle">{t("settingsPage.emailSettings.smtpTitle")}</h2><p>{t("settingsPage.emailSettings.smtpDescription")}</p></div>
         <Card>
