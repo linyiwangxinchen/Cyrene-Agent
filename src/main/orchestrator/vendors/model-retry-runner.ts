@@ -185,12 +185,14 @@ function retryKind(failure: Failure, canDiscard: boolean, visible: boolean): "tr
   if (status !== undefined && status >= 400 && status < 500 && ![408, 409, 425, 429].includes(status)) return;
   if (visible && !canDiscard) return;
   // HTTP 200 仅表示收到了响应头。半截流仍可能被代理截断或以过载帧结束。
-  // 仅在可撤销的文本生成阶段，允许对确定的中断恢复，协议异常最多修复一次。
+  // 已接收的响应帧损坏与缺失终态都可能源于中途断流，使用同一重试预算。
+  // 正常结束但没有正文（含纯思考）仍只补试一次。
   if (canDiscard && category === "RESPONSE_FORMAT") {
-    if (responseIssue === "missing_terminal") return "transient";
+    if (responseIssue === "missing_terminal"
+      || (responseIssue === "invalid_response_schema" && status !== undefined && status >= 200 && status < 300)) return "transient";
     if (responseIssue === "reasoning_only" || responseIssue === "invalid_response_schema") return "repair";
   }
-  if (canDiscard && status !== undefined && status >= 200 && status < 300 && TEMPORARY.has(category)) return "transient";
+  if (canDiscard && status !== undefined && status >= 200 && status < 300 && (TEMPORARY.has(category) || category === "CONFLICT")) return "transient";
   if (retryable === false || category === "RESPONSE_FORMAT") return;
   if (TEMPORARY.has(category) || (!visible && (category === "UNKNOWN" || category === "CONFLICT"))) return "transient";
   return;
@@ -217,10 +219,10 @@ export async function runModelRequestWithRetry<T>(
 
   try {
     for (let retryNumber = 0; retryNumber <= maxRetries; retryNumber += 1) {
-      activeRetryNumber = retryNumber;
       if (options.signal?.aborted) throw new Error("E_SOUL_ONLY_CANCELLED");
       const remaining = options.getRemainingBudgetMs?.() ?? Infinity;
       if (remaining <= 0) throw makeBudgetTimeoutError(options.provider, options.model, undefined);
+      activeRetryNumber = retryNumber;
       if (retryNumber > 0) emitStatus({ phase: "attempting", retryNumber, maxRetries });
       let visible = false;
       let imageStarted = false;
@@ -262,6 +264,9 @@ export async function runModelRequestWithRetry<T>(
       }
     }
     throw new Error("模型重试执行器进入了不可达状态");
+  } catch (error) {
+    if (error instanceof AgentRuntimeError) error.recordRetryCount(activeRetryNumber);
+    throw error;
   } finally {
     clearStatus();
   }

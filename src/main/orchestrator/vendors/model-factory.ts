@@ -28,7 +28,7 @@ export function prepareModelCall(input: {
   fetchFn?: typeof fetch;
   onHistoryDiagnostic?: (diagnostic: HistoryProjectionDiagnostic) => void;
   onRequest?: (traceId: string) => void;
-  onResponseStatus?: (status: number) => void;
+  onResponseStatus?: (status: number, headers: Headers) => void;
   onProviderError?: (body: unknown) => void;
   onRefusal?: (reason: string) => void;
 }) {
@@ -92,7 +92,7 @@ export function prepareModelCall(input: {
       for (const [name, value] of Object.entries(clientHeaders)) headers.set(name, value);
     }
     const response = await delegate(policyHttp.url, { method: "POST", headers, body: JSON.stringify(body), signal: original.signal });
-    input.onResponseStatus?.(response.status);
+    input.onResponseStatus?.(response.status, response.headers);
     if (!response.ok && response.body) {
       const detail = await readErrorBody(response);
       input.onProviderError?.(detail);

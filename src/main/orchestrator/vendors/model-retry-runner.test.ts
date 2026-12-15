@@ -147,7 +147,7 @@ describe("runModelRequestWithRetry", () => {
       await expect(runModelRequestWithRetry(attempt, {
         provider: "test", model: "m", maxRetries: 3, idleTimeoutMs: 500, recoverDraft: true,
       })).rejects.toBe(error);
-      expect(attempt).toHaveBeenCalledTimes(responseIssue === "invalid_tool_input" ? 1 : responseIssue === "missing_terminal" ? 4 : 2);
+      expect(attempt).toHaveBeenCalledTimes(responseIssue === "invalid_tool_input" ? 1 : responseIssue === "reasoning_only" ? 2 : 4);
     },
   );
 

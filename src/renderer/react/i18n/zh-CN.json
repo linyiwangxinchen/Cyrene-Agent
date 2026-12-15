@@ -113,6 +113,7 @@
       "requestId": "请求 ID",
       "hint": "可以稍后重试；如果问题持续，请查看厂商文档或联系厂商支持。",
       "unknownHint": "未知错误，请检查错误码并查询厂商文档。",
+      "retryCount": "自动重试次数",
       "providerMessage": "服务商返回原文",
       "vendorDocs": "查看厂商文档",
       "categories": {

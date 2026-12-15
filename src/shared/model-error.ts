@@ -26,6 +26,8 @@ export interface ModelFailureInfo {
   requestId?: string;
   docsUrl?: string;
   retryable?: boolean | "conditional";
+  /** 本次模型请求已实际发起的自动重试次数，不含首次请求。 */
+  retryCount?: number;
 }
 
 export function isModelFailureInfo(value: unknown): value is ModelFailureInfo {
@@ -36,6 +38,7 @@ export function isModelFailureInfo(value: unknown): value is ModelFailureInfo {
     && (info.providerMessage === undefined || (typeof info.providerMessage === "string" && info.providerMessage.length <= MAX_PROVIDER_MESSAGE))
     && (info.runtimeCode === undefined || (typeof info.runtimeCode === "string" && MODEL_RUNTIME_CODES.includes(info.runtimeCode)))
     && (info.responseIssue === undefined || (typeof info.responseIssue === "string" && MODEL_RESPONSE_ISSUES.includes(info.responseIssue)))
+    && (info.retryCount === undefined || (typeof info.retryCount === "number" && Number.isSafeInteger(info.retryCount) && info.retryCount >= 0))
     && (info.status === undefined || (typeof info.status === "number" && Number.isInteger(info.status)))
     && ["vendorCode", "vendorType", "requestId", "docsUrl"].every((key) => info[key] === undefined || typeof info[key] === "string");
 }

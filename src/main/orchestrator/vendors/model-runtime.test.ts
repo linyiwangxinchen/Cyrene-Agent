@@ -158,6 +158,144 @@ describe("模型接受请求后的输出诊断", () => {
     } });
   });
 
+  it("已接收的损坏响应连续两次失败后，按本轮预算撤销草稿并只返回最终正文", async () => {
+    const drafts: string[] = [];
+    const status: unknown[] = [];
+    const broken = () => {
+      const response = sseResponse([...streamEvents("responses", { text: "半截" }).slice(0, 3),
+        { type: "response.output_text.delta", delta: 42 }]);
+      response.headers.set("retry-after-ms", "0");
+      return response;
+    };
+    const network = vi.fn().mockImplementationOnce(broken).mockImplementationOnce(broken)
+      .mockImplementationOnce(() => sseResponse(streamEvents("responses", { text: "完整" })));
+    const input = setup("responses");
+    const result = await runModelRequestWithRetry(attempt => streamChatWithAiSdk({
+      ...input, fetchFn: async () => network(), signal: attempt.signal,
+      onDelta(delta) {
+        if (delta.type === "text_delta") { attempt.onVisibleDelta(); drafts.push(delta.delta); }
+      },
+    }), {
+      provider: input.adapter.id, model: input.config.model, maxRetries: 2, idleTimeoutMs: 2000,
+      recoverDraft: true, onStatus(event) {
+        if (event.phase !== "waiting") return;
+        status.push(event);
+        if (event.discardDraft) drafts.length = 0;
+      },
+    });
+    expect(network).toHaveBeenCalledTimes(3);
+    expect(status).toMatchObject([1, 2].map(retryNumber => ({
+      retryNumber, category: "RESPONSE_FORMAT", delayMs: 0, discardDraft: true,
+    })));
+    expect(drafts.join("")).toBe("完整");
+    expect(result.text).toBe("完整");
+  });
+
+  it.each([
+    ["json", "permission_denied", "PERMISSION"],
+    ["json", "invalid_api_key", "AUTH"],
+    ["before", "insufficient_quota", "QUOTA"],
+    ["after", "content_policy_violation", "CONTENT_POLICY"],
+    ["after", "context_length_exceeded", "CONTEXT_LIMIT"],
+    ["generate", "invalid_request_error", "INVALID_REQUEST"],
+  ])("HTTP 200 中的 %s %s 保留真实原因，不按损坏格式重试", async (kind, code, category) => {
+    const input = setup("responses");
+    const failure = { code, message: "synthetic-provider-message" };
+    const network = vi.fn(async () => {
+      const frame = { type: "response.failed", sequence_number: 8, response: { status: "failed", error: failure } };
+      const response = kind === "json" ? jsonResponse({ error: failure })
+        : kind === "generate" ? jsonResponse({ ...responseBody("responses"), status: "failed", output: null, error: failure })
+        : sseResponse([...(kind === "after" ? streamEvents("responses").slice(0, 3) : []), frame]);
+      response.headers.set("retry-after", "0");
+      return response;
+    });
+    const run = kind === "generate" ? generateChatWithAiSdk : streamChatWithAiSdk;
+    const pending = runModelRequestWithRetry(attempt => run({ ...input, signal: attempt.signal, fetchFn: network }), {
+      provider: input.adapter.id, model: input.config.model, maxRetries: 1, idleTimeoutMs: 2000, recoverDraft: true,
+    });
+    const error = await pending.catch(error => error);
+    expect(network).toHaveBeenCalledOnce();
+    expect(error.displayFailure).toMatchObject({ status: 200, category, vendorCode: code, providerMessage: failure.message });
+    expect(JSON.stringify(error)).not.toContain(failure.message);
+  });
+
+  it.each(["before", "after", "exhausted", "disabled", "noDraft", "json", "generate"])(
+    "ChatGPT HTTP 200 response.failed / upstream_error 按本轮次数重试，耗尽时显示厂商原文 (%s)", async kind => {
+      const source: VendorConfig = { ...config, explicitTransport: "responses", model: "gpt-6.3-astra",
+        provider: PROVIDER_CAPABILITIES.find(cap => cap.id === "chatgpt")!.displayName };
+      const adapter = getAdapterForConfig(source);
+      const request = { ...setup("responses").request, model: source.model };
+      const failure = { code: "upstream_error", message: "Upstream request failed" };
+      const partial = ["after", "exhausted", "disabled"].includes(kind);
+      let requests = 0;
+      const network = vi.fn(async () => {
+        if (++requests > 2 && kind !== "exhausted") return kind === "generate"
+          ? jsonResponse(responseBody("responses", { text: "完整回复" })) : sseResponse(streamEvents("responses", { text: "完整回复" }));
+        const frame = { type: "response.failed", sequence_number: 8, response: { status: "failed", error: failure } };
+        const response = kind === "json" ? jsonResponse(frame)
+          : kind === "generate" ? jsonResponse({ ...responseBody("responses"), status: "failed", output: null, error: failure })
+          : sseResponse([...(partial ? streamEvents("responses", { text: "未完成" }).slice(0, 3) : []), frame]);
+        response.headers.set("retry-after-ms", "0");
+        return response;
+      });
+      const statuses: unknown[] = [];
+      const run = kind === "generate" ? generateChatWithAiSdk : streamChatWithAiSdk;
+      const pending = runModelRequestWithRetry(attempt => run({
+        config: source, request, adapter, timeoutMs: 2000, signal: attempt.signal, fetchFn: network,
+        onDelta(delta) { if (delta.type === "text_delta") attempt.onVisibleDelta(); },
+      }), {
+        provider: adapter.id, model: source.model, maxRetries: kind === "disabled" ? 0 : 2, idleTimeoutMs: 2000,
+        recoverDraft: kind !== "noDraft", onStatus(event) { if (event.phase === "waiting") statuses.push(event); },
+      });
+      if (kind === "exhausted" || kind === "disabled") {
+        const error = await pending.catch(error => error);
+        expect(error.displayFailure).toMatchObject({ status: 200, provider: "chatgpt", model: source.model,
+          category: "SERVER_ERROR", runtimeCode: "E_MODEL_REQUEST_FAILED", vendorCode: failure.code,
+          vendorType: "response.failed", providerMessage: failure.message, retryCount: kind === "disabled" ? 0 : 2 });
+        expect(JSON.stringify(error)).not.toContain(failure.message);
+      } else {
+        await expect(pending).resolves.toMatchObject({ text: "完整回复" });
+      }
+      expect(network).toHaveBeenCalledTimes(kind === "disabled" ? 1 : 3);
+      expect(statuses).toMatchObject(kind === "disabled" ? [] : [1, 2].map(retryNumber => ({
+        retryNumber, category: "SERVER_ERROR", ...(partial ? { discardDraft: true } : {}),
+      })));
+    },
+  );
+
+  it("已开始输出时仍遵守响应头里的限流等待时间，不在预算外重发", async () => {
+    const input = setup("responses");
+    const network = vi.fn(async () => {
+      const response = sseResponse([...streamEvents("responses").slice(0, 3), {
+        type: "response.failed", sequence_number: 8,
+        response: { status: "failed", error: { code: "rate_limit_exceeded", message: "synthetic-private" } },
+      }]);
+      response.headers.set("retry-after", "420");
+      return response;
+    });
+    await expect(runModelRequestWithRetry(attempt => streamChatWithAiSdk({ ...input, fetchFn: network, signal: attempt.signal }), {
+      provider: input.adapter.id, model: input.config.model, maxRetries: 1, idleTimeoutMs: 2000, recoverDraft: true,
+    })).rejects.toMatchObject({ retryAfterMs: 420_000, modelFailure: { category: "RATE_LIMIT", status: 200 } });
+    expect(network).toHaveBeenCalledOnce();
+  });
+
+  it("中转已开始原生成图后出现损坏响应，不能重放可能计费的请求", async () => {
+    const input = setup("responses");
+    const network = vi.fn(async () => {
+      const response = sseResponse([
+        { type: "response.output_item.added", output_index: 0, item: { type: "image_generation_call", id: "img1", status: "in_progress" } },
+        { type: "response.output_text.delta", delta: 42 },
+      ]);
+      response.headers.set("retry-after-ms", "0");
+      return response;
+    });
+    await expect(runModelRequestWithRetry(attempt => streamChatWithAiSdk({
+      ...input, fetchFn: network, signal: attempt.signal, onImageStart: attempt.onImageStart,
+    }), { provider: input.adapter.id, model: input.config.model, maxRetries: 2, idleTimeoutMs: 2000, recoverDraft: true }))
+      .rejects.toMatchObject({ modelFailure: { status: 200 } });
+    expect(network).toHaveBeenCalledOnce();
+  });
+
   it("输出途中厂商过载保留错误类型与实际 HTTP 状态且不重发", async () => {
     const events = [...streamEvents("anthropic").slice(0, 3),
       { type: "error", error: { type: "overloaded_error", message: "synthetic-private-upstream-detail" } }];

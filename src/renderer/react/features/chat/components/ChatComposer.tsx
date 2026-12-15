@@ -945,6 +945,7 @@ function ModelFailureNotice({ failure }: { failure: ModelFailureInfo }) {
           <dl className="cy-model-error-dialog__details">
             <dt>{t("composer.modelError.provider")}</dt><dd>{failure.provider === "unknown" ? t("composer.modelError.customProvider") : failure.provider}</dd>
             <dt>{t("composer.modelError.model")}</dt><dd>{failure.model}</dd>
+            {failure.retryCount !== undefined && <><dt>{t("composer.modelError.retryCount")}</dt><dd>{failure.retryCount}</dd></>}
             {failure.status && <><dt>{t("composer.modelError.status")}</dt><dd>{failure.status}</dd></>}
             {failure.vendorCode && failure.vendorCode !== runtimeCode && <><dt>{t("composer.modelError.code")}</dt><dd>{failure.vendorCode}</dd></>}
             {runtimeCode && <><dt>{t("composer.modelError.runtimeCode")}</dt><dd>{runtimeCode}</dd></>}

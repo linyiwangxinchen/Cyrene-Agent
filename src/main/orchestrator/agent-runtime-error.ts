@@ -35,9 +35,17 @@ export class AgentRuntimeError extends Error {
   public readonly modelFailure?: ModelFailureInfo;
   // Keep provider text out of retry events, logs and serialized exceptions.
   readonly #providerMessage?: string;
+  #retryCount?: number;
+  recordRetryCount(count: number): void {
+    this.#retryCount = count;
+  }
   get displayFailure(): ModelFailureInfo | undefined {
-    return this.#providerMessage && this.modelFailure
-      ? { ...this.modelFailure, providerMessage: this.#providerMessage } : this.modelFailure;
+    if (!this.modelFailure) return;
+    return {
+      ...this.modelFailure,
+      ...(this.#providerMessage ? { providerMessage: this.#providerMessage } : {}),
+      ...(this.#retryCount !== undefined ? { retryCount: this.#retryCount } : {}),
+    };
   }
   /** 只记录明确的流式能力拒绝，不保留可能含完整请求与密钥的 SDK 异常。 */
   public readonly streamRejection?: "required" | "unsupported";

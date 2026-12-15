@@ -113,6 +113,7 @@
       "requestId": "Request ID",
       "hint": "You can retry later. If the problem continues, check the provider docs or contact support.",
       "unknownHint": "Unknown error. Check the error code and consult the provider documentation.",
+      "retryCount": "Automatic retries",
       "providerMessage": "Provider message",
       "vendorDocs": "Provider documentation",
       "categories": {

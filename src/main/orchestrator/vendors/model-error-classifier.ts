@@ -24,6 +24,31 @@ const HTTP_CATEGORIES: Record<number, ModelErrorCategory> = {
   502: "UNAVAILABLE", 503: "UNAVAILABLE", 504: "TIMEOUT", 529: "OVERLOADED",
 };
 
+// OpenAI 兼容中转可以在正常的 HTTP 响应内发送错误帧。只读取结构化标识，
+// 不用服务商原文推断是否重发，也不接受 SDK 为解析失败补写的 HTTP 状态。
+const FRAME_CATEGORIES = new Map<string, ModelErrorCategory>([
+  ["invalid_api_key", "AUTH"], ["authentication_error", "AUTH"], ["unauthorized", "AUTH"],
+  ["permission_denied", "PERMISSION"], ["permission_error", "PERMISSION"], ["forbidden_error", "PERMISSION"],
+  ["invalid_request", "INVALID_REQUEST"], ["invalid_request_error", "INVALID_REQUEST"], ["bad_request", "INVALID_REQUEST"],
+  ["model_not_found", "NOT_FOUND"], ["not_found_error", "NOT_FOUND"], ["billing_error", "BILLING"],
+  ["content_policy_violation", "CONTENT_POLICY"], ["content_filter", "CONTENT_POLICY"], ["safety_violation", "CONTENT_POLICY"],
+  ["max_output_tokens", "OUTPUT_LIMIT"], ["cancelled", "CANCELLED"], ["canceled", "CANCELLED"],
+  ["rate_limit_exceeded", "RATE_LIMIT"], ["rate_limit_error", "RATE_LIMIT"], ["rate_limit", "RATE_LIMIT"],
+  ["overloaded", "OVERLOADED"], ["overloaded_error", "OVERLOADED"], ["server_is_overloaded", "OVERLOADED"],
+  ["server_error", "SERVER_ERROR"], ["internal_server_error", "SERVER_ERROR"], ["internal_error", "SERVER_ERROR"],
+  ["upstream_error", "SERVER_ERROR"], ["upstream_timeout", "TIMEOUT"], ["upstream_unavailable", "UNAVAILABLE"],
+  ["api_error", "SERVER_ERROR"], ["temporarily_unavailable", "UNAVAILABLE"], ["service_unavailable", "UNAVAILABLE"],
+  ["timeout", "TIMEOUT"], ["timeout_error", "TIMEOUT"], ["request_timeout", "TIMEOUT"],
+  ["stream_incomplete", "NETWORK"], ["stream_disconnected", "NETWORK"],
+]);
+
+function frameCategory(code?: string): ModelErrorCategory | undefined {
+  if (!code) return;
+  if (/^[45]\d\d$/.test(code)) return HTTP_CATEGORIES[Number(code)] ?? (code === "425" ? "UNAVAILABLE"
+    : code.startsWith("5") ? "SERVER_ERROR" : "INVALID_REQUEST");
+  return FRAME_CATEGORIES.get(code.toLowerCase());
+}
+
 function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
@@ -51,7 +76,8 @@ export function classifyModelFailure(input: {
   if (typeof root?.responseBody === "string") {
     try { sdkBody = record(JSON.parse(root.responseBody)); } catch { /* 非 JSON 错误体没有可提取的字段 */ }
   }
-  const bodyError = record(root?.error) ?? record(responseData?.error) ?? record(sdkBody?.error);
+  const bodyError = record(root?.error) ?? record(response?.error) ?? record(responseData?.error)
+    ?? record(sdkBody?.error) ?? record(record(sdkBody?.response)?.error);
   const status = input.status ?? (typeof root?.status === "number" ? root.status : undefined)
     ?? (typeof protocolDetails?.status === "number" ? protocolDetails.status : undefined)
     ?? (typeof root?.statusCode === "number" ? root.statusCode : undefined)
@@ -87,6 +113,10 @@ export function classifyModelFailure(input: {
     entry = { category: "QUOTA", retryable: false };
   }
   if (!entry && vendorType) entry = table?.types?.[vendorType];
+  if (!entry && status !== undefined && status >= 200 && status < 300) {
+    const category = frameCategory(vendorCode) ?? frameCategory(vendorType);
+    if (category) entry = { category };
+  }
   if (!entry && status) entry = table?.http?.[String(status)];
   if (!entry && status) {
     const category = table?.http_fallback?.[String(status)];

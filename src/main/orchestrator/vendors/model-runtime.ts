@@ -17,7 +17,7 @@ import { generateImage, IMAGE_TOOL, ImageServiceError, imageToolInput } from "./
 import { collectGeneratedImages, sanitizeGeneratedImageRaw, stripGeneratedImageReplay } from "./generated-image-output";
 import type { GeneratedImageOutput } from "../../../shared/generated-image";
 import { normalizeToolSpecsForCache } from "../prompt-layers";
-import type { ModelResponseIssue } from "../../../shared/model-error";
+import type { ModelFailureInfo, ModelResponseIssue } from "../../../shared/model-error";
 
 class ModelResponseParseError extends AgentRuntimeError {
   constructor(message: string, readonly responseIssue: ModelResponseIssue) {
@@ -65,9 +65,23 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
   let httpStatus = 0;
   const secrets = [input.config.apiKey, input.request.imageGeneration?.apiKey];
   let providerDetail: string | undefined;
-  const captureError = (body: unknown) => { providerDetail ??= providerMessage(body, ...secrets); };
+  let frameFailure: ModelFailureInfo | undefined;
+  let retryAfterMs: number | undefined;
+  const captureError = (body: unknown) => {
+    providerDetail ??= providerMessage(body, ...secrets);
+    if (httpStatus < 200 || httpStatus >= 300 || frameFailure || !isProviderError(body)) return;
+    const info = classifyModelFailure({ provider: input.adapter.id, model: input.request.model,
+      status: httpStatus, error: body, secrets });
+    if (info.category !== "UNKNOWN") frameFailure = info;
+  };
   let receivedDelta = false;
   let generatingImage = false;
+  let imageStarted = false;
+  const signalImageStart = () => {
+    if (imageStarted) return;
+    input.onImageStart?.();
+    imageStarted = true;
+  };
   const imageCalls = new Set<number>();
   const accumulator = new CyreneStreamAccumulator();
   const filter = createThinkFilter("leading-only");
@@ -98,7 +112,11 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
       ...(input.request.tools ? { tools: normalizeToolSpecsForCache(input.request.tools) } : {}) };
     const effectiveRequest = input.adapter.applyCacheHints?.(normalizedRequest, input.config) ?? normalizedRequest;
     const prepared = prepareModelCall({ ...input, request: effectiveRequest, stream: streaming, onRequest: id => { traceId = id; },
-      onResponseStatus: status => { httpStatus = status; },
+      onResponseStatus: (status, headers) => {
+        httpStatus = status;
+        // 流中途失败时，SDK 的 error 事件常常不再携带响应头。
+        retryAfterMs = readRetryAfterMs(headers);
+      },
       onProviderError: captureError,
       onRefusal: reason => commit({ type: "refusal", reason }),
       onHistoryDiagnostic: diagnostic => {
@@ -149,9 +167,16 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
               streamedRefusal += event.delta;
               commit({ type: "refusal", reason: streamedRefusal });
             }
+            // 兼容端可能直接执行原生图片工具，随后才报流损坏。此时再生成有重复计费风险。
+            if (asRecord(event?.item)?.type === "image_generation_call" || event?.type === "response.image_generation_call.in_progress"
+              || event?.type === "response.image_generation_call.generating" || event?.type === "response.image_generation_call.partial_image") {
+              signalImageStart();
+            }
             outputTracker.observe(event);
             if (event?.type === "response.completed" || event?.type === "response.incomplete") {
               responsesTerminal = asRecord(event.response);
+              if (Array.isArray(responsesTerminal?.output)
+                && responsesTerminal.output.some(item => asRecord(item)?.type === "image_generation_call")) signalImageStart();
             }
             break;
           }
@@ -161,7 +186,7 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
           case "tool-input-delta": commit({ type: "tool_call_arguments_delta", index: toolIndex(part.id), id: part.id, delta: part.delta }); break;
           case "tool-call": {
             if (part.providerExecuted && isGeneratedImageTool(part.toolName)) {
-              input.onImageStart?.();
+              signalImageStart();
               break;
             }
             const argumentsJson = toolArguments(part);
@@ -172,7 +197,7 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
           }
           case "tool-result":
             // A compatible relay may return a legacy native result without a requested function call.
-            if (isGeneratedImageTool(part.toolName)) input.onImageStart?.();
+            if (isGeneratedImageTool(part.toolName)) signalImageStart();
             generatedImages = collectGeneratedImages([part], generatedImages);
             break;
           case "error": throw part.error;
@@ -187,7 +212,7 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
       }
       if (!finish) throw new ModelResponseParseError("模型流没有完成", "missing_terminal");
       const staticResults = await result.staticToolResults;
-      if (staticResults.some(part => isGeneratedImageTool(part.toolName))) input.onImageStart?.();
+      if (staticResults.some(part => isGeneratedImageTool(part.toolName))) signalImageStart();
       generatedImages = collectGeneratedImages(staticResults, generatedImages);
       if (input.adapter.transport === "responses") {
         if (!responsesTerminal || !Array.isArray(responsesTerminal.output)) {
@@ -217,7 +242,7 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
     } else {
       const result = await generateText({ ...common, include: { responseBody: true } });
       if (result.toolCalls.some(call => call.providerExecuted && isGeneratedImageTool(call.toolName))
-        || result.toolResults.some(part => isGeneratedImageTool(part.toolName))) input.onImageStart?.();
+        || result.toolResults.some(part => isGeneratedImageTool(part.toolName))) signalImageStart();
       if (result.finishReason === "error" || result.finishReason === "other") {
         throw new ModelResponseParseError("模型响应缺少有效终态", "missing_terminal");
       }
@@ -257,7 +282,7 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
       // Resolve the local call once, after a valid text terminal event. It is an attachment, not a pending harness tool.
       controller.signal.throwIfAborted();
       generatingImage = true;
-      input.onImageStart?.();
+      signalImageStart();
       generatedImages = [await generateImage({ ...imageToolInput(imageCall, input.request.messages), image,
         signal: controller.signal, onStreamActivity: input.onStreamActivity })];
       finalized.toolCalls = finalized.toolCalls.filter(call => call.name !== IMAGE_TOOL.name);
@@ -311,19 +336,32 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
     if (error instanceof TranscriptCompactionRequiredError) throw error;
     providerDetail ??= sdkProviderMessage(error, ...secrets);
     if (!timedOut && error instanceof AgentRuntimeError && error.modelFailure?.category === "OUTPUT_LIMIT") throw error;
-    // Responses SDK 会给 HTTP 200 中的无效输出、SSE 错误帧补一个 400 或 500。
-    // 保留真实状态。仅支持撤销草稿的上层可恢复已识别的临时中断。
-    if (!timedOut && httpStatus >= 200 && httpStatus < 300 && (receivedDelta || isAcceptedProtocolFailure(error))) {
-      // 先按厂商错误帧分类，再保留真实 HTTP 状态；HTTP 200 中途的过载/网络错误不是 JSON 错误。
-      const failure = classifyModelFailure({ provider: input.adapter.id, model: input.request.model, error, secrets });
-      const issue = input.adapter.transport === "responses" && !streaming && isMissingResponsesOutput(error)
+    // 首帧就失败时 SDK 会提前抛错；非流式错误和中途出错也要按同一套规则识别。
+    const accepted = httpStatus >= 200 && httpStatus < 300;
+    if (!timedOut && accepted && !frameFailure) {
+      const sdk = asRecord(error);
+      if (isProviderError(sdk?.data)) captureError(sdk?.data);
+      else if (isProviderError(sdk)) captureError(sdk);
+      else if (typeof sdk?.responseBody === "string") {
+        try {
+          const body: unknown = JSON.parse(sdk.responseBody);
+          if (isProviderError(body)) captureError(body);
+        } catch { /* 损坏的响应继续按协议错误处理 */ }
+      }
+    }
+    const acceptedFailure = receivedDelta || isAcceptedProtocolFailure(error);
+    if (!timedOut && accepted && (acceptedFailure || frameFailure)) {
+      const failure = frameFailure ?? classifyModelFailure({ provider: input.adapter.id, model: input.request.model, error, secrets });
+      const issue = frameFailure ? undefined : input.adapter.transport === "responses" && !streaming && isMissingResponsesOutput(error)
         ? "invalid_response_schema" : responseIssue(error);
       const category = issue || failure.category === "UNKNOWN" ? "RESPONSE_FORMAT" : failure.category;
       const code = category === "RESPONSE_FORMAT" ? "E_MODEL_RESPONSE_PARSE_FAILED" : "E_MODEL_REQUEST_FAILED";
+      // 仅可丢弃草稿的调用方能重试半截流。首帧的明确临时错误保留原有的摘要重试能力。
       throw new AgentRuntimeError(code,
         error instanceof AgentRuntimeError ? error.message : "模型服务已接收请求，但返回的内容未能正常完成。", {
-          retryAfterMs: readRetryAfterMs(error), providerMessage: providerDetail,
-          modelFailure: { ...failure, category, status: httpStatus, runtimeCode: code, retryable: false,
+          retryAfterMs: retryAfterMs ?? readRetryAfterMs(error), providerMessage: providerDetail,
+          modelFailure: { ...failure, category, status: httpStatus, runtimeCode: code,
+            ...(receivedDelta || !frameFailure ? { retryable: false } : {}),
             ...(category === "RESPONSE_FORMAT" ? { responseIssue: issue ?? "invalid_response_schema" } : {}) },
         });
     }
@@ -337,7 +375,7 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
     throw new AgentRuntimeError(timedOut ? "E_MODEL_REQUEST_TIMEOUT" : "E_MODEL_REQUEST_FAILED", timedOut ? "模型响应超时，请稍后重试。"
       : failure.status ? `模型请求失败：HTTP ${failure.status}` : "模型服务请求失败。", {
       streamRejection, providerMessage: providerDetail, modelFailure: timedOut ? { ...failure, category: "TIMEOUT" } : failure,
-      retryAfterMs: readRetryAfterMs(error),
+      retryAfterMs: retryAfterMs ?? readRetryAfterMs(error),
     });
   } finally {
     if (timer) clearTimeout(timer);

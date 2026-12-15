@@ -119,6 +119,16 @@ it.each(["current", "legacy"])("explains an HTTP 200 parse failure with separate
   if (version === "current") expect(dialog.textContent).toContain("响应流未正常结束");
 });
 
+it.each([0, 5])("shows the actual number of retries (%i) even for HTTP 200", async retryCount => {
+  await mountComposer({ mainModelFailure: { provider: "chatgpt", model: "gpt-6.3-astra", status: 200, category: "SERVER_ERROR",
+    vendorType: "response.failed", vendorCode: "upstream_error", providerMessage: "Upstream request failed", retryCount } });
+  await act(async () => host!.querySelector<HTMLButtonElement>(".cy-model-error-item__action")!.click());
+  const dialog = document.body.querySelector('[role="dialog"]')!;
+  const label = [...dialog.querySelectorAll("dt")].find(node => node.textContent === "自动重试次数");
+  expect(label?.nextElementSibling?.textContent).toBe(String(retryCount));
+  expect(dialog.textContent).toContain("Upstream request failed");
+});
+
 it("displays provider text literally without remote images or markup", async () => {
   const providerMessage = "<img src='https://example.invalid/test'>\n[link](https://example.invalid)";
   await mountComposer({ mainModelFailure: { provider: "custom", model: "m", status: 403, category: "PERMISSION", providerMessage } });
