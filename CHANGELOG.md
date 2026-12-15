@@ -5,6 +5,18 @@ Cyrene-Agent 的版本变更记录。格式参考 [Keep a Changelog](https://kee
 
 > 本文件由 `pnpm run release` 生成，请勿手工编辑；需要调整措辞请改写对应的提交信息。
 
+## [1.3.7-27](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7-26...v1.3.7-27) (2026-12-15)
+
+### 新增
+
+* **工作区:** 保持后台任务运行并在重返会话时恢复状态 ([a50e626](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/a50e6263a3ffb5cd318bcf758ba4b241b045c4ae))
+* **文件操作:** 支持从回复的文件变更列表右键打开和定位 ([d541d91](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/d541d9116cac84c1aa4ad66511d5e48c33149d21))
+
+### 修复
+
+* **模型调用:** 按设置重试中断或上游失败的模型响应 ([8811fef](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/8811fef0f21f5cc5f9b980d1dbf06177629f8faa))
+* **文件预览:** 识别二进制变更并展示 Office 文档正文 ([73168b4](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/73168b45e08bde8ffa65be55e08c2440bb05e92d))
+
 ## [1.3.7-26](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v1.3.7-25...v1.3.7-26) (2026-12-14)
 
 ### 修复
