@@ -1,6 +1,6 @@
 # 昔涟 2.0 的设置与学习
 
-[下载安装与升级](../releases/2026-12-16-v2.0.0.md) · [私聊连续性和隐私](cyrene-continuity.md) · [上游同步](../changes/upstream-sync.md)
+[下载安装与升级](../releases/2026-12-16-v2.0.1.md) · [私聊连续性和隐私](cyrene-continuity.md) · [上游同步](../changes/upstream-sync.md)
 
 ## 初次使用
 
