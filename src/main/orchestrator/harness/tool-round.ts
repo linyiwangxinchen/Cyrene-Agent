@@ -16,6 +16,7 @@
  */
 
 import type { ChatMessage, ToolCall } from "../vendors/types";
+import { allowsTaskObservation } from "../task-method-learning";
 import { TranscriptWriteError } from "../transcript-sink";
 import { isToolResultImage } from "../tool-result-images";
 import type { HarnessToolFinishedEvent, SideEffectKind, ToolCallOutcome, ToolObservation } from "./types";
@@ -406,9 +407,16 @@ async function commitToolResult(
   run.toolCallStartedAt.delete(call.id);
   notifyToolFinished(run, call, result.outcome, startedAt);
   if (input.observeTaskTool && result.rawResult && result.rawResult.toolExecuted !== false) {
-    if (toolSideEffect === "read_only" && tool?.risk === "fs-read" && !sensitiveOutput && !tool.sensitiveArgs) {
-      input.observeTaskTool(result.rawResult, run.rounds);
-    } else {
+    // A project lesson can see only its declared evidence types, after permission
+    // checks and the authoritative transcript commit. It never drives execution.
+    try {
+      if (tool && call.name === result.rawResult.toolId && result.outcome !== "unknown" && result.outcome !== "not_executed" &&
+        allowsTaskObservation(input.taskMethodKind, tool, toolSideEffect)) {
+        input.observeTaskTool(result.rawResult, run.rounds);
+      } else {
+        input.discardTaskMethod?.();
+      }
+    } catch {
       input.discardTaskMethod?.();
     }
   }

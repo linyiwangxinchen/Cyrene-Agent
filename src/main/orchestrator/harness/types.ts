@@ -303,6 +303,7 @@ export interface HarnessInput {
   onToolLifecycle?: (event: HarnessToolLifecycleEvent) => void;
   /** 工具结果确定后的只读观察回调；只读稳定元数据，不参与执行决策。 */
   onToolFinished?: (event: HarnessToolFinishedEvent) => void;
+  taskMethodKind?: import("../task-method-learning").TaskMethodRun["task"];
   observeTaskTool?: import("../task-method-learning").TaskMethodRun["observe"];
   discardTaskMethod?: () => void;
   /** 压缩前后持久化事务边界。 */

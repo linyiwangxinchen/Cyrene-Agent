@@ -102,6 +102,7 @@ export async function runHarnessWithAdapter(
     ...(options.onCacheDiagnostic ? { onCacheDiagnostic: options.onCacheDiagnostic } : {}),
     ...(options.onToolFinished ? { onToolFinished: options.onToolFinished } : {}),
     ...(options.taskMethodRun ? {
+      taskMethodKind: options.taskMethodRun.task,
       observeTaskTool: options.taskMethodRun.observe,
       discardTaskMethod: options.taskMethodRun.discard,
     } : {}),

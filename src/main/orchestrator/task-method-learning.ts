@@ -132,6 +132,22 @@ export interface TaskMethodRun {
   observations: () => Observation[];
 }
 
+/** A registered read-only tool is the default boundary. Only the two verified
+ * methods can inspect already completed, non-sensitive mutation receipts. */
+export function allowsTaskObservation(
+  task: TaskMethodRun["task"] | undefined,
+  tool: Pick<import("./tools/registry/tool-registry").ToolDefinition, "id" | "risk" | "sensitiveArgs" | "sensitiveOutput" | "effectKind">,
+  effect: import("./harness/types").SideEffectKind,
+): boolean {
+  if (tool.sensitiveArgs || tool.sensitiveOutput) return false;
+  if (effect === "read_only" && tool.risk === "fs-read") return true;
+  if (task !== "repair-verified" && task !== "artifact-verified") return false;
+  if (tool.risk === "fs-write" && tool.effectKind === "mutation" && effect !== "read_only") {
+    return (WRITE_TOOLS as readonly string[]).includes(tool.id);
+  }
+  return task === "repair-verified" && tool.id === "run_shell" && tool.risk === "shell";
+}
+
 /** 一轮只产出枚举证据。临时路径只用于核实后续读取是否来自同一结果。 */
 export function createTaskMethodRun(
   task: CompanionTaskKind,
