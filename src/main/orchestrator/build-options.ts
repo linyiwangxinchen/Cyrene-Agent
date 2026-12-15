@@ -251,7 +251,7 @@ export interface BuildOptionsDeps {
     userText: string;
     conversationId?: string;
     channel?: string;
-  }, speechScope?: string, history?: import("../../plugins/dialogue-learning").DialogueHistory) => Promise<string>;
+  }, speechScope?: string, history?: import("../../plugins/dialogue-learning").DialogueHistory, expressionScopes?: readonly string[]) => Promise<string>;
   /** Summary rules stay stable. Relevant text belongs to the runtime tail. */
   buildSummaryMemoryContext?: (conversationId: string, plan?: RecallQueryPlan, timeZone?: string) => Promise<{
     stablePrompt: string;
@@ -1026,9 +1026,10 @@ export async function buildAgentRunOptions(
   try {
     const canLearn = relationshipScope && currentUserMoodText && !input.skipLearnedCompanionStyle
       && !input.transcriptRewind && (input.promptSource ?? "conversation") === "conversation";
-    const recent = canLearn ? recentSpeakingTurns(transcriptMessages).slice(-5) : [];
-    const hostContext: [scope?: string, history?: typeof recent] = !relationshipScope ? []
-      : recent.length ? [relationshipScope, recent] : [relationshipScope];
+    const recent = canLearn ? recentSpeakingTurns(transcriptMessages) : [];
+    const scopes = canLearn ? identitySharing?.scopes.expression : undefined;
+    const hostContext: [scope?: string, history?: typeof recent, expressionScopes?: readonly string[]] = !relationshipScope ? []
+      : scopes ? [relationshipScope, recent, scopes] : recent.length ? [relationshipScope, recent] : [relationshipScope];
     const building = deps.buildPluginPromptContext?.({
       source: input.promptSource ?? "conversation",
       mode: resolvedMode,

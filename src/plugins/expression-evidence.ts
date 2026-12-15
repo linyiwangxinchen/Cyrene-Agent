@@ -1,4 +1,5 @@
 import { learnDialogue, pauseDialogueLearning, verifiedLesson, type DialogueHistory } from "./dialogue-learning";
+import { dialogueFits, type DialoguePreferences } from "./dialogue-adaptation";
 import { createHash } from "node:crypto";
 import type { PluginExpressionCue, PluginExpressionEvidence, PluginExpressionStrategy } from "./api";
 import type { PluginSource } from "./types";
@@ -30,6 +31,7 @@ export interface ExpressionContextInput {
   blockedExpressions?: readonly string[];
   /** Host-only, already recipient-filtered visible turns. Never sent to plugins. */
   history?: DialogueHistory;
+  preferences?: DialoguePreferences;
 }
 
 export interface ExpressionProviderIdentity {
@@ -151,7 +153,7 @@ export function selectExpressionContext(input: ExpressionContextInput, groups: r
   const situation = cue(input.userText);
   const candidates = groups.flatMap(({ owner, rows }) => rows.flatMap(row => {
     const item = validate(row, owner);
-    return item && !blocked.some(word => normalizeExpressionQuote([item.quote, ...item.topics, item.delivery, item.lesson?.occasion, item.lesson?.move, item.lesson?.avoid].join(" ")).includes(word)) ? [item] : [];
+    return item && dialogueFits(item.quote, item.lesson?.move ?? item.delivery, item.strategy, input.preferences) && !blocked.some(word => normalizeExpressionQuote([item.quote, ...item.topics, item.delivery, item.lesson?.occasion, item.lesson?.move, item.lesson?.avoid].join(" ")).includes(word)) ? [item] : [];
   }));
   const scored = candidates.map(item => ({
     item,
@@ -169,7 +171,7 @@ export function selectExpressionContext(input: ExpressionContextInput, groups: r
     text, evidenceKey: createHash("sha256").update(JSON.stringify([text, ...items.map(item => item.evidence).sort()])).digest("hex"),
     sourceOwners: [...new Set(items.map(item => item.ownerId))].sort(),
   });
-  const learned = learnDialogue(deduped.map(entry => entry.item), input.userText, input.history ?? [], input.use === "proactive");
+  const learned = learnDialogue(deduped.map(entry => entry.item), input.userText, input.history ?? [], input.use === "proactive", input.preferences);
   if (learned) return selection(learned.text, learned.items);
   // Paired replies can never bypass an unsuitable situation via an exact quote.
   const distinct = deduped.filter(entry => !entry.item.lesson);

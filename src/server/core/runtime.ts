@@ -211,7 +211,13 @@ export async function startHeadlessCore() {
       conversationId: id, userDataRoot: root, getSessionRecord: chatsStore.getSessionRecord, recallPlan, timeZone,
     }),
     scheduleSummaryTurn, scheduleWikiTurn, socialAtomStore: social.store,
-    buildPluginPromptContext: async (input, scope, history) => pluginPromptRegistry.build(input, input.privateCompanion && input.conversationId ? await getRelationshipStore().getVerifiedBlockedExpressions(input.conversationId, input.userText, scope) : undefined, loadGeneralSettings().conversationExpressionSources, history),
+    buildPluginPromptContext: async (input, scope, history, expressionScopes) => {
+      const policy = input.privateCompanion && input.conversationId
+        ? await getRelationshipStore().getVerifiedExpressionPolicy(input.conversationId, input.userText, scope,
+            { mode: "chat", channel: input.channel }, expressionScopes) : undefined;
+      return pluginPromptRegistry.build(input, policy?.blockedExpressions, loadGeneralSettings().conversationExpressionSources,
+        policy?.allowFeedback ? history : undefined, policy?.preferences);
+    },
     publishPluginHostEvent: (event, payload) => plugins ? plugins.publishHostEvent(event, payload) : Promise.resolve(),
     publishToolFinished: event => lifecycle.publishToolFinished(event), transcriptCompactor,
   });

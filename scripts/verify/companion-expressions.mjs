@@ -8,7 +8,8 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import WebSocket from "ws";
 import { GardenStore } from "../../extensions/bili-garden/lib/store.mjs";
-import { locateVideoExpression, rememberExpression } from "../../extensions/bili-garden/lib/expressions.mjs";
+import { writeReadingNote } from "../../extensions/tieba-garden/lib/notes.mjs";
+import { locateVideoExpression, rememberExpression, videoLesson } from "../../extensions/bili-garden/lib/expressions.mjs";
 import {
   responseBody,
   streamEvents,
@@ -35,6 +36,16 @@ rememberExpression(
   { style: "detail" },
   biliExcerpt.source,
 );
+const comments = [{ id:"601", text:"这两个节拍你挑哪个？" }, { id:"602", text:"我挑第二个，轻快。", parentId:"601" }];
+const commentReply = comments[1].text;
+const commentSample = locateVideoExpression(biliFixtureId, commentReply, { comments, commentId:"602" });
+const videoTechnique = "先亮出自己的偏好，再说让自己动心的细节";
+const lesson = videoLesson({ quote:commentReply, lesson:{
+  lead:comments[0].text, occasion:"两种选择中征求对方的偏好", move:videoTechnique, avoid:"需要按统一标准作判断时",
+}}, commentSample.source, { comments });
+assert.equal(lesson?.relation,"comment_reply");
+rememberExpression(garden, commentSample.source.url, commentReply, "比较节拍", commentSample.text,
+  { style:"detail" }, commentSample.source,{lesson});
 garden.close();
 const captured = [];
 const quote = "气泡锚点";
@@ -43,15 +54,30 @@ const liveThreadTitle = "夜景摄影讨论";
 const liveThreadQuote = "试试等日落后半小时再拍。";
 const liveThreadSummary = "建议在傍晚光线渐暗时拍夜景。";
 const importedThreadUrl = "https://tieba.baidu.com/p/12345";
-const styleHeader = "外部阅读中积累的接话方式";
-const styleTechnique = "先接住对方表达的感受或进展";
+const styleHeader = "[读对话时学到的分寸]";
+const styleTechnique = "先说自己的选择，再补一小句私心";
+const preference = "帮我挑一个配色，浅紫还是粉色？";
+const lead = "日出和日落选哪个？";
+const response = "我选日落，睡得饱。";
 const readingHeader = "近期实读的贴吧手记";
-const styleReply = "原来如此。你想从哪儿聊起？";
+const styleReply = "浅紫吧，我偏心这个。";
 
 async function seedTiebaLearning(root) {
   const pluginData = path.join(root, "plugin-data", "tieba-garden");
   const at = Date.now() - 86_400_000;
   const source = liveThreadUrl + "#post_content_456";
+  const floors = [
+    { body: liveThreadQuote, post: "456", page: 1, floor:1, origin:"forum_public" },
+    { body: lead, post: "678", page: 1, floor:2, origin:"forum_public" },
+    { body: response, post: "678", page: 1, reply:true, replyId:"679", origin:"forum_public" },
+  ];
+  const parsed = await writeReadingNote({generateText:async()=>JSON.stringify({
+    summary:liveThreadSummary, evidence:[liveThreadQuote], expressions:[{
+      turn:2, quote:response, scene:"约拍时段", style:"detail",
+      lesson:{lead, occasion:"征求另一人的个人偏好", move:styleTechnique, avoid:"需要给出客观的评判时"},
+    }],
+  })},{tid:"23456", floors},true,new AbortController().signal,at);
+  assert.equal(parsed.samples[0].lesson?.relation,"floor_reply");
   await mkdir(pluginData, { recursive: true });
   await writeFile(path.join(pluginData, "reading.json"), JSON.stringify({
     tid: "23456",
@@ -60,11 +86,11 @@ async function seedTiebaLearning(root) {
     bar: "摄影",
     at,
     imported: false,
-    floors: [{ body: liveThreadQuote, post: "456", page: 1 }],
+    floors,
     summary: liveThreadSummary,
     evidence: [{ quote: liveThreadQuote, source, post: "456" }],
     analysisStatus: "complete",
-    sampleIds: ["legacy-style"],
+    sampleIds: ["legacy-style", parsed.samples[0].id],
   }));
   await writeFile(path.join(pluginData, "expressions.json"), JSON.stringify([{
     id: "legacy-style",
@@ -75,16 +101,7 @@ async function seedTiebaLearning(root) {
     scene: "夜景摄影",
     style: "acknowledge",
     origin: { kind: "forum_public", id: "23456:post:456", unit: "23456", url: source },
-  }, {
-    id: "second-style",
-    tid: "34567",
-    quote: "你终于把那段路走完啦。",
-    source: "https://tieba.baidu.com/p/34567#post_content_678",
-    at,
-    scene: "进展与庆祝",
-    style: "acknowledge",
-    origin: { kind: "forum_public", id: "34567:post:678", unit: "34567", url: "https://tieba.baidu.com/p/34567#post_content_678" },
-  }]));
+  }, ...parsed.samples]));
 }
 
 const gateway = createServer(async (req, res) => {
@@ -567,12 +584,15 @@ try {
       await browser.close();
     }
   }
-  const everyday = await ask("chat", "周末准备做点什么？", { reply: styleReply });
+  const neutral = await ask("chat", "周末准备做点什么？");
+  assert.ok(!neutral.modelInput.includes(styleHeader) && !neutral.modelInput.includes(styleTechnique));
+  assert.doesNotMatch(neutral.modelInput,/外部阅读中积累的接话方式/);
+  const everyday = await ask("chat", preference, { reply: styleReply });
   assert.notEqual(everyday.session.id, beforeLearning.session.id);
-  assert.match(everyday.modelInput, /plugin:tieba-garden:expressions/);
+  assert.ok(!everyday.modelInput.includes(lead) && !everyday.modelInput.includes(response));
   assert.ok(everyday.modelInput.includes(styleHeader));
   assert.ok(everyday.modelInput.includes(styleTechnique));
-  assert.match(everyday.modelInput, /说话前的准备.*身份与关系.*场景与动作.*本轮接话/s);
+  assert.ok(/【这段对话】.*身份与关系.*场景与动作.*连续消息按顺序一起理解/s.test(everyday.modelInput));
   assert.ok(everyday.modelInput.includes(readingHeader));
   assert.ok(everyday.modelInput.includes(liveThreadSummary));
   for (const privateDetail of [quote, liveThreadQuote, liveThreadUrl, importedThreadUrl, "断线后的比喻"]) {
@@ -590,17 +610,22 @@ try {
   assert.ok(!optedOut.modelInput.includes(readingHeader));
 
   await panel("save", { learn: false });
-  const notLearning = await ask("chat", "周末准备做点什么？");
+  const notLearning = await ask("chat", preference);
+  assert.ok(!notLearning.modelInput.includes(styleHeader));
   assert.doesNotMatch(notLearning.modelInput, /plugin:tieba-garden:(?:expressions|readings)/);
   const requestedWhileOff = await ask("chat", "再说说你最近在贴吧看了什么？");
   assert.ok(requestedWhileOff.modelInput.includes(importedThreadUrl));
   await panel("save", { learn: true });
   await invoke("plugins:set-enabled", "bili-garden", true);
-  const biliSpeech = (await ask("chat", "阳台浇水")).modelInput;
-  assert.match(biliSpeech, /plugin:bili-garden:expressions/);
-  assert.match(biliSpeech, /顺着对方刚提到的一个具体细节接话/);
+  const biliSpeech = (await ask("chat", preference)).modelInput;
+  assert.ok(biliSpeech.includes(videoTechnique) && biliSpeech.includes(styleTechnique));
+  assert.match(biliSpeech, /几段不同对话里共有的节奏/);
+  assert.ok(!biliSpeech.includes(commentReply) && !biliSpeech.includes(comments[0].text));
   assert.doesNotMatch(biliSpeech, /花盆加班/);
   await invoke("plugins:set-enabled", "bili-garden", false);
+  const afterVideo = (await ask("chat", preference)).modelInput;
+  assert.ok(!afterVideo.includes(videoTechnique) && afterVideo.includes(styleTechnique));
+  assert.doesNotMatch(afterVideo, /几段不同对话里共有的节奏/);
   assert.doesNotMatch((await ask("chat", "阳台浇水")).modelInput, /plugin:bili-garden:expressions|花盆加班/);
   console.log(
     "PASS Bilibili SQLite expression reaches the model only while enabled",
@@ -616,20 +641,24 @@ try {
     const isolated = await ask(mode, "你最近在贴吧看了什么？");
     assert.doesNotMatch(isolated.modelInput, /plugin:tieba-garden:(?:expressions|readings)/);
     assert.ok(!isolated.modelInput.includes(liveThreadSummary));
+    assert.ok(!(await ask(mode, preference)).modelInput.includes(styleHeader));
   }
   await invoke("plugins:set-enabled", "tieba-garden", false);
-  const disabled = await ask("chat", "周末准备做点什么？");
+  const disabled = await ask("chat", preference);
+  assert.ok(!disabled.modelInput.includes(styleHeader));
   assert.doesNotMatch(disabled.modelInput, /plugin:tieba-garden:(?:expressions|readings)/);
   assert.ok(!(await graph()).nodes.some((n) => n.label === quote));
   await invoke("plugins:set-enabled", "tieba-garden", true);
-  const resumed = await ask("chat", "今天有什么想聊的？", { reply: styleReply });
+  const resumed = await ask("chat", preference, { reply: styleReply });
   assert.ok(resumed.modelInput.includes(styleHeader));
   assert.ok(!resumed.modelInput.includes(quote));
   await panel("forget", { id: newSample.id });
   assert.ok(!(await graph()).nodes.some((n) => n.label === quote));
-  assert.ok((await ask("chat", "今天有什么想聊的？")).modelInput.includes(styleHeader));
-  await panel("forget", { id: "second-style" });
-  const forgot = await ask("chat", "今天有什么想聊的？");
+  assert.ok((await ask("chat", preference)).modelInput.includes(styleHeader));
+  const paired = (await panel("state", { compact:true })).samples.find(row=>row.lesson?.move===styleTechnique);
+  assert.ok(paired);
+  await panel("forget", { id: paired.id });
+  const forgot = await ask("chat", preference);
   assert.ok(!forgot.modelInput.includes(styleHeader));
   console.log("PASS persisted Tieba style, recent reading, explicit sources and private chat isolation");
   const settings = await invoke("companion:get");

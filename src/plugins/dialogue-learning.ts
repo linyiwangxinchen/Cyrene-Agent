@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { commonTransition, dialogueFeedback, type DialoguePreferences } from "./dialogue-adaptation";
 import type { PluginExpressionEvidence } from "./api";
 
 type Lesson = NonNullable<PluginExpressionEvidence["lesson"]>;
@@ -75,7 +76,7 @@ export function pauseDialogueLearning(userText: string, history: DialogueHistory
  * consent or a corrected transcript cannot leave an invisible learned habit.
  * Topic words are deliberately absent from this model. */
 export function learnDialogue<T extends Observation>(
-  source: readonly T[], userText: string, history: DialogueHistory, proactive: boolean,
+  source: readonly T[], userText: string, history: DialogueHistory, proactive: boolean, preferences?: DialoguePreferences,
 ): { text:string; items:T[] } | undefined {
   if (!userText.trim() || userText.length > 360 || pauseDialogueLearning(userText,history)) return;
   const prior = history.slice(-5);
@@ -91,6 +92,7 @@ export function learnDialogue<T extends Observation>(
   const question = asks(userText);
   const split = breaks(userText);
   const seed = prior.map(r => r.assistant.slice(-80)).join("|") + userText;
+  const feedback = dialogueFeedback(history,classify);
   const samples = source.flatMap(item => {
     const lesson = item.lesson;
     if (!lesson || item.normalized.length < 2) return [];
@@ -105,17 +107,22 @@ export function learnDialogue<T extends Observation>(
     if (classify(avoid).some(key => wants.has(key) && !shared.includes(key))) return [];
     if (prior.some(row => normalized(row.assistant).includes(item.normalized))) return [];
     const response = rhythm(item.quote);
+    const reception = feedback(item.quote,shared);
+    if (!Number.isFinite(reception)) return [];
     if (response.question && (wants.has("leave") || priorShapes.slice(-2).filter(s => s.question).length === 2)) return [];
     const likeness = Number(shape.question === question) + Number(shape.split === split)
       + Number(Math.abs(Math.log2((userText.length+2)/(shape.size+2))) < 0.9);
     if (!shared.length && (likeness < 3 || !question && !split)) return [];
     // Fold independent observations by actual turn rhythm. A repost has
     // already been removed by quote, and a thread contributes at most one vote.
-    const form = [response.size, response.parts, response.question, shape.echo].join("/");
+    // Echoing a noun is optional. Don't split the same conversational move
+    // just because one answer referred to an option by position instead.
+    const form = [response.size, response.parts, response.question].join("/");
     const repeated = priorShapes.slice(-2).filter(r => r.size === response.size && r.parts === response.parts
       && r.question === response.question).length;
     const tie = createHash("sha256").update(seed + item.evidence).digest().readUInt16BE(0) / 65536;
-    const score = shared.length * 4 + likeness + (lesson.relation === "adjacent" ? 0 : 1)
+    const favored = Number(preferences?.length === "more" && response.size !== "short") + Number(preferences?.questions === "more" && response.question);
+    const score = shared.length * 4 + likeness + reception + favored + (lesson.relation === "adjacent" ? 0 : 1)
       + (move.length >= 10 ? 0.5 : 0) - repeated * 0.65 + tie;
     return [{ item, lesson, form, response, shared, score }];
   });
@@ -146,10 +153,12 @@ export function learnDialogue<T extends Observation>(
   const patterns = distinct.slice(0,2).map(({lesson})=>({
     对方的用意:lesson.occasion, 接话的选择:lesson.move, 不适合:lesson.avoid,
   }));
+  const transition = commonTransition(distinct.slice(0,4).map(s=>({quote:s.item.quote,leadSize:s.lesson.shape.size})));
   const cadence = [
     response.size === "short" ? "很短" : response.size === "medium" ? "一句左右" : "稍展开",
     response.parts === 1 ? "一口气说完" : response.parts === 2 ? "中间只转一次" : "有几处停顿",
-    first.lesson.shape.echo ? "顺手借对方刚说过的一个词" : "",
+    transition,
+    distinct.filter(s=>s.lesson.shape.echo).length >= Math.ceil(distinct.length*.75) ? "顺手借对方刚说过的一个词" : "",
     response.question ? "留一个真想知道的问题" : "说到自己那一点就停",
   ].filter(Boolean).join("，");
   const text = [

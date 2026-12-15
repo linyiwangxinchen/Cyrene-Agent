@@ -144,7 +144,7 @@ export async function verifyDesktop(profile, captured, { seedTiebaLearning, live
           stopListening();
         }
       }
-      const everyday = await ask("周末准备做点什么？ DESKTOP_STYLE_CHECK");
+      const everyday = await ask("帮我挑一个配色，浅紫还是粉色？ DESKTOP_STYLE_CHECK");
       const explicit = await ask("你最近在贴吧看了什么？ DESKTOP_READING_CHECK");
       await window.browserPanel.setBounds({ x: 0, y: 0, width: 500, height: 440 });
       const navigation = await window.browserPanel.navigate(browserFixtureUrl);
@@ -216,7 +216,8 @@ export async function verifyDesktop(profile, captured, { seedTiebaLearning, live
       return JSON.stringify([body.instructions, body.input ?? body.messages]);
     };
     const everyday = inputs("DESKTOP_STYLE_CHECK");
-    assert.match(everyday, /plugin:tieba-garden:expressions/);
+    assert.match(everyday, /先说自己的选择，再补一小句私心/);
+    assert.doesNotMatch(everyday, /日出和日落选哪个|我选日落，睡得饱/);
     assert.ok(everyday.includes(styleHeader));
     assert.doesNotMatch(everyday, /气泡锚点|tieba\.baidu\.com/);
     assert.ok(!everyday.includes(liveThreadQuote));

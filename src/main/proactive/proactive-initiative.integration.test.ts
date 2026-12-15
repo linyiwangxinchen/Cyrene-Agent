@@ -34,6 +34,7 @@ vi.mock("../prompts/prompt-loader", () => ({ loadPromptFile: () => "" }));
 vi.mock("../persona/persona-spec", () => ({ buildPersonaContractPrompt: () => "测试人格" }));
 vi.mock("../relationship/relationship-log", () => ({
   getRelationshipStore: () => ({ getControls: () => ({ revision: 1, paused: mocks.paused }), getContinuity:mocks.continuity,
+    getVerifiedExpressionPolicy: async () => ({ preferences:{}, blockedExpressions:[], style:[] }),
     snapshot: async () => ({ revision: 1, relationship: { paused: mocks.paused, innerLifeEnabled: true, proactiveLifeEnabled: true, recordHistory:true,
       sharedGoals: [], milestones: [] }, followups: [] }) }),
   buildRelationshipContext: async () => "", recordCompanionEvent: async () => undefined,

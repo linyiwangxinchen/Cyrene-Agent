@@ -45,6 +45,24 @@ describe("CTA-backed companion learning", () => {
   const raw = () => JSON.parse(derived(database => database.prepare("SELECT body FROM companion_state").get()!.body) as string);
   const context = (conversationId = "first") => store.buildContext(conversationId, true, "继续聊", true);
 
+  it("filters outside expression examples with the current recipient's verified preferences", async () => {
+    const source = await accept("less", "以后少问我问题");
+    const style = (text = "", id = "first", scope = "owner") =>
+      store.getVerifiedExpressionPolicy(id, text, scope, { mode: "chat" });
+    expect((await style()).preferences).toEqual({ questions: "less" });
+    expect((await style()).style.join("")).toContain("少用问句");
+    expect((await style("这次多问我一点")).preferences).toEqual({ questions: "more" });
+    expect((await style()).preferences).toEqual({ questions: "less" });
+    expect((await style("", "second")).preferences).toEqual({});
+    expect((await style("", "first", "peer:" + "a".repeat(64))).preferences).toEqual({});
+    await edit(source);
+    expect((await style()).preferences).toEqual({});
+    expect((await style()).allowFeedback).toBe(true);
+    await store.updatePreferences({ learnConversationStyle:false });
+    expect((await style()).allowFeedback).toBe(false);
+    expect((await style("这次少问我问题")).preferences).toEqual({ questions: "less" });
+  });
+
   it("returns only exact typed expression sources in the supplied identity scopes", async () => {
     await store.updatePreferences({ learnPrivateExpressions: true });
     const preference = await accept("preference", "以后微信里倾诉时回复短一点", "owner-preference");

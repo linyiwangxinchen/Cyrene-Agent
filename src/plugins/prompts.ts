@@ -29,7 +29,7 @@ interface PromptEntry {
 export interface PluginPromptRegistry {
   register(ownerId: string, provider: PluginPromptProvider, signal: AbortSignal, source?: PluginSource, isReady?: () => boolean): void;
   unregister(ownerId: string, providerId: string): boolean;
-  build(input: PluginPromptBuildInput, blockedExpressions?: readonly string[], expressionOwners?: readonly string[], history?: ExpressionContextInput["history"]): Promise<string>;
+  build(input: PluginPromptBuildInput, blockedExpressions?: readonly string[], expressionOwners?: readonly string[], history?: ExpressionContextInput["history"], preferences?: ExpressionContextInput["preferences"]): Promise<string>;
   buildExpressionContext(input: ExpressionContextInput): Promise<string>;
   selectExpressionContext(input: ExpressionContextInput): Promise<ExpressionContextSelection | undefined>;
   hasExpressionProvider(ownerId: string): boolean;
@@ -179,7 +179,7 @@ export function createPluginPromptRegistry(): PluginPromptRegistry {
       startupReady = ready;
     },
 
-    async build(input, blockedExpressions = [], expressionOwners, history) {
+    async build(input, blockedExpressions = [], expressionOwners, history, preferences) {
       // Provider 可在 register() 的异步尾部才登记，必须先完成发现与激活。
       // 插件激活期间的无头请求只读取已运行的 Provider，避免等待自身或相互等待。
       if (startupReady && input.source !== "plugin-agent") await startupReady;
@@ -200,7 +200,7 @@ export function createPluginPromptRegistry(): PluginPromptRegistry {
       const [contents, expressionContext] = await Promise.all([
         Promise.all(snapshot.map((entry) => resolveProvider(entry, input, isExpressionBlocked))),
         input.source === "conversation" && input.privateCompanion
-          ? buildExpressionContext({ use: "conversation", userText: input.userText, blockedExpressions, allowedOwners: expressionOwners, history }) : "",
+          ? buildExpressionContext({ use: "conversation", userText: input.userText, blockedExpressions, allowedOwners: expressionOwners, history, preferences }) : "",
       ]);
       const blocks: string[] = expressionContext ? [expressionContext] : [];
       let totalChars = expressionContext.length;

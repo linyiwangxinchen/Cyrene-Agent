@@ -124,7 +124,7 @@ export interface AgentRuntimeDeps {
   buildSummaryMemoryContext?: BuildOptionsDeps["buildSummaryMemoryContext"];
   scheduleSummaryTurn?: (input: Parameters<typeof scheduleSummaryTurn>[0]) => void;
   scheduleWikiTurn?: (input: Parameters<typeof scheduleWikiTurn>[0]) => void;
-  buildPluginPromptContext: (input: PluginPromptBuildInput, speechScope?: string, history?: import("../../plugins/dialogue-learning").DialogueHistory) => Promise<string>;
+  buildPluginPromptContext: (input: PluginPromptBuildInput, speechScope?: string, history?: import("../../plugins/dialogue-learning").DialogueHistory, expressionScopes?: readonly string[]) => Promise<string>;
   publishPluginHostEvent: <T>(event: string, payload: T) => Promise<void>;
   /** 工具完成事件发布入口；缺省不发布（早期装配与测试场景）。 */
   publishToolFinished?: (event: ToolFinishedInput) => void;

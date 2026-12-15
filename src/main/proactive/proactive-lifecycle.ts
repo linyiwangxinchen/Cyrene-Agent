@@ -405,18 +405,26 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
 
   const memorySettingsChanged = () => generationMemoryVersion !== undefined && generationMemoryVersion !== getMemoryModeVersion();
 
-  async function selectProactiveExpression(query: string, context: ProactiveDeliveryContext, target: ProactiveDeliveryTarget) {
-    const allowedOwners = options.loadGeneralSettings().proactiveExpressionSources;
-    if (!allowedOwners?.length) return Promise.resolve(undefined);
+  async function proactiveStyle(conversationId: string | undefined, context: ProactiveDeliveryContext, target: ProactiveDeliveryTarget) {
     const scope = target === "local" ? "owner" : context.recipientScope;
-    const blockedExpressions = scope && context.conversationId
-      ? await getRelationshipStore().getVerifiedBlockedExpressions(context.conversationId, "", scope) : undefined;
-    return pluginPromptRegistry.selectExpressionContext({ use: "proactive", userText: query, allowedOwners, blockedExpressions });
+    if (!scope || !conversationId) return;
+    return getRelationshipStore().getVerifiedExpressionPolicy(conversationId, "", scope,
+      { mode: "chat", channel: target === "local" ? undefined : target });
+  }
+
+  async function selectProactiveExpression(query: string, style: Awaited<ReturnType<typeof proactiveStyle>>) {
+    const allowedOwners = options.loadGeneralSettings().proactiveExpressionSources;
+    if (!allowedOwners?.length) return;
+    return pluginPromptRegistry.selectExpressionContext({
+      use: "proactive", userText: query, allowedOwners, blockedExpressions: style?.blockedExpressions, preferences: style?.preferences,
+    });
   }
 
   async function frozenExpressionIsCurrent(context: ProactiveDeliveryContext | undefined, target: ProactiveDeliveryTarget): Promise<boolean> {
     if (!context?.expression) return true;
-    const current = await selectProactiveExpression(context.expression.query, context, target);
+    const local = target === "local" && !context.conversationId ? await getProactiveHistories() : undefined;
+    const style = await proactiveStyle(context.conversationId ?? (local?.careAllowed ? local.conversationId : undefined), context, target);
+    const current = await selectProactiveExpression(context.expression.query, style);
     return current?.evidenceKey === context.expression.evidenceKey;
   }
 
@@ -454,8 +462,10 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
       buildAlwaysOnContext(retrievalQuery, histories.ordinary.map((turn) => ({ role: turn.role, content: turn.content }))).catch(() => ""),
       buildMemoryInjection(retrievalQuery, fact => mentionCandidates.push(fact), resolveChatContextTimezone(loadUserProfile().timezone)).catch(() => ""),
     ]);
-    const relationshipContext = target === "local"
+    const style = histories.careAllowed ? await proactiveStyle(histories.conversationId, generationDeliveryContext, target) : undefined;
+    const baseRelationship = target === "local"
       ? await buildRelationshipContext(historyTarget?.conversationId ?? historyTarget?.sessionId ?? "proactive-local", true, undefined, false, false) : "";
+    const relationshipContext = [baseRelationship, ...(style?.style ?? [])].filter(Boolean).join("\n");
     const state = loadProactiveState();
     const snapshot = getProactiveRuntimeSnapshot();
     generationDeliveryContext.composedAt = snapshot.now;
@@ -472,7 +482,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
       ...histories, now: snapshot.now, localHour: snapshot.localHour, unanswered: state.unansweredCount,
       questionsToday: state.dailyMessageDate === snapshot.localDate ? state.dailyQuestionCount ?? 0 : 0,
     }) : undefined;
-    const replyBurden = presence && !cue?.allowQuestion ? "none" : candidate.replyBurden;
+    const replyBurden = presence && (!cue?.allowQuestion || style?.preferences.questions === "less") ? "none" : candidate.replyBurden;
     const direction = openingDirection(histories.proactive, snapshot.now, cue);
     generationDeliveryContext.timezone = snapshot.timezone;
     const memoryConversationId = histories.conversationId ?? historyTarget?.conversationId;
@@ -498,7 +508,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
     const channelSystem = target === "local" ? "" : buildChannelSystem(target as RelationshipChannel);
     const conversationStyle = cue?.playful ? "私聊 接梗 打趣 玩笑" : cue ? "日常聊天 分享兴趣 接话" : "日常聊天 接话";
     const expressionQuery = [conversationStyle, moment?.bilibiliVideo?.title].filter(Boolean).join(" ").slice(0, 300);
-    const expression = await selectProactiveExpression(expressionQuery, generationDeliveryContext, target);
+    const expression = await selectProactiveExpression(expressionQuery, style);
     if (expression) generationDeliveryContext.expression = { query: expressionQuery, evidenceKey: expression.evidenceKey };
     const composeHistory = conversationExamples(histories.ordinary, histories.proactive, snapshot.now);
     generationShares.compose = {

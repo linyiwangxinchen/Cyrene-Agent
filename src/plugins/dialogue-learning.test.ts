@@ -74,6 +74,38 @@ describe("跨场景对话学习",()=>{
     expect(await setup([tamper],[]).registry.build(chat)).toBe("");
     expect(await setup([{...taste,source:{...taste.source,kind:"imported_excerpt"}}],[]).registry.build(chat)).toBe("");
   });
+  it("对相同接法宽容少量字面的变化，不把偶然复用的名词提升为通用节奏",async()=>{
+    const alternate={...video,lesson:{...video.lesson!,shape:{...video.lesson!.shape,echo:false}}};
+    const {registry}=setup([taste],[alternate]);
+    const actual=await registry.build(chat);
+    expect(actual).toContain("几段不同对话里共有的节奏");
+    expect(actual).not.toContain("顺手借");
+  });
+
+  it("个人要求先于其他人的示范，个人信息不进入插件",async()=>{
+    const asking = {...taste, quote:"你猜我选哪一个？"};
+    const {registry,list}=setup([asking],[]);
+    expect(await registry.build(chat)).toContain("留一个真想知道的问题");
+    expect(await registry.build(chat,[],undefined,[],{questions:"less"})).toBe("");
+    expect(list.mock.calls.at(-1)).toEqual([{signal:expect.any(AbortSignal),limit:500}]);
+    const literal = {...asking,lesson:undefined,topics:["帮我挑一个配色，浅紫还是粉色"]};
+    expect(await setup([literal],[]).registry.build(chat,[],undefined,[],{questions:"less"})).toBe("");
+  });
+
+  it("从多篇文章里接话先后发生的变化学习语序，不合意的表达自然退出",async()=>{
+    const first = {...taste,quote:"我坐后排，清静。"};
+    const second = {...video,quote:"我想留白，耐看。"};
+    const {registry}=setup([first],[second]);
+    expect(await registry.build(chat)).toContain("先亮自己的选择，再补一句缘由");
+    const peer={user:"你更喜欢哪件衣服？",assistant:"我挑蓝色，显白。"};
+    const history=[peer,{user:"这种说法好尬",assistant:"嗯。"},
+      {user:"聊聊别的",assistant:"好呀"},{user:"哎",assistant:"嗯"},{user:"嗨",assistant:"嗨"}];
+    expect(await registry.build(chat,[],undefined,history)).toBe("");
+    const restored = history.filter(row=>row.user!=="这种说法好尬");
+    expect(await registry.build(chat,[],undefined,restored)).toContain("先亮自己的选择");
+    expect(await registry.build(chat,[],undefined,[{...peer,user:"终于过啦！"},...history.slice(1)])).toContain("先亮自己的选择");
+  });
+
   it("用户拒绝、正在求助或反复提问时不套聊天习惯",async()=>{
     const {registry}=setup();
     for (const text of ["很难过，帮我挑一个配色","帮我挑一个配色，严肃点","我才出院还要住院，选哪个？","先帮我写个脚本，哪个好看？"])

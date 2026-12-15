@@ -321,6 +321,25 @@ function preferenceApplies(choice: CompanionPreferenceChoice, current: Companion
     || (scene === "chat" && current.mode === "chat");
 }
 
+function applicableStyle(
+  data: RelationshipLogData, conversationId: string, speechScope: string, request: string,
+  preferenceContext: CompanionPreferenceContext, expressionScopes: readonly string[] = [speechScope],
+) {
+  const rel = data.relationshipState;
+  if (!rel.recordHistory || rel.paused || rel.learnConversationStyle === false) return [];
+  const situation = currentCompanionSituation(request);
+  const currentTopics = new Set(classifyCurrentCompanionFeedback(request).filter(item => preferenceApplies(item, preferenceContext, situation)).map(item => item.topic));
+  const share = !!rel.learnPrivateExpressions || expressionScopes.some(scope => scope !== speechScope);
+  const scopedFeedback = currentPreferenceEvidence(data, share).filter(item => item.speechScope
+    ? expressionScopes.includes(item.speechScope) && (share || item.conversationId === conversationId)
+    : speechScope === "owner" && expressionScopes.includes("owner") && item.conversationId === conversationId);
+  const applicable = learnedPreferences(scopedFeedback, share).filter(item => !currentTopics.has(item.topic) && preferenceApplies(item, preferenceContext, situation));
+  const specificity = (item: CompanionLearnedPreference) => (item.situation ? 4 : 0)
+    + (!item.context || item.context === "all" ? 0 : item.context === "wechat" || item.context === "qq" ? 2 : 1);
+  applicable.sort((a, b) => specificity(b) - specificity(a) || b.updatedAt - a.updatedAt);
+  return applicable.filter((item, index) => applicable.findIndex(other => other.topic === item.topic) === index);
+}
+
 function learnedStyle(choice: CompanionLearnedPreference): string {
   if (choice.direction !== "more") return LEARNED_STYLE[choice.topic];
   const styles: Record<CompanionLearningTopic, string> = {
@@ -1002,6 +1021,28 @@ export class RelationshipLogStore {
     const { data } = await this.verifiedLearning();
     return this.blockedExpressionsFrom(data, conversationId, current, scope);
   }
+  /** Only the host sees this policy. Reuse authenticated, still-active evidence from this recipient. */
+  async getVerifiedExpressionPolicy(conversationId: string, current: string, scope = "owner",
+    context: CompanionPreferenceContext = {}, expressionScopes?: readonly string[]) {
+    const { data } = await this.verifiedLearning();
+    const preferences: Partial<Record<CompanionLearningTopic, "less" | "more">> = {};
+    const saved = applicableStyle(data, conversationId, scope, current, context, expressionScopes);
+    for (const item of saved) preferences[item.topic] = item.direction ?? "less";
+    // A request in the current turn takes precedence, including a temporary one.
+    const situation = currentCompanionSituation(current);
+    for (const item of classifyCurrentCompanionFeedback(current)) {
+      if (preferenceApplies(item, context, situation) && item.preference === "prefer") {
+        preferences[item.topic] = item.direction ?? "less";
+      }
+    }
+    return {
+      preferences,
+      allowFeedback: data.relationshipState.recordHistory && !data.relationshipState.paused
+        && data.relationshipState.learnConversationStyle !== false,
+      blockedExpressions: this.blockedExpressionsFrom(data, conversationId, current, scope),
+      style: saved.map(learnedStyle),
+    };
+  }
   private blockedExpressionsFrom(data: RelationshipLogData, conversationId: string, current: string, scope: string) {
     const relevant = data.relationshipState.recordHistory && !data.relationshipState.paused ? data.speech.filter(row => row.scope === scope
       && (data.relationshipState.learnPrivateExpressions || row.conversationId === conversationId)) : [];
@@ -1482,22 +1523,12 @@ export class RelationshipLogStore {
     if (replyHint) lines.push("【本轮语气参考】", "这是从这一条消息自动识别的线索，可能误判。以对方原话、原话说的时间和明确要求为准。只调整接话方式，省去给对方贴标签。", replyHint);
     if (useLearnedStyle && conversationId && rel.recordHistory && rel.learnConversationStyle !== false) {
       const request = preferenceContext.currentUserText ?? currentUserText ?? "";
-      const situation = currentCompanionSituation(request);
-      const currentTopics = new Set(classifyCurrentCompanionFeedback(request).filter(item => preferenceApplies(item, preferenceContext, situation)).map(item => item.topic));
-      const share = !!rel.learnPrivateExpressions || Boolean(identityScopes && expressionScopes.some(scope => scope !== speechScope));
-      const scopedFeedback = currentPreferenceEvidence(data, share).filter(item => item.speechScope
-        ? expressionScopes.includes(item.speechScope) && (share || item.conversationId === conversationId)
-        : speechScope === "owner" && expressionScopes.includes("owner") && item.conversationId === conversationId);
-      const applicable = learnedPreferences(scopedFeedback, share).filter(item => !currentTopics.has(item.topic) && preferenceApplies(item, preferenceContext, situation));
-      const specificity = (item: CompanionLearnedPreference) => (item.situation ? 4 : 0)
-        + (!item.context || item.context === "all" ? 0 : item.context === "wechat" || item.context === "qq" ? 2 : 1);
-      applicable.sort((a, b) => specificity(b) - specificity(a) || b.updatedAt - a.updatedAt);
-      const preferences = applicable.filter((item, index) => applicable.findIndex(other => other.topic === item.topic) === index);
+      const preferences = applicableStyle(data, conversationId, speechScope, request, preferenceContext, expressionScopes);
       for (const { updatedAt: _at, ...preference } of preferences) {
         onReference?.({ kind: "preference", ...preference });
       }
       const style = preferences.map(learnedStyle);
-      if (style.length) lines.push(share ? "【你们平常聊天的表达习惯】" : "【这段私聊的表达习惯】", "仅在合适时沿用。按对方这一轮明确的要求和相处边界接话。", ...style);
+      if (style.length) lines.push(!!rel.learnPrivateExpressions || expressionScopes.some(scope => scope !== speechScope) ? "【你们平常聊天的表达习惯】" : "【这段私聊的表达习惯】", "仅在合适时沿用。按对方这一轮明确的要求和相处边界接话。", ...style);
     }
     if (ownerContext && rel.sharedGoals.length) lines.push(`聊到相关事情时可以参考这些共同目标，进度按已知事实说：${JSON.stringify(rel.sharedGoals)}`);
     if (ownerContext && rel.milestones.length) lines.push(`只在时机或话题合适时提起这些由对方指定的日子：${JSON.stringify(rel.milestones)}`);
