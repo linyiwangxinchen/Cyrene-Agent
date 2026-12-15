@@ -252,6 +252,28 @@
     "removeAttachment": "Remove attachment",
     "statusSent": "Email sent"
   },
+  "workProgress": {
+    "summary": "Run progress",
+    "count": "{{rounds}} rounds · {{calls}} tool requests",
+    "changed": "{{prefix}}{{count}} files changed",
+    "read": "Read back {{count}}",
+    "failedCount": "{{count}} failed",
+    "skipped": "{{count}} skipped or reused",
+    "unknown": "{{count}} unconfirmed",
+    "corrections": "Adjusted {{count}} times",
+    "change_approach": "Trying a different approach",
+    "review_blocker": "Checking what’s blocking progress",
+    "stopped": "Stopped repeated calls",
+    "passed": "Command exited normally",
+    "failed": "Failed",
+    "stale": "Recheck needed",
+    "incomplete": "Incomplete result",
+    "test": "Test",
+    "typecheck": "Type check",
+    "lint": "Lint",
+    "build": "Build",
+    "help": "Based on this run’s tool results. A read or normal exit alone cannot establish correctness."
+  },
   "messageList": {
     "commandTerminalTitle": "Terminal output",
     "toolOutputTerminalTitle": "Tool output",

@@ -252,6 +252,28 @@
     "removeAttachment": "添付ファイルを削除",
     "statusSent": "メールを送信しました"
   },
+  "workProgress": {
+    "summary": "処理状況",
+    "count": "{{rounds}} ラウンド · ツール要求 {{calls}} 件",
+    "changed": "変更ファイル {{prefix}}{{count}} 件",
+    "read": "変更後に {{count}} 件を確認",
+    "failedCount": "失敗 {{count}} 件",
+    "skipped": "未実行または再利用 {{count}} 件",
+    "unknown": "結果不明 {{count}} 件",
+    "corrections": "方針を {{count}} 回調整",
+    "change_approach": "別の方法を試しています",
+    "review_blocker": "進まない原因を確認中",
+    "stopped": "繰り返し呼び出しを停止",
+    "passed": "コマンド正常終了",
+    "failed": "失敗",
+    "stale": "要再確認",
+    "incomplete": "結果が不完全",
+    "test": "テスト",
+    "typecheck": "型チェック",
+    "lint": "静的解析",
+    "build": "ビルド",
+    "help": "今回のツール結果です。読み込みや正常終了だけでは内容の正しさを保証できません。"
+  },
   "messageList": {
     "commandTerminalTitle": "ターミナル出力",
     "toolOutputTerminalTitle": "ツール出力",

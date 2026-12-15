@@ -56,6 +56,8 @@ import { emitContextUsage, emitCacheDiagnostic } from "./harness-observability";
 import { StreamController } from "./stream-controller";
 import { TimeoutClock } from "./timeout-clock";
 import { buildCurrentTodoNotebookContext } from "./todo-working-notebook";
+import { createWorkSupervisor, closeWorkRound, compactWorkNotes } from "./work-coordination";
+import { requestsMonitoring, type WorkSupervisor } from "./work-supervisor";
 import { buildTaskContinuityContext } from "./task-continuity";
 import { appendInternalTranscriptMessage, createInternalTranscriptMessage } from "./internal-transcript";
 import { TranscriptWriteError } from "../transcript-sink";
@@ -82,6 +84,7 @@ export interface HarnessRun {
   input: HarnessInput;
   config: HarnessConfig;
   state: AgentState;
+  supervisor?: WorkSupervisor;
   clock: TimeoutClock;
   streamController: StreamController;
   /** 模型可见的完整工具清单（registry + harness built-in）。
@@ -162,9 +165,25 @@ export async function runCyreneHarness(input: HarnessInput): Promise<HarnessResu
     }
 
     if (input.pollShellCompletions) {
-      try { run.messages.push(...await input.pollShellCompletions()); }
+      try {
+        const completed = await input.pollShellCompletions();
+        if (completed.length) run.supervisor?.resetLoop();
+        run.messages.push(...completed);
+      }
       catch (error) { return finishRun(run, `后台任务通知提交失败：${errorMessage(error)}`, true, "error"); }
       if (input.signal?.aborted) return cancelledResult(run);
+    }
+    if (run.supervisor?.shouldStop) {
+      // A queued instruction or a completed job always gets priority over the loop guard.
+      if (generation?.aborted || steering?.writing) continue;
+      steering?.close();
+      input.onEvent?.({ type: "work_progress", progress: run.supervisor.snapshot(run.state.uncertainEffects.length) });
+      const reply = run.supervisor.stopMessage(run.state.uncertainEffects.length);
+      input.onEvent?.({ type: "final_answer", content: reply });
+      return {
+        ...finishRun(run, reply, true, "error"),
+        terminal: { status: "runtime_error", reason: "E_NO_TOOL_PROGRESS", externalEffectsMayContinue: true },
+      };
     }
     const promptLayers = buildRoundPromptLayers(run);
     const roundId = `round-${run.rounds}`;
@@ -335,6 +354,7 @@ export async function runCyreneHarness(input: HarnessInput): Promise<HarnessResu
         return finishRun(run, `工具执行异常：${errorMsg}`, true, "error");
       }
       if (outcome === "cancelled") return cancelledResult(run);
+      closeWorkRound(run);
       input.onEvent?.({ type: "round_end", roundId });
       run.rounds++;
       continue;
@@ -379,6 +399,7 @@ export async function runCyreneHarness(input: HarnessInput): Promise<HarnessResu
         input.onEvent?.({ type: "progress_text", content: intermediate });
       }
       if (endAdjustments.length) applyRunAdjustments(run, endAdjustments);
+      if (completions.length) run.supervisor?.resetLoop();
       run.messages.push(...completions);
       // 本轮模型已产出回复且运行未结束：按工具轮口径推进轮次，
       // 让下一轮拿到新 roundId，轮次上限也能正确计数
@@ -401,6 +422,7 @@ export async function runCyreneHarness(input: HarnessInput): Promise<HarnessResu
 
 /** 工具结果已完整提交后追加插话，下一轮使用新的助手展示分组。 */
 function applyRunAdjustments(run: HarnessRun, adjustments: RunAdjustmentMessage[]): void {
+  run.supervisor?.resetLoop(requestsMonitoring(adjustments.at(-1)?.rawContent));
   for (const adjustment of adjustments) run.messages.push({ role: "user", content: adjustment.rawContent });
   const assistantMessageId = `${run.input.runId ?? "harness-run"}:adjust:${adjustments.at(-1)!.id}`;
   run.input.assistantTurnId = assistantMessageId;
@@ -512,6 +534,7 @@ function createRun(input: HarnessInput): HarnessRun {
 
   run = {
     input,
+    supervisor: createWorkSupervisor(input),
     config,
     state,
     clock: new TimeoutClock(config.totalTimeoutMs, config.userWaitTimeoutMs),
@@ -719,14 +742,15 @@ async function runCompaction(run: HarnessRun, promptLayers: PromptLayers, budget
   const messageCountBefore = run.messages.length;
   let retainTokens = Math.floor(config.contextWindowTokens * config.compactionRetainRatio);
   // 运行时环境等内部事实不属于会话历史；压缩后继续供本轮使用。
-  const transientMessages = run.messages.filter((message) => message.visibility === "internal"
+  const runtimeMessages = run.messages.filter((message) => message.visibility === "internal"
     && message.role === "user"
     && message.internal?.runId === (input.runId ?? "harness-run"));
   const durableCompaction = Boolean(input.compactTranscript && input.transcriptSink);
+  const transientMessages = durableCompaction ? compactWorkNotes(run, runtimeMessages) : runtimeMessages;
   const canDefer = budget.estimatedInput <= budget.usableInputBudget;
   let prefixEnd: ChatMessage | undefined;
   if (durableCompaction || !canDefer) {
-    const history = durableCompaction ? run.messages.filter((message) => !transientMessages.includes(message)) : run.messages;
+    const history = durableCompaction ? run.messages.filter((message) => !runtimeMessages.includes(message)) : run.messages;
     if (canDefer && findSafeCutPointForRetainedTokens(history, 1, messageOrigin) === 0) return;
     retainTokens = resolveCompactionRetainTokens({
       messages: history,

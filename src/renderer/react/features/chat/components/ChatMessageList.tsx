@@ -11,6 +11,8 @@ import type { ContextUsageSnapshot } from "../../../../../shared/context-usage";
 import type { CacheDiagnostic } from "../../../../../shared/cache-diagnostic";
 import type { GeneratedImageAttachment } from "../../../../../shared/generated-image";
 import type { MailDraftCardData } from "../../../../../shared/mail-draft-card";
+import type { WorkProgress } from "../../../../../shared/work-progress";
+import { WorkProgressSummary } from "./WorkProgressSummary";
 import type { ModelRetryStatus } from "../../../../../shared/model-retry";
 import thinkingMoodUrl from "../../../assets/status-moods/思考中.png?url";
 import completedThinkingMoodUrl from "../../../assets/status-moods/提醒.png?url";
@@ -82,6 +84,7 @@ export interface ChatMessageItem {
   waitingForFirstEvent?: boolean;
   /** 当前请求重试状态，只作为界面临时状态，不持久化。 */
   modelRetry?: ModelRetryStatus | null;
+  workProgress?: WorkProgress;
   /** UI-only. Do not feed provider text to Markdown, TTS, checkpoints or model history. */
   providerError?: { message: string; status?: number };
   ttsCacheKey?: string;
@@ -118,6 +121,7 @@ interface RunMessageDisplay {
   activity: RunActivityRecord;
   stage?: AgentRunStage;
   modelRetry?: ModelRetryStatus | null;
+  workProgress?: WorkProgress;
   taskPlan?: TaskPlanPresentation;
 }
 
@@ -759,6 +763,7 @@ function RunActivityContent({
   stage,
   taskPlan,
   modelRetry,
+  workProgress,
   continuation = false,
   detailLive,
   expanded,
@@ -776,6 +781,7 @@ function RunActivityContent({
   stage?: AgentRunStage;
   taskPlan?: TaskPlanPresentation;
   modelRetry?: ModelRetryStatus | null;
+  workProgress?: WorkProgress;
   continuation?: boolean;
   detailLive?: boolean;
   expanded: boolean;
@@ -822,6 +828,7 @@ function RunActivityContent({
           <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.75" />
         </svg>
       </button>}
+      {!continuation && workProgress && <WorkProgressSummary progress={workProgress} expanded={expanded} active={snapshot.processing} />}
       {expanded && (
         <div className="cy-run-activity__expanded" id={`${activityId}-details`}>
           {!continuation && taskPlan && <TaskPlanCard plan={taskPlan} />}
@@ -1245,6 +1252,7 @@ function createRoles(
         runStage?: AgentRunStage;
         taskPlan?: TaskPlanPresentation;
         modelRetry?: ModelRetryStatus | null;
+        workProgress?: WorkProgress;
       };
     }) => {
       const activityId = info.extraInfo?.activityId;
@@ -1264,6 +1272,7 @@ function createRoles(
           stage={info.extraInfo?.runStage}
           taskPlan={info.extraInfo?.taskPlan}
           modelRetry={info.extraInfo?.modelRetry}
+          workProgress={info.extraInfo?.workProgress}
           continuation={info.extraInfo?.continuation}
           detailLive={info.extraInfo?.detailLive}
           expanded={resolveRunActivityExpanded(reasoningExpanded, rootActivityId, activity)}
@@ -1425,6 +1434,7 @@ function convertMessage(message: ChatMessageItem, enabledStickers: readonly Enab
         runStage: display ? display.stage : message.runStage,
         taskPlan: display ? display.taskPlan : message.taskPlan,
         modelRetry: display ? display.modelRetry : message.modelRetry,
+        workProgress: display ? display.workProgress : message.workProgress,
       },
     });
   };
@@ -1527,15 +1537,16 @@ function projectRunMessage(
   const last = message === latest;
   const stage = continuation ? undefined : latest.runStage;
   const modelRetry = continuation ? undefined : latest.modelRetry;
+  const workProgress = continuation ? undefined : latest.workProgress;
   const taskPlan = continuation ? undefined : latest.taskPlan ?? root.taskPlan;
   const previous = cache.byRunMessage.get(message);
   const display = previous?.message.runDisplay;
   if (previous?.sourceActivity === sourceActivity && display?.rootId === root.id
     && display.activity.startedAt === root.runActivity!.startedAt
     && display.continuation === continuation && display.last === last && display.stage === stage
-    && display.modelRetry === modelRetry && display.taskPlan === taskPlan) return previous.message;
+    && display.modelRetry === modelRetry && display.workProgress === workProgress && display.taskPlan === taskPlan) return previous.message;
   const projected: ChatMessageItem = { ...message, runDisplay: {
-    rootId: root.id, continuation, last, stage, modelRetry, taskPlan,
+    rootId: root.id, continuation, last, stage, modelRetry, workProgress, taskPlan,
     activity: sourceActivity.startedAt === root.runActivity!.startedAt
       ? sourceActivity : { ...sourceActivity, startedAt: root.runActivity!.startedAt },
   } };

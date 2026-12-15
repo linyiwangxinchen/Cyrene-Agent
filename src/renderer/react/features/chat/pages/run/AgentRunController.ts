@@ -19,6 +19,7 @@ import type { TodoItem } from "../../../../../../shared/todo-types";
 import { normalizeMailDraftCardData, type MailDraftCardData } from "../../../../../../shared/mail-draft-card";
 import { isModelFailureInfo, type ModelFailureInfo } from "../../../../../../shared/model-error";
 import { modelFailureCategoryKey, modelFailureRuntimeCode } from "../../model-failure-presentation";
+import { parseWorkProgress, type WorkProgress } from "../../../../../../shared/work-progress";
 import type { ModelRetryStatus } from "../../../../../../shared/model-retry";
 import type { ChatMessageItem } from "../../components/ChatMessageList";
 import { formatBrowserElementSelection } from "../../../../../../shared/browser-panel-types";
@@ -328,6 +329,7 @@ export class AgentRunController {
   /** 上下文容量快照：preRequest 每轮实时覆盖（纯内存），terminal 随 checkpoint 落盘。 */
   private contextUsage: ContextUsageSnapshot | undefined;
   /** 缓存结构诊断只保留在当前运行内，禁止进入会话正文或持久化轨迹。 */
+  private workProgress?: WorkProgress;
   private cacheDiagnostic: CacheDiagnostic | undefined;
   private assistantAt = 0;
   private checkpointTimer: number | undefined;
@@ -1221,6 +1223,7 @@ export class AgentRunController {
       id: this.input.assistantId, role: "assistant", content: "", loading: true,
       waitingForFirstEvent: true, streaming: false, responseStarted: false, runId: active?.runId,
       runActivity: this.runActivity ? { ...this.runActivity } : undefined,
+      ...(this.workProgress ? { workProgress: { ...this.workProgress, intervention: undefined } } : {}),
       runStage: { kind: "understanding" },
     }]);
     for (const user of users) this.deps.host.patchMessage(this.input.sessionId, user.id, { steering: "received" });
@@ -1531,6 +1534,12 @@ export class AgentRunController {
           taskPlan,
           runStage: { kind: "executing" },
         });
+      }
+    } else if (event.type === "CUSTOM" && event.name === "cyrene.work.progress") {
+      const progress = parseWorkProgress(event.value);
+      if (progress && (!this.workProgress || progress.rounds >= this.workProgress.rounds)) {
+        this.workProgress = progress;
+        this.deps.host.patchMessage(this.input.sessionId, this.input.assistantId, { workProgress: progress });
       }
     } else if (event.type === "CUSTOM" && event.name === "cyrene.todo") {
       // Harness 的 Todo 复用右侧现有 TodoPanel，不再复制成消息内 TaskPlanCard。

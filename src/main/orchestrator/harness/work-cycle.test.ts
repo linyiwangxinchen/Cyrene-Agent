@@ -202,3 +202,81 @@ describe("工作区方法学习的实际调度边界", () => {
     ]);
   });
 });
+
+describe("工具循环纠偏与真实收尾", () => {
+  function queue(count: number) {
+    const execute = vi.fn(async () => "unchanged");
+    for (let n = 0; n < count; n++) responses.push(reply([call("lookup-" + n, "Grep", { q: "alpha" })]));
+    responses.push(reply([], "最终回答"));
+    return { execute, tools: [{ ...tool("Grep", "查找文字", execute), risk: "fs-read" as const }] };
+  }
+
+  it("两轮纠偏都不生效时闭合全部工具结果，报告卡点而不声称已完成", async () => {
+    const { execute, tools } = queue(8);
+    const events: string[] = [];
+    const persisted: ChatMessage[] = [];
+    const sink = {
+      appendAssistant: vi.fn(async (input: { message: ChatMessage }) => {
+        persisted.push(input.message);
+        return "entry-" + persisted.length;
+      }),
+      appendToolResult: vi.fn(async (input: { message: ChatMessage }) => {
+        persisted.push(input.message);
+      }),
+      closeInterruption: vi.fn(async () => undefined),
+    } as unknown as TranscriptSink;
+    const result = await runCyreneHarness(
+      input({
+        tools,
+        transcriptSink: sink,
+        onEvent(event) {
+          if (event.type === "work_progress" && event.progress.intervention) events.push(event.progress.intervention);
+        },
+      })
+    );
+    expect(result.terminal).toMatchObject({ status: "runtime_error", reason: "E_NO_TOOL_PROGRESS" });
+    expect(result.finalAnswer).toContain("暂停重复调用");
+    expect(events).toEqual(["change_approach", "review_blocker", "stopped"]);
+    expect(execute).toHaveBeenCalledTimes(7);
+    expect(persisted.map((m) => m.role)).toEqual(Array(7).fill(["assistant", "tool"]).flat());
+    expect(JSON.stringify(requests[3])).toContain("WORK_PROGRESS");
+    expect(JSON.stringify(persisted)).not.toContain("WORK_PROGRESS");
+  });
+
+  it.each(["adjust", "job"])("停下前先接收 %s，已到边界也不丢最后的进展", async (source) => {
+    const { execute, tools } = queue(7);
+    let queued = true;
+    function pending() {
+      if (!queued || execute.mock.calls.length !== 7) return false;
+      queued = false;
+      return true;
+    }
+    const result = await runCyreneHarness(
+      input({
+        tools,
+        pollRunAdjustments: () =>
+          source === "adjust" && pending() ? Promise.resolve([{ id: "a", rawContent: "改用刚给的线索" }]) : undefined,
+        pollShellCompletions: async () =>
+          source === "job" && pending() ? [{ role: "user", content: "后台任务刚刚完成" }] : [],
+      })
+    );
+    expect(result.finalAnswer).toBe("最终回答");
+    expect(JSON.stringify(requests.at(-1))).toContain(source === "adjust" ? "改用刚给的线索" : "后台任务刚刚完成");
+  });
+
+  it.each(["chat", "work", "code", "learn"] as const)("只有任务模式向下一轮返回动态进度 %s", async (mode) => {
+    const { tools } = queue(3);
+    const result = await runCyreneHarness(input({ tools, toolContext: { userQuery: "任务", mode } }));
+    expect(result.finalAnswer).toBe("最终回答");
+    expect(JSON.stringify(requests.at(-1)).includes("WORK_PROGRESS")).toBe(mode !== "chat");
+  });
+
+  it("连续静态读取也遵守用户明确的轮询要求", async () => {
+    const { execute, tools } = queue(9);
+    const result = await runCyreneHarness(
+      input({ tools, messages: [{ role: "user", content: "请持续检查状态直到完成" }] })
+    );
+    expect(result.finalAnswer).toBe("最终回答");
+    expect(execute).toHaveBeenCalledTimes(9);
+  });
+});

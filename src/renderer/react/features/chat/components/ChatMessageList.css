@@ -641,6 +641,35 @@
   gap: 9px;
 }
 
+.cy-work-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 6px 14px;
+  padding: 2px 4px 10px;
+  color: var(--rb-text-secondary);
+  font: 400 12px/1.55 var(--rb-font-sans, sans-serif);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.cy-work-progress strong, .cy-work-progress__check {
+  color: var(--rb-text-primary);
+  font-weight: 500;
+}
+.cy-work-progress__check::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-inline-end: 6px;
+  border-radius: 50%;
+  vertical-align: 0.08em;
+  background: #cc842f;
+}
+.cy-work-progress__check[data-check="passed"]::before { background: #369b79; }
+.cy-work-progress__check[data-check="failed"]::before { background: #d04f64; }
+
 .cy-run-activity__retry {
   margin-inline-start: auto;
   color: var(--rb-text-secondary);

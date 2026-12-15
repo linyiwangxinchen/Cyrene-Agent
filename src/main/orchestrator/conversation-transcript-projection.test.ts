@@ -654,6 +654,42 @@ describe("conversation transcript projection", () => {
     expect(model.messages[model.messages.indexOf(notes[0]) + 1]).toMatchObject({ role: "user", content: "继续" });
   });
 
+  it.each(["crashed", "runtime_error", "user_cancel"] as const)("仅针对当前中断回合还原已提交的调用结果 %s", reason => {
+    nextSeq = 0;
+    const runId = "interrupted";
+    const entries: TranscriptEntry[] = [user("u1","先前任务")];
+    const calls = ["wrote","failed","started","skipped"].map(id => ({ id, name: "hidden-name", arguments: '{"secret":"hidden-input"}' }));
+    entries.push(assistant("earlier","",calls.slice(0,1),"different-run"));
+    const turn = assistant("a1", "全已完成", calls, runId);
+    entries.push(turn);
+    for (const call of calls.slice(0,3)) {
+      entries.push({ seq: ++nextSeq, id: "start-" + call.id, at: nextSeq, kind: "tool_started", runId,
+        payload:{ assistantEntryId: turn.id, toolCallId:call.id, toolName:call.name, sideEffect:"non_idempotent_side_effect", fingerprint:"hidden-fp" } });
+      if (call.id === "started") continue;
+      entries.push({ seq: ++nextSeq, id:"end-" + call.id, at:nextSeq, kind:"tool_result", runId,
+        payload:{ assistantEntryId:turn.id,toolCallId:call.id,outcome:call.id==="wrote"?"success":"failure",
+          message:{ role:"tool",toolCallId:call.id,content:"hidden-output" } } });
+    }
+    const boundary: TranscriptEntry = { seq:++nextSeq,id:"interruption",at:nextSeq,kind:"interruption",runId,payload:{reason} };
+    entries.push(boundary,user("u2","请继续"));
+    const note = (source: TranscriptEntry[]) => buildFullModelContext(source,noRuns).messages.find(m=>m.visibility==="internal")?.content;
+    const text = note(entries);
+    expect(text).not.toContain("hidden");
+    expect(text).not.toContain("全已完成");
+    if(reason==="user_cancel"){
+      expect(text).not.toContain("成功回执");
+      expect(text).toContain("不要自行延续");
+    }else{
+      expect(text).toContain("1 次调用有成功回执");
+      expect(text).toContain("1 次返回失败");
+      expect(text).toContain("1 次结果未知");
+      expect(text).toContain("1 次未执行或无执行凭据");
+      expect(text).toContain("避免重复写入或发送");
+    }
+    const rewound = [...entries.slice(0,-1),tombstone("u1"),user("new","新请求")];
+    expect(String(note(rewound))).not.toContain("成功回执");
+  });
+
   it("中断后的 user 产生 assistant 即闭合：后续轮次不再注入提示", () => {
     nextSeq = 0;
     const entries: TranscriptEntry[] = [

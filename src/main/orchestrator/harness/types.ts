@@ -168,6 +168,7 @@ export const DEFAULT_HARNESS_CONFIG: HarnessConfig = {
 // ── Harness 事件（给 UI / 桥层）──────────────────────────
 
 export type HarnessEvent =
+  | { type: "work_progress"; progress: import("../../../shared/work-progress").WorkProgress }
   | { type: "model_retry"; status: import("../../../shared/model-retry").ModelRetryStatus }
   | { type: "round_start"; roundId: string }
   | { type: "round_end"; roundId: string }

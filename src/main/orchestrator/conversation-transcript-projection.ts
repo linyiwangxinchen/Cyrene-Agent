@@ -555,6 +555,8 @@ function interruptionNotesWithSources(
       (node) => node.kind === "assistant" && node.entry.seq > nextUser.entry.seq,
     );
     if (nextAssistant) continue;
+    const recovery = entry.payload.reason === "user_cancel" || !entry.runId
+      ? "" : interruptedToolSummary(activeNodes, entry.runId, minSeqExclusive, entry.seq);
     notes.push({
       note: {
         role: "system",
@@ -562,8 +564,8 @@ function interruptionNotesWithSources(
         content: entry.payload.reason === "user_cancel"
           ? "上一轮由用户主动停止，未完整结束。不要自行延续上一轮；以用户最新消息为准。"
           : entry.payload.reason === "crashed"
-            ? "上一轮因应用崩溃未完整结束。请基于现有记录与用户最新消息决定如何继续。"
-            : "上一轮因系统错误未完整结束，没有生成完整回答。请结合用户最新消息决定是否继续。",
+            ? "上一轮因应用崩溃未完整结束。请基于现有记录与用户最新消息决定如何继续。" + recovery
+            : "上一轮因系统错误未完整结束，没有生成完整回答。请结合用户最新消息决定是否继续。" + recovery,
         internal: {
           kind: "recovery",
           revision: 1,
@@ -578,6 +580,37 @@ function interruptionNotesWithSources(
     });
   }
   return { notes };
+}
+
+/** Summarize the interrupted run from active, uncompacted events only. Never
+ * reparse provider arguments, tool output or the assistant's prose as proof. */
+function interruptedToolSummary(nodes: ActiveNode[], runId: string, after: number, before: number): string {
+  let completed = 0, errors = 0, missing = 0, pending = 0, changed = 0;
+  for (const node of nodes) {
+    if (node.kind !== "assistant" || node.entry.runId !== runId || node.entry.seq <= after || node.entry.seq >= before) continue;
+    for (const call of node.entry.payload.toolCalls ?? []) {
+      const start = node.toolStarts.get(call.id);
+      const started = start && start.seq < before && start.runId === runId;
+      const result = (node.toolResultSeqs.get(call.id) ?? Infinity) < before ? node.toolResultOutcomes.get(call.id) : undefined;
+      if (result === "success") {
+        completed++;
+        if (started && start.payload.sideEffect !== "read_only") changed++;
+      } else if (result === "failure") errors++;
+      else if (result === "unknown" || (!result && started)) pending++;
+      else missing++;
+    }
+  }
+  if (completed + errors + pending + missing === 0) return "";
+  const details = [
+    completed ? completed + " 次调用有成功回执" : "",
+    changed ? changed + " 次可能改变了外部状态" : "",
+    errors ? errors + " 次返回失败" : "",
+    missing ? missing + " 次未执行或无执行凭据" : "",
+    pending ? pending + " 次结果未知" : "",
+  ].filter(Boolean);
+  return "\n当前分支的中断记录显示" + details.join("，") + "。回执只能说明工具执行情况。"
+    + (pending || changed ? "继续前先核对已有结果，避免重复写入或发送。" : "")
+    + "只处理用户现在要求的事项。";
 }
 
 /**

@@ -423,6 +423,27 @@ describe("AgentRunController", () => {
     expect(host.patchMessage.mock.calls.some(([, , patch]) => (patch as { modelRetry?: unknown }).modelRetry === null)).toBe(true);
   });
 
+  it("keeps the latest validated work counters in the current run, without persisting raw receipts", async () => {
+    const api = createFakeApi({ success: true, runId: "run-1" });
+    const store = createFakeStore();
+    const { host } = createRecordingHost();
+    const { promise } = launch(createInput(), { api, store, host, registries: createRegistries() });
+    await flush();
+    api.emit(RUN_STARTED_EVENT);
+    const progress = {
+      calls: 5, rounds: 3, changed: 1, readBack: 1, corrections: 0, failures: 0, skipped: 0, uncertain: 0,
+      overflow: false, checks: [{ kind: "build", state: "stale" }],
+    };
+    for (const other of [{ raw: "secret" }, { rounds: 1 }, { readBack: 2 }, { checks: [{ kind: "raw", state: "unknown" }] }]) {
+      api.emit({ type: "CUSTOM", name: "cyrene.work.progress", runId: "run-1", value: { ...progress, ...other } });
+    }
+    api.emit({ type: "RUN_FINISHED", runId: "run-1", result: { status: "success" } });
+    await promise;
+    const reports = host.patchMessage.mock.calls.filter(([, , patch]) => (patch as { workProgress?: unknown }).workProgress);
+    expect(reports).toEqual([["session-1", "assistant-1", { workProgress: progress }]]);
+    expect(store.checkpointPresentation.mock.calls.some((call) => JSON.stringify(call[3]).includes("workProgress"))).toBe(false);
+  });
+
   it("accepts non-sensitive cache diagnostics without persisting prompt contents", async () => {
     const api = createFakeApi({ success: true, runId: "run-1" });
     const store = createFakeStore();

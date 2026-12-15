@@ -406,6 +406,10 @@ async function commitToolResult(
   const startedAt = run.toolCallStartedAt.get(call.id);
   run.toolCallStartedAt.delete(call.id);
   notifyToolFinished(run, call, result.outcome, startedAt);
+  run.supervisor?.observe({
+    name: call.name, effect: toolSideEffect, outcome: result.outcome, category: result.category,
+    sensitive: sensitiveOutput || tool?.sensitiveArgs, result: result.rawResult,
+  }, call.arguments, result.output ?? result.message, Boolean(result.images?.length));
   if (input.observeTaskTool && result.rawResult && result.rawResult.toolExecuted !== false) {
     // A project lesson can see only its declared evidence types, after permission
     // checks and the authoritative transcript commit. It never drives execution.

@@ -252,6 +252,28 @@
     "removeAttachment": "移除附件",
     "statusSent": "邮件已发送"
   },
+  "workProgress": {
+    "summary": "执行进度",
+    "count": "{{rounds}} 轮 · {{calls}} 次工具请求",
+    "changed": "{{prefix}}{{count}} 个文件有改动",
+    "read": "修改后已读 {{count}} 个",
+    "failedCount": "失败 {{count}} 次",
+    "skipped": "未执行或复用 {{count}} 次",
+    "unknown": "结果未知 {{count}} 项",
+    "corrections": "已调整 {{count}} 次",
+    "change_approach": "进展停滞，正在换个办法",
+    "review_blocker": "正在核对阻塞原因",
+    "stopped": "已暂停重复调用",
+    "passed": "命令正常退出",
+    "failed": "未通过",
+    "stale": "待复查",
+    "incomplete": "结果不完整",
+    "test": "测试",
+    "typecheck": "类型检查",
+    "lint": "静态检查",
+    "build": "构建",
+    "help": "只统计本次运行的工具回执。读过文件或命令退出正常，仍需按需求验收内容。"
+  },
   "messageList": {
     "commandTerminalTitle": "终端输出",
     "toolOutputTerminalTitle": "工具输出",

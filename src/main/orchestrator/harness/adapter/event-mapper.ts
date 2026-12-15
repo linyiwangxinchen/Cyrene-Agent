@@ -170,6 +170,10 @@ export function sendHarnessEventAsAgui(
       } as BaseEvent);
       break;
     }
+    case "work_progress": {
+      send({ type: EventType.CUSTOM, name: "cyrene.work.progress", value: event.progress, threadId, runId } as BaseEvent);
+      break;
+    }
     case "todo_update": {
       send({
         type: EventType.CUSTOM,
