@@ -2507,6 +2507,8 @@
       "description": "View and manage what Cyrene remembers and event snippets.",
       "modeTitle": "Memory mode",
       "modeDescription": "The selected mode determines how new memories are saved automatically. When automatic memory is on, Cyrene can also use still-valid records from other modes that are relevant to the current message.",
+      "openGraph": "Open memory graph",
+      "closeGraph": "Collapse memory graph",
       "modeLabel": "Automatic memory",
       "vectorMode": "Vector mode",
       "summaryMode": "Summary mode",

@@ -214,6 +214,7 @@ const sections: {
     items: [
       "settingsPage.memory.modeTitle",
       "settingsPage.memory.modeLabel",
+      "settingsPage.memory.openGraph",
       "settingsPage.memory.summaryTitle",
       "settingsPage.memory.workspaceSummary",
       "settingsPage.memory.sessionSummary",

@@ -34,8 +34,7 @@
   --cy-row-border: 1px solid var(--cy-settings-rule, var(--rb-border-default));
   padding: 50px 10px 10px;
   gap: 10px;
-  --rb-text-title: 550 17px/1.45 var(--rb-font-sans);
-  --rb-text-h2: 600 26px/1.3 var(--rb-font-sans);
+  --rb-text-title: 400 20px/1.4 var(--rb-font-sans);
   --rb-text-small: 400 14px/1.5 var(--rb-font-sans);
   --rb-text-small-em: 400 14px/1.5 var(--rb-font-sans);
   --rb-text-caption: 400 13px/1.7 var(--rb-font-sans);
@@ -167,10 +166,6 @@
   outline-offset: -2px;
 }
 .cy-settings-page .cy-settings-content::before { content: none; }
-.cy-settings-page .cy-settings-content {
-  scroll-padding: 18px;
-  scrollbar-gutter: stable;
-}
 .cy-settings-content .cy-settings-section > [data-slot="card"],
 .cy-settings-content .cy-model-card,
 .cy-settings-content .cy-settings-section > .cy-settings-card {
@@ -198,6 +193,8 @@
   min-width: 0;
   min-height: 0;
   overflow: auto;
+  scroll-padding: 18px;
+  scrollbar-gutter: stable;
   padding: 26px clamp(20px, 3vw, 40px) 56px;
 }
 
@@ -218,7 +215,7 @@
 }
 
 @media (min-width: 1024px) {
-  .cy-settings-content h1 { font-size: 26px; }
+  .cy-settings-content h1 { font-size: 30px; }
 }
 
 .cy-settings-intro {
@@ -226,6 +223,9 @@
   color: var(--rb-text-secondary);
   font: var(--rb-text-small);
 }
+
+.cy-settings-section > .cy-memory-graph-toggle { margin-top: 12px; }
+.cy-memory-graph-toggle + .cy-memory-graph { margin-top: 16px; }
 
 .cy-settings-section + .cy-settings-section {
   margin-top: 32px;
@@ -798,7 +798,6 @@
 .cy-model-header h1 {
   margin: 0 0 8px;
   color: var(--rb-text-primary);
-  font: var(--rb-text-h2);
 }
 
 .cy-model-header .cy-settings-intro {
@@ -1242,7 +1241,6 @@
 .cy-model-jumps button:last-child { grid-column: 1 / -1; color: var(--cy-settings-ink); }
 .cy-settings-content .cy-settings-row__copy small { font: var(--rb-text-caption); color: var(--rb-text-secondary); }
 .cy-settings-content .cy-settings-intro { line-height: 1.65; }
-.cy-settings-page .cy-settings-content h1 { font-size: clamp(22px, 2vw, 26px); font-weight: 560; }
 .cy-model-editor__actions > .ant-btn:first-child { margin-right: auto; }
 
 .cy-model-runtime-section { margin-top: 4px; }

@@ -2507,6 +2507,8 @@
       "description": "查看和管理昔涟对你的认知与事件片段。",
       "modeTitle": "记忆模式",
       "modeDescription": "所选模式决定新记忆的自动整理方式。开启自动记忆时，昔涟也可以参考其他模式中仍有效且与本轮相关的资料。",
+      "openGraph": "打开记忆图谱",
+      "closeGraph": "收起记忆图谱",
       "modeLabel": "自动记忆",
       "vectorMode": "向量模式",
       "summaryMode": "摘要模式",

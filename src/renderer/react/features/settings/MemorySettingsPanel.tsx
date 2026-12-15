@@ -212,9 +212,17 @@ export function MemorySettingsPanel() {
     <section className="cy-settings-section">
       <div className="cy-settings-section__heading"><h2 data-settings-search-id="settingsPage.memory.modeTitle"><Brain size={18} />{t("settingsPage.memory.modeTitle")}</h2><p>{t("settingsPage.memory.modeDescription")}</p></div>
       <Card><div className="cy-settings-row cy-cyrene-radio-row"><div className="cy-settings-row__copy"><strong data-settings-search-id="settingsPage.memory.modeLabel">{t("settingsPage.memory.modeLabel")}</strong><span>{t(memoryMode === "off" ? "settingsPage.memory.modeOffHint" : memoryMode === "summary" ? "settingsPage.memory.modeSummaryHint" : memoryMode === "wiki" ? "settingsPage.memory.modeWikiHint" : "settingsPage.memory.modeVectorHint")}</span></div><Radio.Group value={memoryMode} disabled={modeLoading || modeSaving} optionType="button" buttonStyle="solid" onChange={(event) => void changeMemoryMode(event.target.value as ModelSettings["memoryMode"])}><Radio.Button value="vector">{t("settingsPage.memory.vectorMode")}</Radio.Button><Radio.Button value="summary">{t("settingsPage.memory.summaryMode")}</Radio.Button><Radio.Button value="wiki">{t("settingsPage.memory.wikiMode")}</Radio.Button><Radio.Button value="off">{t("settingsPage.memory.off")}</Radio.Button></Radio.Group></div></Card>
+      <Button
+        className="cy-memory-graph-toggle"
+        data-settings-search-id="settingsPage.memory.openGraph"
+        aria-expanded={graphOpen}
+        onClick={() => setGraphOpen(open => !open)}
+      >{t(graphOpen ? "settingsPage.memory.closeGraph" : "settingsPage.memory.openGraph")}</Button>
+      {graphOpen && <Suspense fallback={<Spin />}><MemoryGraphPanel key={memoryMode} onWiki={id => {
+        setWikiTarget(id);
+        setGraphOpen(false);
+      }} /></Suspense>}
     </section>
-    <Button aria-expanded={graphOpen} onClick={()=>setGraphOpen(!graphOpen)}>{graphOpen ? "收起记忆图谱" : "打开记忆图谱"}</Button>
-    {graphOpen && <Suspense fallback={<Spin />}><MemoryGraphPanel key={memoryMode} onWiki={id=>{setWikiTarget(id);setGraphOpen(false);}} /></Suspense>}
     {!modeLoading && memoryMode === "wiki" && <WikiKnowledgePanel initialPageId={wikiTarget} key={wikiTarget} />}
     {memoryMode !== "wiki" && (loading ? <div className="cy-settings-loading"><Spin /></div> : !data ? null : <>
       {!modeLoading && memoryMode === "summary" && <section className="cy-settings-section">

@@ -123,6 +123,7 @@ export const settingsAliases: Readonly<Record<string, readonly string[]>> = {
   "settingsPage.tts.gptConfig": ["gptsovits", "sovits"],
   "settingsPage.tts.customCloudConfig": ["自定义tts", "云端tts", "TTS API"],
   "settingsPage.tts.autoReadTitle": ["自动读", "读回复", "自动语音"],
+  "settingsPage.memory.openGraph": ["记忆图谱", "关系图", "记忆网络", "memory graph", "記憶グラフ"],
   "settingsPage.memory.modeLabel": ["记忆方式", "记忆模式", "长期记忆", "memory", "关闭记忆", "Wiki记忆"],
   "settingsPage.memory.l0Title": ["事件记忆", "记忆原文", "聊天原文"],
   "companionContinuity.scope": ["跨会话", "人类记忆", "相处记忆", "串联记忆", "记住细节", "海马体"],
