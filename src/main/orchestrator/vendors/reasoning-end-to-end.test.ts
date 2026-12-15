@@ -214,6 +214,30 @@ describe("G1 OpenAI chatgpt + reasoning 透传", () => {
     expect(JSON.parse(http.body).reasoning).toEqual({ effort: "low" });
   });
 
+  // GPT-6.3 Astra 只支持 low~max：已保存的「关闭 / 最低」降到 low，不发送 none。
+  test.each([
+    [{ mode: "off" }, "low"],
+    [{ mode: "on", effort: "minimal" }, "low"],
+    [{ mode: "on", effort: "max" }, "max"],
+    [undefined, "medium"],
+  ] as const)("gpt-6.3-astra + %j → reasoning_effort=%s", (reasoning, expected) => {
+    const http = adapter.buildRequest(
+      { model: "gpt-6.3-astra", messages: [{ role: "user", content: "hi" }] },
+      cfgOf(chatgptCap, { model: "gpt-6.3-astra", ...(reasoning ? { reasoning } : {}) }),
+    );
+    expect(JSON.parse(http.body).reasoning_effort).toBe(expected);
+  });
+
+  // 从 GPT-6.2 切过来的档案可能还存着 proMode:true；6.3 不支持 pro mode，请求里不能带 mode:"pro"。
+  test("gpt-6.3-astra 经 Responses + 已保存的 pro mode → 只发送 effort", () => {
+    const responses = new ResponsesAdapter("chatgpt", chatgptCap);
+    const http = responses.buildRequest(
+      { model: "gpt-6.3-astra", messages: [{ role: "user", content: "hi" }] },
+      cfgOf(chatgptCap, { model: "gpt-6.3-astra", reasoning: { mode: "on", effort: "high", proMode: true } }),
+    );
+    expect(JSON.parse(http.body).reasoning).toEqual({ effort: "high" });
+  });
+
   test("邻近反例：未声明低档回退的 gpt-6.1-sol 收到 minimal 仍回到默认 medium", () => {
     const http = adapter.buildRequest(
       { model: "gpt-6.1-sol", messages: [{ role: "user", content: "hi" }] },
@@ -382,6 +406,7 @@ describe.each(["gemini-4-argon", "gemini-4-carbon"])("%s 请求体", (model) => 
 
   test("未设置档位 → reasoning_effort=medium，且不发 temperature", () => {
     const body = argonBody();
+    expect(body.model).toBe(model);
     expect(body.reasoning_effort).toBe("medium");
     expect("temperature" in body).toBe(false);
   });
@@ -531,7 +556,7 @@ describe("G4 cfg.reasoning 改动 → JSON body 改动（契约：adapter 必须
     expect((bodyOff.thinking as Record<string, unknown>).type).toBe("disabled");
   });
 
-  test("MiniMax-M3.1-Flash 思考不可关闭：off 也不发 disabled，档位按选择发送", () => {
+  test.each(["MiniMax-M4", "MiniMax-M3.1-Flash"])("%s 思考不可关闭：off 也不发 disabled，档位按选择发送", (model) => {
     const miniMaxCap: ProviderCapability = {
       id: "minimax",
       displayName: "MiniMax（稀宇科技）",
@@ -547,7 +572,6 @@ describe("G4 cfg.reasoning 改动 → JSON body 改动（契约：adapter 必须
       visionBaseUrl: "https://api.minimaxi.com/v1",
     };
     const adapter = new AnthropicAdapter("minimax", miniMaxCap);
-    const model = "MiniMax-M3.1-Flash";
     // 官方：发送 thinking disabled 或 effort none 返回 400
     const bodyOf = (reasoning: ReasoningPreference) => JSON.parse(adapter.buildRequest(
       { model, messages: [{ role: "user" as const, content: "hi" }], maxTokens: 100 },
@@ -558,6 +582,53 @@ describe("G4 cfg.reasoning 改动 → JSON body 改动（契约：adapter 必须
     expect((bodyOff.thinking as Record<string, unknown> | undefined)?.type).not.toBe("disabled");
     expect(JSON.stringify(bodyOff)).not.toContain("\"none\"");
     expect(JSON.stringify(bodyOf({ mode: "on", effort: "xhigh" }))).toContain("\"xhigh\"");
+  });
+
+  describe.each(["MiniMax-M4", "MiniMax-M3.1-Flash"])("%s 走 OpenAI 兼容协议时所选档位进入该协议的字段", (model) => {
+    const miniMaxOpenAICap: ProviderCapability = {
+      id: "minimax",
+      displayName: "MiniMax（稀宇科技）",
+      transport: "openai",
+      baseUrl: "https://api.minimaxi.com/v1",
+      authStyle: "bearer",
+      defaultModel: "MiniMax-M3",
+      supportsTools: true,
+      supportsThinking: true,
+      thinkingField: "thinking",
+      cacheStrategy: "cache_control",
+      testStrategy: "text",
+    };
+    const request = { model, messages: [{ role: "user" as const, content: "hi" }], maxTokens: 100 };
+
+    // 官方：Chat Completions 的档位字段是顶层 reasoning_effort，省略时按 max 思考
+    test.each(["low", "xhigh"] as const)("Chat Completions：%s → 顶层 reasoning_effort", (effort) => {
+      const adapter = new OpenAICompatAdapter("minimax", miniMaxOpenAICap);
+      const body = JSON.parse(adapter.buildRequest(
+        request, cfgOf(miniMaxOpenAICap, { model, reasoning: { mode: "on", effort } }),
+      ).body) as Record<string, unknown>;
+      expect(body.reasoning_effort).toBe(effort);
+      expect(body.output_config).toBeUndefined();
+      expect((body.thinking as Record<string, unknown> | undefined)?.type).not.toBe("disabled");
+    });
+
+    test("Chat Completions：没有保存档位时发送产品默认 high，而不是让接口按 max 思考", () => {
+      const adapter = new OpenAICompatAdapter("minimax", miniMaxOpenAICap);
+      const body = JSON.parse(adapter.buildRequest(
+        request, cfgOf(miniMaxOpenAICap, { model, reasoning: { mode: "auto" } }),
+      ).body) as Record<string, unknown>;
+      expect(body.reasoning_effort).toBe("high");
+    });
+
+    // Responses 的档位字段是 reasoning.effort；不能退化成 adaptive → minimal
+    test.each(["low", "xhigh", "max"] as const)("Responses：%s → reasoning.effort", (effort) => {
+      const adapter = new ResponsesAdapter("minimax", { ...miniMaxOpenAICap, transport: "responses" });
+      const body = JSON.parse(adapter.buildRequest(
+        request, cfgOf(miniMaxOpenAICap, { model, reasoning: { mode: "on", effort } }),
+      ).body) as Record<string, unknown>;
+      expect(body.reasoning).toEqual({ effort });
+      expect(body.output_config).toBeUndefined();
+      expect(body.thinking).toBeUndefined();
+    });
   });
 
   test("DeepSeek v4 toggle + on vs off → body.thinking.type 不同", () => {
