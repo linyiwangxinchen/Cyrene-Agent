@@ -77,6 +77,20 @@ describe("ChatComposer cancellation", () => {
 
 });
 
+describe("粘贴代码的缩进", () => {
+  it.each(["chat", "work", "code", "learn"])("%s 保留首行缩进和最后一个换行", (mode) => {
+    const source = "    def render(value):\n        return '<tag>' + value\n";
+    expect(parseComposerMessage(mode, source)).toEqual({
+      rawContent: source, visibleContent: source, userSticker: undefined,
+    });
+  });
+
+  it("继续清理普通对话的首尾空白和纯空白消息", () => {
+    expect(parseComposerMessage("chat", "  你好\n").visibleContent).toBe("你好");
+    expect(parseComposerMessage("work", " \n\t").rawContent).toBe("");
+  });
+});
+
 describe("ChatComposer Code sticker policy", () => {
   const baseProps = {
     value: "",

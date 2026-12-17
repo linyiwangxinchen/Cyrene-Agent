@@ -139,6 +139,43 @@ async function start() {
   await page.waitForFunction(() => Boolean(window.companion?.getWorld), { timeout: 30_000 });
   return page;
 }
+// Keep the Windows clipboard untouched. A synthetic paste has no default action,
+// so let Chromium perform one undoable edit if the composer's paste handler permits it.
+async function verifyComposerPaste(page) {
+  const original = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  const workspace = "require('electron').BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('/react/index.html')).webContents";
+  await application.evaluate(workspace + ".setBackgroundThrottling(false)");
+  await page.setViewportSize({ width: 960, height: 540 });
+  const input = page.locator('.cy-composer textarea');
+  const source = '\tconst label = "<p>你好</p>";\r\n'.repeat(180) + 'const id = "' + 'abc_'.repeat(2048) + '";';
+  await input.evaluate((el, text) => {
+    el.focus();
+    const data = new DataTransfer();
+    data.setData('text/plain', text);
+    data.setData('text/html', '<pre>formatted copy</pre>');
+    const paste = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data });
+    if (!el.dispatchEvent(paste) || !document.execCommand('insertText', false, text)) throw Error('Text paste blocked');
+  }, source);
+  // The hidden test window needs a compositor frame for the post-paste caret adjustment.
+  await application.evaluate(workspace + ".capturePage(undefined, {stayHidden:true, stayAwake:true}).then(() => true)");
+  assert.equal(await input.inputValue(), source.replaceAll('\r\n', '\n'));
+  await page.waitForFunction(() => {
+    const el = document.querySelector('.cy-composer textarea');
+    const send = document.querySelector('.cy-composer .ant-sender-actions-list button');
+    const footer = document.querySelector('.cy-composer__footer');
+    const panel = document.querySelector('.cy-workspace');
+    if (!el || !send || !footer || !panel) return false;
+    const box = send.getBoundingClientRect();
+    return el.selectionEnd === el.value.length && el.scrollHeight > el.clientHeight
+      && el.scrollHeight - el.clientHeight - el.scrollTop <= 8 && el.scrollWidth <= el.clientWidth + 1
+      && footer.getBoundingClientRect().bottom <= panel.getBoundingClientRect().bottom + 1
+      && send.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+  }, undefined, { polling: 75, timeout: 5000 });
+  await page.keyboard.press('Control+z');
+  assert.equal(await input.inputValue(), '');
+  await page.setViewportSize(original);
+  results.push('Long CRLF and single-line paste, caret, send button and undo at 960 × 540');
+}
 try {
   const cli = execFileSync(path.join(unpacked, 'Cyrene.exe'), [path.join(unpacked, 'resources', 'app.asar', 'dist', 'cli', 'index.js'), 'config', '--help'], { env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true, encoding: 'utf8', timeout: 15_000 });
   assert.match(cli, /init/); assert.match(cli, /validate/); assert.match(cli, /apply/);
@@ -158,6 +195,7 @@ try {
   assert.equal(unchanged.view, undefined);
   assert.ok(Buffer.byteLength(JSON.stringify(unchanged)) < 500);
   results.push('SQLite history and small unchanged-update response');
+  await verifyComposerPaste(page);
   await writeFile(path.join(root, 'workspace-text.txt'), await page.locator('body').innerText());
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '翁法罗斯', exact: true }).click();

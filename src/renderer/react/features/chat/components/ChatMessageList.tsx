@@ -2,6 +2,7 @@ import { Bubble, Think, ThoughtChain, type BubbleItemType } from "@ant-design/x"
 import { Component, createContext, createElement, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ErrorInfo, type KeyboardEvent, type ReactNode } from "react";
 import { t, useTranslation } from "../../../i18n";
 import { normalizeModelMarkdown } from "./markdown-normalize";
+import { isUnfencedSource } from "./user-message-text";
 import { resolveAsset } from "../../../../../shared/renderer-base";
 import { useCyreneAvatar } from "../../../hooks/useCyreneAvatar";
 import type { AgentRoundRecord, ChatMessage, ChatMessageChannelSource, ConversationMode, ProcessMessageRecord, ReasoningBlock, RunActivityRecord, TaskDelegationDisplayRecord, ToolExecutionRecord, ToolFileChange } from "../../../../../shared/chat-types";
@@ -1025,6 +1026,7 @@ function UserContent({
   channelSource?: ChatMessageChannelSource;
 }) {
   const { t } = useTranslation();
+  const showSource = useMemo(() => isUnfencedSource(content), [content]);
   return (
     <div className="cy-message__user-body">
       {channelSource && <ChannelSourceLabel source={channelSource} direction="incoming" />}
@@ -1034,7 +1036,9 @@ function UserContent({
         </span>
       )}
       <UserAttachments attachments={attachments} />
-      {content && <MarkdownContent content={content} />}
+      {content && (showSource
+        ? <pre className="cy-message__user-source"><code>{content}</code></pre>
+        : <MarkdownContent content={content} />)}
       {stickerUrl && <img className="cy-message__sticker" src={stickerUrl} alt={t("messageList.userStickerAlt")} draggable={false} />}
     </div>
   );
@@ -1643,7 +1647,7 @@ export function ChatMessageList({
   }, [revisionBusy]);
   const submitEdit = useCallback(() => {
     if (!editingMessageId || !editDraft.trim() || !onEditLastUserMessage || revisionBusy) return;
-    void onEditLastUserMessage(editingMessageId, editDraft.trim()).then((accepted) => {
+    void onEditLastUserMessage(editingMessageId, editDraft).then((accepted) => {
       if (!accepted) return;
       setEditingMessageId(null);
       setEditDraft("");

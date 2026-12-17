@@ -6,6 +6,7 @@
 }
 
 .cy-composer-stack.is-centered {
+  justify-content: safe center;
   transform: none;
 }
 
@@ -16,6 +17,7 @@
 .cy-composer-welcome {
   display: block;
   width: min(100%, 240px, 28vh);
+  min-height: 0;
   height: auto;
   align-self: center;
   margin-bottom: 12px;
@@ -44,8 +46,10 @@
 }
 
 .cy-composer-shell {
+  container: composer / inline-size;
   position: relative;
   display: flex;
+  flex-shrink: 0;
   width: 100%;
   flex-direction: column;
   overflow: hidden;
@@ -70,6 +74,12 @@
   .cy-composer-greeting__text {
     font-size: 24px;
   }
+}
+
+@media (max-height: 640px) {
+  .cy-composer-greeting { margin-bottom: 12px; }
+  .cy-composer-greeting__text { font-size: 20px; }
+  .cy-composer-stack:has(.cy-composer__attachments) .cy-composer-greeting { display: none; }
 }
 
 .cy-composer.ant-sender {
@@ -192,6 +202,43 @@
   caret-color: var(--rb-accent);
   font: 400 15px/1.6 var(--rb-font-sans, sans-serif);
   resize: none;
+}
+
+.cy-composer textarea.ant-sender-input {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+
+@supports (field-sizing: content) {
+  .cy-composer textarea.ant-sender-input {
+    field-sizing: content;
+    flex: 1 1 0%;
+    height: auto;
+    min-height: 3lh;
+    max-height: 7lh;
+    /* 把留白放在滚动区外，防止相邻行的下划线露出半截。 */
+    margin-block: 5px;
+    padding-block: 0;
+    overflow: hidden auto;
+  }
+}
+
+/* 右侧预览打开后可用宽度取决于聊天栏，不能按整窗宽度判断。 */
+@container composer (max-width: 540px) {
+  .cy-composer .ant-sender-content {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 4px;
+    padding-block-start: 10px;
+  }
+
+  .cy-composer textarea.ant-sender-input {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    width: 100%;
+    max-height: 5lh;
+  }
 }
 
 .cy-composer .ant-sender-input::placeholder {
@@ -691,13 +738,14 @@
 
 .cy-composer__footer {
   display: flex;
+  flex-wrap: wrap;
   position: relative;
   z-index: 0;
   min-height: 55px;
   align-items: center;
-  gap: 8px;
+  gap: 2px 8px;
   margin-top: -14px;
-  padding: 14px 15px 0;
+  padding: 14px 15px 4px;
 }
 
 
@@ -707,7 +755,14 @@
   align-items: center;
   gap: 6px;
   min-height: 32px;
+  max-width: 100%;
   padding: 0 4px;
+  white-space: nowrap;
+}
+
+.cy-composer__footer button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .cy-composer__footer-button:hover,

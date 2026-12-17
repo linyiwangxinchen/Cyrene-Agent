@@ -237,6 +237,76 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("ChatComposer 长文本粘贴（真实 Sender）", () => {
+  const source = "  const x = '<button>粘贴</button>';\n\tif (x) run(x);\n".repeat(150);
+
+  function startPaste(node: HTMLTextAreaElement) {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+    Object.defineProperties(node, { clientHeight: { value: 168 }, scrollHeight: { value: 7200 } });
+    act(() => node.focus());
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: {
+      types: ["text/plain", "text/html"],
+      getData: (type: string) => type === "text/plain" ? source : "<pre>formatted</pre>",
+      files: [],
+      items: [],
+    } });
+    act(() => { node.dispatchEvent(event); });
+    expect(event.defaultPrevented).toBe(false);
+    return () => act(() => { frames.splice(0).forEach((callback) => callback(0)); });
+  }
+
+  it("保留浏览器的文本插入，排版后显示末行并按原文提交", async () => {
+    await mountComposer();
+    const node = textarea();
+    const paint = startPaste(node);
+    input(source);
+    paint();
+    expect(node.scrollTop).toBeGreaterThanOrEqual(node.scrollHeight - node.clientHeight);
+    expect(node.selectionStart).toBe(source.length);
+    expect(handlers.onSubmit).not.toHaveBeenCalled();
+    pressEnter();
+    expect(handlers.onSubmit).toHaveBeenCalledWith(source);
+  });
+
+  it("在中间粘贴时按实际光标位置滚动，保留后文和选区位置", async () => {
+    await mountComposer();
+    input("前文后文");
+    const node = textarea();
+    const disconnect = vi.fn();
+    const measure = vi.fn(() => ({
+      getBoundingClientRect: () => ({ top: 3100, bottom: 3120, height: 20 }), disconnect,
+    }));
+    Object.defineProperty(node, "createValueRange", { value: measure });
+    vi.spyOn(node, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 420, 168));
+    node.setSelectionRange(2, 2);
+    const paint = startPaste(node);
+    input("前文" + source + "后文");
+    const caret = 2 + source.length;
+    node.setSelectionRange(caret, caret);
+    paint();
+    expect(measure).toHaveBeenCalledWith(caret, caret);
+    expect(disconnect).toHaveBeenCalledOnce();
+    expect(3100 - node.scrollTop).toBeGreaterThanOrEqual(100);
+    expect(3120 - node.scrollTop).toBeLessThanOrEqual(268);
+    expect([node.selectionStart, node.selectionEnd]).toEqual([caret, caret]);
+    expect(node.value).toBe("前文" + source + "后文");
+  });
+
+  it.each(["blur", "select", "cancel"])("焦点或选区改变、未插入时不抢滚动位置 (%s)", async (action) => {
+    await mountComposer();
+    const node = textarea();
+    const paint = startPaste(node);
+    if (action !== "cancel") input(source);
+    if (action === "blur") act(() => node.blur());
+    if (action === "select") node.select();
+    node.scrollTop = 72;
+    paint();
+    expect(node.scrollTop).toBe(72);
+  });
+});
+
 describe("ChatComposer 忙闲路由（真实 Sender）", () => {
   it("空闲 Enter 提交消息", async () => {
     await mountComposer({ modelBusy: false });

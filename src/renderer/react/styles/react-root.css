@@ -426,6 +426,17 @@ html body {
   align-items: center;
 }
 
+/* 让欢迎图先给长草稿腾出空间。高度仍不足时，附件与操作行可以滚动到。 */
+.cy-workspace.is-empty .cy-workspace-composer:not(.has-interaction) {
+  min-height: 0;
+  align-items: stretch;
+  overflow-y: auto;
+}
+
+@media (max-height: 640px) {
+  .cy-workspace.is-empty .cy-workspace-composer { padding-block: 10px; }
+}
+
 .cy-workspace.has-messages .cy-workspace-composer {
   padding: 22px 24px;
 }

@@ -162,6 +162,8 @@
   position: relative;
   display: grid;
   width: 100%;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   place-items: end center;
 }
 
@@ -172,6 +174,15 @@
   width: 100%;
   justify-content: center;
   transition: opacity 180ms ease, transform 220ms ease;
+}
+
+.cy-workspace.is-empty .cy-composer-slot.is-composer {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.cy-workspace.is-empty .cy-composer-slot.is-composer .cy-composer-slot__composer {
+  min-height: 0;
+  align-self: stretch;
 }
 
 .cy-composer-slot__composer { opacity: 1; transform: translateY(0); }

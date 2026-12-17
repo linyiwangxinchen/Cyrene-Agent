@@ -27,6 +27,7 @@ vi.mock("./SvgCardBlock", () => ({ SvgCardBlock: () => null }));
 
 import { AskUserQaContent, assembleMessageItems, createMessageItems, formatChannelSourceLabel, MarkdownContent, resolveChannelConversationLabel, RunActivityDetail, ToolFileLink, type ChatMessageItem, type EnabledSticker } from "./ChatMessageList";
 import { FileLinkContext } from "./FileLinkContext";
+import { isUnfencedSource } from "./user-message-text";
 import { extractMessageStickerId, stripMessageStickerMarkers } from "./message-sticker";
 import { buildFlatRunTimeline } from "./agent-rounds";
 import type { ToolFileChange } from "../../../../../shared/chat-types";
@@ -78,6 +79,36 @@ describe("tool file preview links", () => {
     expect(addedHtml).toContain('class="is-add">+5</span>');
     expect(addedHtml).not.toContain('class="is-remove"');
     expect(renderLink("src/read.ts", "D:/项目", () => {}, changes)).not.toContain("file-stats");
+  });
+});
+
+describe("用户粘贴的代码", () => {
+  it("历史消息恢复时保留缩进和末尾换行", () => {
+    const source = "    def render(value):\n        return '<tag>' + value\n";
+    const [item] = createMessageItems([{ id: "snippet", role: "user", content: source }], []);
+    expect(item.content).toBe(source);
+  });
+
+  it.each([
+    "帮我看下\nfunction render(user: User) {\n  return <p>{user.name}</p>;\n}",
+    "<div>\r\n    <span>你好</span>\r\n</div>",
+    "def load_data(value):\n\treturn value.strip()",
+    "{\n  \"items\": [1, 2, 3]\n}",
+    "const source = \"" + "a".repeat(4096) + "\";",
+  ])("识别未加围栏的源码 #%#", (value) => {
+    expect(isUnfencedSource(value)).toBe(true);
+  });
+
+  it.each([
+    "这是一条普通消息\n下次一起聊吧",
+    "## 步骤\n\n- [说明](https://example.org)\n- 请看 `example.ts`",
+    "前文\n```html\n<div>\n  <p>你好</p>\n</div>\n```",
+    "~~~js\nconst a = 1;\nconst b = 2;\n~~~",
+    "用下面的公式\n$$\n\\frac{1}{2}\n\\frac{2}{3}\n$$",
+    "[查看完整说明](https://example.org/" + "x".repeat(512) + ")",
+    "let " + " ".repeat(50000) + "me know",
+  ])("保留普通文本和显式 Markdown 的渲染路径 #%#", (value) => {
+    expect(isUnfencedSource(value)).toBe(false);
   });
 });
 

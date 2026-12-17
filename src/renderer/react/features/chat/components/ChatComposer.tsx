@@ -31,6 +31,14 @@ import learnWelcomeUrl from "../../../assets/welcome/learn.png?url";
 import workWelcomeUrl from "../../../assets/welcome/work.png?url";
 import { FileIcon, hasFileIconMapping } from "./file-icon";
 import { vscodeIconForFile } from "./vscodeFileIcon";
+import { revealCaret, revealPastedCaret, watchComposerWidth } from "./composer-caret";
+import { stripMessageStickerMarkers } from "./message-sticker";
+import { trimUserMessage } from "./user-message-text";
+
+// 桌面端让浏览器直接计算文本框高度，避免每次编辑长草稿时额外复制、排版全文。
+const composerAutoSize = typeof CSS !== "undefined" && CSS.supports?.("field-sizing", "content")
+  ? false
+  : { minRows: 3, maxRows: 7 };
 
 interface ChatComposerProps {
   restoringSession?: boolean;
@@ -174,9 +182,9 @@ export function parseComposerMessage(mode: string, content: string): {
   visibleContent: string;
   userSticker?: string;
 } {
-  const trimmed = content.trim();
+  const trimmed = trimUserMessage(content);
   const stickerMatch = trimmed.match(/\[sticker:([^\]]+)\]/i);
-  const visibleContent = trimmed.replace(/\[sticker:[^\]]+\]/gi, "").trim();
+  const visibleContent = stickerMatch ? stripMessageStickerMarkers(trimmed) : trimmed;
   if (mode === "code") {
     return { rawContent: visibleContent, visibleContent, userSticker: undefined };
   }
@@ -430,6 +438,11 @@ export function ChatComposer({
   latestComposerValueRef.current = value;
 
   const getComposerTextarea = () => fileInputRef.current?.parentElement?.querySelector("textarea") ?? null;
+
+  useEffect(() => {
+    const input = getComposerTextarea();
+    if (input && typeof ResizeObserver !== "undefined") return watchComposerWidth(input);
+  }, [mode]);
 
   const closeSkillSuggestions = (suppressCurrentToken: boolean) => {
     const token = slashTokenRef.current;
@@ -691,7 +704,12 @@ export function ChatComposer({
       return;
     }
 
-    if (!onPasteImage || hasPlainText) return;
+    if (hasPlainText) {
+      const textarea = getComposerTextarea();
+      if (textarea && event.target === textarea) revealPastedCaret(textarea);
+      return;
+    }
+    if (!onPasteImage) return;
     const imageItem = Array.from(data.items).find((item) =>
       item.kind === "file" && PASTE_IMAGE_MIME_WHITELIST.has(item.type));
     if (!imageItem) return;
@@ -770,11 +788,18 @@ export function ChatComposer({
         // Keep the stop action available alongside direct steering and the normal queue.
         loading={modelBusy || waitingToSend}
         disabled={restoringSession || (!modelBusy && requiresWorkspace && !workspaceName)}
-        autoSize={{ minRows: 3, maxRows: 7 }}
+        autoSize={composerAutoSize}
         onChange={handleComposerValueChange}
         onCancel={onCancel}
         onPaste={handlePaste}
-        onKeyUp={(event) => synchronizeSlashSkillToken(event.currentTarget.value, event.currentTarget.selectionStart, event.currentTarget.selectionEnd)}
+        onKeyUp={(event) => {
+          const input = event.currentTarget;
+          // 手动滚动不会移动光标。光标已在首尾时，Chromium 可能不再为 Ctrl+Home/End 滚动。
+          if ((event.ctrlKey || event.metaKey) && (event.key === "Home" || event.key === "End")) {
+            revealCaret(input);
+          }
+          synchronizeSlashSkillToken(input.value, input.selectionStart, input.selectionEnd);
+        }}
         onKeyDown={(event) => handleSenderKeyDown(event, handleSuggestionKeyDown)}
         onSubmit={(submitValue) => {
           if (!submitValue.trim()) return;

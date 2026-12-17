@@ -13,6 +13,7 @@ import { ChatCompanionWorldSuggestions } from "../components/ChatCompanionWorldS
 import { ChatQuietCompanion, useQuietCompanion } from "../components/ChatQuietCompanion";
 import { collectNewlyUnreadSessionIds } from "../components/session-unread";
 import { ComposerSlot } from "../components/ComposerSlot";
+import { trimUserMessage } from "../components/user-message-text";
 import { TodoPanel } from "../components/TodoPanel";
 import { CodeGitPanel } from "../components/CodeGitPanel";
 import type { PlanReviewPhase } from "../components/PlanReviewPanel";
@@ -1223,7 +1224,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
         || lastTurn.assistantMessageId !== expectedAssistantMessageId
       ) return false;
 
-      const nextContent = editedContent === undefined ? undefined : editedContent.trim();
+      const nextContent = editedContent === undefined ? undefined : trimUserMessage(editedContent);
       if (editedContent !== undefined && !nextContent) return false;
       const userIndex = session.messages.length - 2;
       const previousUserMessage = session.messages[userIndex];
@@ -1927,6 +1928,8 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
     visibleMessages.push({ id: `waiting-${scopeKey}`, role: "assistant", content: "", loading: true, waitingForFirstEvent: true });
   }
   const hasMessages = visibleMessages.length > 0;
+  // 草稿增长时，避免默认展开的浮卡挡住输入区和发送键。手动展开/拖动仍由浮卡自己处理。
+  const compactTaskPanel = hasMessages || draft.length > 0;
   // 上下文容量圆环：session 级快照优先（手动压缩等不产生新消息的操作也即时刷新），
   // 消息级快照兜底兼容旧数据；无快照不渲染。
   const latestContextUsage = (activeSessionId ? sessionContextUsageBySession[activeSessionId] : undefined)
@@ -2271,7 +2274,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
         <>
         {(mode === "work" || mode === "learn") && (
           <TodoPanel
-            compact={visibleMessages.length > 0}
+            compact={compactTaskPanel}
             state={activeSessionId ? todoStateBySession[activeSessionId] : null}
             mode={mode}
             containerRef={workspaceRef}
@@ -2279,7 +2282,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
         )}
         {mode === "code" && activeSessionId && (
           <CodeGitPanel
-            compact={visibleMessages.length > 0}
+            compact={compactTaskPanel}
             sessionId={activeSessionId}
             projectName={workspaceNames.code}
             todoState={todoStateBySession[activeSessionId] ?? null}

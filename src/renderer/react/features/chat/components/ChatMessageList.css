@@ -1283,9 +1283,35 @@
 /* 聊天消息正文（气泡内）的排版：用户消息与会话行高一致，
    正式回答采用较紧凑的阅读节奏，避免 Markdown 默认标题压过正文。 */
 .cy-message__user-body .cy-message-markdown {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   font-weight: 400;
   font-size: 14px;
   line-height: 1.75;
+}
+
+/* 由代码块自己滚动，避免单行的固有宽度把右对齐的整条消息挤到屏幕左侧。 */
+.cy-message__user-body .cy-message-code-block pre,
+.cy-message__user-source {
+  max-height: min(40vh, 480px);
+  overflow: auto;
+  tab-size: 4;
+}
+
+.cy-message__user-source {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--rb-code-bg);
+  color: var(--rb-text-primary);
+  font: 13px/1.6 Consolas, "Cascadia Code", monospace;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 /* 排版数值由设置页"昔涟消息字体"控制：写入根节点 CSS 变量，未设置时回落这里的默认值 */
@@ -1833,6 +1859,9 @@
 
 .cy-last-message-editor textarea {
   width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  tab-size: 4;
   min-height: 82px;
   resize: vertical;
   padding: 10px 12px;
