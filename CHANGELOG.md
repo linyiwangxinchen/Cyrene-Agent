@@ -5,6 +5,12 @@ Cyrene-Agent 的版本变更记录。格式参考 [Keep a Changelog](https://kee
 
 > 本文件由 `pnpm run release` 生成，请勿手工编辑；需要调整措辞请改写对应的提交信息。
 
+## [2.0.1-1](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v2.0.1...v2.0.1-1) (2026-12-17)
+
+### 修复
+
+* **对话:** 修复粘贴长代码时光标错位和消息内容被裁切的问题 ([d568433](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/d56843366c4372b73e6bf51c7e7e913ea3b44973))
+
 ## [2.0.1](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v2.0.0...v2.0.1) (2026-12-15)
 
 ### 修复
