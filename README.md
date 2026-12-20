@@ -18,7 +18,7 @@
 
 本分支保留 Windows 桌面版，新增 **Linux 无桌面服务 + Web/手机浏览器** 入口。两端共享原 Agent 业务核心；Web 登录后使用服务器的工作区、模型、工具、记忆、渠道和语音能力。原项目与资源版权声明继续适用。
 
-- [2.0.1 Windows、Ubuntu、CentOS 7.9 安装与升级](./docs/releases/2026-12-16-v2.0.1.md) · [模型目录、表达学习、记忆和自主技能](./docs/guides/cyrene-2.md)
+- [2.0.2 Windows、Ubuntu、CentOS 7.9 下载安装与升级](./docs/releases/2026-12-20-v2.0.2.md) · [模型目录、表达学习、记忆和自主技能](./docs/guides/cyrene-2.md)
 - [1.3.7-27 Windows、Ubuntu、CentOS 7.9 下载与升级，模型重试、后台任务和 Office 预览](./docs/releases/2026-12-15-v1.3.7-27.md)
 - [AI Hobbyist 本地语音设置](./docs/releases/2026-12-14-v1.3.7-23.md#启用-ai-hobbyist-tts) · [运行中插话、故障恢复和侧栏预览](./docs/releases/2026-12-14-v1.3.7-22.md#运行中补充要求)
 - [昔涟的记忆、日常相处与隐私设置](./docs/guides/cyrene-continuity.md)
@@ -26,7 +26,7 @@
 - [Linux/Web 配置与能力说明](./docs/deployment/linux-web.md)
 - [命令行与文件配置模型、微信连接](./docs/user-guide/cli-config.md)
 - [QQ / NapCat（OneBot 11）详细配置](./docs/user-guide/napcat-onebot.md)
-- [翁法罗斯：世界动态、居民作息与每日模型续写](./docs/user-guide/amphoreus-world.md)
+- [翁法罗斯主线、原文查阅与昔涟共读](./docs/user-guide/amphoreus-world.md)
 - [全部修改说明与逐文件清单](./docs/changes/linux-web-changes.md)
 - [向上游同步修改的提交指南](./docs/changes/upstream-sync.md)
 
