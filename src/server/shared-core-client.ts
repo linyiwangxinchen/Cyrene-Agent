@@ -3,6 +3,19 @@ import { EventEmitter } from "node:events";
 import path from "node:path";
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import type { RemoteOwnerSecurityContext } from "../shared/owner-capabilities";
+import { IPC } from "../shared/ipc-channels";
+import { DEFAULT_TRANSCRIPT_COMPACTION_TIMEOUT_MS } from "../shared/timeout-types";
+import { GSVI_MAX_TIMEOUT_MS } from "../shared/tts-types";
+
+/** 长请求由核心计时，桥接层还需给检查点提交和结果回传留出时间。 */
+function requestTimeoutMs(type: string, channel: unknown): number {
+  if (type === "invoke") {
+    if (channel === IPC.CHATS_COMPACT) return DEFAULT_TRANSCRIPT_COMPACTION_TIMEOUT_MS + 15_000;
+    if (channel === IPC.TTS_SESSION_START || channel === IPC.TTS_SYNTHESIZE_GSVI) return GSVI_MAX_TIMEOUT_MS + 15_000;
+  }
+  return 360_000;
+}
 
 /** Isolated process owns the same singleton business services as Windows. */
 export class SharedCoreClient extends EventEmitter {
@@ -66,14 +79,14 @@ export class SharedCoreClient extends EventEmitter {
     try { return (await this.request(0, "readiness", {}, 3_000))?.ready === true; }
     catch { return false; }
   }
-  async request(clientId: number, type: string, input: Record<string, unknown> = {}, timeoutMs = 360_000): Promise<any> {
+  async request(clientId: number, type: string, input: Record<string, unknown> = {}, timeoutMs = requestTimeoutMs(type, input.channel), securityContext?: RemoteOwnerSecurityContext): Promise<any> {
     await this.start();
     if (!this.child?.connected || this.child.exitCode !== null) throw new Error("CORE_UNAVAILABLE");
     const requestId = randomUUID();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.requests.delete(requestId); reject(new Error("CORE_REQUEST_TIMEOUT")); }, timeoutMs);
       this.requests.set(requestId, { resolve, reject, timer });
-      this.child!.send({ ...input, type, clientId, requestId }, error => { if (!error) return; this.requests.delete(requestId); clearTimeout(timer); reject(error); });
+      this.child!.send({ ...input, type, clientId, requestId, ...(securityContext ? { securityContext } : {}) }, error => { if (!error) return; this.requests.delete(requestId); clearTimeout(timer); reject(error); });
     });
   }
   disconnect(clientId: number): void { if (this.child?.connected) this.child.send({ type: "disconnect", clientId }); }

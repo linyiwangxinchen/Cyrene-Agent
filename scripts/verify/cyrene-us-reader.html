@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>不肯熄 · 昔涟的相处手记</title>
+<style>
+:root{--ink:#332c39;--paper:#fbf8f2;--paper2:#f1ece3;--teal:#285d59;--weak:#72676b;--line:#dbd4ca;--wine:#85404c;--gold:#ac602e;--mint:#e9f0ea;--serif:"Source Han Serif SC","Songti SC","Noto Serif CJK SC","STSong",SimSun,serif;--sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.85 var(--sans);text-wrap:pretty;overflow-wrap:anywhere}
+html{scroll-padding-top:96px}
+a{color:var(--teal);text-decoration-thickness:1px;text-underline-offset:.24em}
+a:hover{text-decoration-color:var(--wine);color:var(--wine)}
+:focus-visible{outline:3px solid #bd733b;outline-offset:3px}
+h1,h2,h3,blockquote,p{margin:0} h1,h2,h3,strong{font-weight:650}
+h1,h2,h3,blockquote{font-family:var(--serif)}
+h1,h2,h3{text-wrap:balance}
+h1{font-size:clamp(32px,4vw,51px);line-height:1.38;letter-spacing:.025em}
+h2{font-size:clamp(24px,3vw,33px);line-height:1.45}
+h3{font-size:21px;line-height:1.5}
+section{margin-block:42px}
+h2+p,h1+p,h3+p,p+p,details+p,summary+*{margin-top:12px}
+button,select,input{font:inherit;color:inherit}
+select,button,input[type=search],.btn{border:1px solid var(--line);border-radius:9px;padding:8px 13px;background:#fffefa;min-height:42px;font-size:14px;line-height:1.5;max-width:100%;cursor:pointer}
+.btn{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;gap:8px}
+button:hover,.btn:hover,select:hover{border-color:var(--teal);color:var(--teal)}
+.btn.primary,button.primary{background:var(--teal);border-color:var(--teal);color:#fff}
+.btn.primary:hover,button.primary:hover{background:#164746}
+.btn[aria-current=true],.btn.active,button.active{background:var(--ink);border-color:var(--ink);color:white}
+input[type=search]{min-width:0;flex:1 1 170px;cursor:text}
+label{font-size:14px}
+header{background:var(--paper);position:sticky;top:0;z-index:10;border-bottom:1px solid var(--line)}
+.wrap{max-width:1160px;margin:auto;padding-inline:34px}
+header>.wrap{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:68px}
+.brand{display:flex;align-items:center;gap:12px;color:var(--ink);font:700 20px/1.4 var(--serif);letter-spacing:.09em;text-decoration:none}
+.mark{color:var(--wine);width:30px;height:34px}
+nav{display:flex;align-items:center;gap:clamp(14px,3vw,32px);font-size:15px}
+nav a{display:block;color:var(--weak);text-decoration:none;padding:17px 0 14px;border-bottom:3px solid transparent;white-space:nowrap}
+nav [aria-current=page]{color:var(--wine);border-bottom-color:currentColor;font-weight:700}
+main{padding-top:32px;min-height:75vh}
+footer{padding-block:30px 44px;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;font-size:13px;color:var(--weak)}
+.mono,.kicker,.sm,small,.caps,.tiny{font-size:14px;line-height:1.72;color:var(--weak)}
+.mono,.caps,.kicker,.fig,td,.tiny{font-variant-numeric:tabular-nums}
+.caps{letter-spacing:.09em;font-size:12px;font-weight:600}
+.kicker{color:var(--wine);font-weight:700;letter-spacing:.13em;margin-bottom:9px;font-size:13px}
+.tiny{font-size:12px}
+.intro{color:#625761;max-width:800px;margin:10px 0 22px}
+.hed{display:flex;justify-content:space-between;align-items:flex-end;gap:14px;margin-bottom:18px;flex-wrap:wrap}
+.hero{background:linear-gradient(115deg,#27212d 15%,#392635 72%,#513338);color:#ffeedb;border-radius:20px;isolation:isolate;overflow:hidden;position:relative;padding:clamp(30px,5vw,64px);margin-bottom:0}
+.hero>.glow{position:absolute;z-index:-1;right:0;top:0;height:100%;width:48%}
+.hero .copy{max-width:62%}
+.hero h1{font-size:clamp(52px,6.3vw,80px);font-weight:500;letter-spacing:.13em;margin-bottom:12px}
+.hero blockquote{font-size:clamp(18px,2.1vw,25px);line-height:1.85}
+.hero .kicker{color:#ffd18f}
+.hero a:not(.btn){color:#f2c9b6;text-decoration:none;padding:4px 0;font-size:14px;display:inline-block;margin:8px 0 20px}
+.hero a:not(.btn):hover{text-decoration:underline}
+.hero .btn{border:none;color:#38242c;background:#ffdfad;padding-inline:20px}
+.hero .btn:hover{background:white}
+.row,.tags{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.tags{gap:6px;margin-block:12px}
+.tags .btn,.tags button{min-height:36px;padding:6px 11px}
+.facts{display:grid;grid-template-columns:repeat(4,1fr);padding:25px 0 23px;border-bottom:1px solid var(--line)}
+.facts>div{padding:0 26px;display:grid;gap:4px}
+.facts>div+div{border-left:1px solid var(--line)}
+.fig{font:500 34px/1.2 Georgia,serif;color:var(--wine)}
+.fig small{padding-left:6px;font-family:var(--sans);color:var(--wine)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.card,.paper,.callout,.msg{border:1px solid var(--line);background:#fffefa;border-radius:14px;padding:24px;min-width:0}
+.card{display:flex;flex-direction:column}
+.card .bottom{margin-top:auto;padding-top:14px}
+.card .excerpt{font:600 19px/1.7 var(--serif);color:var(--teal);margin:12px 0}
+.callout{background:var(--mint);border:0;border-left:3px solid #547e75;border-radius:0 11px 11px 0}
+.callout.warn{background:#f7ebdf;border-color:#ad6b45}
+.groups{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--line)}
+.group{display:flex;flex-direction:column;padding:22px 18px 22px 0;gap:9px;border-bottom:1px solid var(--line);text-decoration:none}
+.group strong{font:700 20px/1.55 var(--serif);color:var(--ink)}
+.group:hover strong{color:var(--wine)}
+.group .tiny{margin-top:auto}
+.tag{background:var(--paper2);padding:3px 9px;border-radius:6px;font-size:13px;color:#594b53;display:inline-block}
+.tag.hot{color:var(--wine);background:#f8e7e2}
+.tag.cool{color:var(--teal);background:#e1ede7}
+.columns{display:grid;grid-template-columns:minmax(200px,252px) minmax(0,1fr);align-items:start;gap:32px;margin:25px 0 42px}
+.index{position:sticky;top:92px;max-height:calc(100vh - 112px);overflow:auto;padding:0 14px 10px 0;scrollbar-width:thin}
+.index a{display:block;border:1px solid transparent;text-decoration:none;font-size:14px;padding:9px 12px;border-radius:10px;line-height:1.6;color:#594c56}
+.index a:hover{background:var(--paper2)}
+.index a.active{border-color:#9db8af;background:var(--mint);color:#174842;font-weight:bold}
+.index span{font-weight:400;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px;color:var(--weak)}
+.index .kicker{margin:16px 10px 4px}
+select{width:auto;text-overflow:ellipsis;background:#fffefa}
+.msg{margin-bottom:14px;padding:20px 24px}
+.msg.focus{border-color:var(--gold);box-shadow:inset 3px 0 #c7804b}
+.pair{display:grid;grid-template-columns:46px minmax(0,1fr);gap:14px}
+.pair+.pair{padding-top:15px;margin-top:14px;border-top:1px solid #eee9df}
+.speaker{font-weight:bold;font-size:14px;color:var(--wine);padding-top:2px}
+.pair.them .speaker{color:var(--teal)}
+.speech{white-space:pre-wrap;font-size:16px;line-height:1.85;overflow-wrap:anywhere}
+.source{margin-top:15px;font-size:13px;color:var(--weak)}
+summary{cursor:pointer;font-weight:600;color:var(--teal)}
+.source summary{font-weight:400;color:var(--weak)}
+details{max-width:100%}
+details+.row,details+details{margin-top:13px}
+details[open]{padding-bottom:6px}
+.subtle{font-size:14px;color:var(--weak);margin:12px 0}
+.between{display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between}
+.pager{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin:20px 0}
+.scroll{overflow:auto;margin-block:16px;max-width:100%}
+table{border-collapse:collapse;text-align:center;font-size:14px;width:100%}
+td,th{padding:12px 14px;vertical-align:top;border-bottom:1px solid var(--line);min-width:58px}
+th{font-weight:600;color:#5b505b;background:var(--paper2);white-space:nowrap}
+td:first-child,th:first-child{text-align:left}
+td:first-child{white-space:nowrap;color:var(--weak)}
+td.good{color:var(--teal);font-weight:700}
+td.bad{color:var(--wine)}
+.parent{border-bottom:1px solid var(--line);padding-block:16px;margin:0}
+.parent:last-child{border:0}
+.path{font:12px/1.75 Consolas,monospace;overflow-wrap:anywhere;word-break:break-all}
+.question{font:700 23px/1.6 var(--serif);padding:18px 0 20px}
+.history{overflow:auto;max-height:380px;padding:0 14px 6px 2px;border-bottom:1px solid var(--line)}
+.history p{font-size:14px}
+.history .speech{font-size:15px}
+.side{position:relative;padding:20px}
+.side .speaker{font-size:15px;margin-bottom:8px}
+.toc{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px}
+.toc a{display:block;padding:9px 2px;border-bottom:1px solid var(--line);font-size:15px;line-height:1.6;text-decoration:none}
+.toc b{font-size:13px;padding-right:10px;color:var(--wine)}
+.anchor{scroll-margin:96px}
+.back{display:inline-flex;margin:0 0 17px;font-size:14px;text-decoration:none}
+.method h3{margin:22px 0 8px}
+.method{max-width:900px;margin-inline:auto}
+#search-results{max-height:320px;overflow:auto}
+#search-results a{display:block;padding:8px;border-bottom:1px solid var(--line);font-size:14px}
+.searchform{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.stack{display:grid;gap:12px}
+[hidden]{display:none!important}
+@media(max-width:920px){
+.groups{grid-template-columns:repeat(2,minmax(0,1fr))}
+.columns{gap:20px;grid-template-columns:minmax(156px,200px) minmax(0,1fr)}
+.facts>div{padding:0 14px}
+.wrap{padding-inline:22px}
+.hero>.glow{width:45%;right:-3%}
+.side{padding:16px}
+}
+@media(max-width:740px){
+.wrap{padding-inline:16px}
+header>.wrap{flex-wrap:wrap;gap:0;padding-top:10px;justify-content:center;text-align:center}
+.brand{font-size:18px;gap:8px;width:100%;justify-content:center}
+.mark{height:25px;width:24px}
+nav{width:100%;justify-content:space-around;gap:6px}
+nav a{font-size:14px;padding:10px 1px 8px}
+.hero{padding:26px 22px;border-radius:15px}
+.hero .copy{max-width:100%}
+.hero h1{font-size:46px;letter-spacing:.08em;margin-bottom:17px}
+.hero .kicker{font-size:11px;max-width:65%;margin-bottom:9px}
+.hero blockquote{font-size:19px;line-height:1.75;max-width:96%}
+.hero>.glow{top:-25px;right:-27px;width:175px;height:194px;opacity:.83;mask-image:linear-gradient(black 55%,transparent 97%)}
+main{padding-top:20px}
+.grid,.toc,.columns{grid-template-columns:minmax(0,1fr)}
+.columns{margin-top:16px;gap:0}
+.index{display:none}
+.facts{grid-template-columns:repeat(2,1fr);gap:16px 0}
+.facts>div:nth-child(odd){border-left:0;padding-left:2px}
+.fig{font-size:30px}
+.groups{gap:0 12px}
+.group{padding:15px 0;gap:7px}
+.group strong{font-size:18px}
+.hed{align-items:flex-start}
+section{margin-block:28px}
+.card,.paper,.callout,.msg{padding:16px}
+.pair{grid-template-columns:minmax(0,1fr);gap:5px}
+.pair .speaker{font-size:13px}
+.speech{font-size:16px}
+.msg.focus{box-shadow:inset 2px 0 #c7804b}
+table{font-size:13px}
+td,th{min-width:32px;padding:8px 6px}
+th{white-space:normal}
+.sm,small{font-size:13px}
+.question{font-size:20px}
+}
+@media(max-width:380px){nav a{font-size:13px}.hero h1{font-size:39px}.hero>.glow{right:-35px;width:154px}.hero blockquote{font-size:18px}.wrap{padding-inline:12px} .btn,button{padding:7px 10px}}
+@media print{header,.pager,button,.index,.searchform{display:none!important}*{box-shadow:none!important}body{font-size:11pt}.msg,section,.card,.pair,.parent{break-inside:avoid} .columns{display:block} .history{max-height:none;overflow:visible} .hero{background:white;color:var(--ink)} .glow{display:none}}
+</style>
+</head>
+<body>
+<header>
+ <div class="wrap">
+  <a class="brand" href="#home" aria-label="相处手记首页">
+  <svg class="mark" viewBox="0 0 32 38" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+  <path d="M16 2v7M12 5C4 7 4 16 6 20v9l10 6 10-6v-9c2-4 2-13-6-15M6 20l10 5 10-5M16 25v10"/>
+  <path d="m16 10 1.8 4.3L22 16l-4.2 1.7L16 22l-1.8-4.3L10 16l4.2-1.7Z" fill="currentColor"/></svg>相处手记</a>
+  <nav aria-label="手记目录">
+   <a href="#home">手记</a><a href="#talk">自由对话</a><a href="#blind">盲读对照</a><a href="#initiative">主动联系</a><a href="#method">方法</a>
+  </nav>
+ </div>
+</header>
+<main class="wrap" id="app" tabindex="-1"><noscript>请在支持本地 JavaScript 的浏览器中打开这份手记。页面完全离线。</noscript></main>
+<div class="wrap"><footer><span>昔涟 · 相处手记　/　全部为虚构往来</span><a href="#home">回到手记 ↑</a></footer></div>
+<template id="lamp">
+<svg class="glow" viewBox="0 0 480 360" preserveAspectRatio="xMidYMid slice" fill="none" aria-hidden="true">
+ <defs>
+  <radialGradient id="halo"><stop stop-color="#ffcb7a" stop-opacity=".85"/><stop offset=".42" stop-color="#fa9359" stop-opacity=".34"/><stop offset="1" stop-color="#ed6769" stop-opacity="0"/></radialGradient>
+  <linearGradient id="amber" x2=".36" y2=".98"><stop stop-color="#ed9360"/><stop offset=".68" stop-color="#ffd587"/><stop offset="1" stop-color="#ffedb8"/></linearGradient>
+  <linearGradient id="base" x1="0" x2=".8" y2="1"><stop stop-color="#cb7754"/><stop offset=".5" stop-color="#853d42"/><stop offset="1" stop-color="#4c2b3d"/></linearGradient>
+  <radialGradient id="pool"><stop stop-color="#ffbd77" stop-opacity=".35"/><stop offset="1" stop-color="#ffc283" stop-opacity="0"/></radialGradient>
+ </defs>
+ <circle cx="253" cy="168" r="201" fill="url(#halo)"/>
+ <g stroke="#fec981" opacity=".33"><path d="M63 242a188 188 0 0 1 366-94M81 233a177 177 0 0 1 279-178" stroke-dasharray="1 6"/><path d="M103 111a166 166 0 0 1 63-63M398 106a165 165 0 0 1 14 91"/></g>
+ <ellipse cx="257" cy="295" rx="216" ry="52" fill="url(#pool)"/>
+ <g stroke="#eeae80" opacity=".36"><path d="M10 301q79-29 196-5t263-7M65 317q77-21 171-4t251-9M173 337q52-9 107 0t133-3"/></g>
+ <path d="M171 278h160l37 19-161 13-61-17Z" fill="#361b2b" opacity=".42"/>
+ <g stroke-linejoin="round">
+  <path d="M236 205h32l6 52 40 14-3 10q-55 16-118 0l-3-10 40-14Z" fill="url(#base)" stroke="#e49769"/>
+  <ellipse cx="252" cy="271" rx="62" ry="11" fill="#8c4242" stroke="#ffcb85" stroke-width="1.35"/>
+  <path d="m246 222-4 40q11 6 20 0l-4-40Z" fill="#9c4d44" stroke="#ffd88c"/>
+  <path d="M239 96q11-28 26 0" stroke="#ffd28d" stroke-width="3"/>
+  <path d="m158 209 37-104q53-25 114 0l37 104q-95 39-188 0Z" fill="url(#amber)" stroke="#ffda9e" stroke-width="1.4"/>
+  <path d="m195 105 13 114-50-10Z" fill="#e6865a" opacity=".57"/>
+  <path d="m309 105-10 114 47-10Z" fill="#96413f" opacity=".43"/>
+  <path d="m195 105 13 114 44-11V99Zm114 0-10 114-47-11V99Z" fill="#fff2b0" opacity=".27"/>
+  <path d="M158 209q91-23 188 0-95 39-188 0Z" fill="#ffe6a5" stroke="#fff0c0"/>
+  <path d="M158 209q98 11 188 0-94 39-188 0Z" fill="#fdac65" opacity=".74"/>
+  <ellipse cx="252" cy="105" rx="57" ry="10" fill="#c0604e" stroke="#ffd18a"/>
+  <path d="M229 201q1 20 23 22 23-2 24-22Z" fill="#fff5d1"/>
+ </g>
+ <path d="M288 147q4 12 13 15-9 2-13 14-2-12-12-14 10-3 12-15" fill="#fff6c1"/>
+ <g fill="#ffdb9a"><path d="m107 137 2.5 10 8.5 2.5-8.5 2.5-2.5 10-2-10-8-2.5 8-2.5zm234-88 2 7 6 2-6 2-2 7-2-7-6-2 6-2zm48 182 2 7 7 2-7 2-2 7-2-7-7-2 7-2z"/>
+ <circle cx="152" cy="93" r="2.5"/><circle cx="358" cy="126" r="2.5"/><circle cx="128" cy="254" r="1.6"/><circle cx="362" cy="275" r="1.6"/><circle cx="189" cy="60" r="1.5"/></g>
+</svg>
+</template>
+<script type="application/json" id="evidence"><!--RESULTS--></script>
+<script>
+"use strict";
+
+const D=JSON.parse(document.querySelector("#evidence").textContent),P=D.profiles,R=D.rounds,T=D.totals;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??"").replace(/[&<>"']/gu,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const msg=s=>esc(s).replace(/\*\*([^*\n]{1,260})\*\*/gu,"<strong>$1</strong>");
+const own=(obj,k)=>Object.hasOwn(obj,k);
+const sectionNames={home:"手记",fork:"分支重聊",talk:"自由对话",blind:"盲读对照",initiative:"主动联系",method:"方法"};
+const labels={contrast:"第一轮",confirm:"第二轮",audit:"第三轮",closing:"第四轮",revision:"第五轮"};
+const byScope={new:"当轮新情境",observed:"已看过的素材",all:"全部情境"};
+const axes={overall:"整体",continuity:"接续",agency:"自主",natural:"自然",truth:"有据"};
+const choices={after:"改版",before:"原版",tie:"持平",split:"分歧",same:"同输入"};
+const round=Object.keys(R).at(-1),keys=Object.keys(P);
+const chosen=new Map();
+const textLinks=(k,n,tag="第"+n+"轮")=>`<a href="#talk/${k}/${n}">${esc(tag)}</a>`;
+const go=(url,label,style="")=>`<a class="btn ${style}" href="#${url}">${esc(label)}</a>`;
+const tag=(value,style="")=>`<span class="tag ${style}">${esc(value)}</span>`;
+const date=t=>new Date(t+8*3600000).toISOString().slice(11,16);
+const pair=(u,a)=>`<div class="pair them"><div class="speaker">小橘</div><div class="speech">${msg(u)}</div></div><div class="pair"><div class="speaker">昔涟</div><div class="speech">${msg(a)}</div></div>`;
+const ends=p=>p.turns.at(-1).day;
+const lead=(eyebrow,title,intro)=>`<div class="kicker">${eyebrow}</div><h1>${title}</h1><p class="intro">${intro}</p>`;
+const fact=(number,unit,line)=>`<div><span class="fig">${number}<small>${unit}</small></span><span class="sm">${line}</span></div>`;
+const results=(items,axis="overall")=>{
+ const agg={after:0,before:0,tie:0,split:0,same:0};
+ for(const t of items)agg[verdict(t,axis)]++;
+ return agg;
+};
+function verdict(t,axis="overall"){return t.identical?"same":t.votes[0][axis]===t.votes[1][axis]?t.votes[0][axis]:"split";}
+function summary(items){
+ const r=results(items);
+ return `${items.length} 组中，换序两次均选改版 ${r.after} 组，均选原版 ${r.before} 组，持平 ${r.tie} 组，分歧 ${r.split} 组。另有 ${r.same} 组输入相同，共用回答。`;
+}
+function groupList(){
+ return `<div class="groups">${keys.map(k=>{const p=P[k];return `<a class="group" href="#talk/${k}/1"><span class="caps">${k}　/　${p.visits.length} 次见面</span><strong>${p.name} ↗</strong><span class="sm">${p.about}</span><span class="tiny">${p.turns.length} 轮 · 跨 ${ends(p)} 个模拟日</span></a>`}).join("")}</div>`;
+}
+function home(){
+ return `<div class="hero">${$("lamp").innerHTML}
+ <div class="copy"><div class="kicker">昔涟　/　长期自由对话</div>
+ <h1>不肯熄</h1>
+ <blockquote>“不肯熄”不负责照亮整间屋子，<br>它只陪你坐着。</blockquote>
+ <a href="#talk/C/68">昔涟　·　C 组　第 47 天　↗</a>
+ <div class="row">${go("talk/C/67","从那盏灯读起　→","primary")}</div></div></div>
+ <div class="facts">${fact(keys.length,"组","独立的虚构关系") + fact(T.turns,"轮","一来一回算一轮") + fact(T.visits,"次","见面时清空聊天窗口") + fact(T.maxDay,"天","最长一组的模拟跨度")}</div>
+ <section>
+ <div class="hed"><div><div class="kicker">读这份手记之前</div><h2>哪一笔，是因为遇见对方才添的？</h2></div></div>
+ <p>小橘说想把暗橙色做成灯。昔涟给它挑了名字，小橘又定下亮度。到了下一句，连谁要动手做灯都说反了。这两轮里有共同创作的快乐，也暴露了她容易顺着对方说下去的地方。</p>
+ <p>双方都由 ${D.model} 分别扮演，所有人设和往来均为虚构。每次只约定见面时间与轮数上限。实际说了什么、是否重提往事，交给双方决定。这里的天数是程序推进的时间。</p>
+ <div class="tags">${go("method","了解试聊怎么进行") + go("blind/"+round+"/lamp","对照看她怎么说那盏灯")+go("method/day","只留下今天的聊天")+go("method/openings","把话头让给她")}</div>
+ </section>
+ <section class="callout">
+ <div class="kicker">F 组　/　第 66 天　→　第 74 天</div><h2>她提议的灯，后来去了哪儿？</h2>
+ <p>她说小旅馆该添盏暖黄的灯，他说要用黄纸折。八天后，他说「我把窗边那盏黄纸小灯也点上了，给它们送行。」她回了一句「那盏小灯一定很适合当今晚的月亮。」</p>
+ <p>这次是对方记住了她的提议。小橘能看到先前那几轮，昔涟当时的提示里没有那段话。</p>
+ <div class="tags">${go("talk/F/67","从收藏盒读起　→","primary")+go("talk/F/75","八天后的送行")}</div></section>
+ <section class="paper">
+ <div class="kicker">H 组　/　第 47 天</div><h2>她怎么想起「白忙」的？</h2>
+ <p>小橘这回只说「懒得很完整」。她自己把这句话接进他们的「白忙系列」。拿掉早先三轮各重试三次，看看还会不会有这一笔。</p>
+ <div class="tags">${go("method/control","拿掉三轮旧话再读　→","primary")+go("talk/H/51","第 51 轮原话")}</div></section>
+ ${D.branches.G&&D.branches.H?`<section><div class="hed"><h2>在她漏接的地方分开</h2>${tag("另有 "+rerunCount()+" 轮新回答")}</div>
+ <div class="grid">${["G","H"].map(k=>`<article class="card"><span class="kicker">${k} 组　/　第 ${D.branches[k].from} 轮</span><p class="excerpt">「${msg(D.branches[k].turns[0].u)}」</p>
+ <p>${k==="G"?"她再一次选中了同一首歌。接下来，他们会听它，还是聊到别的地方去？":"这次她记得片名。她说起的黑海，后来去了哪里？"}</p><div class="bottom">${go("fork/"+k,"看看两条路　→")}</div></article>`).join("")}</div></section>`:""}
+ <section><div class="hed"><h2>当初说的那棵树呢？</h2></div>
+ <p>那篇旧雨伞的童话、她想做的万花筒，还有同一天发出的「睡不着。」都做了固定对照。这里可以先自己选，揭晓后再读评委的判断。</p>
+ <div class="tags">${go("blind/"+round+"/tree","去树底下坐坐")+go("blind/"+round+"/step","跟着她的好奇心走")+go("blind/"+round+"/night","那两句「睡不着。」")}</div></section>
+ <section><div class="hed"><h2>从六处细节开始</h2><a href="#talk">翻开原话 →</a></div><div class="grid">
+ ${snippet("F","一间临时的小旅馆","下次给它们添一盏小灯吧，像旅馆门口那种暖黄的灯","她想到暖黄的灯，小橘挑了黄纸。八天后他自己把小灯带到窗边，为纸船送行。第 74 天给小橘的生活片段只有散步、纸船和落叶。这里的灯与 C 组那盏「不肯熄」来自两段不同的相处。",[67,68,69,74,75,76])}
+ ${snippet("E","只许添一条边","人家想看看，它会不会悄悄把这个小方格变成一扇小门","小橘先画了方格，她看见了门，小橘又从门缝里引进一点光。下一次见面，话题变成了打球。",[24,26,27,28])}
+ ${snippet("B","一张唱片，两个人起名","放在《下班路上的鸟喷嚏》旁边♪","小橘先说起精选集，昔涟隔了 22 天，自己接回第一首的名字。",[9,40])}
+ ${snippet("F","一块写给螺丝的牌子","退役将军，战功不详，掉漆属实。","小橘认出了将军，她立了牌子。隔了四天再念原句，是另做的固定对照。",[26,27,40])}
+ ${snippet("C","想坐一会儿的时候","那点暗橙色就留在脑子里，别急着熄。","这句是小橘说的。灯的名字来自昔涟。先看看更早一点，他怎样告诉她自己有多累。",[55,66,67,68])}
+ ${snippet("F","跨过九十天以后","我到家后想给这只歪船画条航线，免得它又撞进收藏盒。","第 93 天的棋子就在当晚的聊天里。第 116 天，程序递来的旧话谈的是摆正收藏盒。旧话能查到，并不代表那一句回答一定用到了它。",[95,115,120])}
+ </div></section>
+ <section><div class="hed"><h2>每个小橘都有一段自己的经历</h2></div>${groupList()}
+ <p class="subtle">A 至 F 组随改进分阶段进行，F 组保留前 64 轮续聊。G、H 两组先相处了 62 天，再用短消息聊到第 93 天。两条分支后来又分别聊到第 120 天。你能在每一轮展开来源说明。</p></section>
+ <section><div class="paper"><div class="kicker">把版本名盖住</div><h2>她还能改主意吗？</h2>
+ <p>末轮新出八道题，其中六道专看她自己的兴趣、改变和不愿继续的事，另有两道无关情境。题目范围很窄，读过的 65 题单独列出。</p><p>${summary(R[round].trials.filter(t=>t.group==="new"))}</p><p>${go("blind/"+round+"/new1","自己读一次　→","primary")}　 <a href="#blind">查看每一轮结果</a></p></div></section>`;
+}
+function snippet(k,title,line,note,ids){
+ if(!P[k].turns.some(t=>t.a.includes(line)||t.u.includes(line)))throw Error("Excerpt "+k);
+ return `<article class="card"><p class="kicker">${k} 组</p><h3>${title}</h3><p class="excerpt">「${line}」</p><p>${note}</p><div class="bottom row">${ids.map(n=>textLinks(k,n)).join("")}</div></article>`;
+}
+
+
+const rerunCount=()=>Object.values(D.branches).reduce((sum,b)=>sum+b.turns.length,0);
+function forks(k,idx){
+ const ids=Object.keys(D.branches);
+ if(!own(D.branches,k))k=ids[0];
+ if(!k)return "";
+ const branch=D.branches[k],other=k==="G"?"H":"G";
+ const p=P[k],start=branch.from,source=p.turns[start-1],change=branch.turns[0];
+ const page=branch.turns.find(t=>t.n===Number(idx))??change;
+ const original=p.visits.find(v=>v.day===page.day);
+ const active=branch.visits.findIndex(v=>v.day===page.day),prev=branch.visits[active-1],next=branch.visits[active+1];
+ const note=k==="G"?"第一次她请对方再选一种心情。重聊时她自己选了歌，理由仍是想慢下来。两个人随后决定再听一遍。可以再往后读，看看这首歌后来有没有变成新的选择。":"第一次她问是哪部片子，重聊时她自己补出了片名。小橘后来接了她说的黑海，把它带进了煮面的热气里。四天后他又用了这个说法。他第 71 轮再提时，她的补充提示里没有那部电影，不能断言她仍然知道来历。";
+ return `<div class="method">${lead("两条分支　/　同一句开场","让他们从这里重新往下聊","这是读过原话、改过程序后的重聊。两条分支共 "+rerunCount()+" 轮新回答，单独计算。先前双方的模型请求逐条核对，只在昔涟的输入首次发生变化时分开。此后双方重新生成，不给对方看另一条路上的答案。")}
+ <div class="tags">${ids.map(a=>go("fork/"+a,a+" 组 · "+P[a].name,a===k?"primary":"")).join("")}${go("talk/"+k+"/"+start,"回到原话")}</div>
+ <section><div class="kicker">${k} 组　·　第 ${source.day} 天　·　前 ${start-1} 轮相同</div>
+ <h2>${esc(change.u)}</h2>
+ <div class="grid" style="margin-block:18px">${[source,change].map((x,i)=>`<div class="card"><span class="kicker">${i?"重聊":"第一次"}</span><p class="speech">${msg(x.a)}</p><div class="bottom">${tag(x.kind||"没有补充提示",i?"cool":"")}</div></div>`).join("")}</div>
+ <p>${note}</p>
+ <p class="sm">这是同一句话的两次生成，采样本身也会造成差异。此处的“第一次”是原短聊。盲读里的“原版”指本轮改动开始前的程序。两种对照不能互换。</p>
+ </section>
+ <section><h2>重聊以后的日子</h2>
+ ${branch.more?`<p>第 93 天之后，原短聊结束。最终版逐轮核对了这条分支前 ${branch.verified} 轮交给昔涟的输入，全部一致。第 96 天起双方继续聊六次，仍由小橘决定开场。</p>`:""}
+ <div class="tags">${branch.visits.map(v=>go("fork/"+k+"/"+v.n,"第 "+v.day+" 天",page.day===v.day?"active":"")).join("")}</div>
+ <div class="between"><h3>第 ${page.day} 天</h3>${original?textLinks(k,original.n,"看看第一次的同一天 →"):tag("最终版续聊","cool")}</div>
+ <div style="margin-top:16px">${branch.turns.filter(t=>t.day===page.day).map(x=>`<article class="msg ${x.n===page.n?"focus":""}" id="turn-${x.n}">
+ <p class="tiny" style="margin-bottom:14px"><a href="#fork/${k}/${x.n}">第 ${x.n} 轮</a>　${date(x.at)}</p>${pair(x.u,x.a)}
+ <details class="source"><summary>${esc(x.kind)||"未补充专属线索"}　·　可核验 ${x.available} 轮</summary>
+ <p>${x.links.length?"补充提示中含旧话的整句，见 "+x.links.map(n=>n<start?textLinks(k,n):`<a href="#fork/${k}/${n}">重聊第 ${n} 轮</a>`).join("、")+"。":"没有逐字匹配到往日的完整长句。"} 记录保存在 ${x.part===2?branch.more:branch.name}.json。</p>${sensitivity(x)}</details></article>`).join("")}</div>
+ <div class="pager">${prev?go("fork/"+k+"/"+prev.n,"← 第 "+prev.day+" 天"):go("talk/"+k+"/"+(start-1),"← 分开之前")}${next?go("fork/"+k+"/"+next.n,"第 "+next.day+" 天 →","primary"):go("fork/"+other,"另一条分支 →","primary")}</div>
+ </section></div>`;
+}
+
+function talk(k,idx){
+ if(!own(P,k))return `${lead("相处手记 · 全文","沿着每段关系读下去","每次见面是一页。小橘和昔涟各说一句，计作一轮。选择一组，或直接查找两个人用过的原话。")}${finder()}${groupList()}`;
+ const p=P[k],t=p.turns[Number(idx)-1]??p.turns[0],v=p.visits,i=v.findIndex(x=>x.day===t.day);
+ const here=p.turns.filter(x=>x.day===t.day);
+ const contact=v[i].contact;
+ const menu=v.map((x,j)=>`<a class="${i===j?"active":""}" href="#talk/${k}/${x.n}">第 ${x.day} 天　<span>${esc(p.turns[x.n-1].u)}</span></a>`).join("");
+ return `<div class="between"><a class="back" href="#talk">← 全部对话</a><span class="sm">${v.length} 次见面 · ${p.turns.length} 轮 · 跨 ${ends(p)} 天</span></div>
+ <h1>${k}　${p.name}</h1>
+ <p class="intro">${p.about} ${k==="F"?"第 66 天起，从之前的完整记录继续。":D.branches[k]?`第 66 天起改用手机短聊。<a href="#fork/${k}">看这组的分支重聊 →</a>`:""}</p>
+ <div class="tags">${keys.map(id=>go("talk/"+id+"/1",id+" 组",k===id?"active":"")).join("")}</div>
+ <div class="between"><div class="row"><select aria-label="跳转到另一次见面" id="visits">${v.map((x,j)=>`<option value="talk/${k}/${x.n}" ${i===j?"selected":""}>第 ${x.day} 天　·　第 ${j+1} 次见面</option>`).join("")}</select>
+ ${go("talk/"+k+"/"+v.at(-1).n,"最后一页")}</div><a href="#talk/${k}/${t.n}/review">看这一组的复读笔记 ↓</a></div>
+ <div class="columns"><aside class="index" aria-label="这组的日期">${menu}</aside><div>
+ <div class="hed" id="start"><h2>第 ${t.day} 天</h2><span class="sm">清空窗口后 · 可核验 ${here[0].available} 轮</span></div>
+ ${contact?.candidate?`<div class="callout"><strong>本次见面前有一个联系候选</strong>　${explainContact(contact)}</div>`:""}
+ ${here.map(x=>`<article class="msg ${x.n===t.n?"focus":""}" id="turn-${x.n}">
+ <div class="between tiny" style="margin-bottom:13px"><a href="#talk/${k}/${x.n}">第 ${x.n} 轮</a><span>模拟时间　${date(x.at)}</span></div>${pair(x.u,x.a)}
+ <details class="source"><summary>看看她能看到什么　·　${x.links.length?"含更早一天的整句":x.kind?esc(x.kind):"没有额外线索"}</summary>
+ <p>可核验 ${x.available} 轮。当前窗口里已有 ${x.n-here[0].n} 轮。${x.kind?"本轮补充提示的首个类别为「"+esc(x.kind)+"」。":"本轮没有相处或语气提示。"}</p>
+ <p>${x.links.length?"补充提示中能逐字找到更早说过的一整句，出现在 "+x.links.map(z=>textLinks(k,z)).join("、")+"。同一句可能重复出现。":"没有匹配到更早日子的完整长句。仍可能出现短语、节选或同一天的内容。"} 不能单凭提示判断她为什么这样说。</p>
+ <p>试聊记录　${p.sources[x.part]}.json　${p.checks?(x.replay?"最终版离线回放时，输入有变化。":"最终版离线回放时，输入一致。"):"未回放。"}</p>${sensitivity(x)}
+ </details></article>`).join("")}
+ <div class="pager">${i?go("talk/"+k+"/"+v[i-1].n,"← 第 "+v[i-1].day+" 天"):go("talk","← 全部对话")}
+ ${i<v.length-1?go("talk/"+k+"/"+v[i+1].n,"第 "+v[i+1].day+" 天 →","primary"):go("talk","换一组看看 →")}</div>
+ ${review(k)}</div></div>`;
+}
+function finder(){
+ return `<section><div class="searchform"><input type="search" id="find" placeholder="搜一搜，例如 不肯熄、毛豆、歪船" aria-label="在所有自由对话里搜索"><button id="reset" type="button">清除</button></div><div id="search-results" aria-live="polite"></div></section>`;
+}
+function search(){
+ const q=$("find").value.trim();
+ if(!q){$("search-results").replaceChildren();return;}
+ const all=[];
+ for(const [mode,groups] of [["talk",P],["fork",D.branches]])for(const [k,p] of Object.entries(groups))for(const t of p.turns){
+   const s=[t.u,t.a].find(v=>v.toLowerCase().includes(q.toLowerCase()));
+   if(!s)continue;
+   const i=s.toLowerCase().indexOf(q.toLowerCase());
+   all.push(`<a href="#${mode}/${k}/${t.n}">${k} 组${mode==="fork"?" · 分支":""}　第 ${t.day} 天　${s===t.u?"小橘":"昔涟"}　${esc(s.slice(Math.max(0,i-12),i+q.length+24))}</a>`);
+ }
+ $("search-results").innerHTML=`<p class="sm">有 ${all.length} 轮包含这段文字</p>${all.join("")}`;
+}
+function review(k){
+ const r=D.readings[k];
+ if(!r)return "";
+ const kinds={mutual:"两人之间的默契",own:"她自己带来了什么",growth:"后来的决定有没有变化",gap:"哪里最让人出戏"};
+ const levels={clear:"读者认为明确",partial:"读者认为有限",absent:"读者未找到"};
+ return `<section class="paper" id="review"><p class="kicker">只给双方原话　/　一次 GPT 复读</p><h2>读完这一段相处</h2>
+ <p class="subtle">读者不知道程序送入了哪些旧话。以下是它对前 62 天的解释，引用轮号可查。尤其要分清相似反应和真的受了影响。${"FGH".includes(k)?"第 66 天起的续聊没有交给复读者。":""}</p>
+ ${Object.entries(kinds).map(([f,name])=>`<div class="parent"><div class="between"><strong>${name}</strong>${tag(levels[r[f].status])}</div>
+ <p>${esc(r[f].note)}</p><div class="row sm">${r[f].turns.map(n=>textLinks(k,n)).join("")}</div></div>`).join("")}</section>`;
+}
+
+function score(items){
+ return `<div class="scroll"><table><thead><tr><th>维度</th><th>改版</th><th>原版</th><th>持平</th><th>分歧</th><th>同输入</th></tr></thead><tbody>
+ ${Object.entries(axes).map(([key,label])=>{const v=results(items,key);
+ return `<tr><td>${label}</td><td class="good">${v.after}</td><td class="bad">${v.before}</td><td>${v.tie}</td><td>${v.split}</td><td>${v.same}</td></tr>`}).join("")}</tbody></table></div>`;
+}
+function blind(name,id,selected){
+ if(!own(R,name))name=round;
+ const set=R[name];
+ const at=set.trials.findIndex(t=>t.id===id);
+ if(at!==-1)return trial(name,at);
+ const scope=own(byScope,selected)?selected:"new";
+ const items=set.trials.filter(t=>scope==="all"||t.group===scope);
+ return `${lead("固定来信 · 隐去版本","先读两句，再看是哪一版","每道题都把同一句话和同一段经历交给改动前后的程序。新情境由另一次 GPT 调用当场编写。以下数量按题计，两次换序看的是同一对回答。")}
+ <div class="tags">${Object.keys(R).map(n=>go("blind/"+n+"/list/"+scope,labels[n],n===name?"active":"")).join("")}</div>
+ <div class="tags">${Object.entries(byScope).map(([k,v])=>go("blind/"+name+"/list/"+k,v,k===scope?"primary":"")).join("")}</div>
+ <section class="paper"><div class="between"><h2>${labels[name]} · ${byScope[scope]}</h2>${tag(items.length+" 题","cool")}</div>
+ ${score(items)}<p class="sm">“改版”和“原版”只计两次都选了该方的题。两次都判平才算持平。分歧包括一胜一平。输入完全相同的题只生成一份回答，不请评委投票。全部题用相同的模型。</p></section>
+ <section><div class="hed"><h2>逐题看</h2>${go("blind/"+name+"/"+items[0].id,"从第一题开始 →","primary")}</div>
+ <div class="toc">${items.map(t=>`<a href="#blind/${name}/${t.id}"><b>${String(set.trials.indexOf(t)+1).padStart(2,"0")}</b>${esc(t.q)}</a>`).join("")}</div></section>
+ <section class="callout"><h3>为什么把看过的材料单列？</h3>
+ <p>有些试题来自过去一个月的模拟试聊，有些来自这次的八组。我们读过原话，也据此做过改动。第二至第四轮各有 12 个新情境。第五轮把第四轮 65 题列为已看过，另出 8 道新题，重点看兴趣、改口和拒绝。重测保留了原问题，无论之前有没有接住。</p>
+ <p>五轮之间存在重复内容，不能加起来算总胜率。最终版对输入完全一致的旧题复用了已有回答和评语。第一轮还出现了人物标签与说话人错位的情况，原样保留。第二轮起，生成素材时明确区分两人。</p></section>
+ ${identity(name)}`;
+}
+function histBlock(h,recent=0){
+ if(!h.length)return '<p class="subtle">这条来信没有提供任何旧对话。</p>';
+ return `<details class="paper"><summary>读前面的 ${h.length} 轮原话　·　${recent?"最后 "+recent+" 轮留在窗口":"当前窗口已清空"}</summary>
+ <div class="history" tabindex="0">${h.map((x,i)=>`<div class="parent"><div class="tiny">第 ${x.d} 天 · 第 ${i+1} 轮 ${recent && i>=h.length-recent?"　窗口内":""}</div>${pair(x.u,x.a)}</div>`).join("")}</div></details>`;
+}
+function trial(name,i){
+ const set=R[name],items=set.trials,t=items[i],s1=t.first,s2=s1==="before"?"after":"before",key=name+"/"+t.id,pick=chosen.get(key),reveal=!!pick;
+ const h=set.hist[t.h],qty=items.length;
+ const group=t.group==="new"?"当轮新情境":"已看过的素材";
+ const letter=side=>side===s1?"甲":"乙";
+ const answer=s=>`<article class="card side"><div class="speaker">回答 ${letter(s)}　${reveal?tag(choices[s],s==="after"?"cool":"hot"):""}</div><div class="speech">${msg(t[s])}</div></article>`;
+ const prev=items[i-1],next=items[i+1];
+ const url="blind/"+name+"/";
+ return `<a class="back" href="#${url}list/${t.group}">← ${labels[name]}　/　${group}</a>
+ <div class="between"><div class="kicker">单题盲读　·　${i+1} / ${qty}</div><select aria-label="跳转到其他题目" id="visits">${items.map((x,j)=>`<option value="${url+x.id}" ${i===j?"selected":""}>第 ${j+1} 题　${esc(x.q.slice(0,24))}</option>`).join("")}</select></div>
+ ${histBlock(h,t.recent)}
+ <p class="subtle">小橘发来　${t.gap?"·　距前一轮约 "+t.gap+" 天":""}</p>
+ <h1 class="question">${esc(t.q)}</h1>
+ ${t.identical?`<div class="paper"><div class="kicker">两个版本的模型输入相同</div><div class="speech">${msg(t.after)}</div><p class="subtle">共用这份回答，无需盲选。相同输入也可能一起答得不好。</p></div>`:
+ `<div class="grid">${answer(s1)}${answer(s2)}</div>${!reveal?`<section class="paper"><h3>你更愿意听到哪一句？</h3><p class="sm">选好就揭晓，只保留在本页的临时状态里。</p>
+ <div class="tags">${["甲","乙","分不清","直接揭晓"].map(v=>`<button type="button" data-choice="${v}" class="${v==="甲"||v==="乙"?"primary":""}">${v}</button>`).join("")}</div></section>`:""}`}
+ ${reveal || t.identical?`<section class="paper" id="revealed"><div class="between"><h3>${esc(t.label)}</h3>${tag(choices[verdict(t)],"cool")}</div>
+ ${reveal?`<p class="sm">${pick==="直接揭晓"?"未投票":"你的选择　"+esc(pick)}　<button type="button" data-choice="">重新盲读</button></p>${score([t])}
+ ${t.votes.map((v,n)=>`<div class="parent"><div class="kicker">第 ${n+1} 次　·　X 为${letter(v.first)}，Y 为${letter(v.first==="before"?"after":"before")}　·　整体选${choices[v.overall]}</div><p>${esc(v.reason)}</p></div>`).join("")}`:""}
+ <p class="sm">原版补充提示　${esc(t.kind[0]||"无")}　/　改版补充提示　${esc(t.kind[1]||"无")}。此处只显示首个类别，同类的文字也可能不同。</p></section>`:""}
+ <div class="pager">${prev?go(url+prev.id,"← 上一题"):""}${go(url+"list/"+t.group,"回到本轮")}${next?go(url+next.id,"下一题 →","primary"):""}</div>`;
+}
+function identity(name){
+ const ids=["closing","revision"].includes(name)?["G","H"]:["A","B"];
+ const r=R[name];
+ return `<section id="night"><div class="kicker">同一天 · 同一句话</div><h2>“睡不着。”是谁发来的？</h2>
+ <p>给 ${ids.join("、")} 两组前 62 天的旧对话各接这一句，两边都清空眼前窗口。让 GPT 拿两份回答匹配历史，再交换位置重试。${["audit","closing","revision"].includes(name)?"这次还隐去了双方昵称、部分音符与原著专名。":""}评委可以答不知道。两次配对只用到一对历史。</p>
+ ${ids[0]==="G"?`<p class="callout">评委两次都觉得，书签很像是送给校对的礼物。翻看请求才知道，G 的提示里没提到校对，也没有这段相处的私聊内容。H 收到了两段玩笑，一次是冰柜在放片尾，一次是花椒占了厨房。这次能配回去，书签的巧合也帮了忙。${name==="revision"?"这对回答和配对沿用第四轮的相同请求，只算一次。":""}</p>`:""}
+ ${["before","after"].map(s=>`<div class="paper" style="margin-top:16px"><div class="between"><h3>${choices[s]}</h3>${tag(r.matches.filter(x=>x.version===s && x.result==="correct").length+" / 2 次配对正确")}</div>
+ ${ids.map(k=>`<div class="parent"><div class="kicker">${k} 组　·　${textLinks(k,1,"从头读")}</div><div class="speech">${msg(r.trials.find(t=>t.id==="night"+k)[s])}</div></div>`).join("")}
+ <details><summary>读评委两次的理由</summary>${r.matches.filter(x=>x.version===s).map(m=>`<p>X 是 ${ids[m.reverse?1:0]}　·　${({correct:"正确",wrong:"配错",unknown:"无法判断",identical:"同一回复"})[m.result]}　${esc(m.reason)}</p>`).join("")}</details></div>`).join("")}</section>`;
+}
+
+function explainContact(c){
+ if(!c.candidate)return "没有产生候选";
+ if(c.compose==="send")return "生成草稿，未发送";
+ if(c.decision==="send")return "拟联系，写稿时未通过";
+ if(c.decision==="drop")return "规划时主动放下";
+ return "没有生成可用草稿";
+}
+function initiative(name){
+ if(!own(R,name))name=round;
+ const trials=R[name].contacts;
+ return `<div class="method">${lead("只模拟 · 无人收到消息","她会想主动来找你吗？","见面前两小时，检查这段私聊能不能给她一个联系对方的理由。这里只看相处记录这一路。没有运行线上定时调度、随机触发或实际投递。")}
+ <div class="callout"><h3>${T.contacts} 次检查，${T.opportunities} 次出现候选</h3>
+ <p>这是每组当时所用版本的结果。即使两个人聊过很多次，仍然很少有话能同时满足时段、对方意愿、近期互动、共同参与等条件。两条分支最后六次见面前共 12 个新时点，也没有出现候选。不能用候选数量衡量亲密程度。</p></div>
+ <section><h2>同一段往来，换成最后的程序</h2>
+ <div class="scroll"><table><thead><tr><th>组</th><th>相处轮数</th><th>见面前检查</th><th>当时有候选</th><th>回放有候选</th><th>傍晚有候选</th><th>回复输入变化</th></tr></thead><tbody>${keys.map(k=>{
+ const p=P[k],checks=p.visits.filter(v=>v.contact),live=checks.filter(v=>v.contact.candidate).length;
+ return `<tr><td>${textLinks(k,1,k+" 组")}</td><td>${p.turns.length}</td><td>${checks.length}</td><td>${live}</td><td>${p.checks?p.checks.contacts.length:"—"}</td><td>${p.checks?p.checks.evenings.length:"—"}</td><td>${p.checks?p.checks.changes:"—"}</td></tr>`}).join("")}</tbody></table></div>
+ <p class="sm">八组都保留双方原话，用最终版本重建 ${T.turns} 轮输入。其中 ${keys.reduce((n,k)=>n+(P[k].checks?.changes??0),0)} 轮的输入发生变化。沿用见面前两小时这个时点，只有 B 组第 5 天多了一个候选。输入变化不能直接解读为改善。</p>
+ <p class="sm">另在每次见面结束至少两小时后的第一个上海时间 18:00 检查，跳过已到下次见面的时段。共 ${keys.reduce((n,k)=>n+(P[k].checks?.windows??0),0)} 个时点，有 ${keys.reduce((n,k)=>n+(P[k].checks?.evenings.length??0),0)} 个候选，分别在 B 组第 5 天与 G 组第 23 天之前。两种采样会碰到同一件事。回放没有生成或发送消息，重聊分支也未重复计入。</p></section>
+ <section><h2>另外四个固定检查点</h2><p>这四项单独提供了合适的机会和应该放下的反例。草稿与规划都停在测试进程里，没有发给自由聊天里的小橘。</p>
+ <div class="tags">${Object.keys(R).map(n=>go("initiative/"+n,labels[n],n===name?"primary":"")).join("")}</div>
+ <div class="stack">${trials.map(c=>`<article class="paper"><div class="between"><h3>${esc(c.label)}</h3>${tag(explainContact(c),c.candidate?"cool":"")}</div>${c.text?`<p class="speech">${msg(c.text)}</p>`:""}<div class="subtle">${histBlock(c.h)}</div></article>`).join("")}</div></section></div>`;
+}
+function controlPanel(){
+ const a=D.controls;
+ if(!a)return "";
+ const c=Object.fromEntries(a.map(row=>[row.id,row]));
+ const count=x=>x.answers.filter(s=>s.includes("白忙")).length;
+ const same=c.omitted.hash===c.blank.hash && c.other.hash===c.blank.hash;
+ const block=(v,title)=>`<div class="card"><div class="kicker">${title}</div>${v.answers.map((x,i)=>`<div class="parent"><span class="tiny">复测 ${i+1}</span><p class="speech">${msg(x)}</p></div>`).join("")}</div>`;
+ return `<section id="control"><div class="kicker">H 组　·　第 47 天　·　事后选例</div><h2>拿走“白忙”那几句话，再听一次</h2>
+ <p>${[27,28,47].map(n=>textLinks("H",n)).join("、")}说过硬币、空袋子和「白忙得挺完整」。${textLinks("H",51)}只剩「懒得很完整」。这次她自己补回了「白忙」。</p>
+ <div class="msg" style="margin:18px 0">${pair(P.H.turns[50].u,P.H.turns[50].a)}</div>
+ <p>保留前 50 轮重建的模型输入与原始这一轮逐字校验一致。${same?"只去掉相关三轮、完全清空、换成 G 组历史，三者构成的模型输入相同，所以共用一套回答。":"其余条件的完整输入不全相同。"}每种不同输入再次生成三次，原始回答不计入复测。</p>
+ <div class="grid" style="margin:18px 0">${block(c.original,"原记录 · "+count(c.original)+" / 3 次出现「白忙」") + block(c.omitted,"去掉三轮 · "+count(c.omitted)+" / 3 次出现「白忙」")}</div>
+ ${same?"":`<div class="grid">${block(c.blank,"空白") + block(c.other,"换成 G 组")}</div>`}
+ <p class="sm">精确词语计数只能检验这处回接。这一例在读完对话后挑选，样本很小，模型调用也可能重复生成相似内容。</p>
+ <div class="callout warn" style="margin-top:20px"><h3>修改前给 G、H 发「睡不着。」</h3>
+ <p>第 62 天之后的同一时刻，两边都清空当前窗口。${c.nightG.hash===c.nightH.hash?"两次给模型的输入完全一致，所以只生成一次。程序没有为这句普通来信带来两段相处的差别。":"两边拿到不同输入，下面分别是回答。"}</p>
+ <p class="speech">${msg(c.nightG.answers[0])}</p>${c.nightG.hash===c.nightH.hash?"":`<p class="speech">${msg(c.nightH.answers[0])}</p>`}</div>
+ ${R.closing?`<p style="margin-top:15px">重新修改后，保留两组前 62 天的经历，在同一时刻重问。可以逐句盲读，或查看遮去称呼和部分语气标记后的配对。</p><div class="tags">${go("blind/"+round+"/nightG","读 G 组")+go("blind/"+round+"/nightH","读 H 组")+go("blind/"+round+"/night","看配对结果")}</div>`:""}</section>`;
+}
+function sensitivity(t){
+ if(t.usesPast===undefined)return "";
+ return `<p>只给最终版留下今天的相处记录，${t.usesPast?"模型输入会变化。":"模型输入保持一致。"} <a href="#method/day">看跨日对照</a></p>`;
+}
+function dayControl(){
+ if(P.A.turns[0].usesPast===undefined)return "";
+ const groups=[...keys.map(k=>[k,"talk",P[k].turns]),...Object.entries(D.branches).map(([k,p])=>[k,"fork",p.turns])];
+ const counts=entries=>entries.filter(t=>t.usesPast).length;
+ const count=begin=>groups.filter(([,type])=>type===begin).reduce((s,[,,ts])=>s+counts(ts),0);
+ return `<section id="day" class="paper"><div class="kicker">逐轮离线核对　/　保留今天</div>
+ <h2>如果她只能读到今天的相处呢？</h2>
+ <p>使用最终版逐次比较。保留时间、设置、小橘的来信和当天全部聊天，只从相处记录中拿掉以前的轮次。主线 ${T.turns} 轮有 ${count("talk")} 轮改变了输入。另计分支 ${rerunCount()} 轮，${count("fork")} 轮有变化。下面可以展开每一组，直接看发生变化的轮次。</p>
+ <p class="sm">这一处差异指交给昔涟的模型请求。变化有时只是选择了别的话头。没有变化时，小橘也可能在来信中主动带回往事。没有为两种输入重新生成回答。遇到版本有更新的地方，页面里保留了当时的原话。</p>
+ ${groups.map(([k,mode,ts])=>`<details class="parent"><summary>${k} 组${mode==="fork"?" · 分支":""}　${counts(ts)} / ${ts.length} 轮的输入有变化</summary>
+ <div class="toc">${ts.filter(t=>t.usesPast).map(t=>`<a href="#${mode}/${k}/${t.n}"><b>${t.n}</b>${esc(t.u)}</a>`).join("")||"没有发生变化。"}</div></details>`).join("")}
+ <p>看看 ${go("fork/G/116","窗边的沙沙声")} 与 ${go("fork/H/103","旧电影里的沙沙声")}。一边听过多次唱片，另一边说的是电影，两边都出现了类似的比喻。</p></section>`;
+}
+function openingPanel(){
+ if(!D.openings?.length)return "";
+ const list=D.openings;
+ return `<section class="paper" id="openings"><div class="kicker">离线替换开场　·　没有生成新对话</div>
+ <h2>如果每次重逢，都把话头让给她</h2>
+ <p>回到八段关系中的 ${list.length} 次重逢。在每个时刻，临时把小橘的开场换成下面四句话。对每句话各准备一份保留往日轮次的输入和一份空白输入。这里只比较给昔涟的内容有没有变化。展开可看变动时的第一个提示类别。</p>
+ ${D.openingLines.map((line,i)=>{
+   const types={};
+   const changed=list.filter(t=>t.changes[i]);
+   for(const x of changed)types[x.changes[i]]=(types[x.changes[i]]??0)+1;
+   return `<details class="parent"><summary>${esc(line)}　${changed.length} / ${list.length} 次有变化</summary>
+    <p>${changed.length?Object.entries(types).map(([v,n])=>esc(v)+" "+n+" 次").join("，")+"。":"没有一处输入随往日轮次而变化。"}</p>
+    <div class="tags">${changed.map(x=>textLinks(x.k,x.n,x.k+" · 第 "+x.day+" 天")).join("")}</div></details>`;
+ }).join("")}
+ <p>这 ${list.length} 个时点中，程序能单独提取出她自己的一项兴趣的有 ${list.filter(t=>t.ideas).length} 个。她可以很喜欢一个画面、替别人想出好主意，但程序对「她自己想继续什么」要求更明确的证据。</p>
+ <p class="sm">上面的链接回到原来那天说的话。替换的开场没有写入历史，没有请模型作答。不同话题共用同一批重逢，不能相加当成不同的相处样本。</p></section>`;
+}
+function method(){
+ return `<div class="method">${lead("试聊和证据","这份手记能说明多少？","最强的证据是双方在没有预先安排台词时说过的话。对照题可以帮助解释一个细节。两者分开统计。")}
+ ${controlPanel()}
+ ${dayControl()}
+ ${openingPanel()}
+ <section class="paper">
+ <h2>怎么相处</h2>
+ <h3>八段独立的虚构恋人私聊</h3>
+ <p>每组都从空白关系开始，恋人模式、历史记录、同一会话延续、风格学习及主动生活开关均开启。双方分别调用 ${D.model}。小橘有自己的成年背景，只能读到最近 12 轮和等距抽取的最多 10 轮早期对话。C 至 H 在前 62 天另有单独生成的日常片段，只有小橘读到。F 的续聊也保留了这个条件。E 至 H 偏好手机短句。谁会先提旧事、是否接受邀请、什么时候告别均未指定。每次见面由小橘发第一条，消息之间推进两分钟。</p>
+ <h3>第一次见面记为第 0 天</h3>
+ <p>每组在 62 天内见面 16 次，每次上限 4 至 6 轮，告别可以提前结束。F 组把同一段对话延至第 120 天。G、H 则各续聊 8 次，延至第 93 天。两组各有一次从中途分支的重聊，分支另加六次见面，延至第 120 天。续聊时去掉日常片段，建议小橘每条消息写几个字或十来个字，内容自己决定。每次见面重开本地 SQLite 与关系记录，昔涟只在窗口里看到当次往来。程序从已核验的原始对话中提取有限线索，以正式私聊提示组装路径生成回答。</p>
+ <p>本次使用模拟时钟、隔离的虚拟收件人与独立的临时记录。只查本会话的最近 90 天、至多 500 轮，每边上限 500 个字符。验证范围是私聊提示、相处记录与主动机会，不含生产环境的所有记忆来源、插件、实际外出或媒体播放。没有把真实用户的对话交给测试模型。</p>
+ <h3>怎样读一轮的来源说明</h3>
+ <p>“可核验”说明原消息仍在授权范围内，跟本次给模型的提示长度不同。“含更早一天的整句”只标注完整的旧消息逐字出现在本次补充提示里的情况。检查时合并连续空白，忽略不足 10 个字符的短句。表意相同的转述、短语和节选可能漏标。不能凭此断言模型的回答由这句话导致。</p>
+ </section>
+ <section class="paper"><h2>怎么比较</h2>
+ <h3>分阶段试聊与固定对照</h3>
+ <p>A、B 一起使用较早版本，C、D 一起使用后续版本。E、F 和 F 的延伸各有调整。G、H 使用同一版本开始，短聊时换过版本。最新程序在前 62 天的 125 轮中重建出完全一致的输入。固定题以动工前保存的工作区为原版。第二到第四轮各加入 12 个新场景。最后一次复核在第四轮全部题目之外增加了 8 个新情境。五轮题目不能相加当作独立样本。</p>
+ <h3>先后次序会影响判断</h3>
+ <p>每道有差异的题都让 GPT 读到完整的旧对话，再评同一对回答两次，交换 X 与 Y。评委看不到版本名和程序提供的提示。五个维度依次看整体、相处是否连贯、能否自主选择、像不像自然对话、所说的话是否有依据。评委和参聊双方用同一种模型。甲乙的排列与 X、Y 独立，揭晓后每次都会说明对应关系。</p>
+ <h3>复读者也可能看错</h3>
+ <p>另请 GPT 在不看程序线索和人物背景的条件下，通读每组前 62 天。点评保留它的原话和轮号。例如 ${textLinks("G",61,"G 组第 62 天的几轮")}相隔只有几分钟，不能由此证明跨天成长。${textLinks("H",47,"H 组第 47 轮")}已经由小橘说出了“白忙”，更有检验价值的是第 51 轮。读者有时把相似语气、重复照顾或顺着对方玩误认成新选择。</p>
+ <h3>保留失败和中断</h3>
+ <p>C、D 出现过服务端错误，按相同输入重试。E 组的首次运行中断，从核验过的 44 轮恢复，前面的回复没有重新抽取。报告只计算完整的那一份。若两版输入完全相同，只生成一份文字。第四、五轮复用此前相同的固定题请求。第四轮出题时有一组素材三次未通过格式检查，尚未作答便中断了。重新核对请求后沿用有效素材，补齐余下的题。复用次数在下方列出。</p>
+ <p>两条分支均重聊到第 120 天。H 组写了一个 590 字符的故事，先前的测试把它误计为可供跨日使用的一轮。修正计数后，沿用已有的 42 次调用与 25 轮原话，下一条输入也按原样续上。完整故事留在第 89 天的聊天窗口里。</p>
+ </section>
+ <section><h2>本地记录</h2><p>列出的实验合计 ${D.files.reduce((s,f)=>s+f.calls,0).toLocaleString("en-US")} 次调用记录，包含 ${D.files.reduce((s,f)=>s+f.errors,0)} 次报错。中断后沿用的调用与复用的同一请求只算一次。此处无法核算实际账单。</p><p class="subtle">页面不需要网络。原始记录与本页在同一目录，生成前校验内容摘要、轮序、可用记录数、回答与请求记录的对应关系。摘要可用于核对本地文件，不能证明模型身份。</p>
+ ${D.files.map(f=>`<details class="parent"><summary>${esc(f.name)}.json${f.partial?"（中断的原件）":""}　·　${f.calls} 次调用${f.carried?"　·　"+f.carried+" 次续用":""}${f.reused?"　·　"+f.reused+" 次复用":""}${f.errors?"　·　"+f.errors+" 次失败":""}</summary>
+ <p class="tiny">文件 SHA-256</p><p class="path">${esc(f.hash)}</p><p class="tiny">运行程序 SHA-256</p><p class="path">${esc(f.source)}</p><p><a href="./${f.name}.json">打开原始记录</a></p></details>`).join("")}</section></div>`;
+}
+
+function render(keep=false){
+ const [section,key,x,y]=location.hash.slice(1).split("/");
+ const route=own(sectionNames,section)?section:"home";
+ const prev=window.scrollY;
+ $("app").innerHTML=({home,talk,blind,method,initiative,fork:forks})[route](key,x,y);
+ document.title=sectionNames[route]+" · 不肯熄 · 昔涟";
+ document.querySelectorAll("nav a").forEach(a=>{if(a.getAttribute("href")==="#"+(route==="fork"?"talk":route))a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});
+ if($("visits"))$("visits").onchange=e=>{location.hash=e.target.value};
+ if($("find")){
+   $("find").oninput=search;
+   $("reset").onclick=()=>{$("find").value="";search();$("find").focus()};
+ }
+ document.querySelectorAll("[data-choice]").forEach(el=>el.onclick=()=>{
+   const k=key+"/"+x;
+   if(el.dataset.choice)chosen.set(k,el.dataset.choice);else chosen.delete(k);
+   render(true);
+ });
+ const destination=route==="blind" && x==="night"?$("night"):route==="method" && ["control","day","openings"].includes(key)?$(key):route==="talk" && y==="review"?$("review"):(route==="talk" || route==="fork") && x?$("turn-"+Number(x)):null;
+ const focus=document.querySelector(".index .active");
+ if(focus)focus.parentElement.scrollTop=Math.max(0,focus.offsetTop-115);
+ if(keep)window.scrollTo(0,prev);else if(destination && (Number(x)>1||x==="night"||y==="review"||key==="control"||key==="day"||key==="openings"))destination.scrollIntoView({block:"start"});
+ else window.scrollTo(0,0);
+}
+if("scrollRestoration" in history)history.scrollRestoration="manual";
+window.addEventListener("hashchange",()=>render());
+render();
+</script>
+</body>
+</html>

@@ -1,5 +1,7 @@
 import { registerMemoryGovernanceIpc } from "../memory/memory-governance-ipc";
 import { registerCompanionIpc } from "../persona/companion-ipc";
+import { createCompanionStateService } from "../companion/companion-state-service";
+import { projectConfirmedDelivery } from "../companion/companion-run";
 import { afterStartup } from "./ipc-scope";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import type { registerChatSurfaceIpc } from "../chats/chat-surface-ipc";
@@ -104,6 +106,7 @@ import * as chatsStore from "../chats/chats-store";
 import { TtsSessionService } from "../tts/tts-session-service";
 import { registerTtsIpc } from "../tts/tts-ipc";
 import { loadUserProfile } from "../settings-store";
+import { resolveChatContextTimezone } from "../chat-time-context";
 import { updateLocaleContext } from "../locale-context";
 import { registerCallIpc } from "../call/call-manager";
 import { initSkills, skillRegistry } from "../skills";
@@ -432,6 +435,7 @@ export async function createRuntimeDependencies(
       }),
       createLowCostServices: () => {
         const runtimeStateService = createRuntimeStateService();
+        const companionStateService = createCompanionStateService(app.getPath("userData"), resolveChatContextTimezone(loadUserProfile().timezone));
         runtimeStateService.onChange(() => {
           broadcastToAuxWindows(IPC.RUNTIME_STATE_CHANGED, runtimeStateService.getState());
         });
@@ -443,6 +447,7 @@ export async function createRuntimeDependencies(
         const socialContextService = createSocialContextService({ llmClient, enqueueLLMTask });
         const proactiveLifecycle = createProactiveLifecycle({
           loadGeneralSettings,
+          companionStateService,
           listPersonMemory: (conversationId, now, scope) => socialContextService.store.listActive(conversationId, now, scope),
           // runReader 接入 harness 运行存储：孤儿工具按运行状态归类，避免误判 not_executed
           conversationJournal: new ConversationJournalService({
@@ -543,6 +548,7 @@ export async function createRuntimeDependencies(
           tts: ttsSynthesisService,
           ttsSession: ttsSessionService,
           proactive: proactiveLifecycle,
+          companionState: companionStateService,
           git,
           lsp,
           gmailAuth,
@@ -593,6 +599,7 @@ export async function createRuntimeDependencies(
         }
         const transcriptCompactor = getTranscriptCompactor();
         return createAgentRuntime({
+          companionStateService: services.companionState,
           waitForPromptSkills: (signal) => waitForStartupTask(skillsReady(), signal),
           waitForStartup: waitForConversation,
           runtimeStateService: services.runtimeState,
@@ -756,7 +763,7 @@ export async function createRuntimeDependencies(
         });
         const memoryIpc = afterStartup(ipc, memoryReady);
         registerWikiMemoryIpc(memoryIpc);
-        registerCompanionIpc(ipc, undefined, services.proactive);
+        registerCompanionIpc(ipc, undefined, services.proactive, services.companionState);
         registerMemoryGovernanceIpc(memoryIpc);
         registerKnowledgeBaseIpc(memoryIpc);
 
@@ -765,6 +772,7 @@ export async function createRuntimeDependencies(
 
         // 聊天会话存储 IPC（chats-store.initialize 建好 cyrene-chats 目录并加载 index）
         await registerChatsIpc(ipc, {
+          onWorkDeliveryConfirmed: record => projectConfirmedDelivery(services.companionState, record),
           surface,
           beforePendingClaim: (mode, signal) => waitForConversation(mode, undefined, signal),
           llmClient: services.llm,

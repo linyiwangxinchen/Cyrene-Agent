@@ -218,14 +218,19 @@ describe("PluginPromptRegistry", () => {
     vi.useFakeTimers();
     const registry = createPluginPromptRegistry();
     const signal = new AbortController().signal;
+    let providerSignal: AbortSignal | undefined;
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    registry.register("slow", { id: "context", provide: () => new Promise<string>(() => {}) }, signal);
+    registry.register("slow", { id: "context", provide: (input) => {
+      providerSignal = input.signal;
+      return new Promise<string>(() => {});
+    } }, signal);
     registry.register("fast", { id: "context", provide: () => "FAST" }, signal);
 
     const building = registry.build({ source: "conversation", mode: "chat", userText: "hi" });
     await vi.advanceTimersByTimeAsync(PLUGIN_PROMPT_PROVIDER_TIMEOUT_MS);
 
     await expect(building).resolves.toContain("FAST");
+    expect(providerSignal?.aborted).toBe(true);
   });
 
   it("停止信号、所有者注销和单项长度上限均生效", async () => {

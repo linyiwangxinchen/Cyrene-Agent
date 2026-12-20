@@ -1,6 +1,7 @@
 // Shared-core integration verification, with a temporary data root and a local fixture model only.
 // Run after `corepack pnpm run build:server`; works on Windows and Linux with Node 24.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -13,39 +14,12 @@ const { createWebServer } = require('../../dist/server/server/index.js');
 const { CURRENT_DISCLAIMER_VERSION } = require('../../dist/server/shared/disclaimer.js');
 const dataDir = await mkdtemp(path.join(os.tmpdir(), 'cyrene-amphoreus-'));
 let modelCalls = 0;
-let fixtureError;
-const model = createServer(async (req, res) => {
-  try {
-    let input = ''; for await (const part of req) input += part;
-    const body = JSON.parse(input);
-    modelCalls++;
-    assert.ok(!body.tools?.length, 'World generation must not have tools');
-    assert.ok(!input.includes('PRIVATE_USER_PROFILE'), 'User profile must not enter the world request');
-    const context = JSON.parse(body.messages.findLast((m) => m.role === 'user').content);
-    if (context.purpose === 'plan') assert.equal(context.residents.length, 21);
-    const event = (startMinute, locationId, participants, title, severity = 'notable') => ({ startMinute, durationMinutes: 45, locationId, participants, activity: 'work', severity, title, summary: `准备${title}` });
-    const plan = { date: context.date, events: [
-      event(570, 'okhema', ['aglaea', 'demeter', 'nike'], '协调物资', 'major'),
-      event(900, 'grove', ['anaxa', 'dan-heng'], '讨论研究'),
-      event(1185, 'aedes-elysiae', ['phainon', 'hatonus'], '村落往来'),
-    ] };
-    let output = plan;
-    if (context.purpose === 'resolve') output = { resolutions: context.events.map((event) => ({ eventId: event.id, version: event.version, status: 'completed', outcome: `${event.title}形成了可继续追踪的记录。`, effects: [{ kind: 'place', placeId: event.locationId, field: 'supplies', delta: -2, reason: '本次活动使用了少量公共物资' }], developments: [] })) };
-    if (context.purpose === 'review') output = { consistent: true, reviews: context.events.map((event) => {
-      assert.equal(event.resolution.eventId, event.id);
-      const factIds = ['history:irontomb', `identity:${event.participants[0]}`];
-      assert.deepEqual(event.facts.map((fact) => fact.id).sort(), [factIds[0], ...event.participants.map((id) => `identity:${id}`)].sort());
-      return { eventId: event.id, factIds };
-    }) };
-    const content = JSON.stringify(output);
-    if (body.stream) {
-      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-      res.end(`data: ${JSON.stringify({ id: 'world-fixture', model: body.model, choices: [{ index: 0, delta: { content }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ id: 'world-fixture', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`);
-    } else {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ id: 'world-fixture', model: body.model, choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }] }));
-    }
-  } catch (error) { fixtureError = error; res.writeHead(500); res.end('fixture rejected the request'); }
+// A legacy client may still toggle narrative generation. No reader action should reach a model.
+const model = createServer((req, res) => {
+  modelCalls++;
+  req.resume();
+  res.writeHead(500);
+  res.end('Unexpected generation request');
 });
 await new Promise((resolve) => model.listen(0, '127.0.0.1', resolve));
 await writeFile(path.join(dataDir, 'web-data.json'), JSON.stringify({ version: 1, sessions: [], settings: {
@@ -94,71 +68,76 @@ async function connect(first) {
 async function close() { socket?.close(); if (handle?.server.listening) await handle.close(); }
 try {
   await connect(true);
-  await waitFor(async () => (await invoke('companion:world:get')).amphoreus?.narrative?.status === 'success', 'daily world plan');
-  if (fixtureError) throw fixtureError;
   const first = await invoke('companion:world:get');
-  assert.equal(first.amphoreus.residents.length, 21);
-  assert.equal(first.amphoreus.personal.residentId, 'cyrene');
-  assert.ok(Array.isArray(first.amphoreus.personal.actions));
-  assert.ok(first.amphoreus.personal.changes.every(change => change.residentId === 'cyrene' && change.knownAt <= Date.now()));
-  assert.equal(first.amphoreus.events.length, 3);
-  assert.ok(first.amphoreus.events.every((event) => Number.isFinite(event.generatedAt) && event.planCanonRevision === first.amphoreus.canonRevision));
-  assert.equal(modelCalls, 1);
+  const world = first.amphoreus;
+  assert.equal(world.name, '翁法罗斯');
+  assert.equal(world.story.focusPage, undefined);
+  assert.equal(world.story.revision, world.canonRevision);
+  const { chapters } = world.story;
+  assert.deepEqual(chapters.map(chapter => chapter.version), ['3.0', '3.1', '3.2', '3.3', '3.4', '3.5', '3.6', '3.7', '补录']);
+  const main = chapters.slice(0, -1).flatMap(chapter => chapter.tasks);
+  const supplement = chapters.at(-1).tasks;
+  assert.equal(main.length, 67);
+  assert.deepEqual(main.map(task => task.page), Array.from({ length: 70 }, (_, index) => index + 1).filter(page => ![39, 40, 41].includes(page)));
+  assert.deepEqual(supplement.map(task => task.page), [81]);
+  assert.equal(supplement[0].title, '《如我所书》');
+  for (const task of [...main, ...supplement]) {
+    assert.ok(task.title && task.summary && task.tags.length && task.lines.length);
+    assert.match(task.sha256, /^[a-f0-9]{64}$/);
+    assert.ok(task.lines.every(([start, end]) => Number.isInteger(start) && Number.isInteger(end) && start > 0 && end >= start));
+  }
   assert.equal((await invoke('settings:get-general')).proactiveChatMode, 'off');
-  assert.ok(!JSON.stringify(first).includes('fixture-only'));
-  assert.ok(first.amphoreus.events.every((event) => !event.participants.includes('cyrene')));
-  results.push('autonomous generation with proactive chat off; 21 residents; no tools or private profile');
+  assert.doesNotMatch(JSON.stringify(first), /fixture-only|PRIVATE_USER_PROFILE/);
+  results.push('67 ordered tasks across 3.0–3.7 and one supplement with source ranges, no private profile or credentials');
+
   await Promise.all(Array.from({ length: 5 }, () => invoke('companion:world:get')));
-  assert.equal(modelCalls, 1);
-  await invoke('companion:world:configure', { narrativeEnabled: false });
-  assert.equal((await invoke('companion:world:get')).amphoreus.narrativeEnabled, false);
+  await invoke('companion:world:configure', { narrativeEnabled: true });
+  await invoke('companion:world:configure', { narrativeEnabled: true, retryNarrative: true });
+  const inactive = (await invoke('companion:world:get')).amphoreus;
+  assert.equal(inactive.narrativeEnabled, false);
+  assert.equal(inactive.narrative, null);
+  assert.deepEqual(inactive.events, []);
+  assert.deepEqual(inactive.activities, []);
+  assert.deepEqual((await invoke('companion:world:history', { limit: 2 })).entries, []);
+  assert.equal(await invoke('companion:world:artifact', '../../outside'), null);
+  assert.equal(modelCalls, 0);
+  results.push('legacy simulation controls, repeated reads and retries do not generate a schedule or call a model');
+
   const rejected = await http('/api/core/invoke', { channel: 'companion:world:configure', args: [{ narrativeEnabled: 'yes' }] }, { 'X-Cyrene-Client': clientToken });
   assert.ok(rejected.response.status >= 400);
   const update = await invoke('companion:world:update');
   assert.ok(update.view);
   const unchanged = await invoke('companion:world:update', update.cursor);
   assert.equal(unchanged.view, undefined); assert.ok(unchanged.clock);
-  assert.ok(JSON.stringify(unchanged).length < 500);
-  results.push('authenticated IPC validation, unchanged updates under 500 bytes, and separate generation switch');
-  await close();
-  const snapshotPath = path.join(dataDir, 'amphoreus-world.json');
-  const past = JSON.parse(await readFile(snapshotPath, 'utf8'));
-  for (const event of past.amphoreus.days[0].events) {
-    event.startsAt -= 86_400_000; event.endsAt -= 86_400_000;
-    event.date = new Date(Date.parse(event.date + 'T00:00:00Z') - 86_400_000).toISOString().slice(0, 10);
+  assert.ok(Buffer.byteLength(JSON.stringify(unchanged)) < 500);
+  const source = await invoke('companion:world:story-page', main[0].page);
+  if (process.env.CYRENE_STORY_ROOT) assert.ok(source, 'The configured corpus must supply the verified first task');
+  if (source !== null) {
+    assert.equal(source.page, main[0].page);
+    assert.equal(createHash('sha256').update(source.text).digest('hex'), main[0].sha256);
   }
-  const picture = path.join(dataDir, 'fixture.png');
-  await writeFile(picture, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'));
-  past.artifacts.push({ id: 'world-artwork-fixture', eventId: past.state.currentActivity.id, kind: 'selfie', createdAt: Date.now(), updatedAt: Date.now(), promptFingerprint: 'fixture', outputPath: picture, status: 'generated' });
-  await writeFile(snapshotPath, JSON.stringify(past));
+  assert.equal((await invoke('companion:world:get')).amphoreus.story.focusPage, undefined);
+  await invoke('companion:world:story-focus', 81);
+  for (const page of [39, 71, '81', '../../outside']) {
+    assert.equal(await invoke('companion:world:story-page', page), null);
+    const invalid = await http('/api/core/invoke', { channel: 'companion:world:story-focus', args: [page] }, { 'X-Cyrene-Client': clientToken });
+    assert.ok(invalid.response.status >= 400);
+  }
+  const changed = await invoke('companion:world:update', update.cursor);
+  assert.equal(changed.view.amphoreus.story.focusPage, 81);
+  results.push('authenticated IPC, source page boundaries, unchanged updates under 500 bytes and explicit focus updates');
+
+  await close();
   await connect(false);
   const restarted = await invoke('companion:world:get');
-  assert.deepEqual(restarted.amphoreus.events.map((e) => e.id), first.amphoreus.events.map((e) => e.id));
-  assert.equal(restarted.amphoreus.narrativeEnabled, false);
-  await invoke('companion:world:configure', { narrativeEnabled: true });
-  await invoke('companion:world:get');
-  await waitFor(async () => (await invoke('companion:world:get')).amphoreus.events.every((e) => e.status === 'completed'), 'event resolution');
-  if (fixtureError) throw fixtureError;
-  assert.equal(modelCalls, 3);
-  const saved = JSON.parse(await readFile(path.join(dataDir, 'amphoreus-world.json'), 'utf8'));
-  assert.equal(saved.version, 3);
-  assert.equal(saved.amphoreus.schema, 3);
-  const history = await invoke('companion:world:history', { limit: 2 });
-  assert.equal(history.entries.length, 2); assert.ok(history.next);
-  const older = await invoke('companion:world:history', { ...history.next, limit: 80 });
-  assert.ok(!older.entries.some((entry) => history.entries.some((first) => first.id === entry.id)));
-  const major = saved.amphoreus.days[0].events.find((event) => event.severity === 'major');
-  const recorded = [...history.entries, ...older.entries].find((entry) => entry.id === major.id);
-  assert.deepEqual(recorded.details.reviewedFactIds, ['history:irontomb', 'identity:aglaea']);
-  assert.equal(recorded.details.planCanonRevision, first.amphoreus.canonRevision);
-  assert.equal(recorded.details.resolutionCanonRevision, first.amphoreus.canonRevision);
-  assert.equal(recorded.details.resolutionSource, 'model');
-  assert.equal(recorded.details.startsAt, major.startsAt);
-  assert.equal(recorded.details.endsAt, major.endsAt);
-  assert.equal(recorded.details.resolvedAt, recorded.at);
-  assert.ok(recorded.details.endsAt < recorded.details.generatedAt && recorded.details.generatedAt < recorded.details.resolvedAt);
-  assert.equal(await invoke('companion:world:artifact', '../../outside'), null);
-  results.push('restart, authenticated history pagination, separate planning/schedule/result dates, event-specific canon review, persisted provenance and artifact ID boundary');
+  assert.equal(restarted.amphoreus.story.focusPage, 81);
+  assert.equal(restarted.amphoreus.story.revision, world.story.revision);
+  await invoke('companion:world:story-focus', null);
+  assert.equal((await invoke('companion:world:get')).amphoreus.story.focusPage, undefined);
+  await close();
+  await connect(false);
+  assert.equal((await invoke('companion:world:get')).amphoreus.story.focusPage, undefined);
+  results.push('selected and cleared reading focus both survive restarts');
   await mkdir('.build-temp', { recursive: true });
   if (process.argv.includes('--ui')) {
     const { chromium } = await import('playwright');
@@ -172,73 +151,70 @@ try {
       await page.goto(base, { waitUntil: 'domcontentloaded' });
       await page.getByRole('button', { name: '设置', exact: true }).click();
       await page.getByRole('button', { name: '翁法罗斯', exact: true }).click();
-      await page.locator('.cy-amphoreus__clock').waitFor();
+      const reader = page.locator('.cy-story');
+      const chapter = reader.locator('.cy-story__index select');
+      const index = reader.locator('.cy-story__index li button');
+      const actions = reader.locator('.cy-story__actions');
+      const title = reader.locator('.cy-story__page h2');
+      await title.waitFor();
       assert.equal(await page.evaluate(() => typeof window.companion.getWorldUpdate), 'function');
       assert.equal(await page.getByRole('heading', { name: '翁法罗斯', exact: true }).count(), 1);
       assert.ok(await page.getByRole('button', { name: '翁法罗斯', exact: true }).isVisible());
-      assert.ok(await page.locator('.cy-amphoreus__personal').isVisible());
-      assert.ok(await page.locator('.cy-amphoreus__personal-now').textContent());
+      assert.equal(await chapter.locator('option').count(), chapters.length);
+      assert.equal(await title.textContent(), main[0].title);
+      assert.equal(await reader.locator('.cy-story__summary p').textContent(), main[0].summary);
       await page.screenshot({ path: '.build-temp/amphoreus-desktop.png' });
-      const eventDetails = (panel) => panel.locator('article').filter({ has: page.getByRole('heading', { name: major.title, exact: true }) });
-      const worldEvents = page.getByRole('tabpanel', { name: '世界动态', exact: true });
-      await worldEvents.getByRole('button', { name: '近期历史', exact: true }).click();
-      await eventDetails(worldEvents).locator('summary').click();
-      assert.ok(await eventDetails(worldEvents).getByText('结果记录时间', { exact: true }).isVisible());
-      await page.getByRole('tab', { name: '居民', exact: true }).click();
-      await page.getByRole('tabpanel', { name: '居民', exact: true }).locator('article').first().waitFor();
-      assert.equal(await page.getByRole('tabpanel', { name: '居民', exact: true }).locator('article').count(), 21);
-      await page.getByRole('tabpanel', { name: '居民', exact: true }).locator('details').first().locator('summary').click();
-      await page.getByRole('button', { name: '查看此人的完整经历', exact: true }).first().click();
-      const chronicle = page.getByRole('tabpanel', { name: '世界编年史', exact: true });
-      const chronicleEvent = eventDetails(chronicle);
-      await chronicleEvent.locator('summary').click();
-      const chronology = await chronicleEvent.locator('details').textContent();
-      for (const text of ['续写生成时间', '计划时段', '结果记录时间', '模型结算', first.amphoreus.canonRevision, 'identity:aglaea']) assert.ok(chronology.includes(text));
-      assert.deepEqual(await chronicleEvent.locator('details time').evaluateAll((nodes) => nodes.map((node) => node.dateTime)),
-        [recorded.details.generatedAt, major.startsAt, major.endsAt, recorded.at].map((at) => new Date(at).toISOString()));
-      await page.screenshot({ path: '.build-temp/amphoreus-chronicle-desktop.png' });
-      await page.getByRole('tab', { name: '地点', exact: true }).click();
-      await page.locator('.cy-amphoreus__map').waitFor();
-      assert.equal(await page.locator('.cy-amphoreus__map button').count(), 10);
-      await page.locator('.cy-amphoreus__map button').nth(1).click();
-      assert.ok(await page.locator('.cy-amphoreus__place-detail').textContent());
-      await page.screenshot({ path: '.build-temp/amphoreus-map-desktop.png' });
-      await page.getByRole('tab', { name: '昔涟的生活', exact: true }).click();
-      await page.getByRole('button', { name: '查看作品', exact: true }).click();
-      const artwork = page.getByRole('img', { name: '昔涟生活记录中的画面', exact: true });
-      await artwork.waitFor();
-      assert.equal(await artwork.evaluate(async (image) => { await image.decode(); return image.naturalWidth; }), 1);
-      await page.getByRole('dialog').getByRole('button', { name: /close|关闭/i }).click();
-      await page.getByRole('tab', { name: '地点', exact: true }).click();
+      await actions.getByRole('button', { name: '查看原文' }).click();
+      const dialog = page.getByRole('dialog');
+      if (source) {
+        const highlight = dialog.locator('[data-highlight="true"]').first();
+        await highlight.waitFor();
+        const start = main[0].lines[0][0];
+        assert.equal(await highlight.locator('span').last().textContent(), source.text.split(/\r\n?|\n/)[start - 1]);
+      } else {
+        await dialog.getByRole('status').waitFor();
+      }
+      await dialog.getByRole('button', { name: /close|关闭/i }).click();
+      await dialog.waitFor({ state: 'hidden' });
+      await reader.locator('.cy-story__search input').fill(main.at(-1).title);
+      await index.filter({ hasText: main.at(-1).title }).click();
+      assert.equal(await title.textContent(), main.at(-1).title);
+      assert.equal((await invoke('companion:world:get')).amphoreus.story.focusPage, undefined);
+      await chapter.selectOption('补录');
+      await title.filter({ hasText: supplement[0].title }).waitFor();
+      assert.equal(await index.count(), 1);
+      await actions.locator('button[aria-pressed="false"]').click();
+      await actions.locator('button[aria-pressed="true"]').waitFor();
+      assert.equal((await invoke('companion:world:get')).amphoreus.story.focusPage, 81);
+      await page.screenshot({ path: '.build-temp/amphoreus-supplement-desktop.png' });
       await page.setViewportSize({ width: 390, height: 844 });
+      await reader.locator('.cy-story__chapter button').first().click();
+      await title.filter({ hasText: main.at(-1).title }).waitFor();
+      await reader.locator('.cy-story__focus button:last-child').click();
+      await reader.locator('.cy-story__focus').waitFor({ state: 'hidden' });
+      assert.equal((await invoke('companion:world:get')).amphoreus.story.focusPage, undefined);
       await page.screenshot({ path: '.build-temp/amphoreus-mobile.png' });
-      assert.ok(await page.locator('.cy-amphoreus__personal').isVisible());
-      await page.locator('.cy-amphoreus__map').scrollIntoViewIfNeeded();
-      await page.screenshot({ path: '.build-temp/amphoreus-map-mobile.png' });
       const client = await context.newCDPSession(page);
       await client.send('Network.enable');
       await client.send('Network.emulateNetworkConditions', { offline: false, latency: 250, downloadThroughput: 256 * 1024, uploadThroughput: 128 * 1024 });
-      await page.locator('.cy-amphoreus__heading').scrollIntoViewIfNeeded();
+      const cursor = await page.evaluate(async () => (await window.companion.getWorldUpdate()).cursor);
       const [updateResponse] = await Promise.all([
         page.waitForResponse((response) => response.url().endsWith('/api/core/invoke') && response.request().postDataJSON()?.channel === 'companion:world:update'),
-        page.getByRole('button', { name: /^刷\s*新$/ }).click({ timeout: 5000 }),
+        page.evaluate((previous) => window.companion.getWorldUpdate(previous), cursor),
       ]);
       assert.equal(updateResponse.status(), 200);
       assert.ok((await updateResponse.body()).length < 500);
       await client.detach();
-      const overflow = await page.locator('.cy-amphoreus').evaluate((element) => element.scrollWidth - element.clientWidth);
-      assert.ok(overflow <= 1, `World panel overflow: ${overflow}px`);
-      await page.locator('.cy-amphoreus__map').getByRole('button', { name: /奥赫玛/ }).click();
-      await page.getByRole('button', { name: '查看此地历史', exact: true }).click();
-      await chronicleEvent.locator('summary').click();
-      assert.ok(await chronicleEvent.getByText('审核引用的设定事实', { exact: true }).isVisible());
-      const chronicleOverflow = await chronicleEvent.evaluate((element) => element.scrollWidth - element.clientWidth);
-      assert.ok(chronicleOverflow <= 1, `Chronicle event overflow: ${chronicleOverflow}px`);
-      await page.screenshot({ path: '.build-temp/amphoreus-chronicle-mobile.png' });
+      for (const panel of [reader, reader.locator('.cy-story__page')]) {
+        const overflow = await panel.evaluate((element) => element.scrollWidth - element.clientWidth);
+        assert.ok(overflow <= 1, `Reader overflow: ${overflow}px`);
+      }
       assert.deepEqual(errors, []);
-      results.push('desktop and 390px mobile browser: top-level entry, 21 residents, personal history, chronicle dates and canon provenance, 10-place map, image preview, simulated 250ms latency refresh under 500 bytes, no panel overflow or page errors');
+      results.push('desktop and 390px mobile browser: reader, source dialog, search, supplement, share and clear, 250ms latency cursor check, no panel overflow or page errors');
     } finally { await browser.close(); }
   }
+  assert.equal(modelCalls, 0, 'No model requests during any reader action');
+  await assert.rejects(readFile(path.join(dataDir, 'amphoreus-world.json')), { code: 'ENOENT' });
   await writeFile('.build-temp/amphoreus-verification.json', JSON.stringify({ at: new Date().toISOString(), platform: process.platform, dataDir, model: 'isolated fixture', results, modelCalls }, null, 2));
   console.log(JSON.stringify({ passed: results.length, modelCalls, platform: process.platform, report: '.build-temp/amphoreus-verification.json' }));
 } catch (error) {

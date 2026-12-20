@@ -119,6 +119,14 @@ describe("buildAlwaysOnContext", () => {
     memoryStoreMock.load.mockResolvedValue({ l0: {}, l1: {}, l2: [] })
   })
 
+  it("omits even previously activated story lore when asked to avoid spoilers", async () => {
+    const { buildAlwaysOnContext } = await import("./index")
+    ragMock.getActiveWorldbookEntries.mockReturnValue(["结局段落"])
+    ragMock.getCascadeWorldbookEntries.mockReturnValue(["结局线索"])
+    expect(await buildAlwaysOnContext("先别给我剧透，白厄是谁？", [])).not.toContain("结局")
+    expect(ragMock.updateWorldbookActivation).not.toHaveBeenCalled()
+  })
+
   it("does not let document modelContext trigger worldbook activation", async () => {
     const { buildAlwaysOnContext } = await import("./index")
 

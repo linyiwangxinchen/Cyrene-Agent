@@ -6,6 +6,7 @@ import {
   getCurrentLevel,
 } from "../permission";
 import { registerChoiceIpc } from "../user-choice";
+import { registerOwnerSecurityIpc } from "../security/owner-security";
 
 /**
  * 启动权限子系统：从磁盘加载权限配置、注册 IPC、记录当前档位。
@@ -17,5 +18,6 @@ export function bootstrapPermission(ipc?: IpcScope): void {
   initPermissionFromDisk();
   registerPermissionIpc(ipc);
   registerChoiceIpc(ipc);
+  registerOwnerSecurityIpc(ipc);
   logger.info(LogTag.Cyrene, "当前 agent 权限档位:", getCurrentLevel());
 }

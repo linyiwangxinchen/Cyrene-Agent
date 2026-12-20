@@ -1,4 +1,5 @@
-import type { PersonalAction, ResidentGoal } from "../../shared/amphoreus-world";
+import type { PersonalAction, ResidentGoal, ResidentMemory } from "../../shared/amphoreus-world";
+import { worldClock } from "./clock";
 
 export const projectMilestones: Readonly<Record<string, readonly { artifact: string; outcome: string }[]>> = {
   "cyrene:personal:0": [
@@ -94,6 +95,11 @@ export function projectInterest(goal: string, artifact: string, outcome: string)
   return projects[goal].flat().find(item=>item[0]===artifact && item[1]===outcome)?.[2];
 }
 
+/** Retell the original thought without making a fresh promise for tomorrow. */
+export function previousInterest(interest: string) {
+  return interest.replace("明天", "第二天").replace("今天", "当天");
+}
+
 // A page is committed before it is discussed. Its text is original to this simulation,
 // never a line from the source story, a user message, a model proposal or a file on disk.
 const contents: Readonly<Record<string, string>> = {
@@ -141,6 +147,18 @@ export function publishedDetail(action: PersonalAction) {
 }
 
 const returns: Readonly<Record<string, { outcome: string; thought: string }>> = {
+  "页边的草稿": {
+    outcome: "把手记的开头念给自己听。念到风铃，才发现我脑子里那扇门还没来得及打开。",
+    thought: "原来一个声音真能跑在画面前面呀。"
+  },
+  "标着出门方向的草图": {
+    outcome: "用指尖在草图上倒着走了一遍。那支箭头只管出门，往回走到哪里该转弯，我可看不出来。",
+    thought: "蝴蝶结倒挺显眼。要是把它画在该转弯的地方呢？"
+  },
+  "按讲述人分好的故事页": {
+    outcome: "遮住页角的小画，只读第一句猜是谁讲的。第一张猜对了，第二张却把爱听故事的那个猜成了最爱讲的。",
+    thought: "平时话最少的那个，一开口也能这么热闹呀。"
+  },
   "写给明天的一行字": {
     outcome: "先猜纸条下写的是一句早安。掀开才发现，之前的我早就料到会猜错了。",
     thought: "有点不服气，又想给下次的自己留一句更难猜的话。"
@@ -179,15 +197,33 @@ const returns: Readonly<Record<string, { outcome: string; thought: string }>> = 
   },
 };
 export function projectRevisit(source: PersonalAction) {
-  if (publishedDetail(source) && source.artifact && Object.hasOwn(returns, source.artifact)) return returns[source.artifact];
+  if (!source.revisited && publishedDetail(source) && source.artifact && Object.hasOwn(returns, source.artifact)) return returns[source.artifact];
+}
+
+export function matchesProjectMemory(memory: ResidentMemory, action: PersonalAction): boolean {
+  return memory.eventId === action.id && !memory.conversationId && memory.kind === "routine"
+    && memory.at === action.endsAt && (memory.occurredAt ?? memory.at) === action.endsAt
+    && memory.sourceVersion === action.version && memory.text === action.outcome;
+}
+
+function linkedRevisit(action: PersonalAction, source: PersonalAction | undefined, timezone: string) {
+  if (!source || !action.revisited || source.id !== action.revisited.actionId || source.version !== action.revisited.version
+      || action.residentId !== "cyrene" || action.origin !== "local" || action.conversationId || action.artifact || action.artifactDetail
+      || source.goalId !== action.goalId || action.id === source.id || source.endsAt > action.startsAt
+      || !(source.startsAt < source.endsAt && action.startsAt < action.endsAt) || action.startsAt - source.endsAt > 7 * 86_400_000
+      || worldClock(action.startsAt, timezone).date === worldClock(source.endsAt, timezone).date) return;
+  return projectRevisit(source);
+}
+
+/** The link reserves a specific page. It proves no outcome while the action is pending. */
+export function plannedRevisit(action: PersonalAction, source: PersonalAction | undefined, timezone = "UTC"): boolean {
+  return (action.status === "planned" || action.status === "active") && action.outcome === undefined && action.resolvedAt === undefined
+    && !!linkedRevisit(action, source, timezone);
 }
 
 /** Reading a follow-up requires both versions. Never treat a wish as evidence of the next action. */
-export function reviewedRevisit(action: PersonalAction, source: PersonalAction | undefined) {
-  if (!source || !action.revisited || source.id !== action.revisited.actionId || source.version !== action.revisited.version
-      || action.status !== "completed" || action.residentId !== "cyrene" || action.origin !== "local" || action.conversationId
-      || action.resolvedAt !== action.endsAt || action.startsAt - source.endsAt > 7 * 86_400_000
-      || source.goalId !== action.goalId || source.endsAt > action.startsAt || action.artifact) return;
-  const review = projectRevisit(source);
+export function reviewedRevisit(action: PersonalAction, source: PersonalAction | undefined, timezone = "UTC") {
+  if (action.status !== "completed" || action.resolvedAt !== action.endsAt) return;
+  const review = linkedRevisit(action, source, timezone);
   return review && action.outcome === review.outcome ? review : undefined;
 }

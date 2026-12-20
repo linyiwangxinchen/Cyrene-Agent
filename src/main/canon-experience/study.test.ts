@@ -36,7 +36,7 @@ const vote=JSON.stringify({truth:"=",continuity:"A",ease:"=",character:"B",overa
 
 describe("repeatable synthetic study",()=>{
   it("lists the corpus-independent decks offline without asking for settings or writing to a profile",async()=>{
-    for (const [suite,count] of [["daily",22],["transfer",18],["everyday",25],["life",20],["across",12],["fresh",16],["wishes",12],["sharing",12],["growing",12],["novel",16],["horizon",16]] as const){
+    for (const [suite,count] of [["daily",22],["transfer",18],["everyday",25],["life",21],["across",12],["fresh",16],["wishes",12],["sharing",12],["growing",12],["novel",16],["horizon",16]] as const){
       const plan=await runStudy(studyOptions(["--suite",suite]),repo);
       expect(plan.selected).toHaveLength(count);
       expect(plan).toMatchObject({status:"preview",calls:0,sent:0});

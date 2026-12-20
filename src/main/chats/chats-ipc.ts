@@ -38,7 +38,8 @@ import {
 } from "../settings/model-settings";
 import { planSessionModelUpdate } from "../../shared/session-model";
 import { FileToolOutputStore } from "../orchestrator/harness/tool-output/file-tool-output-store";
-import { getHarnessRunStore } from "../orchestrator/harness/run-store";
+import { canConfirmWorkDelivery, getHarnessRunStore, hasConfirmedWorkDelivery, type HarnessRunMetadata } from "../orchestrator/harness/run-store";
+import type { MessageReview, WorkDeliveryConfirmation } from "../../shared/review-types";
 import { getConversationTranscriptStore } from "../orchestrator/conversation-transcript-store";
 import {
   ConversationTranscriptCompactor,
@@ -141,6 +142,7 @@ export async function registerChatsIpc(
     llmClient?: LlmClient;
     isPrimaryModelBusy?: () => boolean;
     transcriptCompactor?: ConversationTranscriptCompactor;
+    onWorkDeliveryConfirmed?: (record: HarnessRunMetadata) => Promise<void>;
     beforeWorkspaceBindingChange?: (sessionId: string) => Promise<void | ((committed?: boolean) => void)>;
     beforeSessionDelete?: (sessionId: string) => Promise<void | ((committed?: boolean) => void)>;
   } = {},
@@ -785,19 +787,56 @@ export async function registerChatsIpc(
   // 正常终止的 Run 已在 harness-adapter 主动 finalize；
   // 崩溃恢复（interrupted）的 Run 在此按 "halted" 状态补生成。
   // 仍在运行的 Run（status=running）不生成快照，避免拿到不完整的 diff。
-  ipc.handle(IPC.REVIEW_GET, async (_event, runId: string) => {
+  ipc.handle(IPC.REVIEW_GET, async (_event, runId: string, conversationId?: unknown) => {
     if (!runId || typeof runId !== "string") return null;
     const tracker = getRunReviewTracker(app.getPath("userData"));
-    // 先尝试直接加载（正常终止的 Run 已在 harness-adapter 主动 finalize）
-    const existing = tracker.loadReview(runId);
-    if (existing) return existing;
-    // 检查 Run 状态：只有非 running 的 Run 才补生成快照
     const runStore = getHarnessRunStore(app.getPath("userData"));
-    await runStore.refresh();
+    if (conversationId === undefined) {
+      // 文件检查器和旧客户端继续使用原有的快照接口。
+      const existing = tracker.loadReview(runId);
+      if (existing) return existing;
+      await runStore.refresh();
+    } else {
+      // 气泡复用已有的 Review 请求，只读共享运行缓存，避免逐条历史消息全表刷新。
+      await runStore.ready;
+    }
     const session = runStore.get(runId);
+    if (conversationId !== undefined && (!session || session.conversationId !== conversationId)) return { snapshot: null };
     if (!session || session.status === "running") return null;
-    // 崩溃恢复（interrupted）或异常终止的 Run：按 halted 补生成
-    return tracker.finalizeIfPending(runId, session.createdAt, "halted");
+    if (conversationId === undefined) return tracker.finalizeIfPending(runId, session.createdAt, "halted");
+    const snapshot = tracker.summaryIfPending(runId, session.createdAt, "halted");
+    const review: MessageReview = { snapshot };
+    if (canConfirmWorkDelivery(session)) {
+      review.delivery = { status: "pending", contractId: session.workContract.contractId, expectedRevision: session.workContract.revision };
+    } else if (hasConfirmedWorkDelivery(session)) {
+      review.delivery = { status: "confirmed" };
+    }
+    return review;
+  });
+
+  ipc.handle(IPC.REVIEW_CONFIRM_DELIVERY, async (_event, input: Partial<WorkDeliveryConfirmation> | null) => {
+    if (!input || typeof input.conversationId !== "string" || !input.conversationId.trim()
+      || typeof input.runId !== "string" || !input.runId.trim() || typeof input.contractId !== "string" || !input.contractId.trim()
+      || typeof input.expectedRevision !== "number" || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1) {
+      return { ok: false };
+    }
+    const { conversationId, runId, contractId, expectedRevision } = input;
+    let record: HarnessRunMetadata;
+    try {
+      if (!await chatsStore.getSessionRecord(conversationId)) return { ok: false };
+      // 会话、运行、合同版本和剩余验收条件在数据库写事务内统一校验。
+      record = await getHarnessRunStore(app.getPath("userData")).confirmWorkDelivery({
+        conversationId, runId, contractId, expectedRevision,
+      });
+    } catch {
+      return { ok: false };
+    }
+    try {
+      await options.onWorkDeliveryConfirmed?.(record);
+    } catch {
+      console.warn("[ChatsIpc] 交付已验收，陪伴状态同步失败");
+    }
+    return { ok: true };
   });
 
   // ── Review 恢复：把本次 Run 修改过的文件回滚到运行前状态 ──

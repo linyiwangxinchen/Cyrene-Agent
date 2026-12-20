@@ -4,6 +4,7 @@ import { app } from "electron";
 import path from "node:path";
 import { InitiativeOpportunityStore } from "../proactive/initiative-opportunities";
 import { createCompanionLifeStore } from "../proactive/companion-life";
+import { formatLocalDate } from "../proactive/proactive-trigger";
 import { asksForShare, type ConversationLife } from "../xilian-world/life-idea";
 import { buildProactiveChatContext } from "../proactive/proactive-chat-context";
 import { getProactiveChannelAvailability } from "../channels/proactive-delivery";
@@ -68,7 +69,7 @@ import {
 import { buildModelContext } from "./conversation-transcript-context";
 import { getConversationTranscriptStore } from "./conversation-transcript-store";
 import { resolveChatContextTimezone } from "../chat-time-context";
-import { buildXilianLifeSnapshot, buildXilianPromptFingerprint, buildXilianSelfiePrompt, formatXilianLifeContext, isXilianSelfieRequest, type XilianLifeContextInput } from "../xilian-world/life-context";
+import { buildXilianLifeSnapshot, buildXilianPromptFingerprint, buildXilianSelfiePrompt, conversationLifeContext, isXilianSelfieRequest, type XilianLifeContextInput } from "../xilian-world/life-context";
 import { getSharedXilianWorldStore } from "../xilian-world/world-store";
 import { createGeneratedImageStore } from "../chats/generated-image-store";
 import { getHarnessRunStore } from "./harness/run-store";
@@ -93,6 +94,9 @@ import type {
   PluginPromptBuildInput,
   PluginPromptMode,
 } from "../../plugins/types";
+import { allowsSpontaneousLifeCue } from "./conversation-attention";
+import { bindCompanionRun, recordCompanionWorkResult, syncCompanionRelationship } from "../companion/companion-run";
+import type { CompanionStateService } from "../companion/companion-state-service";
 
 type EnqueueLLMTask = <T>(
   label: string,
@@ -104,6 +108,7 @@ export interface AgentRuntimeDeps {
   waitForPromptSkills?(signal?: AbortSignal): Promise<void>;
   waitForStartup?(mode: PluginPromptMode, toolIds?: readonly string[], signal?: AbortSignal): Promise<void>;
   runtimeStateService: RuntimeStateService;
+  companionStateService?: CompanionStateService;
   llmClient: LlmClient;
   enqueueLLMTask: EnqueueLLMTask;
   loadModelSettings: () => ModelSettings;
@@ -168,6 +173,7 @@ export interface AgentRunFinishedContext {
   speechScope?: string;
   userTurnId?: string;
   companionFeedback?: CompanionFeedbackInput;
+  companionStateForRun?: CyreneRunOptions["companionStateForRun"];
 }
 
 export interface AgentRuntime {
@@ -178,6 +184,7 @@ export interface AgentRuntime {
 
 export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
   const runtimeStateService = rawDeps.runtimeStateService;
+  const { companionStateService } = rawDeps;
   const xilianWorldStore = getSharedXilianWorldStore(path.join(app.getPath("userData"), "xilian-world.json"));
   const initiativeStore = new InitiativeOpportunityStore(path.join(app.getPath("userData"), "initiative-opportunities.json"));
   const pendingLife = createCompanionLifeStore(path.join(app.getPath("userData"), "companion-life.json"));
@@ -333,12 +340,15 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
           const state = xilianWorldStore.advance({ now, timezone });
           const timeline = xilianWorldStore.queryTimeline({ dateKey: state.worldDate, order: "desc", limit: 8 });
           const world = ownerContext ? xilianWorldStore.worldView().amphoreus : undefined;
-          const life = formatXilianLifeContext(buildXilianLifeSnapshot(ownerContext
+          const life = conversationLifeContext(ownerContext
             ? { state, timeline, now, timezone, world, conversationId: sessionId }
-            : publicLifeSnapshotInput(state, timeline, now, timezone)));
+            : publicLifeSnapshotInput(state, timeline, now, timezone));
           if (!ownerContext) return life;
           const pluginEnabled = () => rawDeps.loadGeneralSettings().companionPluginSharingEnabled === true;
-          const available = () => !getRelationshipStore().getControls().paused;
+          const available = () => {
+            try { return !getRelationshipStore().getControls().paused; }
+            catch { return false; }
+          };
           const source: ConversationLife = {
             conversation:sessionId, now, world, available,
             pending: () => pluginEnabled() ? pendingLife.listPending(Date.now()) : [],
@@ -350,6 +360,7 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
           // A new opportunity's summary is for the planner. Reconstruct it from the
           // verified exchange, project or pending media instead of quoting the summary.
           const held = initiativeStore.readThoughts({ now, limit: 20 })
+            .filter(thought => !world?.story || thought.source !== "amphoreus")
             .filter(thought => thought.occurredAt <= now && (thought.source === MEMORY_FOLLOWUP_SOURCE
               || (!thought.sceneId && !thought.momentId && ["followup","amphoreus","moment:plugin"].includes(thought.source))))
             .filter(thought => thought.source !== "moment:plugin" || pluginEnabled())
@@ -515,10 +526,36 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
       const scope = resolvePersonalMemoryScope(input);
       const buildOptionsDeps = buildBuildOptionsDeps(input, scope, toolIds);
       const { options, latestUserText, companionReferences } = await buildAgentRunOptions(input, buildOptionsDeps);
+      let companionStateForRun: CyreneRunOptions["companionStateForRun"];
+      let companionStateContext: string | undefined;
+      if (companionStateService && input.sessionId && input.currentUser && !input.channel
+        && isOwnerMemoryScope(input.memoryScope) && isOwnerMemoryScope(scope) && isOwnerMemoryScope(options.memoryScope)
+        && !options.recipientIsolated && !input.skipCurrentUserMood && !input.skipLearnedCompanionStyle
+        && !input.transcriptRewind && (input.mode === "chat" || input.mode === "work" || input.mode === "code")) {
+        try {
+          companionStateForRun = await bindCompanionRun(companionStateService, options.memoryModeVersion);
+          if (companionStateForRun && input.mode === "chat" && allowsSpontaneousLifeCue(latestUserText)) {
+            await syncCompanionRelationship(companionStateForRun);
+            const now = Date.now();
+            const dateKey = formatLocalDate(new Date(now), resolveChatContextTimezone(rawDeps.loadUserProfile().timezone));
+            await companionStateForRun()?.advance({
+              now, reason: "conversation_context", life: pendingLife.getState({ now, dateKey }),
+            });
+            const cue = await companionStateForRun()?.getPromptContext();
+            if (companionStateForRun()) companionStateContext = cue;
+          }
+        } catch {
+          console.warn("[CompanionState] context unavailable");
+        }
+      }
       const xilianSelfieArtifact = isOwnerMemoryScope(scope) ? prepareXilianSelfieArtifact(latestUserText, options.settings) : undefined;
       return {
         options: {
           ...options,
+          ...(companionStateForRun ? { companionStateForRun } : {}),
+          ...(companionStateContext ? {
+            soulRuntimeContext: [options.soulRuntimeContext, `[COMPANION_STATE]\n${companionStateContext}`].filter(Boolean).join("\n\n"),
+          } : {}),
           onToolFinished,
           assistantTurnId: input.assistantTurnId,
           generatedImageStore,
@@ -555,6 +592,33 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
             ? { userTurnId: context.userTurnId, assistantEntryId: context.assistantEntryId }
             : undefined },
       );
+      const current = context.companionStateForRun;
+      if (context.runId && context.userTurnId && context.source === "desktop" && !context.channel
+        && context.privateRelationshipContext !== false && isOwnerMemoryScope(context.memoryScope)
+        && current && companionStateService) {
+        try {
+          if (current() === companionStateService) {
+            if (context.mode === "chat") {
+              const success = terminalStatus === undefined || terminalStatus === "success";
+              await companionStateService.recordConversationTurn({
+                conversationId: context.conversationId,
+                runId: context.runId,
+                outcome: success ? "success" : terminalStatus === "cancelled" ? "cancelled" : terminalStatus === "timeout" ? "timeout" : "error",
+                mode: context.mode,
+              });
+              await current()?.recordPresence({
+                surface: "desktop", status: success ? "available" : "waiting",
+                conversationId: context.conversationId, correlationId: `${context.runId}:presence`,
+              });
+            } else if (context.mode === "work" || context.mode === "code") {
+              await recordCompanionWorkResult(companionStateService, transcriptRunStore.get(context.runId), context.conversationId);
+            }
+            await syncCompanionRelationship(current);
+          }
+        } catch {
+          console.warn("[CompanionState] interaction update failed");
+        }
+      }
       // 调用方应只在成功终态进入收尾；此处再守住插件事件契约，避免未来新增入口误报完成。
       if (terminalStatus !== undefined && terminalStatus !== "success") {
         return effects;

@@ -53,6 +53,13 @@ describe("legacy web data migration regression", () => {
     expect(isWebCoreChannelAllowed("invoke", "web:asr-transcribe")).toBe(true);
     expect(isWebCoreChannelAllowed("invoke", IPC.CALL_OPEN)).toBe(true);
     expect(isWebCoreChannelAllowed("invoke", IPC.CHATS_OPEN_FOLDER)).toBe(true);
+    expect(isWebCoreChannelAllowed("invoke", IPC.REVIEW_CONFIRM_DELIVERY)).toBe(true);
+    expect(isWebCoreChannelAllowed("invoke", IPC.SECURITY_GET_STATE)).toBe(true);
+    for (const channel of [IPC.SECURITY_REQUEST_ELEVATION, IPC.SECURITY_REVOKE_ELEVATION, IPC.SECURITY_RESTART]) {
+      expect(isWebCoreChannelAllowed("invoke", channel)).toBe(false);
+      expect(isWebCoreChannelAllowed("send", channel)).toBe(false);
+    }
+    expect(isWebCoreChannelAllowed("send", IPC.REVIEW_CONFIRM_DELIVERY)).toBe(false);
     expect(isWebCoreChannelAllowed("invoke", IPC.MUSIC_IMPORT_LOCAL_TRACKS)).toBe(true);
     expect(isWebCoreChannelAllowed("invoke", "unknown:channel")).toBe(false);
     expect(isWebCoreChannelAllowed("invoke", IPC.APP_RUNTIME_IPC_READY)).toBe(false);

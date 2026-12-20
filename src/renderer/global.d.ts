@@ -1,6 +1,6 @@
 // Global type augmentations for renderer
 
-import type { ReviewSnapshot, ReviewRestoreOutcome } from "../shared/review-types";
+import type { MessageReview, ReviewSnapshot, ReviewRestoreOutcome, WorkDeliveryConfirmation } from "../shared/review-types";
 import type { AppUpdateApi } from "../shared/app-update";
 import type { PluginManagementApi, PluginPanelApi } from "../shared/plugin-management";
 import type { MomentsApi } from "../shared/moments-types";
@@ -15,6 +15,8 @@ interface SystemApi {
 
 interface ReviewApi {
   get: (runId: string) => Promise<ReviewSnapshot | null>;
+  getMessageReview: (runId: string, conversationId: string) => Promise<MessageReview | null>;
+  confirmDelivery: (input: WorkDeliveryConfirmation) => Promise<{ ok: boolean }>;
   /** 把本次 Run 修改过的文件恢复到运行前状态 */
   restore: (runId: string) => Promise<ReviewRestoreOutcome>;
 }

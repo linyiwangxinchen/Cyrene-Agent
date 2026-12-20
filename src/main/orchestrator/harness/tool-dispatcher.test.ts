@@ -260,6 +260,21 @@ describe("dispatchToolCall truthful execution", () => {
     expect(execute).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps sensitive tool arguments out of start and recovery records without losing old replay guards", async () => {
+    const execute = vi.fn(async () => { throw new ToolExecutionError("E_TIMEOUT", "unknown", "timeout", false, "unknown"); });
+    const current = state();
+    const onToolStarted = vi.fn(async () => {});
+    const name = "send_conversation_message";
+    const context = { state: current, tools: [{ ...tool(execute, "external_side_effect"), id: name, sensitiveArgs: true }], onToolStarted };
+    const request = { name, id: "one", arguments: JSON.stringify({ message: "private-message" }) };
+    expect((await dispatchToolCall(request, context)).outcome).toBe("unknown");
+    expect(JSON.stringify([onToolStarted.mock.calls, current.uncertainEffects])).not.toContain("private-message");
+    expect((await dispatchToolCall({ ...request, id: "two" }, context)).outcome).toBe("not_executed");
+    current.uncertainEffects[0]!.fingerprint = `${name}(message=private-message)`;
+    expect((await dispatchToolCall({ ...request, id: "three" }, context)).outcome).toBe("not_executed");
+    expect(execute).toHaveBeenCalledOnce();
+  });
+
   it("does not guard a different request fingerprint", async () => {
     const execute = vi.fn()
       .mockRejectedValueOnce(new ToolExecutionError("E_TIMEOUT", "unknown", "timeout", false, "unknown"))

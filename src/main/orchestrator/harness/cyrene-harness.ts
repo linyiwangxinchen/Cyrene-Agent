@@ -56,7 +56,7 @@ import { emitContextUsage, emitCacheDiagnostic } from "./harness-observability";
 import { StreamController } from "./stream-controller";
 import { TimeoutClock } from "./timeout-clock";
 import { buildCurrentTodoNotebookContext } from "./todo-working-notebook";
-import { createWorkSupervisor, closeWorkRound, compactWorkNotes } from "./work-coordination";
+import { advanceWorkPhase, checkWorkTool, createWorkSupervisor, closeWorkRound, compactWorkNotes, reviewWork } from "./work-coordination";
 import { requestsMonitoring, type WorkSupervisor } from "./work-supervisor";
 import { buildTaskContinuityContext } from "./task-continuity";
 import { appendInternalTranscriptMessage, createInternalTranscriptMessage } from "./internal-transcript";
@@ -64,6 +64,7 @@ import { TranscriptWriteError } from "../transcript-sink";
 import { callLLM, summarizeHistory } from "./harness-llm";
 import { ChatTimeStreamPrefixFilter } from "../../chat-time-stream-filter";
 import { runToolRound, type ToolRoundOutcome } from "./tool-round";
+import { WorkStateMachine } from "./work-state-machine";
 import {
   buildStableSystemPrefix,
   type PromptLayers,
@@ -114,6 +115,7 @@ export interface HarnessRun {
   lastPersistedTodoItemsJson: string;
   /** 当前轮 assistant 的轨迹条目 ID（appendAssistant 返回；工具结果提交的锚点）。 */
   currentAssistantEntryId?: string;
+  workStateMachine?: WorkStateMachine;
 }
 
 // ═══ 主入口 ═══════════════════════════════════════════════
@@ -129,6 +131,8 @@ export async function runCyreneHarness(input: HarnessInput): Promise<HarnessResu
   let toolArgumentCorrections = 0;
   let correctingBatch = false;
   run.clock.startActive();
+  if (run.workStateMachine?.getState().phase === "intake") advanceWorkPhase(run, "preflight", "contract_created");
+  if (run.workStateMachine?.getState().phase === "preflight") advanceWorkPhase(run, "planning", "host_preflight_complete");
   materializeInitialContext(run);
 
   while (!run.clock.isExecutionTimeout()) {
@@ -409,6 +413,7 @@ export async function runCyreneHarness(input: HarnessInput): Promise<HarnessResu
     const finalAnswer = run.streamController.commitProgressBuffer() + truncatedSuffix;
     input.onEvent?.({ type: "round_end", roundId });
     input.onEvent?.({ type: "final_answer", content: finalAnswer });
+    reviewWork(run, response.finishReason === "length");
     return finishRun(run, finalAnswer, false, undefined);
   }
 
@@ -550,6 +555,7 @@ function createRun(input: HarnessInput): HarnessRun {
     toolDispatchContext: {
       ...askDispatchContext,
       checkPermission: input.checkPermission,
+      checkWorkDispatch: input.workContract ? (name, args, sideEffect) => checkWorkTool(run, name, args, sideEffect) : undefined,
       toolContext: input.toolContext,
       executionLedger: input.executionLedger,
       taskExecutor: input.taskExecutor,
@@ -559,6 +565,7 @@ function createRun(input: HarnessInput): HarnessRun {
     toolCallStartedAt: new Map(),
     startedToolCallIds: new Set(),
     lastPersistedTodoItemsJson: JSON.stringify({ items: state.todoItems, continuity: state.continuity }),
+    ...(input.workContract ? { workStateMachine: new WorkStateMachine(input.workContract, input.workPhase) } : {}),
   };
   return run;
 }
@@ -893,6 +900,7 @@ function settleRun(run: HarnessRun): void {
 
 /** 用户取消的统一出口：settleRun 后返回空 finalAnswer 的 cancelled 结果。 */
 function cancelledResult(run: HarnessRun): HarnessResult {
+  advanceWorkPhase(run, "cancelled", "user_cancelled");
   settleRun(run);
   return {
     finalAnswer: "",
@@ -911,6 +919,7 @@ function finishRun(
   terminated: boolean,
   terminateReason: HarnessResult["terminateReason"],
 ): HarnessResult {
+  if (terminated) advanceWorkPhase(run, "blocked", terminateReason ?? "error");
   settleRun(run);
   return buildResult(finalAnswer, run.state, terminated, terminateReason, run.rounds);
 }

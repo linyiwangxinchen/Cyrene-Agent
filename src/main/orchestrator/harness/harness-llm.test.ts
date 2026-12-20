@@ -195,6 +195,33 @@ describe("callLLM independent tone review", () => {
     mode: "chat",
   };
   const reviewedConfig = { ...harnessConfig, chatToneReviewEnabled: true };
+  it("私聊语气检查保留推理等待时间，收到正文后恢复普通空闲期限", async () => {
+    vi.useFakeTimers();
+    try {
+      const reasoning = vi.fn(), text = vi.fn();
+      fakeStreamChat.mockImplementationOnce(async input => {
+        input.onDelta({ type: "reasoning_delta", delta: "隐藏推理" });
+        await new Promise(resolve => setTimeout(resolve, 80_000));
+        input.onDelta({ type: "text_delta", delta: "未完成的草稿" });
+        return new Promise(() => {});
+      });
+      const finished = vi.fn();
+      const pending = callLLM(vendorConfig, { ...chatLayers, mode: "work" }, messages, [],
+        { ...reviewedConfig, privateChannelChat: true, modelRequestMaxRetries: 0 },
+        undefined, reasoning, text).catch(finished);
+      await vi.advanceTimersByTimeAsync(139_999);
+      expect(finished).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(finished).toHaveBeenCalledWith(expect.objectContaining({ code: "E_MODEL_REQUEST_TIMEOUT" }));
+      await pending;
+      expect(reasoning).not.toHaveBeenCalled();
+      expect(text).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   const needsRewrite = () => makeResponse('{"needsRewrite":true,"reason":"初稿补出了未提供的心理状态，并多出陪伴说明。"}');
 
   it("reviews a verified mobile private chat on the Work execution path before revealing its answer", async () => {

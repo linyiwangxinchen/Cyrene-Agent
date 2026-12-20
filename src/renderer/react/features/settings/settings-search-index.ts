@@ -237,12 +237,12 @@ const sections: {
   {
     section: "amphoreus",
     titleKey: "settingsPage.amphoreus.title",
-    source: "src/renderer/react/features/settings/AmphoreusWorldPanel.tsx",
+    source: "src/renderer/react/features/settings/AmphoreusStoryReader.tsx",
     items: [
-      "settingsPage.amphoreus.narrative",
-      "settingsPage.amphoreus.cyreneLife",
-      "settingsPage.amphoreus.residents",
-      "settingsPage.amphoreus.threads",
+      "settingsPage.amphoreus.story.contents",
+      "settingsPage.amphoreus.story.search",
+      "settingsPage.amphoreus.story.source",
+      "settingsPage.amphoreus.story.share",
     ],
   },
   {

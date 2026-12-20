@@ -34,54 +34,56 @@ export type L2Input = Omit<L2Memory, "id" | "createdAt" | "lastAccessedAt" | "ac
 
 class MemoryStoreManager {
   private cache: MemoryStore | null = null
+  private pendingBackupPath?: string
 
   async load(): Promise<MemoryStore> {
-    if (this.cache) return this.cache
+    // 部分写入方会直接修改 load 的返回值。降级期间隔离这些修改，避免失败的写入在恢复后被一并提交。
+    if (this.cache) return this.pendingBackupPath ? structuredClone(this.cache) : this.cache
     const filePath = resolveMemoryPath()
     if (!filePath) {
       this.cache = createDefaultMemoryStore()
       return this.cache
     }
-    try {
-      if (memoryFileExists(filePath)) {
-        const parsed = readMemoryFile(filePath)
-        const needsMigration = parsed.schemaVersion !== CURRENT_MEMORY_SCHEMA_VERSION
-        this.cache = repairMigrations(parsed)
-        if (needsMigration) {
-          backupMemoryFile(filePath)
-          await this.save(this.cache)
-          appendMemoryTrace({
-            op: "migration.upgrade",
-            layer: "migration",
-            status: "ok",
-            details: { schemaVersion: CURRENT_MEMORY_SCHEMA_VERSION },
-          })
-        }
-      } else {
-        this.cache = createDefaultMemoryStore()
-        await this.save(this.cache)
-        appendMemoryTrace({
-          op: "store.init",
-          layer: "store",
-          status: "ok",
-          details: { schemaVersion: CURRENT_MEMORY_SCHEMA_VERSION },
-        })
-      }
-    } catch (err) {
-      try {
-        backupMemoryFile(filePath)
-      } catch {
-        // 如果连备份也失败，仍然生成干净默认文件，避免主流程被记忆文件阻塞。
-      }
+    if (!memoryFileExists(filePath)) {
       this.cache = createDefaultMemoryStore()
       await this.save(this.cache)
       appendMemoryTrace({
-        op: "migration.recoverDefault",
-        layer: "migration",
-        status: "error",
-        error: err instanceof Error ? err.message : String(err),
+        op: "store.init",
+        layer: "store",
+        status: "ok",
+        details: { schemaVersion: CURRENT_MEMORY_SCHEMA_VERSION },
       })
+      return this.cache
     }
+
+    // 只有读取或解析失败才需要默认状态。备份、落盘失败时保留已迁移的可读内容。
+    let recoveryError: string | undefined
+    try {
+      const parsed = readMemoryFile(filePath)
+      this.cache = repairMigrations(parsed)
+      if (parsed.schemaVersion === CURRENT_MEMORY_SCHEMA_VERSION) return this.cache
+    } catch (err) {
+      recoveryError = err instanceof Error ? err.message : String(err)
+      this.cache = createDefaultMemoryStore()
+    }
+
+    const op = recoveryError === undefined ? "migration.upgrade" : "migration.recoverDefault"
+    try {
+      backupMemoryFile(filePath)
+    } catch (error) {
+      this.pendingBackupPath = filePath
+      const backupError = error instanceof Error ? error.message : String(error)
+      appendMemoryTrace({
+        op, layer: "migration", status: "error", error: recoveryError ?? backupError,
+        details: { backupSucceeded: false, backupError, persistence: "memory_only_degraded" },
+      })
+      return structuredClone(this.cache)
+    }
+    await this.save(this.cache)
+    appendMemoryTrace({
+      op, layer: "migration", status: recoveryError === undefined ? "ok" : "error", error: recoveryError,
+      details: { backupSucceeded: true, schemaVersion: CURRENT_MEMORY_SCHEMA_VERSION },
+    })
     return this.cache
   }
 
@@ -129,6 +131,15 @@ class MemoryStoreManager {
       }
     }
     const filePath = resolveMemoryPath()
+    if (this.pendingBackupPath) {
+      if (filePath !== this.pendingBackupPath) throw new Error("记忆文件路径发生变化，无法安全备份，未保存本次修改。")
+      try {
+        backupMemoryFile(filePath)
+      } catch (cause) {
+        throw new Error("原记忆文件备份失败，未保存本次修改。", { cause })
+      }
+      this.pendingBackupPath = undefined
+    }
     if (!filePath) {
       this.cache = store
       return

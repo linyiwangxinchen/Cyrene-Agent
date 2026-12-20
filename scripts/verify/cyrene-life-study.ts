@@ -7,10 +7,11 @@ import { continuityOpportunity, type ContinuityHistory } from "../../src/main/pr
 import { normalizePluginObservation } from "../../src/main/proactive/plugin-observation";
 import { HOUR, type SharedTurn } from "../../src/main/relationship/continuity/shared";
 import type { ContinuityView } from "../../src/main/relationship/continuity/view";
-import { createAmphoreusState, amphoreusView } from "../../src/main/amphoreus-world/engine";
+import { createAmphoreusState, amphoreusView, reconcileAmphoreus } from "../../src/main/amphoreus-world/engine";
 import { planPersonalLife, advancePersonalActions } from "../../src/main/amphoreus-world/personal-life";
 import type { ConversationLife } from "../../src/main/xilian-world/life-idea";
-import { buildXilianLifeSnapshot, formatXilianLifeContext } from "../../src/main/xilian-world/life-context";
+import { conversationLifeContext } from "../../src/main/xilian-world/life-context";
+import { allowsSpontaneousLifeCue } from "../../src/main/orchestrator/conversation-attention";
 import { createDefaultXilianWorldData } from "../../src/shared/xilian-world";
 
 type Load = (filename:string) => string;
@@ -101,7 +102,25 @@ export const LIFE_SAMPLES = [
   {id:"stopped", steps:["最近有想分享的吗？","刚才那件做完了么？"]},
   {id:"revisit", steps:["你昨天说的那张纸条，后来猜中了吗？","上面到底写了什么？","下次你会换个什么玩法？"]},
   {id:"firstline", steps:[invitation,"你记得纸签上抄的第一句是什么吗？","后来你自己认出来了吗？"]},
+  {id:"story-days", steps:["你今天整理的故事页怎么样了？","你已经猜过是谁讲的故事了吗？","昨天那些故事页，后来你猜对了吗？","先不聊故事了，陪我安静待会儿。"]},
 ] as const;
+
+// Fixed observation times. No editing of goals, actions or results, including
+// on the second morning when the app reopens from the serialized world.
+function storyDays(turn:number) {
+  const start = Date.parse("2026-11-17T08:00:00Z");
+  let data = createDefaultXilianWorldData("2026-11-17",start);
+  const now = start + [62,72,86,86][turn]*HOUR;
+  for (let day=0;day<=3;day++) {
+    if (day) data = JSON.parse(JSON.stringify(data));
+    for (const hour of [0,14]) {
+      const at = start + (day*24+hour)*HOUR;
+      if (at<=now) reconcileAmphoreus(data,at,"UTC");
+    }
+  }
+  const world = amphoreusView(data.amphoreus!,now,"UTC");
+  return {data,life:{conversation,now,world}};
+}
 
 function syntheticLife(index:number):ConversationLife {
   const start = Date.parse("2026-11-17T08:00:00Z");
@@ -124,8 +143,8 @@ function syntheticLife(index:number):ConversationLife {
   if (index>=5) {
     state.personalActions=[action];
     planPersonalLife(state,start+24*HOUR,"UTC");
-    const next=state.personalActions[1];
-    Object.assign(next,{goalId:goal.id,title:goal.title});
+    const next=state.personalActions.find(a=>a.revisited?.actionId===action.id);
+    if(!next) throw new Error("STUDY_PAGE_NOT_PLANNED");
     at=next.endsAt;
     advancePersonalActions(state,at);
     if(next.revisited?.actionId!==action.id) throw new Error("STUDY_PAGE_NOT_REVISITED");
@@ -135,17 +154,19 @@ function syntheticLife(index:number):ConversationLife {
 }
 
 export function prepareLifeTurn(load:Load, index:number, outputs:readonly string[]) {
-  const sample=LIFE_SAMPLES[index], life=syntheticLife(index);
+  const sample=LIFE_SAMPLES[index];
   const text=sample.steps[outputs.length];
   if (!text) throw new Error("NO_NEXT_LIFE_TURN");
+  const natural=sample.id==="story-days" ? storyDays(outputs.length) : undefined;
+  const life=natural?.life ?? syntheticLife(index);
   const history = outputs.flatMap((content,i)=>[
     {role:"user" as const, content:sample.steps[i]}, {role:"assistant" as const, content},
   ]);
   history.push({role:"user",content:text});
-  const data=createDefaultXilianWorldData(new Date(life.now).toISOString().slice(0,10),life.now);
-  const snapshot=life.world && buildXilianLifeSnapshot({state:data.state,timeline:[],world:life.world,
-    now:life.now,timezone:"UTC",conversationId:conversation});
+  const data=natural?.data ?? createDefaultXilianWorldData(new Date(life.now).toISOString().slice(0,10),life.now);
+  const context=life.world && allowsSpontaneousLifeCue(text) ? conversationLifeContext({state:data.state,timeline:data.timeline,world:life.world,
+    now:life.now,timezone:"UTC",conversationId:conversation}) : undefined;
   return buildEvaluationPrompt({load,mode:"chat",channel:"desktop",variant:"production",text,history,
-    memoryContext:snapshot && formatXilianLifeContext(snapshot),
+    memoryContext:context,
     attention:{life,conversationId:conversation,now:life.now,timeZone:"UTC",memory:true}});
 }

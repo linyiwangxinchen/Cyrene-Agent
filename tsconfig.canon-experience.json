@@ -13,6 +13,10 @@
     "scripts/verify/cyrene-transfer-cases.ts",
     "scripts/verify/cyrene-everyday-cases.ts",
     "scripts/verify/cyrene-study.ts",
+    "scripts/verify/cyrene-free.ts",
+    "scripts/verify/cyrene-contrast.ts",
+    "scripts/verify/cyrene-reread.ts",
+    "scripts/verify/cyrene-replay.ts",
     "scripts/verify/cyrene-reaction-study.ts",
     "scripts/verify/cyrene-life-study.ts"
   ],

@@ -25,6 +25,7 @@ import type { SchedulerSubsystem } from "../scheduler/bootstrap";
 import type { GeneralSettings } from "../settings/general-settings";
 import type { WindowManager } from "../windows/window-manager";
 import type { PluginManager } from "../../plugins/manager";
+import type { CompanionStateService } from "../companion/companion-state-service";
 import { checkStartupActive, isCancelledPageLoad, StartupCancelledError } from "./startup-cancellation";
 import { hasCurrentDisclaimerConsent } from "../../shared/disclaimer";
 
@@ -36,6 +37,7 @@ export interface CoreServices {
   tts: TtsSynthesisService;
   ttsSession: TtsSessionService;
   proactive: ProactiveLifecycle;
+  companionState: CompanionStateService;
   git: GitService;
   lsp: LspManager;
   gmailAuth: GmailAuthService;

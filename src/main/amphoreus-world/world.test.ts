@@ -132,7 +132,10 @@ describe("migration and persistence", () => {
     const restored = getSharedXilianWorldStore(oldPath);
     expect(restored).toBe(getSharedXilianWorldStore(path.join(root, "amphoreus-world.json")));
     restored.advance({ now: current, timezone: "UTC" });
-    expect(restored.queryDiary({ limit: 100 }).map((d) => d.id)).toEqual(store.queryDiary({ limit: 100 }).map((d) => d.id));
+    expect(restored.queryDiary()).toEqual([]);
+    expect(restored.listArtifacts()).toEqual([]);
+    expect(restored.worldView().amphoreus?.story).toBeDefined();
+    expect(fs.readFileSync(oldPath).equals(bytes)).toBe(true);
   });
   it("backs up invalid JSON but refuses to overwrite a future schema", () => {
     const file = path.join(root, "amphoreus-world.json");

@@ -91,4 +91,53 @@ describe("a remembered question is not a reminder or a retry of an unanswered me
     const {history}=sample(turn(),[turn("等我主动说","嗯。",1)]);
     expect(replyFollowupOpportunity(history.ordinary, [], "c", {now})).toBeUndefined();
   });
+  it("can offer an idea of her own once, with no question or private material in the queue",()=>{
+    const a=turn("随你挑件想学的事吧。","我想学陶艺。想给陶杯加一只翅膀。",26);
+    const b=turn("那就接着讲，我喜欢陶杯的翅膀。","我想先做纸样，看看翅膀放在哪儿。",25.95);
+    const input=sample(a,[b,...others]);
+    const fresh=continuityOpportunity(input)!;
+    expect(fresh.opportunity).toMatchObject({source:CONTINUITY_SOURCE,motive:"interesting",replyBurden:"none"});
+    expect(JSON.stringify(fresh.opportunity)).not.toMatch(/陶艺|翅膀|纸样|杯子|pair-|test-scope/u);
+    expect(fresh.context).toContain("纸样");
+    expect(fresh.context).not.toContain(b.user);
+    expect(continuityOpportunity({...input,now:now+HOUR})?.opportunity.sourceEventId).toBe(fresh.opportunity.sourceEventId);
+    const {history,view}=input;
+    expect(continuityOpportunity({...input,view:{...view,turns:[a,...others]}})).toBeUndefined();
+    expect(continuityOpportunity({...input,view:{...view,allowContact:false}})).toBeUndefined();
+    expect(continuityOpportunity({...input,history:{...history,visibleUserIds:[a.userEntryId!,"gap",...history.visibleUserIds.slice(1)]}})).toBeUndefined();
+    expect(continuityOpportunity({...input,history:{...history,proactive:[{role:"model",at:now-8*HOUR,content:"陶艺的那个想法……"}]}})).toBeUndefined();
+    expect(continuityOpportunity({...input,localHour:1})).toBeUndefined();
+    expect(continuityOpportunity({...input,now:now+7*24*HOUR})).toBeUndefined();
+    expect(continuityOpportunity(sample(a))).toBeUndefined();
+    expect(continuityOpportunity(sample(a,[{...b,user:b.user+"这还是个秘密。"},...others]))).toBeUndefined();
+    for(const u of ["别再提那件事了。","先放下吧。","以后等我自己开口。","还是算了。","我没兴趣了。"]){
+      expect(continuityOpportunity(sample(a,[b,turn(u,"好。",16),...others]))).toBeUndefined();
+    }
+  });
+  it("distinguishes accepting one detail from an adjacent unrelated preference",()=>{
+    const a=turn("你现在想聊什么？","我想学陶艺。第一只杯子要留个指印，就留在把手内侧。",26);
+    const b=turn("我也喜欢这个位置，握住的时候刚刚好。","我想试一下，能不能把那道指印做成一小弯月亮。",25.95);
+    expect(continuityOpportunity(sample(a,[b,...others]))?.context).toContain("一小弯月亮");
+    for(const changed of [
+      {...b,user:"我不喜欢这个位置。"},
+      {...b,user:"我也喜欢这个位置，对了，你吃什么？",assistant:"我想吃一片西瓜。"},
+      {...b,position:4},
+    ]) expect(continuityOpportunity(sample(a,[changed,...others]))).toBeUndefined();
+  });
+  it("keeps a multi-day joint work as a one-way suggestion bound to its whole history",()=>{
+    const a={style:true,...turn("以后我们做一本《窗边来信》。第一篇写麻雀，我写字。","好呀，我给窗边来信的第一篇起名叫《小偷》。",60)};
+    const b={style:true,...turn("下一篇给窗边来信加一张邮票，你来选。","我想给邮票画一片羽毛。",32)};
+    const input=sample(a,[b,...others]);
+    const out=continuityOpportunity(input)!;
+    expect(out.opportunity).toMatchObject({replyBurden:"none",motive:"interesting"});
+    expect(out.context).toContain("窗边来信");
+    expect(out.context).toContain("羽毛");
+    expect(JSON.stringify(out.opportunity)).not.toMatch(/窗边|麻雀|小偷|邮票|羽毛/u);
+    const {view}=input;
+    for(const change of [{allowContact:false},{turns:[a,...others]},{turns:[b,...others]},{habits:false},
+      {phraseAllowed:(w:string)=>!w.includes("羽毛")},{current:()=>false}]){
+      expect(continuityOpportunity({...input,view:{...view,...change}})).toBeUndefined();
+    }
+    expect(continuityOpportunity(sample(a,[b,turn("以后别提了。","知道啦。",12),...others]))).toBeUndefined();
+  });
 });

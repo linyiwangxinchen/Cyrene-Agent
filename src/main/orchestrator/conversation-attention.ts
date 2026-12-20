@@ -1,7 +1,8 @@
 import type { CompanionReplyMode } from "../../shared/companion";
 import { selectEpisodes, renderStoryRecall } from "../canon-experience/topic";
+import { noStorySpoilers, selectStoryContext } from "../amphoreus-world/story-context";
 import { dispositionPrompt, EVERYDAY_CURIOSITIES } from "../canon-experience/dispositions";
-import { personalContinuityPrompt, type ContinuityView } from "../relationship/continuity/view";
+import { personalContinuityPrompt, quotedActivity, type ContinuityView } from "../relationship/continuity/view";
 import { sharedDraft } from "../relationship/continuity/co-writing";
 import { deniesTransfer } from "../relationship/continuity/remember";
 import { respectWhatIsUnsaid } from "./conversation-reserve";
@@ -9,6 +10,7 @@ import { asksOrigin } from "../relationship/continuity/changes";
 import { DAY, casualOpening, dayNumber, deferral, hardStop, ordinaryLine, problemSolving, quiet, recentExchanges, shortPause } from "../relationship/continuity/shared";
 import { recentSpeakingTurns, type SpeakingMessage, type SpeakingTurn } from "./conversation-evidence-core";
 import { conversationLifeIdea, type ConversationLife } from "../xilian-world/life-idea";
+import { conversationRhythm, offersListening } from "./conversation-rhythm";
 
 export interface ConversationAttention {
   view?: ContinuityView;
@@ -172,7 +174,7 @@ export function conversationalMomentum(turns: readonly SpeakingTurn[], text: str
   if (last && unfinished.test(last) && accepts.test(text)) {
     return "刚才是我起的头，对方已经在听了。现在就把那件事说出来，想问就问到具体的地方。";
   }
-  const takeLead = wantsHerTopic.test(text);
+  const takeLead = wantsHerTopic.test(text) || offersListening(text);
   if (!takeLead && !casualOpening.test(text) && !invitation.test(text)) return "";
   if (deferral.test(text) && !/换.{0,2}话题|说点别的/u.test(text)) return "";
   if (/^(?:哦+|嗯+|啊+|好|行|哈+|然后呢|还有呢|再然后呢|早安|晚上好)[\s。.~!?…]*$/u.test(text)) return "";
@@ -192,6 +194,12 @@ export function conversationalMomentum(turns: readonly SpeakingTurn[], text: str
   ].filter(Boolean).join("");
 }
 
+export function allowsSpontaneousLifeCue(text: string): boolean {
+  const line = ordinaryLine(text.trim(), 300);
+  return !!line && !strict.test(text) && !problemSolving.test(line) && !quiet.test(line)
+    && !deferral.test(line) && !shortPause.test(line) && !hardStop.test(line);
+}
+
 /** Use at most one memory cue. The current user always has the floor. */
 export function privateConversationAttention(input: {
   text: string; messages: readonly SpeakingMessage[]; replyMode?: CompanionReplyMode;
@@ -202,11 +210,32 @@ export function privateConversationAttention(input: {
   if (!raw || raw.length > 1500 || strict.test(raw)) return "";
   const recent = recentSpeakingTurns(input.messages);
   const u = ordinaryLine(raw, 300);
+  // Requests for an exact line normally bypass topic selection. A line
+  // from a persona example must never stand in for someone's missing draft.
+  if(!u && raw.length<=74 && /那[一句段版]|初稿|第一版|最初|最开始|最早|你当时|你写|我写|我们写|那时/u.test(raw) &&
+    /原话|原句/u.test(raw) && /给我|再念|再读|还记得|能不能|是哪句|是什么|想听|发我/u.test(raw) &&
+    ordinaryLine(raw.replace(/原话|原句/gu,"那一句")) && (!input.replyMode || input.replyMode==="light") &&
+    !hardStop.test(raw) && !quiet.test(raw) && !problemSolving.test(raw)) {
+    // “原话” blocks general recall. Only an explicit request for an
+    // authored line may consult the bounded co-writing view.
+    if(options.memory && view && options.conversationId && options.now &&
+      /最早|最初|最开始|第一版|我们写|你写过|我写过/u.test(raw) && !/原话[：:]|他说|她说|别人|讲过|说的|聊天|发言|台词/u.test(raw)) {
+      const draft=sharedDraft(view.turns,raw.replace(/原话/gu,"原句"),options.conversationId,options.now);
+      if(draft.startsWith("【一起写到这里】"))return draft;
+    }
+    return "他要找确切的旧句。只有聊天里能指明出处的原句才照录。示例、人物台词、后来谈过这句或记得大意都不能充作原文。没找到就简短问指哪段，不另写一段来猜。";
+  }
   if (!u && options.memory && view && options.conversationId && options.now && /[「“"『]/u.test(raw)
       && (!input.replyMode || input.replyMode==="light")) {
-    // Quotes are excluded from ordinary personal facts. A return to a work of
-    // fiction has its own input checks and cannot activate a different memory.
-    return sharedDraft(view.turns,raw,options.conversationId,options.now);
+    // A quote may refer to a draft or named joint work, never ordinary facts.
+    return sharedDraft(view.turns,raw,options.conversationId,options.now) ||
+      quotedActivity(view,raw,options.conversationId,options.now,options.timeZone);
+  }
+  if(u && /(?:你.{0,5}(?:出门|回家|下班|路过|到家|回来|上楼|进门)|(?:出门|到家|下班)(?:之前|前|以后|后)).{0,10}(?:顺手|顺便|帮我|替我)/u.test(u) &&
+    /晾|带回|接我|捎|拿|收|修|装|锁|洗|擦|买|开门|关灯|关窗|取快递|浇|扫|递|扔|抽屉|厨房|阳台|门口|冰箱|卧室|客厅|家里/u.test(u) &&
+    !/想象|故事|电影|做梦|假装|要是|如果|游戏|试想|软件|文件|程序|代码|电脑|发消息|邮件|照片|图片|视频|提醒|闹钟|下单|外卖|网上|链接|帮我查/u.test(u) &&
+    (!input.replyMode || input.replyMode==="light" || input.replyMode==="help")){
+    return "他提到了需要人到场动手的小事。看清我现在能怎样帮他。没有实际可用的办法就别答应代他到场，也不编自己的行程。若只是接着玩，留在两个人想象里的那一幕。";
   }
   if(u && addressBoundary(u)
       && !problemSolving.test(u) && (!input.replyMode || input.replyMode==="light")) {
@@ -228,7 +257,14 @@ export function privateConversationAttention(input: {
       prior:options.memory && view && conversationId && now ? ()=>recentExchanges(view.turns,now).filter(t=>
         t.conversation===conversationId) : undefined,
     });
-    if (episodes.length) return renderStoryRecall(episodes, raw, recent.map(t=>t.assistant));
+    const life = options.life;
+    if (u && life?.world?.story && conversationId && conversationId === life.conversation && life.available?.() !== false) {
+      const context = selectStoryContext(life.world.story, u, episodes.length > 0);
+      if (context) return context;
+    }
+    if (episodes.length && !noStorySpoilers.test(raw)) {
+      return renderStoryRecall(episodes, raw, recent.map(t=>t.assistant));
+    }
   }
   if (u && !quiet.test(u) && !problemSolving.test(u) && (!input.replyMode || input.replyMode==="light")
       && /(?:其实|那|这|是|原来|说的是|昨天|昨晚).{0,8}(?:做的梦|梦里的|梦到的|脑补的|编的故事|做了个梦)/u.test(u)
@@ -268,7 +304,8 @@ export function privateConversationAttention(input: {
   }
   const day = options.now && (casualOpening.test(u) || invitation.test(u) || wantsHerTopic.test(u)) ? dayNumber(options.now,options.timeZone) : 0;
   if (move && !idea) return move;
-  const momentum = spontaneous ? conversationalMomentum(recent, u, !!idea, day, earlier) : "";
+  const momentum = spontaneous ? conversationRhythm(recent,u,!!idea) ||
+    conversationalMomentum(recent, u, !!idea, day, earlier) : "";
   // A way of looking at things can transfer to a new setting. No period, plot or character names travel with it.
   const habit = !idea && !momentum && spontaneous && (!deferral.test(u) || /(?:先不|暂时(?:还)?不能)(?:说|告诉你|给你看)/u.test(u)) && !requestsCloseness.test(u)
     ? dispositionPrompt(u) : "";

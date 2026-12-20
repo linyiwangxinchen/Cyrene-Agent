@@ -18,7 +18,7 @@ export interface ConversationLife {
 }
 
 export const asksForShare = /(?:什么|有没有|有没|有什么|还有|之前|刚才).{0,12}(?:想.{0,4}(?:说|分享)|没说)|想.{0,4}(?:说|分享).{0,10}什么|分享.{0,5}(?:有意思|有趣|一点|今天|一件|东西)|讲件.{0,4}(?:小事|趣事)|说说你(?:的|自己)|最近有.{0,4}(?:趣事|有意思|好玩|有趣)|今天.{0,7}(?:遇到|碰到).{0,6}(?:什么|有趣)|你来挑个话题|你(?:自己|有没有)?.{0,4}想聊(?:什么|的|点|些)|来点你.{0,4}想聊/u;
-const activity = /你(?:最近|今天|刚才|这几天|现在|这会儿)?(?:在|都在|忙着|又在|刚刚在)?(?:做|干|忙|想做|打算做)(?:什[么麽]|[嘛吗啥])|你.{0,6}(?:手记|散步|写的故事|整理故事|故事页|草图|路线图|写东西|小地图|书签|散步图)/u;
+const activity = /你(最近|今天|刚才|这几天|现在|这会儿)?(?:在|都在|忙着|又在|刚刚在)?(做|干|忙|想做|打算做)(?:什[么麽]|[嘛吗啥])|你.{0,6}(?:手记|散步|写的故事|整理故事|故事页|草图|路线图|写东西|小地图|书签|散步图)/u;
 const media = /(?:有没有|最近|推荐|分享|什么|上回|上次|哪|刚才|想看).{0,12}(?:视频|[bB]站|哔哩哔哩)|(?:视频|[bB]站|哔哩哔哩).{0,12}(?:分享|什么|推荐|有意思|标题|链接|地址|看过|哪里|在哪)/u;
 const distract = /不想聊|别聊|不用说|别分享|不用分享|不想看|别发|不讲|别讲|你喜欢我|想你|抱抱|亲亲|撒娇|安慰我|你爱我|别问我|原著|剧情|帮我|教我|给我分析/u;
 // The pending list contains her possible suggestions, not the other
@@ -72,7 +72,8 @@ export function conversationLifeIdea(source: ConversationLife | undefined, text:
   options: { hasShared:boolean; idle:boolean; memory:boolean; earlier?:readonly string[]; previousUser?:string }) {
   if (!source || !Number.isSafeInteger(source.now) || !ordinaryLine(text,300) || distract.test(text) || deferral.test(text) ||
       hardStop.test(text) || shortPause.test(text) || quiet.test(text) || problemSolving.test(text)) return "";
-  const video = media.test(text), follow = watching.test(text), direct = activity.test(text) || asksAboutProject(text), share = asksForShare.test(text);
+  const question = activity.exec(text);
+  const video = media.test(text), follow = watching.test(text), direct = !!question || asksAboutProject(text), share = asksForShare.test(text);
   if ((video || follow) && (options.hasShared || rememberedVideo.test(text)
     || follow && options.previousUser && rememberedVideo.test(options.previousUser)
       && /视频|片子|短片/u.test(options.previousUser))) return "";
@@ -82,7 +83,12 @@ export function conversationLifeIdea(source: ConversationLife | undefined, text:
     if (source.available?.() === false) return "";
     const earlier=options.memory ? options.earlier??[] : [];
     if (video || (follow && !direct)) return options.memory ? videoIdea(source,text,replies,true,follow,earlier) : "";
-    if (direct) return aboutAnotherPage(text,options.previousUser,options.hasShared) ? "" : projectIdea(source,text,replies,earlier);
+    if (direct) {
+      if (aboutAnotherPage(text,options.previousUser,options.hasShared)) return "";
+      const [,when,verb]=question ?? [];
+      const recent=(when==="刚才" || when==="今天") && ["做","干","忙"].includes(verb) ? when : undefined;
+      return projectIdea(source,text,replies,earlier,recent);
+    }
     if (options.hasShared) return "";
     const pending = options.memory ? videoIdea(source,text,replies,false,false,earlier) : "";
     if (pending) return pending;

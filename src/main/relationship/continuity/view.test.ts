@@ -62,6 +62,19 @@ describe("continuity from current visible conversation pairs", () => {
     await db().call("transcript.append","first",{ id:"answer-new",kind:"assistant",at:Date.now(),payload:{role:"assistant",content:"好。"} });
     expect((await view()).turns).toEqual([]);
   });
+  it("reconstructs a shared shorthand only while both exact sources remain visible after restart",async()=>{
+    await store.updatePreferences({relationshipMode:"partner",recordHistory:true,learnConversationStyle:true});
+    const a=await append("sign",{userText:"给我们的小剧场起个名吧。",assistantText:"我想叫它「半块月亮」。"});
+    await append("yes",{userText:"好喜欢半块月亮，窗户也只开一半。",assistantText:"剩下那半留给明天。"});
+    const cue=async()=>personalContinuityPrompt(await view(),"咱们又去半块月亮吧。","first",Date.now());
+    await db().close(); bind();
+    expect(await cue()).toContain("我想叫它「半块月亮」");
+    expect(await cue()).toContain("窗户也只开一半");
+    const cached=await view();
+    await store.command({type:"delete_record",id:a!.id,expectedRevision:store.getControls().revision});
+    expect(cached.current?.()).toBe(false);
+    expect(await cue()).not.toContain("我想叫它「半块月亮」");
+  });
   it.each(["edit","delete","record","history","userForget","assistantForget","broken"] as const)("blocks stale pairs after %s",async method=>{
     const session = await db().call<{id:string}>("chats.createSession",{ mode:"chat" });
     const conversationId = session.id;

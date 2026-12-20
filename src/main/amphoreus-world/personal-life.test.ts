@@ -2,9 +2,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createDefaultXilianWorldData } from "../../shared/xilian-world";
 import { XilianWorldStore } from "../xilian-world/world-store";
-import { createAmphoreusState, formatAmphoreusContext } from "./engine";
-import { advancePersonalActions, planPersonalLife } from "./personal-life";
+import { createAmphoreusState, formatAmphoreusContext, knownPersonalMemories, reconcileAmphoreus } from "./engine";
+import { advancePersonalActions, planPersonalIntention, planPersonalLife } from "./personal-life";
+import { plannedRevisit, projectInterest, projectRevisit, reviewedRevisit } from "./personal-projects";
 import { readAmphoreusState } from "./state";
 import { advanceResidents } from "./life";
 import { narrativeMessages, parseDailyPlan, parsePersonalPlans } from "./narrative";
@@ -17,6 +19,151 @@ const at = (hour: string) => Date.parse(`2026-11-17T${hour}:00Z`);
 beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "amphoreus-personal-")); now = at("08:00"); });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 const createStore = () => new XilianWorldStore(path.join(root, "amphoreus-world.json"), () => now);
+
+describe("choosing a project from a real unfinished idea", () => {
+  const day = 86_400_000;
+  function simulate(days: number, hours: number[]) {
+    const data = createDefaultXilianWorldData("2026-11-17", now);
+    for (let i = 0; i < days; i++) {
+      for (const h of hours) reconcileAmphoreus(data, now + i * day + h * 3_600_000, "UTC");
+    }
+    reconcileAmphoreus(data, now + days * day, "UTC");
+    return data.amphoreus!;
+  }
+
+  it("picks up all three first pages in ordinary slots even with only one visit each morning", () => {
+    const state = simulate(8, [0]);
+    const regular = simulate(8, [0, 2, 5, 8, 14]);
+    expect(state.personalActions).toEqual(regular.personalActions);
+    const reviews = state.personalActions.filter(a => a.revisited && a.status === "completed");
+    const pages = reviews.map(a => state.personalActions.find(p => p.id === a.revisited!.actionId)!);
+    expect(pages.map(page => page.artifact).sort()).toEqual(["按讲述人分好的故事页", "标着出门方向的草图", "页边的草稿"].sort());
+    expect(new Set(reviews.map(a => Math.floor(a.startsAt / day))).size).toBe(3);
+    for (const [i, review] of reviews.entries()) {
+      expect(review.intent).toContain(projectInterest(pages[i].goalId, pages[i].artifact!, pages[i].outcome!));
+      expect(reviewedRevisit(review, pages[i], "UTC")?.outcome).toBe(review.outcome);
+      expect(review.artifact).toBeUndefined();
+      expect(state.changes.filter(c => c.eventId === review.id && c.residentId === "cyrene")).toHaveLength(1);
+    }
+  });
+
+  it("keeps the exact original page across a new milestone and an active-session restart", () => {
+    const store = createStore();
+    store.advance({ now, timezone: "UTC" });
+    store.updateAmphoreus(state => {
+      const [journal, ...other] = state.residents.find(r => r.id === "cyrene")!.goals;
+      Object.assign(journal, { cycle: 2, progress: 48 });
+      for (const goal of other) Object.assign(goal, { status: "completed", progress: 100 });
+      for (const action of state.personalActions) action.goalId = journal.id;
+      return true;
+    });
+    now += day;
+    store.advance({ now, timezone: "UTC" });
+    const plans = store.worldView().amphoreus!.personal!.actions;
+    const page = plans.find(a => a.artifact === "写给明天的一行字")!;
+    const reading = plans.find(a => a.revisited?.actionId === page.id)!;
+    expect(plannedRevisit(reading, page)).toBe(true);
+    expect(reading.intent).not.toContain("明天");
+    expect(plannedRevisit({ ...reading, startsAt: page.endsAt, endsAt: page.endsAt + 60_000 }, page)).toBe(false);
+    expect(reading.outcome).toBeUndefined();
+    now = reading.startsAt;
+    store.advance({ now, timezone: "UTC" });
+    const active = store.worldView().amphoreus!;
+    expect(active.personal!.actions.find(a => a.id === reading.id)?.status).toBe("active");
+    expect(active.personal!.actions.some(a => a.artifact === "两种语气的页眉")).toBe(true);
+    expect(knownPersonalMemories(active).some(m => m.eventId === reading.id)).toBe(false);
+    expect(formatAmphoreusContext(active)).not.toContain("早安");
+    now = reading.endsAt;
+    const resumed = createStore();
+    resumed.advance({ now, timezone: "UTC" });
+    resumed.advance({ now, timezone: "UTC" });
+    const final = resumed.worldView().amphoreus!;
+    expect(knownPersonalMemories(final).filter(m => m.eventId === reading.id)).toMatchObject([
+      { at: now, text: projectRevisit(page)!.outcome, sourceVersion: 2 }
+    ]);
+    expect(final.personal!.goals[0].progress).toBe(88);
+  });
+
+  it("uses a later free slot without replacing an explicit suggestion", () => {
+    const state = simulate(2, [0]);
+    const morning = now + 3 * day + 30 * 60_000;
+    advancePersonalActions(state, morning);
+    const suggestion = planPersonalIntention(state, { id: "earlier", conversationId: "chat",
+      title: "一起想名字", intent: "挑一个名字" }, morning, "UTC")!;
+    planPersonalLife(state, morning, "UTC");
+    const reading = state.personalActions.find(a => a.revisited)!;
+    expect(suggestion).toMatchObject({ origin: "user_suggestion", status: "planned" });
+    expect(reading.startsAt).toBeGreaterThanOrEqual(suggestion.endsAt);
+    expect(reading.intent).not.toContain("名字");
+    expect(state.personalActions.filter(a => a.status === "planned")).toHaveLength(3);
+  });
+
+  it("can return to the last page of a closed project without reopening it", () => {
+    const state = createAmphoreusState(now);
+    planPersonalLife(state, now, "UTC");
+    const goal = state.residents.find(r => r.id === "cyrene")!.goals[0];
+    Object.assign(goal, { cycle: 2, progress: 96 });
+    state.personalActions[0].goalId = goal.id;
+    advancePersonalActions(state, now + day);
+    const closed = { ...goal };
+    expect(closed.status).toBe("completed");
+    planPersonalLife(state, now + day, "UTC");
+    const reading = state.personalActions.find(a => a.revisited)!;
+    advancePersonalActions(state, reading.endsAt);
+    expect(reviewedRevisit(reading, state.personalActions[0])).toBeDefined();
+    expect(goal).toEqual(closed);
+    const late = { ...reading, startsAt: reading.startsAt + 7 * day, endsAt: reading.endsAt + 7 * day, resolvedAt: reading.endsAt + 7 * day };
+    expect(reviewedRevisit(late, state.personalActions[0])).toBeUndefined();
+  });
+
+  it.each(["energy", "appointment", "version", "memory", "scope", "legacy", "model", "clock"])(
+    "stops an already selected reading without awarding credit if its evidence or slot changes (%s)", mode => {
+      const state = simulate(3, [0]);
+      const action = state.personalActions.find(a => a.revisited)!;
+      const page = state.personalActions.find(p => p.id === action.revisited!.actionId)!;
+      const resident = state.residents.find(r => r.id === "cyrene")!;
+      advancePersonalActions(state, action.startsAt);
+      expect(action.status).toBe("active");
+      const before = resident.goals.map(g => g.progress);
+      const outcome = projectRevisit(page)!.outcome;
+      if (mode === "energy") resident.energy = 27;
+      if (mode === "appointment") state.days.push({ date: state.personalLifeDate, timezone: "UTC", generatedAt: now, events: [
+        { id: "visit", date: state.personalLifeDate, startsAt: action.startsAt, endsAt: action.endsAt, locationId: action.locationId,
+          participants: ["cyrene"], activity: "social", severity: "routine", title: "约好见面", summary: "和朋友见面", developments: [], status: "planned", version: 1 }
+      ] });
+      if (mode === "version") page.version++;
+      if (mode === "memory") resident.memories.find(m => m.eventId === page.id)!.occurredAt = action.startsAt;
+      if (mode === "scope") page.conversationId = "private";
+      if (mode === "legacy") delete page.artifactDetail;
+      if (mode === "model") page.origin = "model";
+      if (mode === "clock") planPersonalLife(state, action.startsAt, "Asia/Shanghai", true);
+      advancePersonalActions(state, action.endsAt);
+      expect(action.status).toBe("interrupted");
+      expect(action.revisited).toBeUndefined();
+      expect(resident.goals.map(g => g.progress)).toEqual(before);
+      expect(state.changes.some(c => c.eventId === action.id && c.text === outcome)).toBe(false);
+    });
+
+  it.each([false, true])("keeps a chosen page through a daily plan except during rest (rest %s)", async rest => {
+    const store = createStore();
+    for (let i = 0; i <= 3; i++) {
+      now = at("08:00") + i * day;
+      store.advance({ now, timezone: "UTC" });
+    }
+    const state = store.readDataSnapshot().amphoreus!;
+    const reading = state.personalActions.find(a => a.revisited)!;
+    const personalPlans = rest ? [{ goalId: reading.goalId, title: "歇一会儿", intent: "想靠在窗边晒晒太阳",
+      activity: "rest", startMinute: (reading.startsAt % day) / 60_000, durationMinutes: 30 }] : [];
+    const generate = vi.fn(async () => JSON.stringify({ ...plan(state.personalLifeDate), personalPlans }));
+    const runtime = createAmphoreusService({ store, now: () => now, timezone: () => "UTC", configured: () => true, generate });
+    await runtime.tick(); runtime.stop();
+    const latest = store.readDataSnapshot().amphoreus!;
+    expect(latest.days.some(d => d.date === state.personalLifeDate)).toBe(true);
+    const slots = latest.personalActions.filter(a => a.status === "planned");
+    expect(slots).toHaveLength(1);
+    expect(slots[0]).toMatchObject(rest ? { origin: "model", activity: "rest" } : { id: reading.id, revisited: reading.revisited });
+  });
+});
 
 describe("a private life with committed evidence", () => {
   it("keeps intentions out of memories until an action ends, then survives replay and restart once", () => {

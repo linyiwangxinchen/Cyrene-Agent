@@ -32,6 +32,8 @@ vi.mock("../vendors", () => ({
 vi.mock("../../token-usage-store", () => ({ recordUsage: vi.fn(), recordRequest: vi.fn() }));
 
 import { runCyreneHarness } from "./cyrene-harness";
+import { createWorkContract, type WorkTaskContract } from "./work-contract";
+import { createWorkPhaseState, type WorkEvidence, type WorkPhaseState } from "./work-state-machine";
 import type { HarnessInput } from "./types";
 import type { ChatMessage, ChatResponse, ToolCall } from "../vendors/types";
 import type { ToolDefinition } from "../tools/registry/tool-registry";
@@ -98,6 +100,122 @@ function input(options: Partial<HarnessInput> = {}): HarnessInput {
 function learning(run: NonNullable<ReturnType<typeof createTaskMethodRun>>) {
   return { taskMethodKind: run.task, observeTaskTool: run.observe, discardTaskMethod: run.discard };
 }
+
+describe("Work 合同与真实工具调度", () => {
+  function session(overrides: Partial<WorkTaskContract> = {}) {
+    const workContract = {
+      ...createWorkContract({ contractId: "contract", conversationId: "c", runId: "r", mode: "work", goal: "修改并验证" }),
+      ...overrides,
+    };
+    const workPhase = { ...createWorkPhaseState(), phase: "planning" as const, revision: 2 };
+    const phases: WorkPhaseState[] = [workPhase];
+    const evidence: WorkEvidence[] = [];
+    const contracts: WorkTaskContract[] = [workContract];
+    const options: Partial<HarnessInput> = {
+      runId: "r", workContract, workPhase,
+      onWorkPhaseChange: phase => phases.push(phase),
+      onWorkEvidence: item => evidence.push(item),
+      onWorkContractChange: next => contracts.push(next),
+    };
+    return { options, evidence, contracts, phases };
+  }
+
+  const tests = { id: "tests", description: "通过测试", kind: "tests_pass", required: true, status: "pending" } as const;
+
+  it("按调用顺序改写文件、验证、返工、再验证，并关联真实验收项", async () => {
+    const s = session({ successCriteria: [{ ...tests, evidenceIds: [] }] });
+    const target = path.join(root, "output.txt");
+    const observed: string[] = [];
+    const checker: ToolDefinition = {
+      ...tool("run_verification", "验证输出"),
+      effectKind: "verification",
+      execute: async () => {
+        observed.push(fs.readFileSync(target, "utf8"));
+        return JSON.stringify({ verificationType: "test", passed: true, exitCode: 0, stdout: "1 passed" });
+      },
+    };
+    const check = (id: string) => call(id, "run_verification", { verificationType: "test" });
+    const edit = (id: string) => call(id, "write_file", { path: target, content: id });
+    responses.push(reply([edit("first")]), reply([edit("second"), check("v1")]),
+      reply([check("v2")]), reply([edit("third"), check("v3")]), reply([], "完成"));
+    await runCyreneHarness(input({ ...s.options, tools: [checker, write] }));
+    expect(observed).toEqual(["second", "second", "third"]);
+    expect(s.evidence.filter(item => item.kind === "verification").map(item => item.criterionIds))
+      .toEqual([["tests"], ["tests"], ["tests"]]);
+    expect(s.contracts.some(c => c.successCriteria[0].status === "stale")).toBe(true);
+    expect(s.contracts.at(-1)?.successCriteria[0]).toMatchObject({ status: "passed", evidenceIds: ["r:v1", "r:v2", "r:v3"] });
+    expect(s.phases.at(-1)?.phase).toBe("completed");
+  });
+
+  it("允许只读委派，外部操作保留宿主审批，拒绝只影响当前操作", async () => {
+    const s = session();
+    const execute = vi.fn(async () => "ok");
+    const taskExecutor = vi.fn(async () => ({ taskId: "task-1", status: "completed" as const, text: "ok" }));
+    const checkPermission = vi.fn(async (_id: string, args: Record<string, unknown>) => args.q !== "deny");
+    const external = { ...tool("notify", "发送通知", execute), effectKind: "external_side_effect" as const };
+    responses.push(
+      reply([call("t", "task", { description: "只读检查", prompt: "检查", access_mode: "read_only", subagent_type: "general", companion_id: "test" })]),
+      reply([call("no", "notify", { q: "deny" }), call("ok", "notify", { q: "allow" })]),
+      reply([], "回复"));
+    await runCyreneHarness(input({ ...s.options, taskExecutor, tools: [external], checkPermission }));
+    expect(taskExecutor).toHaveBeenCalledOnce();
+    expect(checkPermission).toHaveBeenCalledTimes(2);
+    expect(execute).toHaveBeenCalledOnce();
+    expect(s.evidence.map(item => item.status)).toEqual(["passed", "failed", "passed"]);
+    expect(s.phases.at(-1)?.phase).toBe("reviewing");
+  });
+
+  it("显式只读约束不能被宿主默认放行覆盖，拒绝回执不携带敏感参数", async () => {
+    const s = session({ authorization: { allowedEffects: ["read"], approvalRequired: [] } });
+    const execute = vi.fn(async () => "ok");
+    const sensitive = { ...tool("send_conversation_message", "通知", execute), sensitiveArgs: true, sensitiveOutput: true, effectKind: "external_side_effect" as const };
+    responses.push(reply([call("msg", sensitive.id, { message: "private-message" }), call("w", "write_file", { path: path.join(root, "file"), content: "private-content" })]), reply([], "回复"));
+    await runCyreneHarness(input({ ...s.options, tools: [sensitive, write] }));
+    expect(execute).not.toHaveBeenCalled();
+    expect(s.evidence.map(item => item.status)).toEqual(["incomplete", "incomplete"]);
+    expect(JSON.stringify(s.evidence)).not.toContain("private-");
+    expect(fs.existsSync(path.join(root, "file"))).toBe(false);
+  });
+
+  it("显式要求单独授权时阻断该操作，保留之后的常规读取", async () => {
+    const s = session({ authorization: { allowedEffects: ["read", "workspace_write"], approvalRequired: ["workspace_write"] } });
+    const target = path.join(root, "input.txt");
+    fs.writeFileSync(target, "original");
+    const checkPermission = vi.fn(async () => true);
+    responses.push(reply([
+      call("blocked", "write_file", { path: target, content: "changed" }),
+      call("read", "read_file", { path: target }),
+    ]), reply([], "已读"));
+    await runCyreneHarness(input({ ...s.options, checkPermission }));
+    expect(fs.readFileSync(target, "utf8")).toBe("original");
+    expect(checkPermission.mock.calls).toEqual([["read_file", { path: target }]]);
+    expect(s.evidence.map(item => item.status)).toEqual(["incomplete", "passed"]);
+  });
+
+  it("不把正常回复算作用户验收", async () => {
+    const s = session();
+    responses.push(reply([], "已经完成"));
+    const result = await runCyreneHarness(input(s.options));
+    expect(result.finalAnswer).toBe("已经完成");
+    expect(s.phases.at(-1)).toMatchObject({ phase: "reviewing", reason: "delivery_confirmation_pending" });
+    expect(s.contracts.at(-1)?.successCriteria[0].status).toBe("pending");
+  });
+
+  it("同一条命令从通过变成无测试，旧证据不能让任务完成", async () => {
+    const s = session({ successCriteria: [{ ...tests, evidenceIds: [] }] });
+    const checker: ToolDefinition = {
+      ...tool("run_shell", "验证"), effectKind: "unknown",
+      execute: vi.fn().mockResolvedValueOnce(JSON.stringify({ command: "pnpm test", exitCode: 0, stdout: "1 passed" }))
+        .mockResolvedValueOnce(JSON.stringify({ command: "pnpm test", exitCode: 0, stdout: "No tests found" })),
+    };
+    responses.push(reply([call("v1", "run_shell", { command: "pnpm test" })]),
+      reply([call("v2", "run_shell", { command: "pnpm test" })]), reply([], "完成"));
+    await runCyreneHarness(input({ ...s.options, tools: [checker] }));
+    expect(s.evidence.map(item => item.status)).toEqual(["passed", "incomplete"]);
+    expect(s.contracts.at(-1)?.successCriteria[0].status).toBe("not_run");
+    expect(s.phases.at(-1)?.phase).toBe("reviewing");
+  });
+});
 
 describe("工作区方法学习的实际调度边界", () => {
   it.each([

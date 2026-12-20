@@ -11,12 +11,13 @@ import type { InitiativeOpportunity } from "./initiative-opportunities";
 import type { AmphoreusView } from "../../shared/amphoreus-world";
 import type { ChatMessage, ChatMessageChannelSource } from "../../shared/chat-types";
 import { createDefaultProactiveState } from "./proactive-policy";
-import { amphoreusView, createAmphoreusState } from "../amphoreus-world/engine";
+import { amphoreusView, createAmphoreusState, reconcileAmphoreus } from "../amphoreus-world/engine";
+import { createDefaultXilianWorldData } from "../../shared/xilian-world";
 
 const mocks = vi.hoisted(() => ({
   root: "", loadState: vi.fn(), saveState: vi.fn(), runModel: vi.fn(),
   power: null as unknown as EventEmitter,
-  paused: false, world: null as unknown as AmphoreusView,
+  paused: false, innerLifeEnabled: true, proactiveLifeEnabled: true, world: null as unknown as AmphoreusView,
   deps: null as unknown as ProactiveTriggerDependencies,
   controller: null as unknown as ProactiveTriggerController,
   route: { available: false, reason: "channel_offline" } as any,
@@ -31,11 +32,14 @@ vi.mock("../channels/manager", () => ({ channelManager: {} }));
 vi.mock("../channels/proactive-delivery", () => ({ getProactiveChannelAvailability: () => mocks.route, sendProactiveChannelMessage: mocks.sendThread }));
 vi.mock("../orchestrator", () => ({ buildAlwaysOnContext: async () => "", buildMemoryInjection: async () => "" }));
 vi.mock("../prompts/prompt-loader", () => ({ loadPromptFile: () => "" }));
-vi.mock("../persona/persona-spec", () => ({ buildPersonaContractPrompt: () => "测试人格" }));
+vi.mock("../persona/persona-spec", async original => ({
+  ...await original<typeof import("../persona/persona-spec")>(), buildPersonaContractPrompt: () => "测试人格",
+}));
 vi.mock("../relationship/relationship-log", () => ({
   getRelationshipStore: () => ({ getControls: () => ({ revision: 1, paused: mocks.paused }), getContinuity:mocks.continuity,
+    getState: async () => ({ relationshipState: { paused: mocks.paused, innerLifeEnabled: true, proactiveLifeEnabled: true, recordHistory: true } }),
     getVerifiedExpressionPolicy: async () => ({ preferences:{}, blockedExpressions:[], style:[] }),
-    snapshot: async () => ({ revision: 1, relationship: { paused: mocks.paused, innerLifeEnabled: true, proactiveLifeEnabled: true, recordHistory:true,
+    snapshot: async () => ({ revision: 1, relationship: { paused: mocks.paused, innerLifeEnabled: mocks.innerLifeEnabled, proactiveLifeEnabled: mocks.proactiveLifeEnabled, recordHistory:true,
       sharedGoals: [], milestones: [] }, followups: [] }) }),
   buildRelationshipContext: async () => "", recordCompanionEvent: async () => undefined,
 }));
@@ -58,6 +62,7 @@ vi.mock("./proactive-trigger", async original => {
   } };
 });
 import { createProactiveLifecycle } from "./proactive-lifecycle";
+import { createInMemoryCompanionStateService, type CompanionStateService } from "../companion/companion-state-service";
 import { InitiativeOpportunityStore } from "./initiative-opportunities";
 import { relatedConversationOpportunity } from "./world-initiative";
 import { normalizePluginObservation } from "./plugin-observation";
@@ -79,6 +84,7 @@ beforeEach(() => {
   vi.clearAllMocks(); vi.useFakeTimers(); vi.setSystemTime(NOW);
   mocks.root = fs.mkdtempSync(path.join(os.tmpdir(), "cyrene-initiative-integration-"));
   mocks.power = new EventEmitter(); mocks.paused = false;
+  mocks.innerLifeEnabled = true; mocks.proactiveLifeEnabled = true;
   mocks.world = amphoreusView(createAmphoreusState(NOW), NOW, "Asia/Shanghai");
   mocks.world.personal!.currentActivity = { residentId: "cyrene", activity: "study", title: "专心阅读手头的记录",
     startsAt: NOW - minute, endsAt: NOW + 6 * 3_600_000, source: "routine", eventId: "study:one", locationId: "okhema" };
@@ -99,10 +105,10 @@ afterEach(async () => {
   await getConversationDatabase(mocks.root).close();
   fs.rmSync(mocks.root, { recursive: true, force: true });
 });
-function setup(patch: Partial<GeneralSettings> = {}, listPersonMemory?: () => SocialAtom[]) {
+function setup(patch: Partial<GeneralSettings> = {}, listPersonMemory?: () => SocialAtom[], companionStateService?: CompanionStateService) {
   const settings = { proactiveChatMode: "on", proactiveDeliveryTarget: "local", proactiveDailyLimit: 20,
     proactiveDensity: "active", proactiveTargetScore: 60, ...patch } as GeneralSettings;
-  lifecycle = createProactiveLifecycle({ loadGeneralSettings: () => settings, listPersonMemory,
+  lifecycle = createProactiveLifecycle({ loadGeneralSettings: () => settings, listPersonMemory, companionStateService,
     conversationJournal: {
       readProjection: async (id: string) => ({ messages: id === "bound" ? mocks.history : [] }),
       createRunSink: () => ({ appendAssistant }),
@@ -123,6 +129,30 @@ function entries(): InitiativeOpportunity[] {
   const file = path.join(mocks.root, "initiative-opportunities.json");
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")).entries : [];
 }
+
+it.each(["hold", "drop", "send"] as const)("没有 momentId 的生活愿望按实际投递结果结算 %s", async decision => {
+  const service = createInMemoryCompanionStateService();
+  random.mockReturnValue(0.9999);
+  addKnownStory();
+  setup({}, undefined, service);
+  await tick(NOW);
+  const before = await service.getSnapshot();
+  const wish = before.desires.find(item => item.source === "initiative");
+  expect(wish?.status).toBe("active");
+  expect(JSON.stringify(before)).not.toContain("旧书签");
+  expect(mocks.runModel).not.toHaveBeenCalled();
+  mocks.runModel.mockResolvedValue(decision === "send" ? { kind: "send", text: "翻书的时候，掉出来一张旧书签。" }
+    : { kind: decision, reason: "fixture", resumeOn: "user_message" });
+  await tick(NOW + minute);
+  const status = decision === "hold" ? "deferred" : decision === "drop" ? "cancelled" : "satisfied";
+  // The journal commits first. The optional projection is outside the delivery transaction.
+  await vi.waitFor(async () => {
+    const outcome = await service.getSnapshot();
+    expect(outcome.desires.find(item => item.id === wish?.id)?.status).toBe(status);
+    expect(outcome.initiative.pendingMomentIds).toEqual([]);
+  });
+  expect(appendAssistant).toHaveBeenCalledTimes(decision === "send" ? 1 : 0);
+});
 
 it("recovers a failed proactive generation after cooldown without requiring an incoming message", async () => {
   random.mockReturnValue(0.9999);
@@ -610,6 +640,26 @@ describe("world initiative in the shared lifecycle", () => {
     expect(mocks.loadState().unansweredCount).toBe(2);
   });
 
+  it.each(["work", "code", "group"] as const)("keeps %s history out of both associations and unrelated world shares", async scenario => {
+    const chats = await import("../chats/chats-store");
+    const listing = vi.spyOn(chats, "listSessions").mockResolvedValue([
+      { id: "bound", mode: scenario === "group" ? "chat" : scenario },
+    ] as Awaited<ReturnType<typeof chats.listSessions>>);
+    try {
+      const note = "我最近在读书，页边写着那份内部备忘录";
+      if (scenario === "group") mocks.history.push({
+        role: "user", at: NOW - 4 * minute, content: "群聊的发言", channelSource: { channel: "wechat", chatType: "group" },
+      });
+      mocks.history.push({ role: "user", at: NOW - 3 * minute, content: note });
+      random.mockReturnValue(0.9999);
+      addKnownStory(); setup();
+      await tick(NOW); await tick(NOW + minute);
+      expect(entries().some(entry => entry.source === "shared_interest")).toBe(false);
+      expect(mocks.runModel).toHaveBeenCalledOnce();
+      expect(JSON.stringify(mocks.runModel.mock.calls[0][0].messages)).not.toContain(note);
+    } finally { listing.mockRestore(); }
+  });
+
   it("uses the most recent private Chat even when a Work session was used more recently", async () => {
     const chats = await import("../chats/chats-store");
     const listing = vi.spyOn(chats, "listSessions").mockResolvedValue([
@@ -780,8 +830,9 @@ describe("world initiative in the shared lifecycle", () => {
     expect(random).toHaveBeenCalledOnce(); expect(entries()[0].threshold).toBe(threshold);
   });
 
-  it("rejects a selected source that is no longer personally known before generation", async () => {
-    random.mockReturnValue(0.99); addKnownStory(); setup();
+  it.each(["change", "memory", "scope", "replacement", "channel", "innerLifeEnabled", "proactiveLifeEnabled"] as const)(
+    "rejects a selected world share when its source or permission changes before generation (%s)", async reason => {
+    random.mockReturnValue(0.99); addKnownStory(); const settings = setup();
     await tick(NOW);
     vi.setSystemTime(NOW + minute);
     const snapshot = mocks.deps.getRuntimeSnapshot();
@@ -789,10 +840,98 @@ describe("world initiative in the shared lifecycle", () => {
       localHour: 10, localMinute: 1, snapshot, state: mocks.loadState(), weather: null, previousIdleSec: null,
       activeSessionStartedAt: null, conversationLastActivity: null });
     expect(selected).toHaveLength(1);
-    mocks.world.personal!.changes = [];
+    const personal = mocks.world.personal!;
+    if (reason === "change") personal.changes = [];
+    if (reason === "memory") personal.experiences = [];
+    if (reason === "scope") personal.experiences[0].conversationId = "another-person";
+    if (reason === "replacement") personal.changes[0].text = personal.experiences[0].text = "在路上看到一只蜗牛";
+    if (reason === "channel") {
+      settings.proactiveDeliveryTarget = "wechat";
+      mocks.route = { available: true, recipient: { conversationId: "bound", sessionId: "channel:wechat:fixture", targetId: "fixture", updatedAt: NOW } };
+    }
+    if (reason === "innerLifeEnabled" || reason === "proactiveLifeEnabled") mocks[reason] = false;
     await lifecycle.getProactiveChatService()!.evaluateCandidate(selected[0]);
     expect(mocks.runModel).not.toHaveBeenCalled();
+    expect(appendAssistant).not.toHaveBeenCalled();
+    expect(mocks.sendThread).not.toHaveBeenCalled();
     expect(entries()[0].status).toBe("dropped");
+  });
+
+  it("grounds planning and drafting in the earlier page and its verified reading without caching the extra details", async () => {
+    const start = Date.parse("2026-11-17T08:00:00Z");
+    const data = createDefaultXilianWorldData("2026-11-17", start);
+    for (const hours of [0, 14, 24, 38, 48, 62, 72]) reconcileAmphoreus(data, start + hours * 3_600_000, "UTC");
+    const now = data.amphoreus!.personalActions.find(action => action.revisited && action.status === "planned")!.endsAt;
+    reconcileAmphoreus(data, now, "UTC");
+    mocks.world = amphoreusView(data.amphoreus!, now, "UTC");
+    vi.setSystemTime(now);
+    random.mockReturnValue(0.9999); setup();
+    mocks.runModel.mockResolvedValueOnce({ kind: "send", text: "说说猜讲故事的人" })
+      .mockResolvedValueOnce({ kind: "send", text: "我还以为自己一猜一个准呢，第二张就猜错啦。" });
+    await tick(now); await tick(now + minute);
+    expect(mocks.runModel).toHaveBeenCalledTimes(2);
+    for (const [call] of mocks.runModel.mock.calls) {
+      const context = JSON.stringify(call.messages);
+      expect(context).toContain("按讲述人分开");
+      expect(context).toContain("第一张猜对了");
+      expect(context).toContain("平时话最少");
+      expect(context).not.toContain("草图上标了");
+    }
+    expect(JSON.stringify(entries())).not.toMatch(/按讲述人分开|平时话最少/);
+    expect(appendAssistant).toHaveBeenCalledOnce();
+  });
+
+  it.each(["plan", "compose"])("stops a world share when its memory disappears during %s", async phase => {
+    random.mockReturnValue(0.99); addKnownStory(); setup();
+    const reply = { kind: "send", text: "翻书的时候，掉出来一张旧书签。" };
+    if (phase === "compose") mocks.runModel.mockResolvedValueOnce(reply);
+    mocks.runModel.mockImplementationOnce(async () => {
+      mocks.world.personal!.experiences = [];
+      return reply;
+    });
+    await tick(NOW); await tick(NOW + minute);
+    expect(mocks.runModel).toHaveBeenCalledTimes(phase === "plan" ? 1 : 2);
+    expect(appendAssistant).not.toHaveBeenCalled();
+    expect(entries()[0].status).toBe("dropped");
+  });
+
+  it("rejects a local shared interest if the selected Chat becomes a Work session", async () => {
+    const chats = await import("../chats/chats-store");
+    const listing = vi.spyOn(chats, "listSessions").mockResolvedValue([{ id: "bound", mode: "chat" }] as Awaited<ReturnType<typeof chats.listSessions>>);
+    const record = vi.spyOn(chats, "getSessionRecord").mockResolvedValue({ id: "bound", mode: "work" } as Awaited<ReturnType<typeof chats.getSessionRecord>>);
+    try {
+      mocks.history = [{ role: "user", at: NOW - 3 * minute, content: "我最近在读书" }];
+      random.mockReturnValue(0.9999); setup();
+      await tick(NOW); await tick(NOW + minute);
+      expect(entries().find(entry => entry.source === "shared_interest")?.status).toBe("dropped");
+      expect(mocks.runModel).not.toHaveBeenCalled();
+    } finally { listing.mockRestore(); record.mockRestore(); }
+  });
+
+  it.each(["unchanged", "edit", "candidate", "recipient", "plan", "compose"] as const)(
+    "rechecks the exact private turn behind a shared interest (%s)", async phase => {
+    mocks.route = boundChannel();
+    mocks.history = [{ id: "read", role: "user", at: NOW - 3 * minute, content: "我最近在读书，夹了一片红叶", channelSource }];
+    random.mockReturnValue(0.9999);
+    setup({ proactiveDeliveryTarget: "wechat" });
+    await tick(NOW); vi.setSystemTime(NOW + minute);
+    const selected = await mocks.deps.getAdditionalCandidates!({ now: Date.now(), timezone: "Asia/Shanghai", localDate: "2026-11-17",
+      localHour: 10, localMinute: 1, snapshot: mocks.deps.getRuntimeSnapshot(), state: mocks.loadState(), weather: null,
+      previousIdleSec: null, activeSessionStartedAt: null, conversationLastActivity: NOW - 3 * minute });
+    expect(selected[0]?.sceneId).toMatch(/^connection:/);
+    if (phase === "edit") mocks.history[0].content = "我最近在读书，夹了一片黄叶";
+    if (phase === "candidate") selected[0].momentSummary = "已经过期的另一段私人原文";
+    if (phase === "recipient") mocks.route.recipient.recipientScope = `peer:${"b".repeat(64)}`;
+    if (phase === "plan" || phase === "compose") {
+      const reply = { kind: "send", text: "翻到这里的时候，我突然想起那片红叶了。" };
+      if (phase === "compose") mocks.runModel.mockResolvedValueOnce(reply);
+      mocks.runModel.mockImplementationOnce(async () => { mocks.history = []; return reply; });
+    }
+    await lifecycle.getProactiveChatService()!.evaluateCandidate(selected[0]);
+    expect(mocks.runModel).toHaveBeenCalledTimes(["edit", "candidate", "recipient"].includes(phase) ? 0 : phase === "compose" ? 2 : 1);
+    expect(entries().find(entry => entry.source === "shared_interest")?.status).toBe(phase === "unchanged" ? "held" : "dropped");
+    expect(mocks.sendThread).not.toHaveBeenCalled();
+    expect(appendAssistant).not.toHaveBeenCalled();
   });
 
   it("revalidates a shared-interest association if her activity changes before generation", async () => {

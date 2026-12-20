@@ -4,6 +4,7 @@ import type { WorkCheck, WorkCheckKind, WorkProgress } from "../../../shared/wor
 import { checkKinds } from "../../../shared/work-progress";
 import type { ToolCallResult } from "../types";
 import type { SideEffectKind, ToolCallOutcome } from "./types";
+import { verificationCommandHash, workEvidenceFingerprint, type WorkEvidence } from "./work-state-machine";
 
 type Data = Record<string, unknown>;
 const WRITERS = new Set([
@@ -22,6 +23,9 @@ const MAX_TRACKED_FILES = 200;
 /** The receipt is ephemeral. Never cache the call, output, arguments, or raw file names. */
 export interface WorkReceipt {
   name: string;
+  runId?: string;
+  toolCallId?: string;
+  delegatedWrite?: boolean;
   outcome: ToolCallOutcome;
   effect: SideEffectKind;
   category?: ToolCallResult["category"];
@@ -29,6 +33,8 @@ export interface WorkReceipt {
   result?: ToolCallResult;
 }
 export interface WorkStep {
+  evidence?: WorkEvidence;
+  invalidatesChecks: boolean;
   failed: boolean;
   blocked: boolean;
   mutated: boolean;
@@ -143,7 +149,7 @@ export class WorkReceipts {
     for (const kind of this.checks.keys()) this.checks.set(kind, "stale");
   }
 
-  observe({ name, outcome, result, effect, sensitive }: WorkReceipt): WorkStep {
+  observe({ name, outcome, result, effect, sensitive, runId, toolCallId, delegatedWrite }: WorkReceipt): WorkStep {
     this.calls++;
     const raw = !sensitive && result?.toolId === name ? result : undefined;
     const blocked = outcome === "not_executed" || result?.toolExecuted === false || result?.deduplicated === true;
@@ -160,13 +166,32 @@ export class WorkReceipts {
           (typeof data.exitCode === "number" && data.exitCode !== 0) ||
           data.passed === false));
     const mutated = !blocked && effect !== "read_only" && (outcome === "unknown" || outcome === "success") && !checked;
-    const step: WorkStep = { failed, blocked, mutated, checked, waiting, changed: false, readBack: false };
+    const invalidatesChecks = mutated && (writes || name === "run_shell" || !!delegatedWrite || outcome === "unknown");
+    const step: WorkStep = { failed, blocked, mutated, checked, waiting, invalidatesChecks, changed: false, readBack: false };
     if (blocked) this.skipped++;
     else if (failed) this.failures++;
 
+    if (runId && toolCallId) {
+      const kind = checked || name === "run_verification" ? "verification"
+        : writes ? "file_change" : shell ? "command" : reads ? "readback" : "preflight";
+      const status = blocked || waiting ? "incomplete" : outcome === "unknown" ? "unknown"
+        : failed ? "failed" : checked?.state ?? (kind === "verification" ? "incomplete" : "passed");
+      const evidenceId = `${runId}:${toolCallId}`;
+      const cwd = data.actualCwd ?? data.cwd;
+      const commandHash = checked && typeof data.command === "string" && typeof cwd === "string" && cwd
+        ? verificationCommandHash(data.command, cwd) : undefined;
+      step.evidence = {
+        evidenceId, runId, kind, status, sourceToolCallId: toolCallId, occurredAt: Date.now(),
+        summary: `${name} ${status}`, criterionIds: [],
+        // 证据只关联这一次调用，不能复用重试检测中含参数的指纹。
+        fingerprint: workEvidenceFingerprint(evidenceId),
+        ...(checked ? { details: { verificationType: checked.kind, commandHash } } : {}),
+      };
+    }
+
     if (blocked) return step;
     if (checked) this.checks.set(checked.kind, checked.state);
-    if (mutated && (writes || name === "run_shell" || outcome === "unknown")) this.invalidateChecks();
+    if (invalidatesChecks) this.invalidateChecks();
     if (!raw || outcome !== "success" || raw.status !== "succeeded" || data.success === false) return step;
     if (writes && effect !== "read_only") {
       const changed =

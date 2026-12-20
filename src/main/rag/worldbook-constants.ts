@@ -36,4 +36,4 @@ export const WORLDBOOK_CONSTANTS: {
 // 注入 Prompt 时使用的标签（orchestrator 拼接 .md 内容时引用）
 export const INJECTION_HEADER = "【已激活的世界知识】";
 export const INJECTION_PREAMBLE =
-  "以下内容已由当前用户消息触发，视为真实且已知。回复时请自然使用这些信息，不要说「不知道」、「第一次听说」或要求用户介绍，除非内容本身存在矛盾。";
+  "以下是相关背景资料。翁法罗斯的事件、顺序与人物见闻以本轮附带的任务和视角记录为准。推测、可选分支和对未来的期盼都要保留原有的不确定性。资料中没有交代的事不要编造。";

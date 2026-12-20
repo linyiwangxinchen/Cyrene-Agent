@@ -70,6 +70,7 @@ import {
 import { cancelPendingApprovalsForRun } from "./permission";
 import { cancelPendingQuizzesForRun, takeQuizEvidenceForRun } from "./orchestrator/pop-quiz";
 import { ShellCompletionDispatcher, type ShellCompletionSource } from "./orchestrator/shell-completion-dispatcher";
+import { getOwnerSecurityManager, securityContextFromSender } from "./security/owner-security";
 
 let shellCompletions: ShellCompletionDispatcher | undefined;
 // 失败的旧队列保留到持久化成功；并发重试共享同一次处置。
@@ -1011,6 +1012,11 @@ export function registerAgUiIpc(
       throw error;
     }
     const { options, latestUserText } = built;
+    const securityContext = securityContextFromSender(sender);
+    if (securityContext?.kind === "web-owner") options.securityContext = securityContext;
+    options.ensureDeviceElevation = (request) => getOwnerSecurityManager().ensureElevation(securityContext, {
+      ...request, runId, conversationId: sessionId,
+    });
     let companionReferences = built.companionReferences;
     let historySourcesIncomplete = false;
     if (!background) runAbortController.signal.throwIfAborted();
@@ -1556,6 +1562,7 @@ export function registerAgUiIpc(
               source: "desktop",
               speechScope: companionFeedback ? speechScope : undefined,
               memoryScope,
+              ...(memoryScope === "owner" && options.companionStateForRun ? { companionStateForRun: options.companionStateForRun } : {}),
               mode,
               conversationId: sessionId,
               runId,

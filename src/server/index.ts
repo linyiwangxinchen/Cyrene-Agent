@@ -32,10 +32,10 @@ import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { IPC } from "../shared/ipc-channels";
-import { GSVI_MAX_TIMEOUT_MS } from "../shared/tts-types";
 import { reviveWebBinary } from "./web-binary";
 import { receiveMomentImage, removeMomentUploads, resolveMomentUploads } from "./moment-uploads";
 import { buildChannelAttachmentInputs, formatChannelAttachmentContext } from "../main/channels/agent-input";
+import type { RemoteOwnerSecurityContext } from "../shared/owner-capabilities";
 
 const DEFAULT_HOST = "127.0.0.1";
 const DEFAULT_PORT = 4317;
@@ -55,6 +55,7 @@ export const WEB_CORE_INVOKE_CHANNELS = new Set<string>([
   "web:audio-get", "web:audio-state", "web:asr-transcribe", "web:browser-input", "web:browser-screenshot", "web:call-release", "web:system-theme", "web:user-activity",
   IPC.OPEN_EXTERNAL,
   IPC.AGUI_RUN, IPC.AGUI_CANCEL, IPC.AGUI_LIST_TASKS,
+  IPC.SECURITY_GET_STATE,
   IPC.CALL_OPEN, IPC.CALL_START, IPC.CALL_AUDIO_FRAME, IPC.CALL_TURN_END, IPC.CALL_TTS_DONE, IPC.CALL_STOP,
   IPC.CHAT_INGEST_FILES, IPC.CHAT_CAPTION_IMAGE, IPC.CHAT_GET_IMAGE_PREVIEW, IPC.CHAT_SAVE_GENERATED_IMAGE, IPC.CHAT_GET_IMAGE_SEND_STRATEGY,
   IPC.CHAT_GET_REASONING_STATE, IPC.CHAT_SET_REASONING,
@@ -77,12 +78,14 @@ export const WEB_CORE_INVOKE_CHANNELS = new Set<string>([
   IPC.CHATS_SET_MODEL_PROFILE, IPC.CHATS_SET_SESSION_MODEL, IPC.CHATS_OPEN_WORKSPACE, IPC.CHATS_MIGRATE_LEGACY,
   IPC.CHATS_SIDEBAR_ORGANIZATION_GET, IPC.CHATS_SIDEBAR_ORGANIZATION_APPLY, IPC.CHATS_SET_ACTIVE_SESSION, IPC.CHATS_GET_ACTIVE_SESSION,
   IPC.CHATS_SET_WORKSPACE, IPC.CHATS_GET_WORKSPACE, IPC.CHATS_CLEAR_WORKSPACE, IPC.CHATS_RECENT_PROJECTS, IPC.CHATS_VALIDATE_WORKSPACE, IPC.CHATS_REGISTER_PROJECT,
-  IPC.CHATS_INIT_LEARN_WORKSPACE, IPC.REVIEW_GET, IPC.REVIEW_RESTORE, IPC.WORKSPACE_FILES_LIST, IPC.WORKSPACE_FILES_READ,
+  IPC.CHATS_INIT_LEARN_WORKSPACE, IPC.REVIEW_GET, IPC.REVIEW_RESTORE, IPC.REVIEW_CONFIRM_DELIVERY,
+  IPC.WORKSPACE_FILES_LIST, IPC.WORKSPACE_FILES_READ,
   IPC.MODEL_CONFIG_GET, IPC.RUNTIME_STATE_GET,
   IPC.EMBEDDING_SET_MODEL, IPC.RERANKER_SET_MODE, IPC.RERANKER_GET_STATUS, IPC.MODEL_GET_INSTALL_STATUS,
   IPC.RERANKER_GET_LOCAL_STATUS, IPC.RERANKER_START_LOCAL_SETUP,
   IPC.COMPANION_GET, IPC.COMPANION_DAILY_RECAPS, IPC.COMPANION_WORLD_GET, IPC.COMPANION_WORLD_CONFIGURE, IPC.COMPANION_WORLD_HISTORY, IPC.COMPANION_WORLD_ARTIFACT, IPC.COMPANION_WORLD_UPDATE, IPC.COMPANION_UPDATE, IPC.COMPANION_EXPORT,
   IPC.COMPANION_WORLD_SUGGESTIONS_GET, IPC.COMPANION_WORLD_SUGGESTION_ADD, IPC.COMPANION_WORLD_SUGGESTION_WITHDRAW,
+  IPC.COMPANION_WORLD_STORY_PAGE, IPC.COMPANION_WORLD_STORY_FOCUS,
   IPC.MEMORY_GOVERNANCE_EXPLAIN, IPC.MEMORY_GOVERNANCE_CHANGE, IPC.MEMORY_GOVERNANCE_EXPORT,
   IPC.USER_GET_PROFILE, IPC.USER_SAVE_PROFILE, IPC.USER_GET_AVATAR, IPC.CYRENE_AVATAR_GET, IPC.CYRENE_AVATAR_UPLOAD, IPC.CYRENE_AVATAR_RESET,
   IPC.MEMORY_PANEL_GET_DATA, IPC.MEMORY_PANEL_GET_GRAPH, IPC.MEMORY_PANEL_GET_SUMMARY, IPC.MEMORY_PANEL_SAVE_L0, IPC.MEMORY_PANEL_SAVE_L1,
@@ -893,10 +896,15 @@ export function createWebServer(options: WebServerOptions = {}): WebServerHandle
         if ((operation === "invoke" || operation === "send") && !isWebCoreChannelAllowed(operation, input.channel)) throw new Error("CORE_CHANNEL_FORBIDDEN");
         const restored = reviveWebBinary(input);
         if (restored.channel === IPC.MOMENTS_CREATE_POST) restored.args = await resolveMomentUploads(dataDir, restored.args);
-        // 整段朗读与试听由核心按引擎配置限时，桥接层还需为返回音频预留时间。
-        const longTts = operation === "invoke" && (restored.channel === IPC.TTS_SESSION_START
-          || restored.channel === IPC.TTS_SYNTHESIZE_GSVI);
-        const invoke = () => core.request(client.id, operation, restored, longTts ? GSVI_MAX_TIMEOUT_MS + 15_000 : undefined);
+        const securityContext: RemoteOwnerSecurityContext = {
+          kind: "web-owner",
+          username: session.username,
+          sessionHash: hashSessionToken(cookies[SESSION_COOKIE] || ""),
+          deviceId: hashSessionToken(cookies[SESSION_COOKIE] || ""),
+          clientHash: hashSessionToken(clientToken || ""),
+          issuedAt: Date.now(),
+        };
+        const invoke = () => core.request(client.id, operation, restored, undefined, securityContext);
         const pending = receiptId && hasTurnReceipt(operation, restored.channel)
           ? realtime.receipt(client, receiptId, invoke) : invoke();
         if (!pending) { writeJson(response, 400, { error: "INVALID_RUN_RECEIPT" }); return; }

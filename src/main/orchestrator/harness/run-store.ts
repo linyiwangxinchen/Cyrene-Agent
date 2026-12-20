@@ -2,6 +2,11 @@ import path from "node:path";
 import type { ChatMessage } from "../vendors/types";
 import type { AgentState, HarnessCacheState, SideEffectKind } from "./types";
 import type { ToolOutputRef } from "./tool-output/tool-output-store";
+import type { WorkTaskContract } from "./work-contract";
+import type { WorkPhaseState, WorkEvidence } from "./work-state-machine";
+import type { WorkDeliveryConfirmation } from "../../../shared/review-types";
+export type { WorkDeliveryConfirmation } from "../../../shared/review-types";
+export { canConfirmWorkDelivery, hasConfirmedWorkDelivery } from "./work-state-machine";
 import { getConversationDatabase, type ConversationDatabaseClient } from "../../storage/conversation-database-client";
 const LEGACY_SCHEMA_VERSION = 1;
 const SCHEMA_VERSION = 2;
@@ -35,6 +40,9 @@ interface HarnessRunMetadataBase {
 }
 export interface HarnessRunMetadata extends HarnessRunMetadataBase {
   schemaVersion: typeof SCHEMA_VERSION;
+  workContract?: WorkTaskContract;
+  workPhase?: WorkPhaseState;
+  workEvidence?: WorkEvidence[];
 }
 export interface LegacyHarnessRunSession extends HarnessRunMetadataBase {
   schemaVersion: typeof LEGACY_SCHEMA_VERSION;
@@ -50,6 +58,8 @@ export type HarnessRunSession = HarnessRunMetadata | LegacyHarnessRunSession;
 export interface CreateHarnessRunInput {
   conversationId: string;
   runId: string;
+  workContract?: WorkTaskContract;
+  workPhase?: WorkPhaseState;
 }
 export interface HarnessRunCheckpoint {
   messages?: ChatMessage[];
@@ -102,6 +112,28 @@ export class HarnessRunStore {
   }
   async markTerminal(runId: string, status: Exclude<HarnessRunStatus, "running" | "interrupted">): Promise<HarnessRunSession> {
     const record = await this.database.call<HarnessRunSession>("runs.terminal", runId, status, this.now());
+    this.records.set(runId, record);
+    return structuredClone(record);
+  }
+  /** Only the host's explicit delivery action may submit this receipt. */
+  async confirmWorkDelivery(input: WorkDeliveryConfirmation): Promise<HarnessRunMetadata> {
+    await this.ready;
+    const record = await this.database.call<HarnessRunMetadata>("runs.confirmDelivery", input, this.now());
+    this.records.set(record.runId, record);
+    return structuredClone(record);
+  }
+  async updateWorkPhase(runId: string, phase: WorkPhaseState): Promise<HarnessRunSession> {
+    const record = await this.database.call<HarnessRunSession>("runs.workPhase", runId, phase, this.now());
+    this.records.set(runId, record);
+    return structuredClone(record);
+  }
+  async updateWorkEvidence(runId: string, evidence: WorkEvidence): Promise<HarnessRunSession> {
+    const record = await this.database.call<HarnessRunSession>("runs.workEvidence", runId, evidence, this.now());
+    this.records.set(runId, record);
+    return structuredClone(record);
+  }
+  async updateWorkContract(runId: string, contract: WorkTaskContract): Promise<HarnessRunSession> {
+    const record = await this.database.call<HarnessRunSession>("runs.workContract", runId, contract, this.now());
     this.records.set(runId, record);
     return structuredClone(record);
   }

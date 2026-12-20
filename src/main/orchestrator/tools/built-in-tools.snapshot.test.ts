@@ -29,6 +29,12 @@ const BUILT_IN_TOOL_IDS = [
 ] as const;
 
 describe("built-in-tools 注册快照", () => {
+  it("没有可信本机确认和设备回执时，不向模型提供设备提权或重启工具", () => {
+    const ids = toolRegistry.getAllTools().map(tool => tool.id);
+    expect(ids).not.toContain("run_as_admin");
+    expect(ids).not.toContain("device_restart");
+  });
+
   it("按原注册顺序插入 registry（工具目录 prompt 顺序契约）", () => {
     const allIds = toolRegistry.getAllTools().map((t) => t.id);
     expect(allIds).not.toContain("play_live2d_action");

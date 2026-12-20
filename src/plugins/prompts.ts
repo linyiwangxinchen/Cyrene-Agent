@@ -55,19 +55,25 @@ async function resolveProvider(entry: PromptEntry, input: PluginPromptBuildInput
   const fullId = fullProviderId(entry.ownerId, entry.provider.id);
   const privateCompanion = entry.provider.privateCompanionOnly && input.privateCompanion;
   const filterTiebaSamples = privateCompanion && fullId === "plugin:tieba-garden:expressions";
+  const deadline = new AbortController();
+  const providerSignal = AbortSignal.any([entry.signal, deadline.signal]);
   let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+  let abortListener: (() => void) | undefined;
   try {
     const content = await Promise.race([
       Promise.resolve(entry.provider.provide({
         ...input,
         ...(privateCompanion && { conversationCue: conversationCue(input.userText) }),
         ...(filterTiebaSamples && { isExpressionBlocked }),
-        signal: entry.signal,
+        signal: providerSignal,
       })),
       new Promise<never>((_, reject) => {
         timeoutHandle = setTimeout(() => {
-          reject(new Error(`提示词 Provider 超时（${PLUGIN_PROMPT_PROVIDER_TIMEOUT_MS}ms）`));
+          deadline.abort(new Error(`提示词 Provider 超时（${PLUGIN_PROMPT_PROVIDER_TIMEOUT_MS}ms）`));
         }, PLUGIN_PROMPT_PROVIDER_TIMEOUT_MS);
+        abortListener = () => reject(providerSignal.reason ?? new Error("提示词 Provider 已取消"));
+        providerSignal.addEventListener("abort", abortListener, { once: true });
+        if (providerSignal.aborted) abortListener();
       }),
     ]);
     if (typeof content !== "string") {
@@ -85,6 +91,7 @@ async function resolveProvider(entry: PromptEntry, input: PluginPromptBuildInput
     return "";
   } finally {
     if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
+    if (abortListener) providerSignal.removeEventListener("abort", abortListener);
   }
 }
 

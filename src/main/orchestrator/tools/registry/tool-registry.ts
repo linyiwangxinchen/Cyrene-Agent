@@ -85,6 +85,8 @@ export interface ToolDefinition {
   risk?: ToolRiskLevel;
   /** 每次调用都必须由前台用户审批（与权限档位、allow_all 渠道无关）。无交互界面时拒绝。 */
   requiresApproval?: boolean;
+  /** Requires a short-lived device-level owner elevation lease before execution. */
+  requiresDeviceElevation?: boolean;
   /** 工具暴露的会话模式白名单。未设置 = 全模式通用（向后兼容，行为不变）。
    *  仅 learn/code/work 三种模式参与过滤；chat 模式不暴露任何工具。
    *  注意：modes 是"默认推荐"，可被 ToolModeOverrides 覆盖。 */

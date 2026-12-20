@@ -4,7 +4,7 @@ import type { XilianTimelineEvent, XilianWorldData } from "../../shared/xilian-w
 import { worldClock, worldInstant } from "./clock";
 import { advanceResidents, createPlaces, createResidents, fitsRoutine, remember, residentActivity, terminalEvent, travelMinutes } from "./life";
 import { advancePersonalActions, isLegacyPersonalOutcome, planPersonalLife } from "./personal-life";
-import { reviewedRevisit } from "./personal-projects";
+import { matchesProjectMemory, plannedRevisit, publishedDetail, reviewedRevisit } from "./personal-projects";
 import { narrativeRecovery } from "./narrative-recovery";
 export { residentActivity as residentNow } from "./life";
 
@@ -164,9 +164,15 @@ export function reconcileAmphoreus(data: XilianWorldData, actualNow: number, tim
     }
     event.status = event.endsAt <= now ? "awaiting_resolution" : "active";
   }
-  planPersonalLife(state, now, clock.timezone, changedZone);
+  // Settle the previous day's actual slots before choosing today's projects.
+  // Changing zones must cancel pending slots before any catch-up can run.
+  if (changedZone) planPersonalLife(state, now, clock.timezone, true);
   advanceResidents(state, now, clock.timezone, (at) => advancePersonalActions(state, at));
   advancePersonalActions(state, now);
+  if (state.personalLifeDate !== clock.date) {
+    planPersonalLife(state, now, clock.timezone);
+    advancePersonalActions(state, now);
+  }
   const person = AMPHOREUS_RESIDENTS.find((r) => r.id === "cyrene")!;
   const current = residentActivity(state, person, now, timezone), next = residentActivity(state, person, current.endsAt + 1, timezone);
   const byId = new Map(data.timeline.map((event) => [event.id, event]));
@@ -215,8 +221,13 @@ export function amphoreusView(state: AmphoreusState, now: number, timezone: stri
 export function personalWorldView(state: AmphoreusState, now: number, timezone: string, residentId = "cyrene"): PersonalWorldView {
   const resident = state.residents.find((r) => r.id === residentId)!;
   const person = AMPHOREUS_RESIDENTS.find((r) => r.id === residentId)!;
+  const actions = state.personalActions.filter(a => a.residentId === residentId);
+  const recent = actions.slice(-18);
+  // A page can still be in scope seven days later, outside the last 18 actions.
+  const links = new Set(recent.flatMap(a => a.revisited ? [a.revisited.actionId] : []));
+  const pages = actions.slice(0,-18).filter(a => links.has(a.id) && publishedDetail(a));
   return { residentId, energy: resident.energy, mood: resident.mood, attention: resident.attention, currentActivity: residentActivity(state, person, now, timezone),
-    goals: resident.goals.map((goal) => ({ ...goal })), actions: state.personalActions.filter((a) => a.residentId === residentId).slice(-18).map((action) => ({ ...action })),
+    goals: resident.goals.map((goal) => ({ ...goal })), actions: [...pages, ...recent].map((action) => ({ ...action })),
     experiences: resident.memories.filter((memory) => memory.at <= now).slice(-48).map((memory) => ({ ...memory })), changes: state.changes.filter((change) => change.residentId === residentId && change.knownAt <= now).map((change) => ({ ...change })) };
 }
 export function knownPersonalMemories(view: AmphoreusView, conversationId?: string, now = Infinity) {
@@ -241,11 +252,8 @@ export function knownPersonalMemories(view: AmphoreusView, conversationId?: stri
     const action = actions.get(memory.eventId);
     if (!action?.revisited) return true;
     const source = actions.get(action.revisited.actionId);
-    return !!source && !!reviewedRevisit(action, source)
-      && memory.kind === "routine" && !memory.conversationId && memory.at === action.endsAt
-      && memory.sourceVersion === action.version && memory.text === action.outcome
-      && visible.some(prior => prior.eventId === source.id && !prior.conversationId && prior.kind === "routine"
-        && prior.sourceVersion === source.version && prior.at === source.endsAt && prior.text === source.outcome);
+    return !!source && !!reviewedRevisit(action, source, view.clock.timezone)
+      && matchesProjectMemory(memory, action) && visible.some(prior => matchesProjectMemory(prior, source));
   }).sort((a,b)=>a.at-b.at);
 }
 
@@ -269,6 +277,8 @@ export function formatAmphoreusContext(view: AmphoreusView, conversationId?: str
     ...texture,
     ...memories.slice(-8).map((memory) => `${memory.kind === "experienced" ? "亲历" : memory.kind === "heard" ? `听闻（${memory.source}）` : "自己的日常"}：${memory.text}`),
     ...(view.personal?.actions.filter((action) => action.residentId === "cyrene" && permitted(action.conversationId)
+      && (!action.revisited || view.personal?.actions.some(page => plannedRevisit(action, page, view.clock.timezone)
+        && memories.some(m => matchesProjectMemory(m, page))))
       && (action.status === "active" && (now === Infinity || action.startsAt <= now && now < action.endsAt)
         || action.status === "planned" && (now === Infinity || action.startsAt >= now))).slice(0, 2) ?? [])
       .map((action) => `自己的${action.status === "active" ? "进行中行动" : "打算，尚未完成"}：${action.intent}`),

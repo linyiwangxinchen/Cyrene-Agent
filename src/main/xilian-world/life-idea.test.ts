@@ -70,7 +70,8 @@ describe("a project can lead to something she wants to share",()=>{
         expect(publishedDetail({...finished,origin:"model"})).toBeUndefined();
         return projectRevisit(finished);
       });
-      expect(details.filter(Boolean)).toHaveLength(3);
+      expect(details.slice(0,pages.length).filter(Boolean)).toHaveLength(1);
+      expect(details.slice(pages.length).filter(Boolean)).toHaveLength(3);
     }
   });
   it("does not front-run a project and does not repeat it after bringing it up",()=>{
@@ -106,6 +107,22 @@ describe("a project can lead to something she wants to share",()=>{
     expect(run(ask,conversation,false)).toContain("给明天");
     expect(run("你最近在写手记吗？",conversation)).toContain("给明天");
     expect(run("那上面写了什么？",conversation)).not.toContain("给明天");
+  });
+  it("only offers the last confirmed activity for a question about just now or today",()=>{
+    const p=play(),life=p.finish();
+    const recent="你刚才在做什么？", today="你今天在忙什么？";
+    expect(choose(life,recent)).toContain(p.action.outcome);
+    expect(choose(life,recent)).not.toContain(p.action.artifactDetail);
+    expect(choose({...life,now:p.now+3*HOUR},recent)).toBe("");
+    expect(choose({...life,now:p.now+3*HOUR},today)).toContain(p.action.outcome);
+    expect(choose({...life,now:p.now+24*HOUR},today)).toBe("");
+    expect(choose(life,"你现在在做什么？")).toBe("");
+    const later=p.state.personalActions[1];
+    later.goalId=p.goal.id;
+    advancePersonalActions(p.state,later.endsAt);
+    expect(later.artifact).toBeUndefined();
+    expect(choose(p.life(later.endsAt),recent)).toBe("");
+    expect(choose(p.life(later.endsAt),today)).toBe("");
   });
   it("filters interruptions, future and private plans, stale versions, and hearsay",()=>{
     const p=play();
@@ -189,18 +206,117 @@ describe("a local pending media item is a suggestion, not playback",()=>{
   });
 });
 
-function nextDay(p:ReturnType<typeof play>,days=1, tired=false) {
+function planNextDay(p:ReturnType<typeof play>,days=1) {
   p.state.personalActions=[p.action];
   planPersonalLife(p.state,start+days*24*HOUR,"UTC");
-  const action=p.state.personalActions[1];
+  return p.state.personalActions.find(a=>a.revisited?.actionId===p.action.id) ?? p.state.personalActions[1];
+}
+function nextDay(p:ReturnType<typeof play>,days=1, tired=false) {
+  const action=planNextDay(p,days);
   if (tired) p.resident.energy=10;
-  Object.assign(action,{goalId:p.goal.id,title:p.goal.title});
   advancePersonalActions(p.state,action.endsAt);
   return {action,life:p.life(action.endsAt)};
 }
 
 describe("the contents and consequences of a page",()=>{
   const said=["昨晚我在手记里给明天的自己写了一句话，又拿小纸条把它盖住啦。"];
+  it("follows the page just mentioned instead of opening the latest page of the same journal",()=>{
+    const p=play(); p.finish();
+    const next=p.state.personalActions[1];
+    Object.assign(next,{goalId:p.goal.id,title:p.goal.title});
+    p.goal.progress=72;
+    advancePersonalActions(p.state,next.endsAt);
+    const life=p.life(next.endsAt);
+    expect(next.artifact).toBe("两种语气的页眉");
+    const q="你刚说的那页手记里写了什么？";
+    expect(choose(life,q,said)).toContain(p.action.artifactDetail);
+    expect(choose(life,q,said)).not.toContain(next.artifactDetail);
+    expect(choose(life,q,["纸条那页，还有刚刚那页页眉。"])).toBe("");
+    expect(choose(life,"你最近手记里写了什么？")).toContain(next.artifactDetail);
+    expect(choose(life,"你那页页眉写了什么？",said)).toContain(next.artifactDetail);
+  });
+  it("does not treat a guess as having already quoted the exact line",()=>{
+    const p=play(1), life=p.finish();
+    const guess="我猜小地图上最容易走反的是向左的第一个弯吧。";
+    const answer=choose(life,"那你后来画好小地图了吗？",[guess]);
+    expect(answer).toContain("还没做");
+    expect(answer).not.toContain(p.action.artifactDetail);
+    expect(answer).not.toContain("原文确实");
+  });
+  it("keeps project prompts inside the owner's chat",()=>{
+    const life=play().finish();
+    const run=(conversationId?:string)=>privateConversationAttention({text:"你那张纸条上写了什么？",messages:[]},
+      {life,memory:true,conversationId,now:life.now});
+    expect(run(conversation)).toContain("昨天的我赢了");
+    expect(run("another")).not.toContain("昨天的我赢了");
+    expect(run()).not.toContain("昨天的我赢了");
+    expect(choose({...life,available:()=>false},"你那张纸条上写了什么？")).toBe("");
+  });
+  it("distinguishes intending, working, and having a result on a later day",()=>{
+    const p=play(); p.finish();
+    const action=planNextDay(p);
+    const askAt=(at:number)=>choose(p.life(at),"你猜中昨天写的那张纸条了吗？");
+    const plan=askAt(action.startsAt-1);
+    expect(plan).toContain("还没开始");
+    const stale=p.life(action.startsAt-1);
+    const link=stale.world!.personal!.actions.find(a=>a.id===action.id)!;
+    link.revisited={...link.revisited!,version:link.revisited!.version+1};
+    expect(choose(stale,"你猜中昨天写的那张纸条了吗？")).not.toMatch(/还没开始|正在接着做|早安/);
+    advancePersonalActions(p.state,action.startsAt);
+    const active=askAt(action.startsAt);
+    expect(active).toContain("正在");
+    for (const pending of [plan,active]) {
+      expect(pending).not.toMatch(/早安|有点不服气|昨天的我赢|还不清楚|我想试试明天/);
+      expect(pending).toContain("能不能先猜中");
+    }
+    advancePersonalActions(p.state,action.endsAt);
+    expect(askAt(action.endsAt)).toContain("早安");
+  });
+  it.each([
+    [0,"你昨天的手记后来呢？","念到风铃","一个声音真能跑"],
+    [1,"你昨天的草图后来呢？","倒着走了一遍","蝴蝶结倒挺显眼"],
+    [2,"你昨天的故事页后来猜对了吗？","第一张猜对了","话最少的那个"],
+  ] as const)("can pick up an early page without retelling the first step (%i)",(index,question,result,thought)=>{
+    const p=play(index,1,20), first=p.finish();
+    expect(choose(first)).toContain(p.action.outcome);
+    expect(choose(first,question)).not.toContain(result);
+    const {life}=nextDay(p);
+    expect(choose(life,question)).toContain(result);
+    expect(choose(life,question)).toContain(thought);
+    const continuation=choose(life,ask,[p.action.outcome!]);
+    expect(continuation).toContain(result);
+    expect(continuation).not.toContain(p.action.outcome);
+    expect(continuation).not.toContain(p.action.artifactDetail);
+  });
+  it("has no new result when the plan was interrupted",()=>{
+    const p=play(); p.finish();
+    const {life}=nextDay(p,1,true);
+    const answer=choose(life,"后来猜中了吗？",said);
+    expect(answer).toContain("还没");
+    expect(answer).not.toMatch(/早安|有点不服气|昨天的我赢|还不清楚|我想试试明天/);
+  });
+  it("keeps the narrator question attached to the sorted story pages overnight",()=>{
+    const p=play(2,1,20), first=p.finish();
+    const reply="我把几张故事页按讲述人分开了。只看第一句话，会不会也认得出来呢？";
+    const q="你已经猜过是谁讲的故事了吗？";
+    expect(choose(first,"你今天整理的故事页怎么样了？")).toContain("讲述人");
+    const action=planNextDay(p), planned=p.life(action.startsAt-1);
+    expect(choose(planned,q,[reply])).toContain("还没开始");
+    expect(choose(planned,q,[reply])).not.toContain("第一张猜对了");
+    expect(choose(planned,q)).toBe("");
+    expect(choose(planned,q,[...said])).toBe("");
+    expect(conversationLifeIdea(planned,q,[reply],{...options,previousUser:"我昨天整理了我的故事页。"})).toBe("");
+    expect(choose(planned,"你猜过明天的天气吗？",[reply])).toBe("");
+    advancePersonalActions(p.state,action.endsAt);
+    expect(choose(p.life(action.endsAt),q,[reply])).toContain("第一张猜对了");
+  });
+  it("can answer about replying to the letter without switching to another page",()=>{
+    const p=play(0,2,96), first=p.finish();
+    const question="你后来给那封信回信了吗？";
+    expect(choose(first,question)).toContain("还没做");
+    const {life}=nextDay(p);
+    expect(choose(life,question)).toContain("赖一会儿床");
+  });
   it("keeps the owner's page apart from someone else's note or a shared draft",()=>{
     const p=play(), life=p.finish();
     const answer=p.action.artifactDetail!;
@@ -230,6 +346,8 @@ describe("the contents and consequences of a page",()=>{
     expect(choose(before,"你昨天在手记里写了什么？")).not.toContain(line);
     expect(choose(before,"你今天在手记里写了什么？")).toContain(line);
     const {life}=nextDay(p);
+    expect(choose(life,"你前天的手记呢？")).toBe("");
+    expect(choose(life,"你昨天的手记呢？")).toContain(p.action.outcome);
     expect(choose(life,"你今天写的那张纸条上是什么？")).not.toContain(line);
     expect(choose(life,"你昨天写的那张纸条上是什么？")).toContain(line);
     expect(choose(life,"你今天猜中你昨天写的那张纸条了吗？")).toContain("早安");
@@ -271,11 +389,14 @@ describe("the contents and consequences of a page",()=>{
     const view=amphoreusView(reloaded,life.now,"UTC");
     const source={...life,world:view};
     const prompt=choose(source,"后来猜中了没？",said);
+    expect(choose(source,"你今天在做什么？")).toContain("掀开才发现");
+    expect(choose(source,"你刚才在忙什么？")).toContain("掀开才发现");
     expect(prompt).toContain("早安");
     expect(prompt).toContain("有点不服气");
     expect(prompt).not.toContain("我想试试明天");
     expect(choose(source,"你那张纸条上写了什么？")).toContain(p.action.artifactDetail);
     expect(choose(source,ask,said)).toContain("掀开才发现");
+    expect(choose(source,ask,said)).not.toContain(p.action.outcome);
     expect(choose(source,ask,said.concat(action.outcome!))).toBe("");
     expect(worldInitiativeOpportunities(view,life.now)[0]?.sourceEventId).toBe(action.id);
     const last=p.state.personalActions.find(a=>a.startsAt>=action.endsAt);

@@ -1,9 +1,9 @@
 import { AMPHOREUS_RESIDENTS } from "../../shared/amphoreus-canon";
 import { createHash } from "node:crypto";
-import type { AmphoreusState, PersonalAction } from "../../shared/amphoreus-world";
+import type { AmphoreusState, PersonalAction, ResidentState } from "../../shared/amphoreus-world";
 import { worldClock, worldInstant } from "./clock";
-import { fitsRoutine, remember, travelMinutes } from "./life";
-import { laterProjectResult, projectContent, projectMilestones, projectRevisit } from "./personal-projects";
+import { fitsRoutine, MIN_PRACTICE_ENERGY, remember, travelMinutes } from "./life";
+import { laterProjectResult, matchesProjectMemory, plannedRevisit, previousInterest, projectContent, projectInterest, projectMilestones, projectRevisit } from "./personal-projects";
 
 const stageNames = ["收集线索", "尝试一小段", "回看与调整", "整理成自己的记录"];
 
@@ -17,7 +17,7 @@ function hash(text: string): number { let value = 2166136261; for (const char of
 function obstruction(state: AmphoreusState, action: PersonalAction): string | undefined {
   const resident = state.residents.find((r) => r.id === action.residentId)!;
   if (state.places.find((p) => p.id === action.locationId)?.access === "closed") return "原来的地方暂时不便使用，先把念头记下";
-  if (resident.energy < 25) return "有些疲倦，先休息，之后再接着做";
+  if (resident.energy < MIN_PRACTICE_ENERGY) return "有些疲倦，先休息，之后再接着做";
   const person = AMPHOREUS_RESIDENTS.find((r) => r.id === action.residentId)!;
   if (state.days.flatMap((d) => d.events).some((event) => {
     if (event.status === "cancelled" || !event.participants.includes(action.residentId)) return false;
@@ -26,23 +26,43 @@ function obstruction(state: AmphoreusState, action: PersonalAction): string | un
   })) return "有了公共约定，自己的小事留到下次";
 }
 
-/** A later practice session can pick up a real, unfinished idea. A new day alone
- * is not a completed action. A user suggestion or a skipped session cannot trigger it. */
-function revisitProject(state: AmphoreusState, action: PersonalAction) {
-  if (action.origin !== "local" || action.residentId !== "cyrene" || action.conversationId) return;
-  const [source] = state.personalActions.filter(a => a.origin === "local" && a.residentId === action.residentId
-    && a.goalId === action.goalId && a.status === "completed" && !a.conversationId && a.artifact
-    && a.endsAt <= action.startsAt && a.resolvedAt === a.endsAt).sort((a,b) => b.endsAt - a.endsAt);
-  if (!source || action.startsAt - source.endsAt > 7 * 86_400_000
-    || worldClock(action.startsAt, state.timezone).date === worldClock(source.endsAt, state.timezone).date
-    || state.personalActions.some(a => a.revisited?.actionId === source.id)) return;
-  const memory = state.residents.find(r => r.id === action.residentId)?.memories.find(m => m.eventId === source.id);
-  if (!memory || memory.at !== source.endsAt || memory.sourceVersion !== source.version
-    || memory.conversationId || memory.kind !== "routine" || memory.text !== source.outcome) return;
-  const next = projectRevisit(source);
-  if (!next) return;
-  action.revisited = { actionId:source.id, version:source.version };
-  return next.outcome;
+const practiceStep = 8;
+const revisitStage = "试试上次的念头";
+function crossesCheckpoint(progress: number) {
+  return Math.floor(Math.min(100, progress + practiceStep) / 25) > Math.floor(progress / 25);
+}
+
+/** Spend at most one existing practice slot. Preserve any other project's only slot,
+ * and let a new page due first be written before picking the older one back up. */
+function planRevisit(state: AmphoreusState, resident: ResidentState, slots: PersonalAction[], now: number, timezone: string) {
+  if (!slots.length) return;
+  const reserved = new Set(state.personalActions.flatMap(a => a.revisited && a.status !== "interrupted" ? [a.revisited.actionId] : []));
+  const pages = state.personalActions.filter(a => a.endsAt <= now && !reserved.has(a.id) && projectRevisit(a))
+    .sort((a,b) => a.endsAt - b.endsAt);
+  for (const page of pages) {
+    const goal = resident.goals.find(g => g.id === page.goalId);
+    if (!goal || !resident.memories.some(m => matchesProjectMemory(m, page))) continue;
+    const own = slots.filter(a => a.goalId === goal.id);
+    const slot = own.length ? own.find((_, i) => !crossesCheckpoint(goal.progress + i * practiceStep))
+      : slots.find((a, i) => slots.some((other, j) => j < i && other.goalId === a.goalId));
+    if (!slot || !page.artifact || !page.outcome) continue;
+    const interest = projectInterest(page.goalId, page.artifact, page.outcome);
+    if (!interest) continue;
+    const proposal: PersonalAction = { ...slot, goalId: page.goalId, stage: revisitStage, title: `再翻翻「${page.artifact}」`,
+      intent: `上次留下的念头是「${previousInterest(interest)}」`,
+      revisited: { actionId: page.id, version: page.version } };
+    if (!plannedRevisit(proposal, page, timezone)) continue;
+    Object.assign(slot, proposal);
+    return;
+  }
+}
+
+function pendingReview(state: AmphoreusState, resident: ResidentState, action: PersonalAction) {
+  const source = state.personalActions.find(a => a.id === action.revisited?.actionId);
+  if (!source || !plannedRevisit(action, source, state.timezone)
+    || !resident.memories.some(m => matchesProjectMemory(m, source))
+    || state.personalActions.some(a => a.status === "completed" && a.revisited?.actionId === source.id)) return;
+  return projectRevisit(source);
 }
 
 /** Small, rule-verifiable private actions. Public story outcomes remain model-resolved. */
@@ -52,17 +72,24 @@ export function advancePersonalActions(state: AmphoreusState, now: number): void
   for (const action of state.personalActions) {
     if (action.status === "completed" || action.status === "interrupted") continue;
     if (now < action.startsAt) continue;
-    const reason = obstruction(state, action);
+    const reviewing = !!action.revisited || action.stage === revisitStage;
+    const review = reviewing ? pendingReview(state, resident, action) : undefined;
+    const reason = obstruction(state, action) ?? (reviewing && !review ? "没能接着看原来那一页，先放一放" : undefined);
     if (reason) {
+      delete action.revisited;
       action.status = "interrupted"; action.reason = reason; action.outcome = reason; action.version++;
     } else if (action.endsAt <= now) {
       const goal = resident.goals.find((g) => g.id === action.goalId);
-      if (!goal || goal.status === "completed") { action.status = "interrupted"; action.reason = "这个阶段已有结果，先放下原来的安排"; action.resolvedAt = Math.min(now, action.endsAt); action.version++; continue; }
+      if (!goal || (goal.status === "completed" && !review)) { action.status = "interrupted"; action.reason = "这个阶段已有结果，先放下原来的安排"; action.resolvedAt = Math.min(now, action.endsAt); action.version++; continue; }
       action.status = "completed"; action.version++;
-      const progress = Math.min(100, goal.progress + 8);
+      // A different action may have advanced the project since planning. A reading
+      // cannot consume a new milestone or reopen a finished project.
+      const progress = review && crossesCheckpoint(goal.progress) ? goal.progress : Math.min(100, goal.progress + practiceStep);
       const previousCheckpoint = Math.floor(goal.progress / 25);
       const checkpoint = Math.floor(progress / 25);
-      if (action.origin === "user_suggestion") {
+      if (review) {
+        action.outcome = review.outcome;
+      } else if (action.origin === "user_suggestion") {
         action.outcome = `为「${action.title}」留了一段时间，把准备尝试的一小步写进了自己的笔记。`;
       } else if (action.origin === "model") {
         action.outcome = `花了一点时间试做「${action.title}」。`;
@@ -70,7 +97,7 @@ export function advancePersonalActions(state: AmphoreusState, now: number): void
         // Only a completed personal action crossing a checkpoint can produce a new object.
         const milestone = checkpoint <= previousCheckpoint ? undefined
           : (goal.cycle ?? 1) === 1 ? projectMilestones[goal.id]?.[checkpoint - 1] : laterProjectResult(goal, checkpoint);
-        action.outcome = milestone?.outcome ?? revisitProject(state, action) ?? `抽了点时间继续「${goal.title}」。`;
+        action.outcome = milestone?.outcome ?? `抽了点时间继续「${goal.title}」。`;
         if (milestone) {
           action.artifact = milestone.artifact;
           if (action.origin === "local" && !action.conversationId) {
@@ -78,11 +105,13 @@ export function advancePersonalActions(state: AmphoreusState, now: number): void
           }
         }
       }
-      goal.progress = progress; goal.status = progress === 100 ? "completed" : "active";
-      goal.updatedAt = action.endsAt; goal.lastActionId = action.id;
-      goal.reason = action.conversationId ? "给自己的小事留了一点时间，记下了下一步。" : action.outcome;
-      goal.stage = `${goal.cycle && goal.cycle > 1 ? `第${goal.cycle}阶段·` : ""}${stageNames[Math.min(3, Math.floor(goal.progress / 25))]}`;
-      goal.nextStep = goal.status === "completed" ? "回顾这一阶段，再决定是否继续" : `${goal.stage}，从上次留下的记录接着做`;
+      if (progress > goal.progress) {
+        goal.progress = progress; goal.status = progress === 100 ? "completed" : "active";
+        goal.updatedAt = action.endsAt; goal.lastActionId = action.id;
+        goal.reason = action.conversationId ? "给自己的小事留了一点时间，记下了下一步。" : action.outcome;
+        goal.stage = `${goal.cycle && goal.cycle > 1 ? `第${goal.cycle}阶段·` : ""}${stageNames[Math.min(3, Math.floor(goal.progress / 25))]}`;
+        goal.nextStep = goal.status === "completed" ? "回顾这一阶段，再决定是否继续" : `${goal.stage}，从上次留下的记录接着做`;
+      }
     } else { if (action.status === "planned") action.status = "active"; continue; }
     action.resolvedAt = Math.min(now, action.endsAt);
     remember(resident, { id: `personal:${action.id}`, eventId: action.id, at: Math.min(now, action.endsAt), occurredAt: Math.min(now, action.endsAt), sourceVersion: action.version,
@@ -96,6 +125,7 @@ export function planPersonalLife(state: AmphoreusState, now: number, timezone: s
   const person = AMPHOREUS_RESIDENTS.find((r) => r.id === "cyrene")!;
   const resident = state.residents.find((r) => r.id === person.id)!;
   if (changedZone) for (const action of state.personalActions) if (action.status === "active" || action.status === "planned") {
+    delete action.revisited;
     action.status = "interrupted"; action.reason = "当地时间改变，先重新安排自己的生活"; action.resolvedAt = now; action.version++;
     remember(resident, { id: `personal:${action.id}`, eventId: action.id, at: now, occurredAt: now, sourceVersion: action.version, kind: "routine", text: action.reason, source: "昔涟自己的生活", locationId: action.locationId, ...(action.conversationId ? { conversationId: action.conversationId } : {}) }, state);
   }
@@ -110,6 +140,7 @@ export function planPersonalLife(state: AmphoreusState, now: number, timezone: s
   }
   const goals = resident.goals.filter((g) => g.status === "active");
   if (!goals.length) return;
+  const slots: PersonalAction[] = [];
   // Only propose upcoming actions. A late start never manufactures a completed morning.
   for (const [index, base] of [540, 870, 1200].entries()) {
     const seed = hash(`${clock.date}:${index}:${person.id}`), goal = goals[(seed + index) % goals.length];
@@ -122,8 +153,10 @@ export function planPersonalLife(state: AmphoreusState, now: number, timezone: s
     const stage = `${goal.cycle && goal.cycle > 1 ? `第${goal.cycle}阶段·` : ""}${stageNames[Math.min(3, Math.floor(goal.progress / 25))]}`;
     const action: PersonalAction = { id, residentId: person.id, goalId: goal.id, title: `${stage}：${goal.title}`, intent: `给「${goal.title}」留一点自己的时间；只做眼下能完成的一小步`,
       activity: index === 1 ? "work" : "study", startsAt, endsAt, locationId: person.home, status: "planned", version: 1, stage, origin: "local" };
-    if (!obstruction(state, action)) state.personalActions.push(action);
+    if (!obstruction(state, action)) slots.push(action);
   }
+  planRevisit(state, resident, slots, now, timezone);
+  state.personalActions.push(...slots);
 }
 
 export interface PersonalIntentionInput { id: string; title: string; intent: string; goalId?: string; conversationId?: string }

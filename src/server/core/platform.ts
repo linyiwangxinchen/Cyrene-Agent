@@ -7,6 +7,7 @@ import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { readFile } from "node:fs/promises";
+import type { RemoteOwnerSecurityContext } from "../../shared/owner-capabilities";
 
 const dataDir = process.env.CYRENE_DATA_DIR!;
 const repository = process.env.CYRENE_APP_ROOT || process.cwd();
@@ -29,6 +30,7 @@ export function emitHost(channel: string, ...args: unknown[]): void {
 }
 export class WebContents extends EventEmitter {
   destroyed = false;
+  securityContext?: RemoteOwnerSecurityContext;
   constructor(public id: number, private url = "http://cyrene.local/web/") { super(); }
   send(channel: string, ...args: unknown[]): void { process.send?.({ type: "event", channel, args, ...(this.id ? { clientId: this.id } : {}) }); }
   isDestroyed(): boolean { return this.destroyed; }

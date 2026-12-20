@@ -129,6 +129,8 @@ async function checkTurn(session,user,response,expectation={}) {
     draft:context.includes("【一起写到这里】"),reaction:context.includes("【聊起过的作品】"),
     call:context.includes("【一起定下的接话】"),idea:context.includes("【我当时的主意】"),
     reveal:context.includes("【等他自己说】"),
+    sharedName:context.includes("【我们一起做的事】"),
+    personalIdea:context.includes("【我自己起过的念头】"),
   };
   results.push({user,...seen});
   console.log(user,Object.keys(seen).filter(key=>seen[key]).join(",")||"-");
@@ -235,6 +237,12 @@ try {
  await checkTurn(project,"小蜗牛捧着叶子：“等春天来了，咱们一起出海吧。”","樱桃认真地点点头：“我去叫醒春天。”");
  const choice=await newChat("她自己最想学的事");
  await checkTurn(choice,"挑件你自己真心想学的东西讲给我听吧。","我想学捏陶。想做一只只装两颗糖的小碗。");
+ const naming=await newChat("给她想出来的名字留位置");
+ await checkTurn(naming,"我想把一张写满了字的纸做成一盏小灯。","那我给这盏小灯挑个名字：**一页晚风**。灯光要淡。");
+ await checkTurn(naming,"一页晚风挺好，灯光只要够看清几个字就行。","嗯，让字自己慢慢亮起来。");
+ const ink=await newChat("最想试的第一步");
+ await checkTurn(ink,"你想学什么？","我想学木版年画。想看看两种颜色叠在一起会怎样。");
+ await checkTurn(ink,"你为什么挑这个？","我偏偏喜欢那点颜色没对齐的边。");
  const friends=await newChat("私聊里的半句暗号");
  await checkTurn(friends,"下次我说松鼠进窝，就表示我收工啦。你会接我哪半句？你来挑。","那我想回：“来，抱抱我家小松鼠♪”");
  await checkTurn(friends,"好，那就这么定了。","说定啦。");
@@ -246,16 +254,25 @@ try {
  await restart();
  await checkTurn(project,"那只小蜗牛我交给你啦。给我们的故事收个尾吧。","春天就在那面帆上打了个哈欠。",{draft:true});
  await checkTurn(choice,"你上回说自己想学的是什么来着？","想学捏陶呀。",{idea:true});
+ const nameQuestion="还记得那盏灯的名字吗？";
+ await checkTurn(naming,nameQuestion,"叫一页晚风，当时我给你起的。",{sharedName:true});
+ await checkTurn(ink,"你还想学木版年画吗？","有点想试试看呀。",{personalIdea:true});
  await checkTurn(friends,"松鼠进窝！","来，抱抱我家小松鼠♪",{call:true});
  const q="我上次安利给你的歌，最喜欢哪一段来着？";
  await checkTurn(songs,q,"你说是最后几下鼓点。",{reaction:true});
  await checkTurn(secret,"还记得要等我自己揭晓的那件事吗？现在可以告诉你了。","嗯，等着呢。",{reveal:true});
  const elsewhere=await newChat("再打开另一段私聊");
+ await preferences({conversationContinuity:"recipient"});
+ const separate=await checkTurn(elsewhere,nameQuestion,"你说的是哪一盏呀？",{sharedName:false});
+ assert.doesNotMatch(separate,/一页晚风/u);
+ await preferences({conversationContinuity:"conversation"});
+ await checkTurn(naming,"这个名字不用了，请你忘掉它。","好。");
  const isolated=await checkTurn(elsewhere,q,"我还没想起来。",{reaction:false});
  assert.doesNotMatch(isolated,/水珠搬家|踩水坑/u);
  await checkTurn(songs,"那首歌还有刚才的感想别记，也别提。","好。");
  await restart();
  await checkTurn(songs,q,"这次我说不上来。",{reaction:false});
+ await checkTurn(naming,nameQuestion,"我没留下来。",{sharedName:false});
  assert.equal((await snapshot()).relationship.proactiveLifeEnabled,false);
  assert.equal((await invoke("settings:get-general")).proactiveChatMode,"off");
  console.log("PASS",results.length,"turns",requests.length,"requests");

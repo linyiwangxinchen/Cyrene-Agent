@@ -40,6 +40,7 @@ import { CHAT_HISTORY_TOOL_IDS } from "../../memory/memory-scope";
 import { BRIDGE_CHANNELS, type BridgeChannel } from "../../conversation-bridge/types";
 import { CONVERSATION_BRIDGE_TOOL_IDS } from "../tools/conversation-bridge-tools";
 import { removeDuplicateToolOutput } from "./tool-output/model-observation";
+import { WorkReceipts, type WorkReceipt } from "./work-receipts";
 
 /** 工具轮结果：completed = 结果已全部写回，继续下一轮；cancelled = 用户取消。 */
 export type ToolRoundOutcome = "completed" | "cancelled";
@@ -183,7 +184,7 @@ function preserveUncertainEffectIfNeeded(run: HarnessRun, call: ToolCall, toolSi
   run.state.uncertainEffects.push({
     id: effectId,
     toolCallId: call.id,
-    fingerprint: toolCallFingerprint(call.name, parseToolCallArgs(call)),
+    fingerprint: toolCallFingerprint(call.name, parseToolCallArgs(call), run.currentTools.find(tool => tool.id === call.name)?.sensitiveArgs),
     toolName: call.name,
     message: "工具已执行，但结果持久化失败，效果状态未知",
   });
@@ -317,7 +318,6 @@ async function executeToolCallWithRetry(run: HarnessRun, call: ToolCall): Promis
 
   const { input } = run;
   const toolSideEffect = resolveToolDispatchSideEffect(call.name, parseToolCallArgs(call), run.currentTools);
-
   let result = await raceWithSignal(dispatchToolCall(call, run.toolDispatchContext), input.signal);
   // Each attempt can fail differently. Re-evaluate the outcome and effect boundary before every wait.
   let limit = Infinity;
@@ -406,10 +406,31 @@ async function commitToolResult(
   const startedAt = run.toolCallStartedAt.get(call.id);
   run.toolCallStartedAt.delete(call.id);
   notifyToolFinished(run, call, result.outcome, startedAt);
-  run.supervisor?.observe({
-    name: call.name, effect: toolSideEffect, outcome: result.outcome, category: result.category,
+  const receipt: WorkReceipt = {
+    name: call.name, runId: input.runId ?? input.toolContext?.runId, toolCallId: call.id,
+    effect: toolSideEffect, outcome: result.outcome, category: result.category,
     sensitive: sensitiveOutput || tool?.sensitiveArgs, result: result.rawResult,
-  }, call.arguments, result.output ?? result.message, Boolean(result.images?.length));
+    delegatedWrite: call.name === TASK_TOOL_ID && parseToolCallArgs(call).access_mode !== "read_only",
+  };
+  // 渠道等入口不启用循环纠偏，也必须沿用同一份校验逻辑。
+  const step = run.supervisor?.observe(receipt, call.arguments, result.output ?? result.message, Boolean(result.images?.length))
+    ?? (run.workStateMachine ? new WorkReceipts().observe(receipt) : undefined);
+  if (run.workStateMachine && step?.evidence) {
+    const machine = run.workStateMachine;
+    const revision = machine.getContract().revision;
+    const evidence = machine.recordEvidence(step.evidence, step.invalidatesChecks);
+    input.onWorkEvidence?.(evidence);
+    const contract = machine.getContract();
+    if (contract.revision !== revision) input.onWorkContractChange?.(contract);
+    const phase = machine.getState();
+    if (call.name === "run_verification" && phase.phase === "verifying" && evidence.status !== "passed") {
+      const next = machine.transition({
+        target: "executing", reason: "verification_failed", source: "verification",
+        expectedRevision: phase.revision, evidenceIds: [evidence.evidenceId],
+      });
+      input.onWorkPhaseChange?.(next);
+    }
+  }
   if (input.observeTaskTool && result.rawResult && result.rawResult.toolExecuted !== false) {
     // A project lesson can see only its declared evidence types, after permission
     // checks and the authoritative transcript commit. It never drives execution.
@@ -426,7 +447,7 @@ async function commitToolResult(
   }
 
   if (result.outcome === "unknown" && toolSideEffect !== "read_only") {
-    const fingerprint = toolCallFingerprint(call.name, parseToolCallArgs(call));
+    const fingerprint = toolCallFingerprint(call.name, parseToolCallArgs(call), tool?.sensitiveArgs);
     const effectId = `${input.toolContext?.runId ?? "unknown-run"}:${call.id}`;
     if (!run.state.uncertainEffects.some((effect) => effect.id === effectId)) {
       run.state.uncertainEffects.push({

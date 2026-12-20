@@ -781,6 +781,23 @@ describe("build-options", () => {
     }
   });
 
+  it("将主动选择的共读篇目放入私聊当轮，保留原文边界", async () => {
+    const { StoryReader, STORY_TASKS } = await import("../amphoreus-world/story");
+    const deps = createBuildDeps();
+    const world = new StoryReader("unused-story-test").view(Date.now(), "UTC");
+    world.story = { ...world.story!, focusPage: 29 };
+    deps.buildXilianLifeContext = (_, offer) => {
+      offer?.({ conversation: "story-chat", world, now: Date.now() });
+      return "";
+    };
+    const text = "这篇讲了什么？";
+    const result = await buildAgentRunOptions({ sessionId:"story-chat", mode:"chat", executionMode:"chat",
+      currentUser:{turnId:"u1", text, visibleContent:text},
+      modelContext:{messages:[{role:"user",content:text}],uncertainEffects:[],throughSeq:1} }, deps);
+    expect(result.options.soulRuntimeContext).toContain(STORY_TASKS.get(29)!.summary);
+    expect(result.options.soulRuntimeContext).not.toContain(STORY_TASKS.get(30)!.summary);
+  });
+
   it("把只读的虚拟生活快照放入当前轮上下文", async () => {
     const deps = createBuildDeps();
     deps.buildXilianLifeContext = () => "【昔涟虚拟生活快照】\n地点：星炉台\n正在做：维护一盏小灯";
@@ -792,6 +809,19 @@ describe("build-options", () => {
     }, deps);
     expect(result.options.soulRuntimeContext).toContain("地点：星炉台");
     expect(result.options.soulRuntimeContext).toContain("正在做：维护一盏小灯");
+  });
+
+  it.each([
+    ["work", "你今天在忙什么？"], ["learn", "你今天在忙什么？"], ["code", "你今天在忙什么？"],
+    ["chat", "只返回 JSON"], ["chat", "先不聊了，让我静静。"], ["chat", "换个话题吧。"],
+  ])("不给任务或已让出的话题注入私人生活 %s %s", async (mode, text) => {
+    const deps = createBuildDeps();
+    deps.buildXilianLifeContext = vi.fn(() => "PRIVATE_WORLD");
+    const result = await buildAgentRunOptions({ sessionId:"life-guard", mode, executionMode:mode === "chat" ? "chat" : "work",
+      currentUser:{turnId:"u1", text, visibleContent:text},
+      modelContext:{messages:[{role:"user",content:text}],uncertainEffects:[],throughSeq:1} }, deps);
+    expect(deps.buildXilianLifeContext).not.toHaveBeenCalled();
+    expect(result.options.soulRuntimeContext).not.toContain("PRIVATE_WORLD");
   });
 
   it("把全局模型重试设置冻结进聊天运行配置，旧设置默认为 5", async () => {

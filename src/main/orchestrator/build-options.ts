@@ -1,6 +1,7 @@
 import { recentSpeakingTurns } from "./conversation-evidence-core";
 import { buildStylePromptBlock } from "./expression-context-core";
 import { buildConversationExpressionLayers } from "./conversation-expression-core";
+import { allowsSpontaneousLifeCue } from "./conversation-attention";
 import type { ContinuityRequest, ContinuityView } from "../relationship/continuity/view";
 import type { ConversationLife } from "../xilian-world/life-idea";
 import { imageGenerationReady } from "../../shared/image-generation";
@@ -1341,7 +1342,9 @@ export async function buildAgentRunOptions(
       visibleMemoryContexts.includes(fact.text) || visibleMemoryContexts.includes(JSON.stringify(fact.text))) }).catch(() => undefined)
     : undefined;
   let life: ConversationLife | undefined;
-  const lifeContext = privateContext ? await deps.buildXilianLifeContext?.(latestUserText, value => { life = value; }) : "";
+  const lifeContext = privateContext && companionChat && !input.transcriptRewind
+    && (!companionReply || companionReply.mode === "light") && allowsSpontaneousLifeCue(latestUserText)
+    ? await deps.buildXilianLifeContext?.(latestUserText, value => { life = value; }) : "";
   const proactiveContext = privateContext ? deps.buildProactiveContext?.({ conversationId,
     channel: input.channel === "desktop" || input.channel === "web" ? undefined : input.channel, recipientScope: relationshipScope }) : "";
   const memoryStillAvailable = () => getMemoryModeVersion() === memoryModeVersion && isPersonalMemoryEnabled();
@@ -1406,7 +1409,7 @@ export async function buildAgentRunOptions(
       memoryIsCurrent || !ownerMemory ? alwaysOnContext : "",
       relationshipContext,
       taskMethodRun?.prompt,
-      lifeContext,
+      life?.available?.() === false ? "" : lifeContext,
       proactiveContext,
       companionSpeakingContext,
       allowAttention && continuity !== null ? attention({ view:continuity, life, conversationId, timeZone:resolveChatContextTimezone(profile.timezone),

@@ -3,6 +3,7 @@ import type { AmphoreusEvent, AmphoreusResident, AmphoreusState, PlaceState, Res
 import { worldClock, worldInstant } from "./clock";
 
 const HALF_HOUR = 30 * 60_000;
+export const MIN_PRACTICE_ENERGY = 28;
 export const terminalEvent = (event: Pick<AmphoreusEvent, "status">) => ["completed", "partial", "failed", "cancelled"].includes(event.status ?? "");
 export function createResidents(now: number): ResidentState[] {
   return AMPHOREUS_RESIDENTS.map((person) => ({ id: person.id, energy: 80, mood: "平静", attention: person.aspiration, locationId: person.home,
@@ -23,7 +24,7 @@ export function routineSlots(person: AmphoreusResident, state?: ResidentState, d
   const goals = state?.goals.filter((g) => g.status === "active") ?? [];
   const goal = goals.length ? goals[Math.abs(day) % goals.length] : undefined;
   const title = goal?.title ?? person.occupation;
-  const tired = (state?.energy ?? 80) < 28;
+  const tired = (state?.energy ?? 80) < MIN_PRACTICE_ENERGY;
   return [
     { start: 0, end: profile.wake, activity: "sleep", title: "夜间睡眠" },
     { start: profile.wake, end: profile.wake + 45, activity: "meal", title: "吃早餐" },
@@ -142,7 +143,7 @@ export function advanceResidents(state: AmphoreusState, now: number, timezone: s
       resident.energy = Math.max(10, Math.min(100, resident.energy + delta));
       // Progress requires an actually simulated productive interval, not a dinner-time bonus.
       // Cyrene's richer personal projects advance only through their explicit action records.
-      if (person.id !== "cyrene" && resident.energy >= 28 && !event && !travellingForAppointment && !["sleep", "meal", "rest", "social"].includes(activity)) {
+      if (person.id !== "cyrene" && resident.energy >= MIN_PRACTICE_ENERGY && !event && !travellingForAppointment && !["sleep", "meal", "rest", "social"].includes(activity)) {
         if (resident.goals.length && resident.goals.every((goal) => goal.status === "completed") && resident.energy >= 40) {
           const goal = resident.goals[Math.abs(Math.floor(Date.parse(sample.date) / 86_400_000)) % resident.goals.length];
           goal.cycle = (goal.cycle ?? 1) + 1; goal.progress = 0; goal.status = "active"; goal.stage = `第${goal.cycle}阶段：新的实践`;

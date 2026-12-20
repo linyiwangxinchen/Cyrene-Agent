@@ -107,7 +107,12 @@ export function createAmphoreusService(options: AmphoreusServiceOptions) {
           }
           world.days = [...world.days, { ...latestPlan, canonRevision: requestedState.canonRevision }].sort((a, b) => a.date.localeCompare(b.date)); world.revision++;
           if (personalPlans !== undefined) {
-            world.personalActions = world.personalActions.filter((action) => action.status !== "planned" || action.origin === "user_suggestion" || action.startsAt < started || worldClock(action.startsAt, clock.timezone).date !== clock.date);
+            const rest = personalPlans.filter(action => action.activity === "rest");
+            // Replace generic slots, but keep a chosen page unless she will rest then.
+            // Public appointments and travel still take precedence at settlement.
+            world.personalActions = world.personalActions.filter((action) => action.status !== "planned" || action.origin === "user_suggestion"
+              || action.startsAt < started || worldClock(action.startsAt, clock.timezone).date !== clock.date
+              || (!!action.revisited && !rest.some(slot => slot.startsAt < action.endsAt && slot.endsAt > action.startsAt)));
             world.personalActions.push(...personalPlans.filter((action) => !world.personalActions.some((existing) => existing.startsAt < action.endsAt && existing.endsAt > action.startsAt && existing.status !== "interrupted")));
           }
         } else if (!resolutions || !resolutionTargetsUnchanged(requestedState, world, resolutions) || !applyResolutions(world, resolutions, commitAt, world.revision, reviewed)) return false;

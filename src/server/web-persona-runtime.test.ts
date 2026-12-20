@@ -15,6 +15,7 @@ import { WebPersonaRuntime, cleanWebHistory, isLegacyWebAssistantReply, resolveW
 import { RelationshipLogStore } from "../main/relationship/relationship-log-core";
 import { createCompanionSourceAuthority } from "../main/relationship/companion-source-authority";
 import { getConversationDatabase } from "../main/storage/conversation-database-client";
+import { StoryReader, STORY_TASKS } from "../main/amphoreus-world/story";
 
 const directories: string[] = [];
 afterEach(async () => { for (const dir of directories.splice(0)) await rm(dir, { recursive: true, force: true }); });
@@ -32,6 +33,20 @@ async function fixture(mode: ConversationMode = "chat") {
 }
 
 describe("Web persona parity and continuity", () => {
+  it("uses the shared task only on a relevant owner chat turn and drops it after cancellation", async () => {
+    const f = await fixture();
+    const reader = new StoryReader(f.dataDir);
+    const summary = STORY_TASKS.get(29)!.summary;
+    const read = async (text: string, extra = {}) => JSON.stringify((await f.build({
+      prompt: text, currentUserText: text, ...extra,
+    })).messages);
+    reader.setFocus(29);
+    expect(await read("这篇讲了什么？")).toContain(summary);
+    expect(await read("今天好冷")).not.toContain(summary);
+    expect(await read("这篇讲了什么？", { channel: "wechat" })).not.toContain(summary);
+    reader.setFocus(null);
+    expect(await read("这篇讲了什么？")).not.toContain(summary);
+  });
   it("uses the shared CTA source barrier for cross-chat preferences in the server prompt", async () => {
     const f = await fixture();
     const database = getConversationDatabase(f.dataDir);
@@ -225,6 +240,8 @@ describe("Web persona parity and continuity", () => {
     const relevant = await f.build({ prompt: "PHILIA093，你从哪来？" });
     expect(String(relevant.messages.at(-2)?.content)).toContain("【已激活的世界知识】");
     expect(String(relevant.messages.at(-2)?.content)).toContain("翁法罗斯之心");
+    const limited = await f.build({ prompt: "PHILIA093 是谁？不要给我剧透" });
+    expect(String(limited.messages.at(-2)?.content)).not.toContain("【已激活的世界知识】");
     const nextSession = await f.store.create({ mode: "chat", identityId: null });
     const independent = await f.build({ session: nextSession, prompt: "你好" });
     expect(String(independent.messages.at(-2)?.content)).not.toContain("【已激活的世界知识】");

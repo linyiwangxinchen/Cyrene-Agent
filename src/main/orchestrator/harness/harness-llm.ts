@@ -96,7 +96,7 @@ export async function callLLM(
     protectImage?.();
   };
   const requestNonStreaming = (attempt: ModelRetryAttemptInput): Promise<ChatResponse> => generateChatWithAiSdk({
-    adapter, request: fallbackRequest, config: vendorConfig, timeoutMs: config.totalTimeoutMs, signal: attempt.signal,
+    adapter, request: fallbackRequest, config: vendorConfig, timeoutMs: remainingBudget(), signal: attempt.signal,
     onImageStart: markImageStart(attempt), onStreamActivity: attempt.onStreamActivity,
   });
 
@@ -109,24 +109,24 @@ export async function callLLM(
         adapter,
         request: chatRequest,
         config: vendorConfig,
-        timeoutMs: config.totalTimeoutMs,
+        timeoutMs: remainingBudget(),
         signal: attempt.signal,
         onStreamActivity: attempt.onStreamActivity,
         onImageStart: markImageStart(attempt),
         onDelta: (delta) => {
           if (attempt.signal.aborted) return;
           receivedStreamDelta = true;
-          if (reviewEnabled || !((delta.type === "reasoning_delta" || delta.type === "text_delta") && delta.delta)) {
+          if (!((delta.type === "reasoning_delta" || delta.type === "text_delta") && delta.delta)) {
             attempt.onProgress();
             return;
           }
+          // 语气检查只延迟展示，隐藏的推理和正文仍决定流的空闲期限。
+          if (delta.type === "reasoning_delta") attempt.onReasoningDelta?.();
+          else attempt.onTextDelta?.();
+          if (reviewEnabled) return;
           attempt.onVisibleDelta();
-          if (delta.type === "reasoning_delta") {
-            onReasoningDelta?.(delta.delta);
-          }
-          if (delta.type === "text_delta") {
-            onTextDelta?.(delta.delta);
-          }
+          if (delta.type === "reasoning_delta") onReasoningDelta?.(delta.delta);
+          else onTextDelta?.(delta.delta);
         },
       });
     } catch (error) {
@@ -146,6 +146,7 @@ export async function callLLM(
     signal,
     onStatus: onRetryStatus,
     recoverDraft: !!onRetryStatus,
+    maxRepairRetries: /^deepseek(?:[-_]|$)/i.test(vendorConfig.model) || adapter.id === "deepseek" ? 2 : 1,
     getRemainingBudgetMs: remainingBudget,
   });
   recordResponseUsage(response);
@@ -214,9 +215,14 @@ export async function summarizeHistory(
   };
 
   const requestSummary = createSummaryRequester(adapter.transport, generateChatWithAiSdk, streamChatWithSdk, { compaction: true });
-  return runModelRequestWithRetry(async ({ signal: attemptSignal, onStreamActivity, onVisibleDelta }) => {
+  return runModelRequestWithRetry(async attempt => {
     const response = await requestSummary({ adapter, request: chatRequest, config: vendorConfig,
-      timeoutMs: 0, signal: attemptSignal, onStreamActivity, onDelta: onVisibleDelta });
+      timeoutMs: 0, signal: attempt.signal, onStreamActivity: attempt.onStreamActivity,
+      onDelta: delta => {
+        attempt.onProgress();
+        if (delta.type === "reasoning_delta" && delta.delta) attempt.onReasoningDelta?.();
+        if (delta.type === "text_delta" && delta.delta) attempt.onTextDelta?.();
+      } });
     return completedSummary(response);
   }, {
     provider: adapter.id,
@@ -225,6 +231,9 @@ export async function summarizeHistory(
     idleTimeoutMs: retryOptions.idleTimeoutMs ?? 60_000,
     signal,
     onStatus: retryOptions.onStatus,
+    // 只有能通知 Harness 撤回半截摘要时才重放，独立 headless 调用保持旧流不被重复消费。
+    recoverDraft: !!retryOptions.onStatus,
+    maxRepairRetries: /^deepseek(?:[-_]|$)/i.test(vendorConfig.model) || adapter.id === "deepseek" ? 2 : 1,
     getRemainingBudgetMs: retryOptions.getRemainingBudgetMs,
   });
 }

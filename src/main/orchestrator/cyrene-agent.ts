@@ -27,6 +27,7 @@ import type { RunCapabilities } from "./run-capabilities";
 import { runHarnessWithAdapter } from "./harness-adapter";
 import type { CacheDiagnostic } from "../../shared/cache-diagnostic";
 import { getHookRunner } from "../hooks/hook-runner";
+import type { RemoteOwnerSecurityContext } from "../../shared/owner-capabilities";
 
 /** Skill 路由条目（类型本地定义，不再依赖 task-router 模块） */
 export interface SkillRouteInfo {
@@ -123,6 +124,9 @@ export interface CyreneRunOptions {
    *   不得再各自生成 harness-${Date.now()} 等本地 ID。
    */
   runId?: string;
+  /** Host-authenticated remote owner context. Renderer input never supplies this field. */
+  securityContext?: RemoteOwnerSecurityContext;
+  ensureDeviceElevation?: (input: { reason: string; command?: string }) => Promise<boolean>;
   /** UI assistant 占位消息 ID，用于图片事件和文本消息保持同一关联。 */
   assistantTurnId?: string;
   /** 写入用户数据目录的生成图片存储。 */
@@ -165,6 +169,10 @@ export interface CyreneRunOptions {
   executionMode?: AgentExecutionMode;
   /** 原始 UI 模式（work / learn / chat / code），供工具做模式隔离。 */
   conversationMode?: ConversationMode;
+  /** 可选的受宿主控制的 Work/Code 任务合同。缺省时由 Harness 适配层按用户请求创建。 */
+  workContract?: import("./harness/work-contract").WorkTaskContract;
+  /** 统一陪伴状态协调层，用于接收 Work 阶段与证据事件。 */
+  companionStateForRun?: () => import("../companion/companion-state-service").CompanionStateService | undefined;
   timeoutMs: number;
   /** 可选：本次 run 的工具集合。未传时使用当前所有已启用工具。 */
   tools?: ToolDefinition[];
@@ -448,6 +456,11 @@ async function executeToolCall(
   }
 
   const risk: ToolRiskLevel = (tool as ToolDefinition & { risk?: ToolRiskLevel }).risk || "safe";
+  if (tool.requiresDeviceElevation) {
+    if (!ctx?.ensureDeviceElevation || !await ctx.ensureDeviceElevation({ reason: `工具「${tool.name}」需要设备级权限`, command: typeof args.command === "string" ? args.command : undefined })) {
+      return failed("E_DEVICE_ELEVATION_DENIED", "设备级权限未获批准");
+    }
+  }
   const perm = await checkPermission({
     toolId: tc.name,
     toolName: tool.name,
@@ -649,6 +662,8 @@ export class CyreneAgent extends AbstractAgent {
               mode: options.conversationMode,
               allowedSkillIds: options.capabilities?.skillIds,
               channelContext: options.channelContext,
+              ...(options.securityContext ? { securityContext: options.securityContext } : {}),
+              ensureDeviceElevation: options.ensureDeviceElevation,
             });
             const conversationId = options.conversationId ?? "default";
             // Work / Learn / Code 统一通过 CyreneHarness。

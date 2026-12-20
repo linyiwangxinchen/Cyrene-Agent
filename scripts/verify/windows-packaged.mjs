@@ -183,34 +183,61 @@ try {
   const page = await start();
   const view = await page.evaluate(() => window.companion.getWorld());
   assert.equal(view.amphoreus.name, '翁法罗斯');
-  assert.equal(view.amphoreus.residents.length, 21);
-  assert.equal(view.amphoreus.residentStates.length, 21);
-  assert.equal(view.amphoreus.activities.length, 21);
   assert.equal(view.amphoreus.clock.timezone, 'Asia/Shanghai');
-  results.push('Packaged Electron, preload IPC and all 21 residents');
+  assert.equal(view.amphoreus.narrativeEnabled, false);
+  assert.deepEqual(view.amphoreus.events, []);
+  assert.deepEqual(view.amphoreus.activities, []);
+  const { chapters, focusPage } = view.amphoreus.story;
+  assert.equal(focusPage, undefined);
+  assert.deepEqual(chapters.map(chapter => chapter.version), ['3.0', '3.1', '3.2', '3.3', '3.4', '3.5', '3.6', '3.7', '补录']);
+  const main = chapters.slice(0, -1).flatMap(chapter => chapter.tasks);
+  assert.equal(main.length, 67);
+  assert.deepEqual(chapters.at(-1).tasks.map(task => task.page), [81]);
+  assert.equal(chapters.at(-1).tasks[0].title, '《如我所书》');
+  results.push('Packaged Electron and preload IPC, 67 main tasks and one supplement, no simulated activity');
   const history = await page.evaluate(() => window.companion.getWorldHistory({ limit: 20 }));
-  assert.ok(Array.isArray(history.entries));
+  assert.deepEqual(history.entries, []);
   const update = await page.evaluate(() => window.companion.getWorldUpdate());
   const unchanged = await page.evaluate((cursor) => window.companion.getWorldUpdate(cursor), update.cursor);
   assert.equal(unchanged.view, undefined);
   assert.ok(Buffer.byteLength(JSON.stringify(unchanged)) < 500);
-  results.push('SQLite history and small unchanged-update response');
+  results.push('No simulated history and small unchanged-update response');
   await verifyComposerPaste(page);
   await writeFile(path.join(root, 'workspace-text.txt'), await page.locator('body').innerText());
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '翁法罗斯', exact: true }).click();
   await page.getByRole('heading', { name: '翁法罗斯', exact: true }).waitFor();
-  await page.getByRole('tab', { name: '居民', exact: true }).click();
-  await page.getByText('阿格莱雅', { exact: true }).first().waitFor();
-  await page.screenshot({ path: path.join(root, 'amphoreus-residents.png') });
-  results.push('Settings navigation and resident UI');
-  await page.evaluate(() => window.companion.configureWorld({ narrativeEnabled: false }));
+  const reader = page.locator('.cy-story');
+  const title = reader.locator('.cy-story__page h2');
+  await title.filter({ hasText: main[0].title }).waitFor();
+  await reader.locator('.cy-story__index select').selectOption('补录');
+  await title.filter({ hasText: '《如我所书》' }).waitFor();
+  assert.equal((await page.evaluate(() => window.companion.getWorld())).amphoreus.story.focusPage, undefined);
+  await reader.locator('.cy-story__actions button[aria-pressed="false"]').click();
+  await reader.locator('.cy-story__actions button[aria-pressed="true"]').waitFor();
+  assert.equal((await page.evaluate(() => window.companion.getWorld())).amphoreus.story.focusPage, 81);
+  // The test suppresses show() on every BrowserWindow. Chromium can wait forever
+  // for a visible compositor frame when capturing a hidden page through CDP.
+  const readerImage = await application.evaluate(
+    "require('electron').BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/react/index.html'))" +
+    ".webContents.capturePage().then(image => image.toPNG().toString('base64'))",
+  );
+  const png = Buffer.from(readerImage, 'base64');
+  assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  assert.ok(png.readUInt32BE(16) > 0 && png.readUInt32BE(20) > 0, 'Reader screenshot must have a non-empty viewport');
+  await writeFile(path.join(root, 'amphoreus-reader.png'), png);
+  results.push('Settings navigation, supplement and explicit reading focus');
+  await page.evaluate(() => window.companion.configureWorld({ narrativeEnabled: true }));
   assert.equal((await page.evaluate(() => window.companion.getWorld())).amphoreus.narrativeEnabled, false);
   await application.close(); application = undefined;
   const restored = await start();
-  assert.equal((await restored.evaluate(() => window.companion.getWorld())).amphoreus.narrativeEnabled, false);
-  assert.equal((await restored.evaluate(() => window.companion.getWorld())).amphoreus.residentStates.length, 21);
-  results.push('Configuration and world state survive a packaged-app restart');
+  const restarted = await restored.evaluate(() => window.companion.getWorld());
+  assert.equal(restarted.amphoreus.narrativeEnabled, false);
+  assert.equal(restarted.amphoreus.story.focusPage, 81);
+  await restored.evaluate(() => window.companion.setWorldStoryFocus(null));
+  assert.equal((await restored.evaluate(() => window.companion.getWorld())).amphoreus.story.focusPage, undefined);
+  await assert.rejects(readFile(path.join(paths.data, 'amphoreus-world.json')), { code: 'ENOENT' });
+  results.push('Reading focus survives packaged-app restart, can be cleared and leaves simulation disabled');
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ root, expectedVersion, results, rendererErrors: errors }, null, 2));
 } finally {

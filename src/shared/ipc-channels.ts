@@ -38,6 +38,8 @@ export const IPC = {
   COMPANION_WORLD_CONFIGURE: "companion:world:configure",
   COMPANION_WORLD_HISTORY: "companion:world:history",
   COMPANION_WORLD_UPDATE: "companion:world:update",
+  COMPANION_WORLD_STORY_PAGE: "companion:world:story-page",
+  COMPANION_WORLD_STORY_FOCUS: "companion:world:story-focus",
   COMPANION_WORLD_ARTIFACT: "companion:world:artifact",
   COMPANION_WORLD_SUGGESTIONS_GET: "companion:world:suggestions:get",
   COMPANION_WORLD_SUGGESTION_ADD: "companion:world:suggestion:add",
@@ -275,6 +277,7 @@ export const IPC = {
   // Review 快照（不可变文件变更审查）
   // renderer → main：获取指定 Run 的 ReviewSnapshot（不存在时按 halted 补生成）
   REVIEW_GET: "review:get",
+  REVIEW_CONFIRM_DELIVERY: "review:confirm-delivery",
   // renderer → main：把指定 Run 修改过的文件恢复到运行前状态（基于 before/ 基线）
   REVIEW_RESTORE: "review:restore",
 
@@ -462,6 +465,11 @@ export const IPC = {
   PERMISSION_APPROVAL_RESOLVE: "permission:approval-resolve",
   // main → renderer：审批结算广播（用户已答 / run 取消），渲染端据此清卡
   PERMISSION_APPROVAL_SETTLED: "permission:approval-settled",
+  // 本人远程 Harness 设备级能力
+  SECURITY_GET_STATE: "security:get-state",
+  SECURITY_REQUEST_ELEVATION: "security:request-elevation",
+  SECURITY_REVOKE_ELEVATION: "security:revoke-elevation",
+  SECURITY_RESTART: "security:restart",
   // main → renderer：计划模式状态变化广播（任何入口触发都走这条）
   PLAN_STATE_CHANGED: "plan:state-changed",
   // renderer → main：设置计划模式 on/off（显式目标，不是 toggle）

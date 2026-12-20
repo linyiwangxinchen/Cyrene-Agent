@@ -290,6 +290,13 @@ export interface HarnessInput {
   deferredToolIds?: readonly string[];
   /** 当前 run 是否持有浏览器租约；用于按轮生成浏览器工具清单。 */
   browserControlState?: () => "active" | "inactive";
+  /** Work/Code 的运行时任务合同，由宿主创建并持久化。 */
+  workContract?: import("./work-contract").WorkTaskContract;
+  /** Work/Code 的阶段状态机快照。 */
+  workPhase?: import("./work-state-machine").WorkPhaseState;
+  onWorkPhaseChange?: (state: import("./work-state-machine").WorkPhaseState) => void;
+  onWorkEvidence?: (evidence: import("./work-state-machine").WorkEvidence) => void;
+  onWorkContractChange?: (contract: import("./work-contract").WorkTaskContract) => void;
   /** 厂商适配器 ID（用于 LLM 调用） */
   vendorConfig: import("../vendors/types").VendorConfig;
   /** 配置 */
@@ -399,8 +406,8 @@ export function parseToolCallArgs(call: ToolCall): Record<string, unknown> {
 }
 
 /** 生成工具调用的 fingerprint（用于 uncertainEffects 重复拦截） */
-export function toolCallFingerprint(toolName: string, args: Record<string, unknown>): string {
-  if (toolName === "send_email" || toolName.startsWith("gmail_") || toolName.startsWith("email_")) {
+export function toolCallFingerprint(toolName: string, args: Record<string, unknown>, sensitive = false): string {
+  if (sensitive || toolName === "send_email" || toolName.startsWith("gmail_") || toolName.startsWith("email_")) {
     const sortedArgs = Object.keys(args).sort().map((key) => [key, args[key]]);
     const digest = createHash("sha256").update(JSON.stringify(sortedArgs)).digest("hex");
     return `${toolName}(sha256:${digest})`;

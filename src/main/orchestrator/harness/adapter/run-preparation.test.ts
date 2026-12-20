@@ -56,10 +56,12 @@ describe("harness run preparation", () => {
     expect(prepared.systemPrompt).toBe("stable");
     expect(prepared.vendorConfig.contextWindowTokens).toBe(4096);
     expect(prepared.runMessages).toContainEqual({ role: "user", content: "materialized" });
-    expect(runStore.create).toHaveBeenCalledWith({
+    expect(runStore.create).toHaveBeenCalledWith(expect.objectContaining({
       conversationId: "thread-1",
       runId: "run-preparation",
-    });
+      workContract: expect.objectContaining({ mode: "work", runId: "run-preparation" }),
+      workPhase: expect.objectContaining({ phase: "planning" }),
+    }));
   });
 
   it("does not inspect interrupted runs for an ordinary new turn", async () => {

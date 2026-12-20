@@ -17,6 +17,14 @@ const translate = (resource: unknown) => (key: string): string => key.split(".")
 afterEach(() => { localStorage.clear(); vi.restoreAllMocks(); vi.useRealTimers(); document.body.innerHTML = ""; });
 
 describe("设置搜索", () => {
+  it("翁法罗斯按剧情、原文和共读定位，移除旧模拟词条", () => {
+    const t = translate(zh);
+    for (const [query, key] of [["如我所书", "contents"], ["剧情检索", "search"], ["剧情原文", "source"], ["取消共读", "share"]]) {
+      expect(searchSettings(query, t)[0]?.id).toBe("settingsPage.amphoreus.story." + key);
+    }
+    expect(searchSettings("世界模拟", t).some(item => item.section === "amphoreus")).toBe(false);
+  });
+
   it("按当前语言标签搜索，支持多个关键词和分类筛选", () => {
     const key = "settingsPage.messageFontSize";
     for (const resource of [zh, en, ja]) {

@@ -188,5 +188,9 @@ export const settingsAliases: Readonly<Record<string, readonly string[]>> = {
   "section:mcp": ["mcp服务器", "mcp server"],
   "section:knowledge": ["知识库", "资料库", "本地文档", "rag"],
   "section:usage": ["费用", "token消耗", "使用量", "账单", "统计"],
-  "section:amphoreus": ["世界模拟", "虚拟生活", "生活轨迹"],
+  "section:amphoreus": ["翁法罗斯", "Amphoreus", "オンパロス", "逐火", "黄金裔"],
+  "settingsPage.amphoreus.story.contents": ["主线剧情", "开拓任务", "如我所书", "补录", "章节", "书签"],
+  "settingsPage.amphoreus.story.search": ["人物", "角色", "地点", "关键词", "剧情检索"],
+  "settingsPage.amphoreus.story.source": ["剧情原文", "行号", "出处"],
+  "settingsPage.amphoreus.story.share": ["昔涟视角", "私聊", "取消共读"],
 };

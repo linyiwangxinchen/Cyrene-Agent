@@ -16,6 +16,14 @@ import { readyToTell } from "./return-visit";
 import { lastChat, previousProgress } from "./last-chat";
 import { associatedExperience } from "./associations";
 import { ownWords } from "./own-words";
+import { personalContext, type PersonalContext } from "./personal-material";
+import { herLimit, sharedMeaningPrompt, sharedOccasion } from "./shared-meaning";
+import { asksAboutHerDay, pursuitPrompt } from "./pursuits";
+import { workPrompt, carriesWork } from "./small-works";
+import { activityPrompt, activityInfluence } from "./shared-activity";
+import { sharedWay } from "./shared-ways";
+import { returningDetail } from "./returning-detail";
+import { herEarlierPosition } from "./her-position";
 
 /** Internal only. Callers pass a host-verified recipient and the final memory switch. */
 export interface ContinuityRequest {
@@ -98,6 +106,18 @@ export async function collectContinuity(request: ContinuityRequest, rel: Relatio
   return view;
 }
 
+/** A quoted sound, label or line isn't evidence of a fact. Only bridge it
+ * to a previously grounded joint work, without making it an instruction. */
+export function quotedActivity(view:ContinuityView,raw:string,conversation:string,now:number,timeZone?:string){
+  if(!view.enabled || !view.spontaneous || !view.habits || !view.turns.length || raw.length>180
+    || view.current?.()===false || /他说|她说|引用|台词|转述|原话|故事里|扮演|模仿|我朋友/u.test(raw)) return "";
+  const cleaned=raw.replace(/[「“"『]([^\n」”"』]{1,24})[」”"』]/gu,"$1");
+  if(cleaned===raw) return "";
+  const written=writingTurns(view.turns,now);
+  const ctx=personalContext({...view,turns:view.turns.filter(t=>!introducesCall(t.user))},conversation,now,timeZone,written);
+  return activityPrompt(ctx,cleaned);
+}
+
 export function personalContinuityPrompt(
   view: ContinuityView | undefined, text: string, conversation: string, now: number, timeZone?: string, allowTopics = true,
 ): string {
@@ -115,6 +135,30 @@ export function personalContinuityPrompt(
   // a learned preference or an alternative way to recover a blocked phrase.
   const turns=eligible.filter(t=>!introducesCall(t.user));
   const previous = recentExchanges(turns,now).filter(t=>t.conversation === conversation);
+  let projectedLocal:PersonalContext | undefined;
+  const localContext=()=>projectedLocal ??= personalContext({...view,turns:view.turns.filter(t=>!introducesCall(t.user))},
+    conversation,now,timeZone,written);
+  if(spontaneous) {
+    const limit=herLimit(localContext(),text);
+    if(limit) return limit;
+    const prior=herEarlierPosition(localContext(),text);
+    if(prior)return prior;
+    const activity=activityPrompt(localContext(),text);
+    if(activity) return activity;
+    const carries=carriesWork(localContext(),text);
+    if(carries) return carries;
+    const meaning=sharedMeaningPrompt(localContext(),text,"direct");
+    if(meaning) return meaning;
+    const work=workPrompt(localContext(),text,false);
+    if(work) return work;
+    // When asked about her day, do not substitute an unfinished task of
+    // the other person's or a habitual way of comforting them for her own news.
+    if(asksAboutHerDay(text)) {
+      if(/很忙|忙得|没力气|累|心烦|忙死|没劲|筋疲力尽|想歇|困了/u.test(text)) return "";
+      const ctx=localContext();
+      return pursuitPrompt(ctx,text,"idle") || workPrompt(ctx,text,true) || activityPrompt(ctx,text,true);
+    }
+  }
   const media=recommendationRecall(previous,text,now,timeZone);
   if (media!==undefined) return view.tastes.some(t=>t && commonSubject(t,media)) ? "" : media;
   if (asksForBallot(text)) {
@@ -138,6 +182,8 @@ export function personalContinuityPrompt(
       if (history) return history;
     }
   }
+  const idea=spontaneous ? pursuitPrompt(localContext(),text,"direct") : "";
+  if(idea) return idea;
   const said=ownWords(previous,text,now,timeZone);
   if (said && !view.tastes.some(t=>t && commonSubject(t,said))) return said;
   const association = associatedExperience(turns,text,conversation,now,timeZone,spontaneous);
@@ -162,5 +208,13 @@ export function personalContinuityPrompt(
   }
   const old = rememberedExchange(previous,text,conversation,now,timeZone);
   if (old && !view.tastes.some(t=>t && commonSubject(t,old))) return old;
-  return self || (spontaneous ? revisit(previous,text,now,timeZone) : "");
+  if(self || !spontaneous) return self;
+  // Personal initiative is deliberately subordinate to a concrete request,
+  // a current commitment and a strong reference to a prior shared work.
+  return returningDetail(localContext(),text) || sharedOccasion(localContext(),text) || sharedMeaningPrompt(localContext(),text,"transfer") ||
+    activityInfluence(localContext(),text) || pursuitPrompt(localContext(),text,"transfer") || workPrompt(localContext(),text,true) ||
+    activityPrompt(localContext(),text,true) ||
+    pursuitPrompt(localContext(),text,"idle") ||
+    sharedWay(localContext(),text) ||
+    revisit(previous,text,now,timeZone);
 }

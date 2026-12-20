@@ -11,6 +11,10 @@ import { getSharedXilianWorldStore } from "../xilian-world/world-store";
 import path from "node:path";
 import { app } from "electron";
 import { worldUpdate } from "../amphoreus-world/world-update";
+import { readLocalStoryPage } from "../amphoreus-world/story-source";
+import type { CompanionStateService } from "../companion/companion-state-service";
+import { allowsCompanionHistory } from "../companion/companion-state-privacy";
+import { isPersonalMemoryEnabled } from "../memory/memory-mode";
 
 async function requirePrivateChat(conversationId: unknown): Promise<string> {
   if (typeof conversationId !== "string" || !conversationId.trim() || conversationId.length > 200) throw new Error("无效的会话标识");
@@ -31,8 +35,16 @@ export function registerCompanionIpc(
   ipc: IpcScope,
   store: RelationshipLogStore = getRelationshipStore(),
   world?: Pick<ProactiveLifecycle, "getDailyRecaps" | "getWorldSnapshot" | "queryWorldTimeline" | "getWorldView" | "setWorldNarrativeEnabled" | "retryWorldNarrative">,
+  companionState?: CompanionStateService,
 ): void {
-  ipc.handle(IPC.COMPANION_GET, () => store.snapshot());
+  ipc.handle(IPC.COMPANION_GET, async () => {
+    const snapshot = await store.snapshot();
+    if (!companionState) return snapshot;
+    const unifiedState = await companionState.getPublicSnapshot().catch(() => undefined);
+    if (!unifiedState) return snapshot;
+    return { ...snapshot, unifiedState: isPersonalMemoryEnabled() && allowsCompanionHistory(snapshot.relationship)
+      ? unifiedState : { revision: unifiedState.revision } };
+  });
   ipc.handle(IPC.COMPANION_DAILY_RECAPS, () => world?.getDailyRecaps() ?? []);
   const readWorld = () => {
     if (world) return world.getWorldView({ limit: 80 });
@@ -41,6 +53,12 @@ export function registerCompanionIpc(
     return store.worldView({ dateKey: state.worldDate, limit: 80 });
   };
   ipc.handle(IPC.COMPANION_WORLD_GET, readWorld);
+  ipc.handle(IPC.COMPANION_WORLD_STORY_PAGE, (_event, page) => readLocalStoryPage(page, app.getAppPath()));
+  ipc.handle(IPC.COMPANION_WORLD_STORY_FOCUS, (_event, page) => {
+    const reader = getSharedXilianWorldStore(path.join(app.getPath("userData"), "amphoreus-world.json")).story;
+    if (!reader) throw new Error("翁法罗斯剧情不可用");
+    reader.setFocus(page);
+  });
   ipc.handle(IPC.COMPANION_WORLD_UPDATE, (_event, cursor) => worldUpdate(readWorld(), cursor));
   ipc.handle(IPC.COMPANION_UPDATE, async (_event, command: CompanionCommand) => {
     const startsFollowup = command?.type === "followup_save"
@@ -54,7 +72,17 @@ export function registerCompanionIpc(
         throw new Error("群聊关联的会话不支持个人修正或跟进");
       }
     }
-    return store.command(command);
+    const result = await store.command(command);
+    if (companionState) {
+      try {
+        await companionState.reconcileRelationshipSnapshot(result, `relationship:${result.revision}`);
+      } catch (error) {
+        // The canonical relationship command already succeeded. The unified
+        // projection is recoverable from the relationship snapshot on the next turn.
+        console.warn("[CompanionState] relationship projection update failed", error);
+      }
+    }
+    return result;
   });
   ipc.handle(IPC.COMPANION_WORLD_HISTORY, (_event, query) => getSharedXilianWorldStore(path.join(app.getPath("userData"), "amphoreus-world.json")).queryWorldHistory(query));
   ipc.handle(IPC.COMPANION_WORLD_ARTIFACT, (_event, id) => getSharedXilianWorldStore(path.join(app.getPath("userData"), "amphoreus-world.json")).readWorldArtifact(id));

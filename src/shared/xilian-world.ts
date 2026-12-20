@@ -17,7 +17,7 @@ export type XilianWorldActivityKind =
   | "maintenance"
   | "travel";
 
-export type XilianWorldArcId = "lighting" | "echo" | "voyage";
+export type XilianWorldArcId = "story" | "lighting" | "echo" | "voyage";
 export type XilianLifeGoalStage = "active" | "paused" | "completed";
 export type XilianTimelineEventStatus = "planned" | "active" | "completed" | "interrupted";
 export type XilianTimelineVisibility = "private" | "shareable" | "shared";
@@ -161,6 +161,7 @@ export interface XilianLifeSnapshot {
 }
 
 export const XILIAN_WORLD_ARCS: Readonly<Record<XilianWorldArcId, { title: string; description: string }>> = Object.freeze({
+  story: { title: "翁法罗斯", description: "按开拓任务回望逐火之旅。" },
   lighting: { title: "点灯期", description: "先让日常的光源稳定下来，学会记录和照顾自己的生活。" },
   echo: { title: "回声期", description: "旧事件在不同地点留下重复痕迹，昔涟开始追查记忆的回声。" },
   voyage: { title: "远行期", description: "她准备离开熟悉区域，寻找回声的源头并决定自己的方向。" },

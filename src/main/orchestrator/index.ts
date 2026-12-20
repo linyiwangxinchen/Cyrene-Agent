@@ -1,5 +1,6 @@
 // Orchestrator — unified entry point
 // 只负责构建 always-on 上下文（世界书 + L0/L1）；工具的选择和执行由 CyreneHarness 处理
+import { noStorySpoilers } from "../amphoreus-world/story-context";
 import { updateWorldbookActivation, getPermanentWorldbookEntries, getActiveWorldbookEntries, getCascadeWorldbookEntries, INJECTION_HEADER, INJECTION_PREAMBLE } from "../rag";
 import { memoryStore } from "../memory/memory-store";
 import { recordRecentMemoryInjection } from "../memory/recent-injected-memory";
@@ -104,19 +105,8 @@ function getWorldbookTriggerText(userInput: string): string {
   return (typeof firstContextIndex === "number" ? userInput.slice(0, firstContextIndex) : userInput).trim();
 }
 
-/**
- * 构建 always-on 上下文：世界书 + L0/L1 画像。
- * 不涉及工具选择和执行——那些由 function calling 处理。
- */
-export async function buildAlwaysOnContext(
-  userInput: string,
-  recentMessages: Array<{ role: string; content: string }>,
-  includeProfile = true,
-  useCompatibleProfile = false,
-): Promise<string> {
-  const parts: string[] = [];
-
-  // ── 世界书 — 永远跑 ──────────────────────────────────
+function appendWorldbook(parts: string[], trigger: string, recentMessages: Array<{ role: string; content: string }>): void {
+  if (noStorySpoilers.test(trigger)) return;
   // DMAE：常驻始终注入；非常驻条目按 Activation 生命周期门控。
   // updateActivation 在调 LLM 之前跑 → 用户当轮命中的条目当轮就进 Prompt。
   try {
@@ -128,7 +118,7 @@ export async function buildAlwaysOnContext(
     const lastAssistant = recentMessages
       .filter(m => m.role === "assistant")
       .slice(-1)[0]?.content ?? "";
-    updateWorldbookActivation(getWorldbookTriggerText(userInput), lastAssistant);  // 打分（本轮用户 + 上轮模型）
+    updateWorldbookActivation(trigger, lastAssistant);  // 打分（本轮用户 + 上轮模型）
     const active = getActiveWorldbookEntries();           // 阈值门控 + 注入
     // One-Shot cascade：用户命中后连带触发的条目（不入 DMAE 状态表，只本轮有效）
     const cascade = getCascadeWorldbookEntries();
@@ -146,6 +136,21 @@ export async function buildAlwaysOnContext(
   } catch (err) {
     console.warn("[Orchestrator] worldbook dmae failed:", err);
   }
+}
+
+/**
+ * 构建 always-on 上下文：世界书 + L0/L1 画像。
+ * 不涉及工具选择和执行——那些由 function calling 处理。
+ */
+export async function buildAlwaysOnContext(
+  userInput: string,
+  recentMessages: Array<{ role: string; content: string }>,
+  includeProfile = true,
+  useCompatibleProfile = false,
+): Promise<string> {
+  const parts: string[] = [];
+
+  appendWorldbook(parts, getWorldbookTriggerText(userInput), recentMessages);
 
   // ── L0/L1 画像 ───────────────────────────────────────
   if (includeProfile && (useCompatibleProfile ? isPersonalMemoryEnabled() : isMemoryEnabled())) {

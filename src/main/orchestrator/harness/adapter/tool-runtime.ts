@@ -76,6 +76,11 @@ export async function prepareToolRuntime(input: {
     // Explicit channel auto-approval still obeys live capability revocation.
     const tool = toolRegistry.getById(toolId);
     if (!tool) return false;
+    if (tool.requiresDeviceElevation) {
+      const elevated = await (options.ensureDeviceElevation?.({ reason: `工具「${tool.name}」需要设备级权限`, command: typeof args.command === "string" ? args.command : undefined })
+        ?? Promise.resolve(false));
+      if (!elevated) return false;
+    }
     const risk: ToolRiskLevel = (tool as ToolDefinition & { risk?: ToolRiskLevel }).risk ?? "safe";
     const decision = await checkPermission({
       toolId,
@@ -101,6 +106,8 @@ export async function prepareToolRuntime(input: {
     userQuery: extractLastUserQuery(options.messages),
     conversationId: options.conversationId ?? "default",
     memoryScope: options.memoryScope,
+    ...(options.securityContext ? { securityContext: options.securityContext } : {}),
+    ensureDeviceElevation: options.ensureDeviceElevation,
     memoryModeVersion: options.memoryModeVersion,
     memoryUserTurnId: options.memoryUserTurnId,
     onHistorySourcesRead: options.onHistorySourcesRead,
@@ -165,6 +172,8 @@ export async function prepareToolRuntime(input: {
         checkPermission: permissionCheck,
         includeInteractiveTools: options.harnessInteractiveTools,
         permissionMode: options.permissionMode,
+        securityContext: options.securityContext,
+        ensureDeviceElevation: options.ensureDeviceElevation,
         toolOutputStore,
         transcriptRoot: app.getPath("userData"),
       },

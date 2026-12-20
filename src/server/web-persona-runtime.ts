@@ -11,6 +11,7 @@ import { composePromptLayers } from "../main/orchestrator/prompt-layers";
 import { buildConversationTimeContext, normalizeChatMessagesWithTime, resolveChatContextTimezone, type ChatContextMessage } from "../main/chat-time-context";
 import { RelationshipLogStore, type RelationshipChannel } from "../main/relationship/relationship-log-core";
 import { WorldbookManager, type WorldbookEntry } from "../main/rag/worldbook";
+import { noStorySpoilers } from "../main/amphoreus-world/story-context";
 import { INJECTION_HEADER, INJECTION_PREAMBLE } from "../main/rag/worldbook-constants";
 import { loadSummaryMemoryContext } from "../main/memory/summary-memory-context";
 import { getCapabilityOrOpenAI } from "../main/orchestrator/vendors/capabilities";
@@ -207,7 +208,7 @@ export class WebPersonaRuntime {
     const relationship = privateContext ? await this.relationship.buildContext(session.id, true, currentUserMoodText,
       Boolean(input.currentUserText) && !session.purpose, mode !== "chat", "owner", undefined,
       { mode, channel: input.channel ?? "web", currentUserText: input.currentUserText }) : "";
-    const worldbook = await this.worldbookContext(history);
+    const worldbook = noStorySpoilers.test(input.currentUserText ?? input.prompt) ? "" : await this.worldbookContext(history);
     const attention = privateContext && currentUserMoodText ? await this.relationship.getContinuity({
       conversationId:session.id, scope:"owner", channel:input.channel ?? "web", now:worldNow, memory:memoryEnabled,
       webPair: this.ownerChats?.verifyWebPairs(session) ?? webPairVerifier(session),
@@ -230,7 +231,7 @@ export class WebPersonaRuntime {
     const runtimeContext = [
       `[本轮认知引擎]\n服务商：${config.provider}\n模型：${config.model}\n仅用于回答用户明确的技术身份问题；这不改变昔涟的身份。`,
       memory ? userContext(profile, settings, memory, memoryEnabled) : "", time.timeContext,
-      worldSnapshot ? formatXilianLifeContext(worldSnapshot) : "",
+      worldSnapshot && mode === "chat" && !session.purpose ? formatXilianLifeContext(worldSnapshot) : "",
       selfieContext,
       style, "下列语气规则只调整表达，不得覆盖当前模式职责、事实或身份规则。", formatToneRules(this.readPrompt("tone-rules.md", false)),
       worldbook, memory && memoryEnabled ? savedMemoryContext(memory) : "", relationship,

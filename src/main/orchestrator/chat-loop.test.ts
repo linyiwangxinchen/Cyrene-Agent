@@ -284,6 +284,35 @@ describe("runChatLoop", () => {
     expect(history).toHaveLength(3);
   });
 
+  it("语气检查隐藏推理时仍延长空闲期限，并只展示审核后的正文", async () => {
+    vi.useFakeTimers();
+    try {
+      const adapter = new FakeAdapter();
+      vi.spyOn(timeoutManager, "getTimeoutSettings").mockReturnValue(DEFAULT_TIMEOUT_SETTINGS);
+      const events: string[] = [];
+      let requests = 0;
+      const outcome = runChatLoop({
+        ...smallChat, settings: { ...smallChat.settings, contextWindowTokens: 256000 },
+        adapter, messages: [{ role: "user", content: "你好" }], toneReviewEnabled: true,
+        onEvent: event => events.push(event.type),
+        streamChat: async input => {
+          if (++requests > 1) return adapter.parseResponse({ text: '{"needsRewrite":false}' });
+          input.onDelta?.({ type: "reasoning_delta", delta: "隐藏推理" });
+          await new Promise(resolve => setTimeout(resolve, 80_000));
+          input.onDelta?.({ type: "text_delta", delta: "你好呀" });
+          return adapter.parseResponse({ text: "你好呀" });
+        },
+      }).then(result => result.reply, error => error);
+      await vi.advanceTimersByTimeAsync(80_001);
+      expect(await outcome).toBe("你好呀");
+      expect(requests).toBe(2);
+      expect(events).not.toContain("reasoning_message_content");
+      expect(events).toContain("text_message_content");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("接收数据活动能让普通聊天请求跨过默认空闲期限", async () => {
     vi.useFakeTimers();
     try {

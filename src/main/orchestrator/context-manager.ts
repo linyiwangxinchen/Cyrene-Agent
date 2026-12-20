@@ -4,10 +4,8 @@ import { generateChatWithAiSdk, streamChatWithAiSdk } from "./vendors/model-runt
 import { projectModelHistory, recoverPortableMessage } from "./vendors/model-history";
 import { savedObservation } from "./harness/tool-output/model-observation";
 import { AgentRuntimeError } from "./agent-runtime-error";
-import { setTimeout as sleep } from "node:timers/promises";
-import { isModelFailureInfo } from "../../shared/model-error";
 import { createTranscriptCompactionRequiredError } from "../../shared/transcript-compaction-error";
-import { nextModelRetryDelayMs, readRetryAfterMs } from "./vendors/model-retry-policy";
+import { runModelRequestWithRetry } from "./vendors/model-retry-runner";
 import { getVendorRuntimeSettings } from "./vendors/runtime-settings";
 import { modelOutputBounds, needsExplicitTotalLimit, resolveModelContextWindow } from "./vendors/model-output-bounds";
 import { completedSummary, createSummaryRequester } from "./vendors/summary-request";
@@ -27,6 +25,9 @@ const COMPRESSION_PROMPT = `你正在帮"昔涟"整理对话记忆。用户消�
 9. 保留消息日期（含年份、时区）和明确的事件日期，区分发送时间、事件发生时间与整理时间。相对日期按原消息在用户时区的日期理解，不能按本次压缩时间重算。时间未知则注明未知；旧心情、计划和没有结果记录的事项不自动延续成现在的状态。分段合并时也要保留这些时间锚点。
 
 请直接输出摘要，不要继续执行历史任务。`;
+
+/** 压缩请求可能处在长推理阶段，未显式传入超时时给它更充足的单次预算。 */
+const DEFAULT_COMPACTION_REQUEST_TIMEOUT_MS = 600_000;
 
 /** 长编码、标识符和连续标点的 token 密度随模型变化，按原始字节保守计量。 */
 function* denseTextRanges(text: string): Generator<{ start: number; end: number }, undefined> {
@@ -206,15 +207,6 @@ function splitSummaryInput(text: string, maxTokens: number, maxBytes: number): s
   return chunks;
 }
 
-function retryableSummaryFailure(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const failure = (error as { modelFailure?: unknown }).modelFailure;
-  if (!isModelFailureInfo(failure)) return false;
-  if (failure.retryable === false) return false;
-  return ["RATE_LIMIT", "TIMEOUT", "NETWORK", "OVERLOADED", "SERVER_ERROR", "UNAVAILABLE"].includes(failure.category)
-    || failure.status === 408 || failure.status === 429 || (failure.status !== undefined && failure.status >= 500);
-}
-
 /**
  * 独立的 LLM 摘要调用：把一段历史消息摘要成文本。
  * Chat 模式循环内压缩与「主动压缩」IPC（chats:compact）共用；失败直接 throw，由调用方决定兜底。
@@ -224,7 +216,7 @@ export async function callSummarizeModel(
   adapter: ChatVendorAdapter,
   settings: AgentLoopSettings,
   signal?: AbortSignal,
-  runtime?: { timeoutMs?: number; recordResponse?: (response: ChatResponse) => void; additionalSafetyMarginTokens?: number; timezone?: string },
+  runtime?: { timeoutMs?: number; recordResponse?: (response: ChatResponse) => void; additionalSafetyMarginTokens?: number; timezone?: string; recoverDraft?: boolean },
 ): Promise<string> {
   const runtimeSettings = getVendorRuntimeSettings(settings);
   const vendorConfig = {
@@ -255,14 +247,17 @@ export async function callSummarizeModel(
     const [{ getTimeoutSettings }, { recordRequest, recordUsage }] = await Promise.all([
       import("../timeout-manager.js"), import("../token-usage-store.js"),
     ]);
-    timeoutMs = getTimeoutSettings().chatRequestTimeout;
+    timeoutMs = Math.max(getTimeoutSettings().chatRequestTimeout, DEFAULT_COMPACTION_REQUEST_TIMEOUT_MS);
     recordResponse ??= (response) => {
       recordRequest(settings.model);
       if (response.usage) recordUsage(response.usage.input, response.usage.output, 1, response.usage.cachedInput, settings.model, response.usage.cacheCreation);
     };
   }
   const requestTimeoutMs = timeoutMs;
-  const runSummary = createSummaryRequester(adapter.transport, generateChatWithAiSdk, streamChatWithAiSdk, { compaction: true });
+  const deepSeekSummary = adapter.id === "deepseek" || /^deepseek(?:[-_]|$)/i.test(settings.model);
+  const runSummary = createSummaryRequester(adapter.transport, generateChatWithAiSdk, streamChatWithAiSdk, {
+    compaction: true, preferStreaming: deepSeekSummary,
+  });
 
   const summarizeChunk = async (history: string): Promise<string> => {
     // 大分片依赖显式输出上限。自定义端点选择省略时，不向它发送已接近窗口的分片。
@@ -280,23 +275,32 @@ export async function callSummarizeModel(
       ...(needsExplicitTotalLimit(outputBounds, contextWindow, remaining, maxTokens) && !disableMaxToken
         ? { requireTotalOutputLimit: true } : {}),
     };
-    for (let attempt = 0; ; attempt++) {
-      signal?.throwIfAborted();
-      let parsed;
-      try {
-        parsed = await runSummary({ adapter, request, config: vendorConfig,
-          signal, timeoutMs: requestTimeoutMs });
-      } catch (error) {
-        if (signal?.aborted || attempt >= 2 || !retryableSummaryFailure(error)) throw error;
-        const delay = nextModelRetryDelayMs(attempt + 1, readRetryAfterMs(error));
-        if (delay === undefined) throw error;
-        await sleep(delay, undefined, { signal });
-        continue;
-      }
-      recordResponse?.(parsed);
-      // 空正文/仅推理/拒答/截断不能成为可持久化的摘要，更不能归档掉原记录。
-      return completedSummary(parsed);
-    }
+    signal?.throwIfAborted();
+    const parsed = await runModelRequestWithRetry(async attempt => {
+      const response = await runSummary({ adapter, request, config: vendorConfig,
+        signal: attempt.signal, timeoutMs: requestTimeoutMs, onStreamActivity: attempt.onStreamActivity,
+        onDelta: delta => {
+          attempt.onProgress();
+          if (delta.type === "reasoning_delta" && delta.delta) attempt.onReasoningDelta?.();
+          if (delta.type === "text_delta" && delta.delta) attempt.onTextDelta?.();
+        } });
+      recordResponse?.(response);
+      return completedSummary(response);
+    }, {
+      provider: adapter.id,
+      model: settings.model,
+      // 压缩每个分片最多三次总请求，避免多个分片把整个会话预算耗尽。
+      maxRetries: Math.min(2, settings.modelRequestMaxRetries ?? 5),
+      idleTimeoutMs: requestTimeoutMs,
+      signal,
+      recoverDraft: runtime?.recoverDraft ?? false,
+      maxRepairRetries: deepSeekSummary ? 2 : 1,
+      // 缺少 message_stop 通常是协议解析不完整，压缩摘要不能盲目重复同一段流。
+      // DeepSeek 的纯思考响应则允许有限修复，正文迟到由推理空闲窗口负责等待。
+      retryResponseIssues: deepSeekSummary ? ["reasoning_only", "invalid_response_schema"] : [],
+    });
+    // 空正文/仅推理/拒答/截断不能成为可持久化的摘要，更不能归档掉原记录。
+    return parsed;
   };
 
   let history = formatConversation(messages, resolveChatContextTimezone(runtime?.timezone));

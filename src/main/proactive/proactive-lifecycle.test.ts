@@ -88,8 +88,8 @@ beforeEach(() => {
 describe("proactive message history", () => {
   it.each([true, false])("selects both histories from one session list (proactive session present: %s)", async (hasProactive) => {
     const sessions = hasProactive
-      ? [{ id: "ordinary" }, { id: "proactive", purpose: "proactive-chat" }]
-      : [{ id: "ordinary" }];
+      ? [{ id: "ordinary", mode: "chat" }, { id: "proactive", mode: "chat", purpose: "proactive-chat" }]
+      : [{ id: "ordinary", mode: "chat" }];
     // 模拟旧实现在检查到主动会话后、再次查询其 ID 前，会话已被删除。
     mocks.listSessions.mockResolvedValueOnce(sessions).mockResolvedValueOnce(sessions);
     mocks.readProjection.mockImplementation(async (id) => ({

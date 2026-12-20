@@ -125,6 +125,73 @@ describe("chats IPC mode filtering", () => {
     ]));
   });
 
+  it("Work 聊天气泡只接收文件摘要，详情仍能读取完整变更行", async () => {
+    const { registerChatsIpc } = await import("./chats-ipc");
+    const { getHarnessRunStore } = await import("../orchestrator/harness/run-store");
+    const { getRunReviewTracker } = await import("../orchestrator/review/run-review-tracker");
+    await registerChatsIpc();
+    const event = { sender: {} };
+    const review = mocks.handlers.get(IPC.REVIEW_GET)!;
+    const create = mocks.handlers.get(IPC.CHATS_CREATE)!;
+    const { id: conversationId } = await create(event, { mode: "work" }) as { id: string };
+    const runId = "run-with-files";
+    const store = getHarnessRunStore(mocks.userDataDir);
+    await store.create({ runId, conversationId });
+    const tracker = getRunReviewTracker(mocks.userDataDir);
+    const file = path.join(mocks.userDataDir, "work.txt");
+    tracker.captureBefore(runId, file, "work.txt");
+    fs.writeFileSync(file, "内容一\n内容二\n");
+    await store.markTerminal(runId, "completed");
+    tracker.finalizeReview(runId, 100, "completed");
+    const bubble = await review(event, runId, conversationId);
+    expect(bubble).toMatchObject({ snapshot: { files: [{ newPath: "work.txt", additions: 2 }] } });
+    expect(JSON.stringify(bubble)).not.toContain("内容一");
+    expect(await review(event, runId, "wrong")).toEqual({ snapshot: null });
+    expect(JSON.stringify(await review(event, runId))).toContain("内容一");
+  });
+
+  it("只允许用户在对应会话明确验收指定版本的交付，不依赖文件变更快照", async () => {
+    const { registerChatsIpc } = await import("./chats-ipc");
+    const { getHarnessRunStore } = await import("../orchestrator/harness/run-store");
+    const { createWorkContract } = await import("../orchestrator/harness/work-contract");
+    const { createWorkPhaseState } = await import("../orchestrator/harness/work-state-machine");
+    const onWorkDeliveryConfirmed = vi.fn(async () => {});
+    await registerChatsIpc(undefined, { onWorkDeliveryConfirmed });
+    const event = { sender: {} };
+    const create = mocks.handlers.get(IPC.CHATS_CREATE)!;
+    const review = mocks.handlers.get(IPC.REVIEW_GET)!;
+    const confirm = mocks.handlers.get(IPC.REVIEW_CONFIRM_DELIVERY)!;
+    const { id: conversationId } = await create(event, { mode: "work" }) as { id: string };
+    const other = await create(event, { mode: "work" }) as { id: string };
+    const runId = "run-1", contractId = "contract-1";
+    const store = getHarnessRunStore(mocks.userDataDir);
+    const workContract = createWorkContract({ contractId, conversationId, runId, mode: "work", goal: "私有目标不应传到审查卡" });
+    const workPhase = { ...createWorkPhaseState(), phase: "reviewing" as const, revision: 4, reason: "delivery_confirmation_pending" };
+    await store.create({ conversationId, runId, workContract, workPhase });
+    const refresh = vi.spyOn(store, "refresh");
+    const input = { conversationId, runId, contractId, expectedRevision: 1 };
+    expect(await review(event, runId, conversationId)).toBeNull();
+    expect(await confirm(event, input)).toEqual({ ok: false });
+    await store.markTerminal(runId, "completed");
+    expect(await review(event, runId, other.id)).toEqual({ snapshot: null });
+    expect(await review(event, runId, conversationId)).toEqual({
+      snapshot: null, delivery: { status: "pending", contractId, expectedRevision: 1 },
+    });
+    expect(refresh).not.toHaveBeenCalled();
+    for (const invalid of [null, {}, { ...input, conversationId: other.id }, { ...input, contractId: "wrong" },
+      { ...input, expectedRevision: "1" }, { ...input, expectedRevision: 2 }]) {
+      expect(await confirm(event, invalid)).toEqual({ ok: false });
+    }
+    expect(onWorkDeliveryConfirmed).not.toHaveBeenCalled();
+    expect(await confirm(event, input)).toEqual({ ok: true });
+    expect(await confirm(event, input)).toEqual({ ok: false });
+    expect(onWorkDeliveryConfirmed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      conversationId, runId, workPhase: expect.objectContaining({ phase: "completed" }),
+    }));
+    expect(await review(event, runId, conversationId)).toEqual({ snapshot: null, delivery: { status: "confirmed" } });
+    expect(await review(event, runId)).toBeNull();
+  });
+
   it("routes CHATS_COMPACT through the transcript compactor checkpoint protocol", async () => {
     const { registerChatsIpc } = await import("./chats-ipc");
     const { getConversationTranscriptStore } = await import("../orchestrator/conversation-transcript-store");

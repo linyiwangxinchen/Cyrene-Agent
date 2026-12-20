@@ -594,6 +594,64 @@ describe("memoryStore", () => {
     expect(readTraceEvents().some((event) => event.op === "migration.upgrade")).toBe(true)
   })
 
+  it("does not overwrite a damaged memory file when its backup fails", async () => {
+    const memoryPath = path.join(electronMock.userDataDir, "memory.json")
+    const damaged = "{not-json"
+    fs.writeFileSync(memoryPath, damaged, "utf8")
+    const io = await import("./memory-store-io")
+    const backup = vi.spyOn(io, "backupMemoryFile").mockImplementation(() => {
+      throw new Error("backup disk unavailable")
+    })
+    try {
+      const { memoryStore } = await import("./memory-store")
+      const fallback = await memoryStore.load()
+      expect(fallback.l2).toEqual([])
+      expect(fs.readFileSync(memoryPath, "utf8")).toBe(damaged)
+      expect(readTraceEvents().at(-1)).toMatchObject({
+        op: "migration.recoverDefault",
+        details: { backupSucceeded: false, persistence: "memory_only_degraded" },
+      })
+      await expect(memoryStore.updateL0({ preferredName: "未保存" })).rejects.toThrow("备份")
+      await expect(memoryStore.save(await memoryStore.load())).rejects.toThrow("备份")
+      expect(fs.readFileSync(memoryPath, "utf8")).toBe(damaged)
+      expect((await memoryStore.getL0()).preferredName).toBe("")
+      expect(obsidianExporterMock.notifyMemoryChanged).not.toHaveBeenCalled()
+    } finally {
+      backup.mockRestore()
+    }
+
+    const { memoryStore } = await import("./memory-store")
+    await memoryStore.updateL0({ preferredName: "已恢复" })
+    await memoryStore.updateL1({ currentProject: "测试" })
+    const backups = fs.readdirSync(electronMock.userDataDir).filter(name => name.startsWith("memory.backup."))
+    expect(backups).toHaveLength(1)
+    expect(fs.readFileSync(path.join(electronMock.userDataDir, backups[0]), "utf8")).toBe(damaged)
+    expect(JSON.parse(fs.readFileSync(memoryPath, "utf8"))).toMatchObject({
+      l0: { preferredName: "已恢复" }, l1: { currentProject: "测试" },
+    })
+  })
+
+  it("备份不可用时保留可读的旧记忆，失败的原地修改不会混入恢复后的数据", async () => {
+    const memoryPath = path.join(electronMock.userDataDir, "memory.json")
+    const original = JSON.stringify({ l0: { preferredName: "旧昵称" }, l2: [{ id: "old", content: "原有记忆" }] })
+    fs.writeFileSync(memoryPath, original, "utf8")
+    const io = await import("./memory-store-io")
+    const backup = vi.spyOn(io, "backupMemoryFile").mockImplementation(() => { throw new Error("backup unavailable") })
+    try {
+      const { memoryStore } = await import("./memory-store")
+      expect((await memoryStore.getL0()).preferredName).toBe("旧昵称")
+      await expect(memoryStore.deleteL2("old")).rejects.toThrow("备份")
+      expect(fs.readFileSync(memoryPath, "utf8")).toBe(original)
+    } finally {
+      backup.mockRestore()
+    }
+    const { memoryStore } = await import("./memory-store")
+    await memoryStore.updateL1({ currentProject: "恢复" })
+    expect(JSON.parse(fs.readFileSync(memoryPath, "utf8"))).toMatchObject({
+      l0: { preferredName: "旧昵称" }, l2: [{ id: "old", content: "原有记忆" }], l1: { currentProject: "恢复" },
+    })
+  })
+
   it("saves the transformed store before notifying Obsidian", async () => {
     const { memoryStore } = await import("./memory-store")
     await memoryStore.load()

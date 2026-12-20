@@ -16,6 +16,7 @@ import {
 } from "../../shared/xilian-world";
 import { getXilianDateKey, reconcileXilianWorld, type XilianCompanionSignals } from "./schedule";
 import { AMPHOREUS_LOCATIONS } from "../../shared/amphoreus-canon";
+import { StoryReader } from "../amphoreus-world/story";
 import type { AmphoreusState } from "../../shared/amphoreus-world";
 import { amphoreusView, createAmphoreusState, reconcileAmphoreus } from "../amphoreus-world/engine";
 import { FutureWorldVersion, readAmphoreusState } from "../amphoreus-world/narrative";
@@ -245,7 +246,8 @@ export class XilianWorldStore {
   private cached?: { signature: { mtimeMs: number; size: number } | null; dateKey: string; data: XilianWorldData };
   private worldTime?: { now: number; timezone: string };
 
-  constructor(private readonly filePath: string, private readonly now: () => number = Date.now) {}
+  constructor(private readonly filePath: string, private readonly now: () => number = Date.now,
+    readonly story?: StoryReader) {}
 
   private fileSignature(): { mtimeMs: number; size: number } | null {
     try {
@@ -268,6 +270,7 @@ export class XilianWorldStore {
   }
 
   private readData(): XilianWorldData {
+    if (this.story) return this.story.data(this.worldTime?.now ?? this.now(), this.worldTime?.timezone ?? systemTimezone());
     const at = this.now();
     const dateKey = getXilianDateKey(new Date(at), systemTimezone());
     const signature = this.fileSignature();
@@ -325,6 +328,7 @@ export class XilianWorldStore {
   }
 
   private writeData(data: XilianWorldData): void {
+    if (this.story) throw new Error("剧情档案只读");
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
     const temporary = `${this.filePath}.${process.pid}.tmp`;
     const full = `${JSON.stringify(data, null, 2)}\n`;
@@ -359,6 +363,10 @@ export class XilianWorldStore {
   advance(input: XilianWorldAdvanceInput = {}): XilianWorldState {
     const at = input.now ?? this.now();
     const timezone = input.timezone || systemTimezone();
+    if (this.story) {
+      this.worldTime = { now: at, timezone };
+      return this.story.data(at, timezone).state;
+    }
     const data = this.readData();
     if (data.version === 3 || path.basename(this.filePath) === "amphoreus-world.json") {
       this.worldTime = { now: at, timezone };
@@ -420,6 +428,10 @@ export class XilianWorldStore {
 
   worldView(input: { dateKey?: string; limit?: number } = {}): import("../../shared/xilian-world").XilianWorldView {
     const data = this.readData();
+    if (this.story) return {
+      state: data.state, timeline: [], diary: [], artifacts: [], locations: [],
+      amphoreus: this.story.view(this.worldTime?.now ?? this.now(), this.worldTime?.timezone ?? systemTimezone()),
+    };
     const dateKey = input.dateKey ?? data.state.worldDate;
     const artifactLimit = Math.max(1, Math.min(200, Math.floor(Number.isFinite(input.limit) ? input.limit! : 50)));
     return {
@@ -438,6 +450,7 @@ export class XilianWorldStore {
 
   /** Synchronous read/modify/write; async model calls must happen outside this transaction. */
   updateAmphoreus(update: (world: AmphoreusState) => boolean): void {
+    if (this.story) return;
     const data = this.readData();
     if (!data.amphoreus) data.amphoreus = createAmphoreusState(this.now());
     if (update(data.amphoreus)) {
@@ -485,6 +498,7 @@ export class XilianWorldStore {
   }
 
   queryWorldHistory(input: WorldHistoryQuery = {}) {
+    if (this.story) return { entries: [] };
     this.readData();
     return queryHistory(path.join(path.dirname(this.filePath), "amphoreus-history.sqlite"), input);
   }
@@ -562,13 +576,13 @@ export function createXilianWorldStore(filePath: string): XilianWorldStore {
 
 const sharedStores = new Map<string, XilianWorldStore>();
 
-/** Desktop main-process callers share one store instance to serialize writes. */
+/** Desktop and headless always read the story. Direct stores are for the legacy simulation sandbox. */
 export function getSharedXilianWorldStore(filePath: string): XilianWorldStore {
   filePath = path.resolve(filePath);
   if (path.basename(filePath) === "xilian-world.json") filePath = path.join(path.dirname(filePath), "amphoreus-world.json");
   const existing = sharedStores.get(filePath);
   if (existing) return existing;
-  const created = createXilianWorldStore(filePath);
+  const created = new XilianWorldStore(filePath, Date.now, new StoryReader(path.dirname(filePath)));
   sharedStores.set(filePath, created);
   return created;
 }

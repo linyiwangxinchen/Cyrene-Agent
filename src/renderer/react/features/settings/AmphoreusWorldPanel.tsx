@@ -9,6 +9,7 @@ import { AmphoreusHistory } from "./AmphoreusHistory";
 import { AmphoreusEventChronology } from "./AmphoreusEventChronology";
 import { AmphoreusMap } from "./AmphoreusMap";
 import { AmphoreusPersonalLife } from "./AmphoreusPersonalLife";
+import { AmphoreusStoryReader } from "./AmphoreusStoryReader";
 
 const VISIT_KEY = "cyrene:amphoreus:last-visit";
 function lastVisit(): number | undefined { try { const at = Number(localStorage.getItem(VISIT_KEY)); return at > 0 && at < Date.now() ? at : undefined; } catch { return undefined; } }
@@ -47,12 +48,18 @@ export function AmphoreusWorldPanel({ searchTarget }: { searchTarget?: SettingsS
   useEffect(() => {
     mounted.current = true;
     void reload();
+    return () => { mounted.current = false; };
+  }, [reload]);
+  const story = view?.amphoreus?.story;
+  const legacyHost = !!view?.amphoreus && !story && !window.companion.getWorldStoryPage && !window.companion.setWorldStoryFocus;
+  useEffect(() => {
+    if (!legacyHost) return;
     const recordVisit = () => { try { localStorage.setItem(VISIT_KEY, String(Date.now())); } catch { /* Storage may be unavailable in private mode. */ } };
     const refreshVisible = () => { if (document.visibilityState !== "hidden") void reload(); else recordVisit(); };
     const timer = window.setInterval(refreshVisible, 60_000);
     document.addEventListener("visibilitychange", refreshVisible);
-    return () => { mounted.current = false; recordVisit(); window.clearInterval(timer); document.removeEventListener("visibilitychange", refreshVisible); };
-  }, [reload]);
+    return () => { recordVisit(); window.clearInterval(timer); document.removeEventListener("visibilitychange", refreshVisible); };
+  }, [legacyHost, reload]);
   async function configure(enabled: boolean) {
     setSaving(true);
     try {
@@ -79,7 +86,8 @@ export function AmphoreusWorldPanel({ searchTarget }: { searchTarget?: SettingsS
       if (mounted.current) setPreview((current) => current?.id === id ? { id, ...(result ?? { error: true }) } : current);
     } catch { if (mounted.current) setPreview((current) => current?.id === id ? { id, error: true } : current); }
   }
-  const world = view?.amphoreus;
+  if (story) return <AmphoreusStoryReader key={story.revision} story={story} />;
+  const world = legacyHost ? view?.amphoreus : undefined;
   const recovery = world?.narrativeRecovery;
   const failure = world?.narrative?.failure;
   const failureStatus = failure?.status && Number.isInteger(failure.status) && failure.status >= 100 && failure.status <= 599 ? failure.status : undefined;
@@ -90,8 +98,8 @@ export function AmphoreusWorldPanel({ searchTarget }: { searchTarget?: SettingsS
 
   return <section className="cy-settings-section cy-amphoreus" aria-label={label("title")} data-settings-search-loading={!view && !error ? "true" : "false"}>
     <header className="cy-amphoreus__heading">
-      <div><h1>{label("title")}</h1><p>{label("intro")}</p></div>
-      <Button onClick={() => void reload()}>{label("refresh")}</Button>
+      <div><h1>{label("title")}</h1>{legacyHost && <p>{label("intro")}</p>}</div>
+      {view && <Button onClick={() => void reload()}>{label("refresh")}</Button>}
     </header>
     {error && <Alert type="error" showIcon title={label("loadError")} action={<Button onClick={() => void reload()}>{label("retry")}</Button>} />}
     {!view && !error && <Spin aria-label={label("loading")} />}

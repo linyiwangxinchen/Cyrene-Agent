@@ -64,6 +64,14 @@ function currentEvent(input: XilianLifeContextInput): XilianTimelineEvent | unde
 }
 
 export function buildXilianLifeSnapshot(input: XilianLifeContextInput): XilianLifeSnapshot {
+  if (input.state.activeArcId === "story" || input.world?.story) {
+    return {
+      worldDate: input.state.worldDate, localTime: localTime(input.now, input.timezone), season: "翁法罗斯",
+      location: "", currentActivity: "", recentEvent: "", nextPlan: "", mood: "", energy: 0,
+      outfit: XILIAN_DEFAULT_OUTFIT, selfieReason: "借一段村中的回忆取景",
+      visualAnchors: [...XILIAN_APPEARANCE_ANCHORS], avoid: [], sourceEventId: "xilian:story",
+    };
+  }
   const restricted = (event: XilianTimelineEvent | undefined): boolean => {
     if (!event) return false;
     const action = (input.world?.personal?.actions ?? input.world?.personalActions ?? []).find((action) => action.id === event.id);
@@ -109,7 +117,28 @@ export function buildXilianLifeSnapshot(input: XilianLifeContextInput): XilianLi
   };
 }
 
+/** In a private conversation the project selector supplies one relevant page.
+ * Keep the scene and non-project experiences without reintroducing every other
+ * page, tomorrow's guess, or a duplicate of the most recent event. */
+export function conversationLifeContext(input: XilianLifeContextInput): string {
+  const world = input.world, personal = world?.personal;
+  if (!world || !personal) return formatXilianLifeContext(buildXilianLifeSnapshot(input));
+  const routine = new Set(personal.actions.filter(a => a.origin === "local" && a.status === "completed").map(a => a.id));
+  const background = {
+    ...personal,
+    experiences: personal.experiences.filter(memory => !routine.has(memory.eventId) && !memory.eventId.startsWith("routine:")),
+    actions: personal.actions.filter(action => !action.revisited || action.origin !== "local" || !!action.conversationId),
+  };
+  const snapshot = buildXilianLifeSnapshot({ ...input, world: { ...world, personal: background } });
+  return formatXilianLifeContext({ ...snapshot, recentEvent: "" });
+}
+
 export function formatXilianLifeContext(snapshot: XilianLifeSnapshot): string {
+  if (snapshot.sourceEventId === "xilian:story") return [
+    "【翁法罗斯 · 主线回忆】",
+    "谈到往事时按本轮任务和视角回忆，分清亲历、旁观、转述和书中留言。对话中的人不自动等同于开拓者。",
+    "现实时间不会推进剧情。旧日程、模拟见闻和想象构图都不能当成今天发生的事。平常聊天跟着对方的话题走。",
+  ].join("\n");
   return [
     snapshot.worldContext ?? "",
     "【昔涟虚拟生活快照】",
@@ -118,14 +147,20 @@ export function formatXilianLifeContext(snapshot: XilianLifeSnapshot): string {
     `阶段：${snapshot.season}`,
     `地点：${snapshot.location}`,
     `正在做：${snapshot.currentActivity}`,
-    `最近亲历：${snapshot.recentEvent}`,
+    snapshot.recentEvent && `最近亲历：${snapshot.recentEvent}`,
     `下一计划（还没做）：${snapshot.nextPlan}`,
     `心情：${snapshot.mood}`,
     `精力参考：${snapshot.energy}/100（不要直接向用户报告数值）`,
-  ].join("\n");
+  ].filter(Boolean).join("\n");
 }
 
 export function buildXilianSelfiePrompt(snapshot: XilianLifeSnapshot): string {
+  // Page 44, lines 51–69. The composition is an illustration, never a new timeline event.
+  if (snapshot.sourceEventId === "xilian:story") return [
+    "昔涟的自拍风格插画，取景于翁法罗斯的哀丽秘榭，村中秋千和落叶作背景。",
+    "画中正在做的事是向镜头微笑，拍摄原因是借记忆重现那一幕。不要据此声称今天回到了村里。",
+    snapshot.outfit, ...snapshot.visualAnchors, "单人物，竖构图，清晰自然，无文字、水印或相机界面。",
+  ].join("\n");
   return [
     "生成昔涟在自己的虚构世界里拍摄的一张生活自拍。",
     `时间：${snapshot.worldDate} ${snapshot.localTime}；阶段：${snapshot.season}。`,

@@ -60,6 +60,8 @@ export async function runHarnessWithAdapter(
     vendorConfig,
     tools,
     runStore,
+    workContract,
+    workPhase,
     promptLayers,
     harnessPromptLayers,
     systemPrompt,
@@ -74,6 +76,7 @@ export async function runHarnessWithAdapter(
     systemPrompt,
     promptLayers: harnessPromptLayers,
     ...(options.companionReplyContext ? { companionReplyContext: options.companionReplyContext } : {}),
+    ...(workContract ? { workContract, workPhase } : {}),
     usageParts: promptLayers.usageParts,
     messages: runMessages,
     runId,
@@ -125,6 +128,35 @@ export async function runHarnessWithAdapter(
     openTaskCompanions,
     ...(options.transcriptSink ? { transcriptSink: options.transcriptSink } : {}),
     ...(options.compactTranscript ? { compactTranscript: options.compactTranscript } : {}),
+    ...(workContract && workPhase ? {
+      onWorkPhaseChange: (state: import("./harness/work-state-machine").WorkPhaseState) => {
+        void runStore.updateWorkPhase(runId, state).catch(error => console.warn(`${LOG_PREFIX} work phase persistence failed`, error));
+        const service = options.companionStateForRun?.();
+        if (service) {
+          void service.recordWorkPhase({
+            runId,
+            phase: state.phase,
+            revision: state.revision,
+            blockerCount: state.blockers.length,
+          }).catch(error => console.warn(`${LOG_PREFIX} companion work phase update failed`, error));
+        }
+      },
+      onWorkEvidence: (evidence: import("./harness/work-state-machine").WorkEvidence) => {
+        void runStore.updateWorkEvidence(runId, evidence).catch(error => console.warn(`${LOG_PREFIX} work evidence persistence failed`, error));
+        const service = options.companionStateForRun?.();
+        if (service) {
+          void service.recordWorkEvidence({
+            runId,
+            evidenceId: evidence.evidenceId,
+            status: evidence.status,
+            criterionIds: evidence.criterionIds,
+          }).catch(error => console.warn(`${LOG_PREFIX} companion work evidence update failed`, error));
+        }
+      },
+      onWorkContractChange: (contract: import("./harness/work-contract").WorkTaskContract) => {
+        void runStore.updateWorkContract(runId, contract).catch(error => console.warn(`${LOG_PREFIX} work contract persistence failed`, error));
+      },
+    } : {}),
   };
 
   // ── 运行 Harness ──

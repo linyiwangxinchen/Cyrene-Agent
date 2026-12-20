@@ -43,4 +43,18 @@ describe("isolated contact and world examples", () => {
     expect(prepareLifeTurn(load,3,["小猫面对着台阶一步步往后退呢。"]).layers.runtimeContext).toContain("自动转写");
     expect(() => prepareLifeTurn(load,4,["甲","乙"])).toThrow("NO_NEXT_LIFE_TURN");
   });
+
+  it("follows a normally scheduled page across a restart, a pending morning and an evening result", () => {
+    const index=LIFE_SAMPLES.findIndex(s=>s.id==="story-days");
+    const replies=["我把几张故事页按讲述人分开了。只看第一句话，会不会也认得出来呢？","还没试，想遮住页角猜一猜。","猜对了一张，第二张可把我骗过去了。"];
+    const turn=(n:number)=>prepareLifeTurn(load,index,replies.slice(0,n)).layers.runtimeContext;
+    const evening=turn(0), morning=turn(1), result=turn(2);
+    expect(evening).toContain("只看第一句话");
+    expect(evening).not.toMatch(/第一张猜对了|草图上标了|抽了点时间继续/);
+    expect(morning).toContain("还没开始");
+    expect(morning).not.toContain("第一张猜对了");
+    expect(result.match(/第一张猜对了/g)).toHaveLength(1);
+    expect(result).toContain("平时话最少");
+    expect(turn(3)).not.toMatch(/【我的一件小事】|【昔涟虚拟生活快照】|第一张猜对了/);
+  });
 });

@@ -158,6 +158,7 @@ export interface ToolDispatchContext {
   allowedBuiltinToolIds?: ReadonlySet<string>;
   signal?: AbortSignal;
   checkPermission?: (toolId: string, args: Record<string, unknown>) => Promise<ToolPermissionResult>;
+  checkWorkDispatch?: (toolId: string, args: Record<string, unknown>, sideEffect: SideEffectKind) => ToolDispatchResult | undefined;
   toolContext?: import("../tools/registry/tool-context").ToolContext;
   truncation?: TruncationConfig;
   /** 完整工具输出持久化；生产 Harness 必须注入。 */
@@ -213,12 +214,15 @@ export async function dispatchToolCall(
       message: "工具参数不是完整的 JSON 对象，未执行。请按工具定义重新生成参数。",
     };
   }
-  const fingerprint = toolCallFingerprint(call.name, args);
+  const tool = ctx.tools.find((t) => t.id === call.name);
+  const fingerprint = toolCallFingerprint(call.name, args, tool?.sensitiveArgs);
+  // 旧轨迹可能仍使用原始参数作为拦截键。只做内存比对，不向新轨迹写入原文。
+  const legacyFingerprint = tool?.sensitiveArgs ? toolCallFingerprint(call.name, args) : undefined;
   const failSafeFingerprint = `${call.name}(*)`;
   const blockingEffect = ctx.state.uncertainEffects.find((effect) =>
-    effect.fingerprint === fingerprint || effect.fingerprint === failSafeFingerprint,
+    effect.fingerprint === fingerprint || effect.fingerprint === legacyFingerprint || effect.fingerprint === failSafeFingerprint,
   );
-  if (isBlockedByUncertainEffect(ctx.state, fingerprint)) {
+  if (isBlockedByUncertainEffect(ctx.state, fingerprint) || (legacyFingerprint && isBlockedByUncertainEffect(ctx.state, legacyFingerprint))) {
     return {
       outcome: "not_executed",
       category: "runtime_safety",
@@ -242,6 +246,8 @@ export async function dispatchToolCall(
       };
     }
     const sideEffect = resolveToolDispatchSideEffect(call.name, args, ctx.tools);
+    const blocked = ctx.checkWorkDispatch?.(call.name, args, sideEffect);
+    if (blocked) return blocked;
     const repeatAuthorization = blockingEffect?.repeatAuthorization;
     if (repeatAuthorization) delete blockingEffect.repeatAuthorization;
     await ctx.onToolStarted?.({
@@ -265,7 +271,6 @@ export async function dispatchToolCall(
   }
 
   // ── 普通工具 ──
-  const tool = ctx.tools.find((t) => t.id === call.name);
   if (ctx.includeInteractiveTools === false && requiresUserInteraction(tool ?? { id: call.name })) {
     return { outcome: "failure", category: "not_found", tool: call.name, message: "当前渠道不支持交互式工具" };
   }
@@ -330,7 +335,8 @@ export async function dispatchToolCall(
     }
     if (pre.updatedInput) {
       args = pre.updatedInput;
-      if (isBlockedByUncertainEffect(ctx.state, toolCallFingerprint(call.name, args))) {
+      if (isBlockedByUncertainEffect(ctx.state, toolCallFingerprint(call.name, args, tool.sensitiveArgs))
+        || (tool.sensitiveArgs && isBlockedByUncertainEffect(ctx.state, toolCallFingerprint(call.name, args)))) {
         return {
           outcome: "not_executed",
           category: "runtime_safety",
@@ -351,6 +357,10 @@ export async function dispatchToolCall(
     };
   }
 
+  // 合同与宿主审批均检查 Hook 处理后的实际参数，每次重试重新判断。
+  const sideEffect = resolveToolDispatchSideEffect(call.name, args, ctx.tools);
+  const blocked = ctx.checkWorkDispatch?.(call.name, args, sideEffect);
+  if (blocked) return blocked;
   // 权限检查
   if (ctx.checkPermission) {
     const decision = await ctx.checkPermission(tool.id, args);
@@ -371,7 +381,6 @@ export async function dispatchToolCall(
   // restores it because no authorized tool_started event was committed.
   const repeatAuthorization = blockingEffect?.repeatAuthorization;
   if (repeatAuthorization) delete blockingEffect.repeatAuthorization;
-  const sideEffect = resolveToolDispatchSideEffect(call.name, args, ctx.tools);
   await ctx.onToolStarted?.({
     toolCallId: call.id,
     toolName: call.name,

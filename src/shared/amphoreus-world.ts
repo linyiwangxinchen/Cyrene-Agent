@@ -191,6 +191,7 @@ export interface ResidentNow {
   eventId: string;
 }
 export interface AmphoreusView {
+  story?: import("./amphoreus-story").AmphoreusStory;
   name: "翁法罗斯";
   canonRevision: string;
   premise: string;

@@ -2,6 +2,7 @@ import { requiresUserInteraction } from "../interactive-tools";
 import type { ChatMessage, VendorConfig } from "../../vendors/types";
 import type { ToolDefinition } from "../../tools/registry/tool-registry";
 import { toolRegistry } from "../../tools/registry/tool-registry";
+import { extractLastUserQuery } from "../../tools/registry/tool-context";
 import { getHarnessRunStore } from "../run-store";
 import type { CyreneRunOptions } from "../../cyrene-agent";
 import type { PromptLayers } from "../../prompt-layers";
@@ -13,6 +14,8 @@ import {
 import { preparePlanRunContext } from "./plan-lifecycle";
 import { app } from "electron";
 import { createPersistentExecutionLedger } from "../../../storage/persistent-execution-ledger";
+import { createWorkContract } from "../work-contract";
+import { WorkStateMachine, type WorkPhaseState } from "../work-state-machine";
 
 /**
  * 运行准备阶段：解析线程/运行 ID、计划上下文、恢复快照、提示词层和工具清单，
@@ -48,6 +51,8 @@ export interface PreparedHarnessRun {
   systemPrompt: string;
   runMessages: ChatMessage[];
   runStore: ReturnType<typeof getHarnessRunStore>;
+  workContract?: import("../work-contract").WorkTaskContract;
+  workPhase?: WorkPhaseState;
 }
 
 export async function prepareHarnessRun(
@@ -87,6 +92,22 @@ export async function prepareHarnessRun(
   const tools = [...(options.capabilities?.tools ?? options.tools ?? toolRegistry.getEnabledTools())]
     .filter(tool => options.harnessInteractiveTools !== false || !requiresUserInteraction(tool));
   const runStore = getHarnessRunStore(app.getPath("userData"));
+  const workContract = options.workContract ?? ((options.conversationMode === "work" || options.conversationMode === "code")
+    ? createWorkContract({
+      contractId: `${runId}:contract`,
+      conversationId: threadId,
+      runId,
+      mode: options.conversationMode,
+      goal: options.originalQuery?.trim() || extractLastUserQuery(options.messages).trim() || "完成当前任务",
+    })
+    : undefined);
+  let workPhase: WorkPhaseState | undefined;
+  if (workContract) {
+    if (workContract.runId !== runId || workContract.conversationId !== threadId) throw new Error("WORK_CONTRACT_RUN_MISMATCH");
+    const machine = new WorkStateMachine(workContract);
+    const preflight = machine.transition({ target: "preflight", reason: "contract_created", source: "runtime", expectedRevision: 0 });
+    workPhase = machine.transition({ target: "planning", reason: "host_preflight_complete", source: "runtime", expectedRevision: preflight.revision });
+  }
   // 消息历史与待办/未决副作用均来自会话轨迹投影；这里只为旧入口保留兼容文本提示。
   const baseRunMessages = options.messages;
   const recoveryContext = [options.recoveryContext, planContextBlock]
@@ -111,6 +132,8 @@ export async function prepareHarnessRun(
   await runStore.create({
     conversationId: threadId,
     runId,
+    ...(workContract ? { workContract } : {}),
+    ...(workPhase ? { workPhase } : {}),
   });
 
   return {
@@ -125,5 +148,7 @@ export async function prepareHarnessRun(
     systemPrompt,
     runMessages,
     runStore,
+    ...(workContract ? { workContract } : {}),
+    ...(workPhase ? { workPhase } : {}),
   };
 }

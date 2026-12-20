@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AmphoreusWorldPanel } from "./AmphoreusWorldPanel";
+import type { StoryTask } from "../../../../shared/amphoreus-story";
 import { createDefaultXilianWorldData, type XilianWorldView } from "../../../../shared/xilian-world";
 import { AMPHOREUS_LOCATIONS } from "../../../../shared/amphoreus-canon";
 import { amphoreusView, createAmphoreusState } from "../../../../main/amphoreus-world/engine";
@@ -32,6 +33,146 @@ afterEach(async () => { await act(async () => root?.unmount()); root = undefined
 async function render() { await act(async () => { root!.render(createElement(AmphoreusWorldPanel)); }); }
 const button = (text: string) => Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.replace(/\s/g, "") === text)!;
 const tab = (text: string) => Array.from(host.querySelectorAll<HTMLElement>('[role="tab"]')).find((b) => b.textContent === text)!;
+
+function withStory(focusPage?: number) {
+  const task: StoryTask = {
+    page: 1, title: "银辇", summary: "第一段梗概", sha256: "test", tags: ["丹恒"], lines: [[2, 3]], episodes: [],
+  };
+  view.amphoreus!.story = {
+    revision: "test", focusPage,
+    chapters: [
+      { version: "3.0", title: "初至", tasks: [task] },
+      { version: "3.5", title: "归来", tasks: [{
+        ...task, page: 48, title: "回到村子", summary: "第二段梗概", tags: ["昔涟", "哀丽秘榭"],
+        episodes: [{ id: "fragments", title: "湖畔", perspective: "同行", fact: "湖边的秋千", limit: "只剩零星片段", lines: [[4, 5]] }],
+      }] },
+      { version: "补录", title: "如我所书", tasks: [{ ...task, page: 81, title: "《如我所书》", summary: "补录内容" }] },
+    ],
+  };
+  const setWorldStoryFocus = vi.fn().mockResolvedValue(undefined);
+  const getWorldStoryPage = vi.fn().mockResolvedValue(null);
+  Object.assign(window.companion, { setWorldStoryFocus, getWorldStoryPage });
+  return { setWorldStoryFocus, getWorldStoryPage };
+}
+
+it("有剧情时不运行世界模拟，按目录跨卷阅读并只在本机记录书签", async () => {
+  vi.useFakeTimers();
+  const { setWorldStoryFocus, getWorldStoryPage } = withStory();
+  await render();
+  expect(host.querySelector('[role="switch"]')).toBeNull();
+  expect(host.textContent).not.toContain("续写");
+  expect(host.textContent).not.toContain("第二段梗概");
+  expect(button("上一篇").disabled).toBe(true);
+  expect(host.textContent).toContain("本篇没有收录昔涟的视角笔记");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(120_000);
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect(getWorld).toHaveBeenCalledTimes(1);
+  await act(async () => button("下一篇").click());
+  expect(host.querySelector("h2")?.textContent).toBe("回到村子");
+  expect(host.textContent).toContain("湖边的秋千");
+  expect(host.textContent).toContain("只剩零星片段");
+  await act(async () => root!.unmount());
+  root = createRoot(host);
+  await render();
+  expect(host.querySelector("select")?.value).toBe("3.5");
+  await act(async () => button("下一篇").click());
+  expect(host.textContent).toContain("补录梗概");
+  expect(button("下一篇").disabled).toBe(true);
+  await act(async () => button("上一篇").click());
+  expect(host.querySelector("h2")?.textContent).toBe("回到村子");
+  expect(setWorldStoryFocus).not.toHaveBeenCalled();
+  expect(getWorldStoryPage).not.toHaveBeenCalled();
+  expect(configureWorld).not.toHaveBeenCalled();
+  expect(getWorldHistory).not.toHaveBeenCalled();
+});
+
+it("按角色、地点和视角关键词跨卷查找，不因搜索改动共读篇目", async () => {
+  const { setWorldStoryFocus } = withStory(81);
+  await render();
+  const input = host.querySelector("input")!;
+  async function search(value: string) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+  await search("哀丽秘榭  昔涟 秋千");
+  const results = host.querySelectorAll<HTMLButtonElement>("ol button");
+  expect(results).toHaveLength(1);
+  expect(results[0].textContent).toContain("回到村子");
+  await act(async () => results[0].click());
+  expect(host.querySelector("select")?.value).toBe("3.5");
+  await search("无匹配");
+  expect(host.textContent).toContain("没有匹配的篇目");
+  await act(async () => button("昔涟").click());
+  expect(input.value).toBe("昔涟");
+  await act(async () => {
+    const select = host.querySelector("select")!;
+    select.value = "补录";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(input.value).toBe("");
+  expect(button("取消共读").getAttribute("aria-pressed")).toBe("true");
+  expect(setWorldStoryFocus).not.toHaveBeenCalled();
+});
+
+it("明确点选才写入私聊共读，翻页后仍可撤销，失败保留原状态", async () => {
+  const { setWorldStoryFocus } = withStory();
+  await render();
+  await act(async () => button("与昔涟共读").click());
+  expect(setWorldStoryFocus).toHaveBeenCalledExactlyOnceWith(1);
+  expect(host.textContent).toContain("不会自动发消息");
+  await act(async () => button("下一篇").click());
+  expect(button("与昔涟共读").getAttribute("aria-pressed")).toBe("false");
+  expect(setWorldStoryFocus).toHaveBeenCalledTimes(1);
+  setWorldStoryFocus.mockRejectedValueOnce(new Error("secret-path"));
+  await act(async () => button("取消共读").click());
+  expect(host.textContent).not.toContain("secret-path");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("共读设置未更改");
+  await act(async () => button("取消共读").click());
+  expect(setWorldStoryFocus).toHaveBeenLastCalledWith(null);
+  expect(button("取消共读")).toBeUndefined();
+});
+
+it("原文使用一基行号，保留空行，按视角证据定位且不执行其中的标签", async () => {
+  const { getWorldStoryPage } = withStory();
+  getWorldStoryPage.mockResolvedValue({ page: 48, text: "# 标题\r\n\r\n普通一行\r\n<img src=bad>\r\n第五行" });
+  await render();
+  await act(async () => button("下一篇").click());
+  expect(getWorldStoryPage).not.toHaveBeenCalled();
+  await act(async () => button("4–5").click());
+  expect(getWorldStoryPage).toHaveBeenCalledExactlyOnceWith(48);
+  const source = document.querySelector(".cy-story-source__text")!;
+  expect(source.querySelector("img")).toBeNull();
+  expect(source.children).toHaveLength(5);
+  expect([...source.querySelectorAll('[data-highlight="true"]')].map(node => node.textContent)).toEqual(["4<img src=bad>", "5第五行"]);
+});
+
+it("拒绝显示不匹配的原文，缺少共读接口时仍可读剧情", async () => {
+  const { getWorldStoryPage } = withStory();
+  Object.assign(window.companion, { setWorldStoryFocus: undefined });
+  getWorldStoryPage.mockResolvedValue({ page: 48, text: "错误页面内容" });
+  await render();
+  expect(button("与昔涟共读").disabled).toBe(true);
+  expect(host.textContent).toContain("第一段梗概");
+  await act(async () => button("查看原文").click());
+  expect(document.body.textContent).toContain("未找到与此篇匹配的本地原文");
+  expect(document.body.textContent).not.toContain("错误页面内容");
+});
+
+it("支持剧情接口的宿主缺少目录时不回退到虚构模拟，也不启动轮询", async () => {
+  vi.useFakeTimers();
+  const getWorldUpdate = vi.fn().mockResolvedValue({ view, cursor: "incomplete" });
+  Object.assign(window.companion, { getWorldUpdate, getWorldStoryPage: vi.fn() });
+  await render();
+  expect(host.querySelector('[role="switch"]')).toBeNull();
+  expect(host.textContent).not.toContain("续写");
+  await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+  expect(getWorldUpdate).toHaveBeenCalledTimes(1);
+  expect(getWorld).not.toHaveBeenCalled();
+});
 
 it("shows model availability separately from residents’ independent meals and allows a daily-generation toggle", async () => {
   await render();

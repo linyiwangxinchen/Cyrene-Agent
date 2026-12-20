@@ -13,6 +13,10 @@ void (async () => {
     if (message.type === "shutdown") { await core.close(); process.exit(0); }
     const sender = message.pageToken ? examSource(message.clientId, message.pageToken) : client(message.clientId);
     if (!sender) { process.send?.({ type: "response", requestId: message.requestId, error: "E_LEARN_EXAM_PAGE_FORBIDDEN" }); return; }
+    if (!message.pageToken && sender && typeof sender === "object") {
+      sender.securityContext = message.securityContext && typeof message.securityContext === "object"
+        && message.securityContext.kind === "web-owner" ? message.securityContext : undefined;
+    }
     if (message.pageToken && ![IPC.LEARN_EXAM_PAGE_GET, IPC.LEARN_EXAM_PAGE_SAVE_ANSWER, IPC.LEARN_EXAM_PAGE_SAVE_NAVIGATION, IPC.LEARN_EXAM_PAGE_SUBMIT, IPC.LEARN_EXAM_PAGE_RETRY].includes(message.channel)) { process.send?.({ type: "response", requestId: message.requestId, error: "E_LEARN_EXAM_PAGE_FORBIDDEN" }); return; }
     if (message.channel === IPC.AGUI_RUN || message.type === "dialog" || message.channel?.startsWith("web:browser-input")) touchActivity();
     try {

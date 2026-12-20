@@ -17,6 +17,7 @@ import { getAdapterForConfig } from "./vendors";
 import { resolveModelContextWindow } from "./vendors/model-output-bounds";
 import { buildCompactionContextUsageSnapshot } from "./context-usage";
 import type { ContextUsageSnapshot } from "../../shared/context-usage";
+import { DEFAULT_TRANSCRIPT_COMPACTION_TIMEOUT_MS } from "../../shared/timeout-types";
 import { createTranscriptCompactionRequiredError, getTranscriptCompactionDiagnostics } from "../../shared/transcript-compaction-error";
 export { TRANSCRIPT_COMPACTION_REQUIRED, createTranscriptCompactionRequiredError } from "../../shared/transcript-compaction-error";
 import {
@@ -24,6 +25,8 @@ import {
   findSafeCutPointForRetainedTokens,
   resolveCompactionRetainTokens,
 } from "./harness/compaction";
+
+export { DEFAULT_TRANSCRIPT_COMPACTION_TIMEOUT_MS };
 
 export interface ConversationCompactionRequest {
   conversationId: string;
@@ -101,7 +104,7 @@ export function createModelBackedConversationTranscriptCompactor(input: {
         }),
         { ...settings, contextWindowTokens: settings.contextWindowTokens ?? 256_000 },
         signal,
-        { timezone: input.getTimezone?.() },
+        { timezone: input.getTimezone?.(), recoverDraft: true },
       );
     },
   });
@@ -125,7 +128,7 @@ export class ConversationTranscriptCompactor {
     this.archive = options.archive ?? new ConversationTranscriptArchive(options.store);
     this.now = options.now ?? (() => Date.now());
     this.onPhase = options.onPhase;
-    this.timeoutMs = options.timeoutMs ?? 300_000;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TRANSCRIPT_COMPACTION_TIMEOUT_MS;
   }
 
   async compact(request: ConversationCompactionRequest): Promise<ConversationCompactionResult> {

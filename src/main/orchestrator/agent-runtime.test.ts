@@ -716,6 +716,104 @@ it.each([
   }
 },30_000);
 
+it("统一陪伴状态只接收记忆开启的本人私聊，关闭或撤回后不回写", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "cyrene-review-boundary-"));
+  electronMocks.userDataRoot = root;
+  try {
+    const store = getRelationshipStore();
+    await store.updatePreferences({innerLifeEnabled:true,paused:true,recordHistory:false,conversationContinuity:"off"});
+    mocks.onAgentRunFinished.mockResolvedValue({sticker:null});
+    const { createCompanionStateService } = await import("../companion/companion-state-service");
+    const service = createCompanionStateService(root);
+    const record = vi.spyOn(service, "recordConversationTurn");
+    const runtime = createAgentRuntime(createFullDeps({companionStateService: service, loadGeneralSettings: () => ({chatToolsEnabled:false}) as never}));
+    const text="我们聊点别的吧";
+    await runtime.onRunFinished({reply:"SYNTHETIC_GROUP_ANSWER",toolResults:[],terminal:{status:"success",externalEffectsMayContinue:false}}, "SYNTHETIC_GROUP_INPUT", {
+      source:"channel",channel:"qq",privateRelationshipContext:false,mode:"chat",conversationId:"synthetic-group",runId:"group-turn",userTurnId:"g1",assistantEntryId:"g2"
+    });
+    expect(record).not.toHaveBeenCalled();
+    const build = (memoryMode: "off" | "vector", userText = text) => runtime.buildOptions({
+      sessionId:"owner-new-chat",mode:"chat",executionMode:"chat",workspaceBindingSessionId:null,
+      privateRelationshipContext:true, memoryScope:"owner",
+      sessionModelSettings:{provider:"ChatGPT",model:"gpt-fixture",baseUrl:"http://127.0.0.1:1/v1",apiKey:"local-fixture",explicitTransport:"openai",memoryMode,modelRequestMaxRetries:0},
+      currentUser:{turnId:"owner-turn",text:userText,visibleContent:userText},
+      modelContext:{messages:[{role:"user",content:userText}],uncertainEffects:[],throughSeq:1}
+    });
+    const disabled = async (mode: "off" | "vector") => {
+      const {options} = await build(mode);
+      expect(options.soulRuntimeContext ?? "").not.toContain("[COMPANION_STATE]");
+      expect(options.companionStateForRun?.()).toBeUndefined();
+    };
+    await disabled("vector");
+    await store.updatePreferences({paused:false,recordHistory:true,conversationContinuity:"conversation"});
+    await disabled("off");
+    const {options} = await build("vector");
+    expect(options.companionStateForRun?.()).toBe(service);
+    expect(options.soulRuntimeContext).toContain("[COMPANION_STATE]");
+    expect(options.soulRuntimeContext).not.toContain("SYNTHETIC_GROUP");
+    expect((await build("vector", "只返回 JSON")).options.soulRuntimeContext ?? "").not.toContain("[COMPANION_STATE]");
+    const finish = (runId:string) => runtime.onRunFinished({reply:"SYNTHETIC_ANSWER",toolResults:[]}, "SYNTHETIC_INPUT", {
+      source:"desktop",mode:"chat",memoryScope:"owner",conversationId:"owner-new-chat",runId,userTurnId:"owner-turn",
+      companionStateForRun: options.companionStateForRun,
+    });
+    await finish("private");
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(record.mock.calls)).not.toContain("SYNTHETIC");
+    await store.updatePreferences({paused:true});
+    await store.updatePreferences({paused:false});
+    await finish("stale");
+    expect(record).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.restoreAllMocks();
+    await closeConversationDatabases();
+    electronMocks.userDataRoot="";
+    rmSync(root, {recursive:true,force:true});
+  }
+});
+
+it("Work 回复成功仍待验收，只有本会话的完整验收回执能关闭已授权的任务", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "cyrene-companion-delivery-"));
+  electronMocks.userDataRoot = root;
+  try {
+    const { createInMemoryCompanionStateService } = await import("../companion/companion-state-service");
+    const { projectConfirmedDelivery } = await import("../companion/companion-run");
+    const { createWorkContract } = await import("./harness/work-contract");
+    const { createWorkPhaseState } = await import("./harness/work-state-machine");
+    const { getHarnessRunStore } = await import("./harness/run-store");
+    const service = createInMemoryCompanionStateService();
+    const runs = getHarnessRunStore(root);
+    const ids = { conversationId: "session", runId: "work-1" };
+    const contract = createWorkContract({ ...ids, contractId: "c1", mode: "work", goal: "SYNTHETIC_PRIVATE_GOAL" });
+    const phase = { ...createWorkPhaseState(), phase: "reviewing" as const, revision: 4, reason: "delivery_confirmation_pending" };
+    await runs.create({ ...ids, workContract: contract, workPhase: phase });
+    await runs.markTerminal(ids.runId, "completed");
+    await getRelationshipStore().updatePreferences({ innerLifeEnabled: true, recordHistory: true, paused: false, conversationContinuity: "conversation" });
+    await service.recordWorkPhase({ runId: ids.runId, phase: phase.phase, revision: phase.revision });
+    const runtime = createAgentRuntime(createFullDeps({ companionStateService: service }));
+    mocks.onAgentRunFinished.mockResolvedValue({ sticker: null });
+    await runtime.onRunFinished({ reply: "已完成", toolResults: [], terminal: { status: "success", externalEffectsMayContinue: false } }, "请处理", {
+      ...ids, source: "desktop", mode: "work", memoryScope: "owner", userTurnId: "u1", companionStateForRun: () => service,
+    });
+    expect((await service.getSnapshot()).attention.unresolvedThreads).toHaveLength(1);
+    const receipt = await runs.confirmWorkDelivery({ ...ids, contractId: "c1", expectedRevision: contract.revision });
+    await projectConfirmedDelivery(service, { ...receipt, workEvidence: [] });
+    await projectConfirmedDelivery(service, { ...receipt, conversationId: "other" });
+    expect((await service.getSnapshot()).attention.unresolvedThreads).toHaveLength(1);
+    const unrelated = createInMemoryCompanionStateService();
+    await projectConfirmedDelivery(unrelated, receipt);
+    expect((await unrelated.getSnapshot()).revision).toBe(0);
+    await projectConfirmedDelivery(service, receipt);
+    const final = await service.getSnapshot();
+    expect(final.attention.unresolvedThreads).toHaveLength(0);
+    expect(final.desires).toContainEqual(expect.objectContaining({ id: "work:work-1", status: "satisfied" }));
+    expect(JSON.stringify(final)).not.toContain("SYNTHETIC_PRIVATE_GOAL");
+  } finally {
+    await closeConversationDatabases();
+    electronMocks.userDataRoot = "";
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 describe("AgentRuntime 暂存念头的会话边界", () => {
   let root: string;
   const localThought = "本地私聊留下的念头：刚刚整理好一张书签";
@@ -764,9 +862,10 @@ describe("AgentRuntime 暂存念头的会话边界", () => {
     return captured!.buildXilianLifeContext!(text);
   }
 
-  it("私聊可读本地生活和本会话念头，不携带其他私聊或停用的插件内容", async () => {
+  it("私聊保留本会话念头，排除旧世界模拟、其他私聊和停用的插件内容", async () => {
     const context = await lifeContext({ sessionId: "private-uuid-a", privateRelationshipContext: true });
-    expect(context).toContain(localThought);
+    expect(context).not.toContain(localThought);
+    expect(context).toContain("翁法罗斯 · 主线回忆");
     expect(context).toContain(privateThought);
     expect(context).not.toContain(otherThought);
     expect(context).not.toContain(pluginThought);

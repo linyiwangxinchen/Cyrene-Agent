@@ -303,6 +303,8 @@ export interface CompanionApi {
   getWorldHistory(query?: WorldHistoryQuery): Promise<WorldHistoryPage>;
   getWorldUpdate(cursor?: string): Promise<{ cursor: string; clock?: import("./amphoreus-world").AmphoreusClock; view?: XilianWorldView }>;
   getWorldArtifact(id: string): Promise<{ dataUrl: string } | null>;
+  getWorldStoryPage?(page: number): Promise<{ page: number; text: string } | null>;
+  setWorldStoryFocus?(page: number | null): Promise<void>;
   getWorldSuggestions(conversationId: string): Promise<CompanionWorldSuggestion[]>;
   suggestWorldAction(input: CompanionWorldSuggestionInput): Promise<CompanionWorldSuggestionResult>;
   withdrawWorldSuggestion(conversationId: string, actionId: string): Promise<CompanionWorldSuggestion | null>;

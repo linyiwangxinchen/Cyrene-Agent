@@ -5,6 +5,7 @@ import path from "node:path";
 import { RelationshipLogStore } from "./relationship-log-core";
 import { registerCompanionIpc } from "../persona/companion-ipc";
 import { IPC } from "../../shared/ipc-channels";
+import { createInMemoryCompanionStateService } from "../companion/companion-state-service";
 
 vi.mock("../channels/conversation-binding-store", () => ({
   isGroupBoundConversation: (id: string) => id === "group-mirror",
@@ -162,6 +163,27 @@ describe("companion lifecycle and transport", () => {
     expect((await store.snapshot()).revision).toBe(expectedRevision);
     await update({}, { type: "repair", expectedRevision, conversationId: "private-chat", note: "私人偏好" });
     expect(await store.buildContext("private-chat")).toContain("私人偏好");
+  });
+  it("projects followup and commitment IPC commands into unified attention", async () => {
+    const handlers = new Map<string, (...args: any[]) => unknown>();
+    const unified = createInMemoryCompanionStateService();
+    registerCompanionIpc({ handle: (id, fn) => { handlers.set(id, fn); }, on() {}, dispose() {}, removeHandler() {} }, store, undefined, unified);
+    let snapshot = await store.snapshot();
+    snapshot = await handlers.get(IPC.COMPANION_UPDATE)!({}, {
+      type: "followup_save", expectedRevision: snapshot.revision, conversationId: "private-chat", topic: "问问项目进展", nextEligibleAt: Date.now() + 60_000,
+    });
+    const followupId = snapshot.followups?.[0]?.id;
+    snapshot = await handlers.get(IPC.COMPANION_UPDATE)!({}, {
+      type: "commitment_save", expectedRevision: snapshot.revision, promise: "补充验收记录", conversationId: "private-chat",
+    });
+    const state = await unified.getSnapshot();
+    expect(state.attention.unresolvedThreads).toContainEqual(expect.objectContaining({ id: followupId, summary: "跟进" }));
+    expect(state.attention.pendingCommitments).toContainEqual(expect.objectContaining({ id: snapshot.commitments?.[0]?.id, summary: "承诺" }));
+    expect(JSON.stringify([state, await unified.rebuild()])).not.toMatch(/问问项目进展|补充验收记录/);
+    const result = await handlers.get(IPC.COMPANION_GET)!();
+    expect(result.followups?.[0]?.topic).toBe("问问项目进展");
+    expect(result.commitments?.[0]?.promise).toBe("补充验收记录");
+    expect(result.unifiedState).toEqual({ revision: state.revision });
   });
   it("routes explicit narrative retries without toggling or accepting malformed retry commands", () => {
     const handlers = new Map<string, (...args: any[]) => unknown>();

@@ -17,7 +17,7 @@ import type { UiTheme } from "../shared/ui-theme";
 import type { PluginPanelApi } from "../shared/plugin-management";
 import type { ReasoningPreference } from "../shared/reasoning";
 import type { ActiveWorkspaceRun, AguiCancelTarget, AguiRunAck } from "../shared/run-terminal";
-import type { ReviewSnapshot, ReviewRestoreOutcome } from "../shared/review-types";
+import type { MessageReview, ReviewSnapshot, ReviewRestoreOutcome, WorkDeliveryConfirmation } from "../shared/review-types";
 import type { WorkspaceListResult, WorkspaceReadResult } from "../shared/workspace-files-types";
 import type { OpenInAppListResult, OpenInAppOpenResult } from "../shared/open-in-app-types";
 import type { NewsApi, NewsPayload } from "../shared/news-types";
@@ -952,6 +952,10 @@ contextBridge.exposeInMainWorld("learnExam", learnExamApi);
 // Review 快照：获取指定 Run 的不可变文件变更审查数据
 const reviewApi = {
   get: (runId: string) => ipcRenderer.invoke(IPC.REVIEW_GET, runId) as Promise<ReviewSnapshot | null>,
+  getMessageReview: (runId: string, conversationId: string) =>
+    ipcRenderer.invoke(IPC.REVIEW_GET, runId, conversationId) as Promise<MessageReview | null>,
+  confirmDelivery: (input: WorkDeliveryConfirmation) =>
+    ipcRenderer.invoke(IPC.REVIEW_CONFIRM_DELIVERY, input) as Promise<{ ok: boolean }>,
   // 把本次 Run 修改过的文件恢复到运行前状态（基于 before/ 基线）
   restore: (runId: string) => ipcRenderer.invoke(IPC.REVIEW_RESTORE, runId) as Promise<ReviewRestoreOutcome>,
 };
@@ -1118,6 +1122,8 @@ const companionApi: import("../shared/companion").CompanionApi = {
   getWorldHistory: (query) => ipcRenderer.invoke(IPC.COMPANION_WORLD_HISTORY, query),
   getWorldUpdate: (cursor) => ipcRenderer.invoke(IPC.COMPANION_WORLD_UPDATE, cursor),
   getWorldArtifact: (id) => ipcRenderer.invoke(IPC.COMPANION_WORLD_ARTIFACT, id),
+  getWorldStoryPage: (page) => ipcRenderer.invoke(IPC.COMPANION_WORLD_STORY_PAGE, page),
+  setWorldStoryFocus: (page) => ipcRenderer.invoke(IPC.COMPANION_WORLD_STORY_FOCUS, page),
   getWorldSuggestions: (conversationId) => ipcRenderer.invoke(IPC.COMPANION_WORLD_SUGGESTIONS_GET, conversationId),
   suggestWorldAction: (input) => ipcRenderer.invoke(IPC.COMPANION_WORLD_SUGGESTION_ADD, input),
   withdrawWorldSuggestion: (conversationId, actionId) => ipcRenderer.invoke(IPC.COMPANION_WORLD_SUGGESTION_WITHDRAW, conversationId, actionId),

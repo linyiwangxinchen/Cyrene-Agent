@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { amphoreusView, createAmphoreusState } from "../amphoreus-world/engine";
+import { laterProjectResult, projectContent, projectRevisit } from "../amphoreus-world/personal-projects";
 import type { AmphoreusView, WorldSemanticChange } from "../../shared/amphoreus-world";
 import type { CompanionLifeState } from "./companion-life";
-import { boredomInitiativeOpportunity, relatedConversationOpportunity, worldInitiativeOpportunities } from "./world-initiative";
+import { boredomInitiativeOpportunity, relatedConversationOpportunity, worldInitiativeContext, worldInitiativeOpportunities } from "./world-initiative";
 
 const NOW = Date.UTC(2026, 10, 17, 2);
 const hour = 3_600_000;
@@ -23,6 +24,33 @@ function life(patch: Partial<CompanionLifeState> = {}): CompanionLifeState {
 }
 
 describe("world facts become initiative opportunities", () => {
+  it("replaces a wish across local midnight only once the follow-up and the original page are both known", () => {
+    const view = world(), self = view.personal!;
+    const goalId = "cyrene:personal:0", endsAt = Date.UTC(2026, 10, 17, 15);
+    const { artifact, outcome } = laterProjectResult({id:goalId, cycle:2}, 2)!;
+    const page = { id:"amphoreus:personal:page", residentId:"cyrene", title:"手记", stage:"试写", activity:"study" as const,
+      intent:"写一行字", locationId:"okhema", goalId, status:"completed" as const, origin:"local" as const, version:2,
+      startsAt:endsAt-hour, endsAt, resolvedAt:endsAt, artifact, outcome, artifactDetail:projectContent(goalId,artifact,outcome) };
+    self.actions.push(page);
+    known(view,{id:"first",eventId:page.id,kind:"routine",version:2,text:outcome,knownAt:endsAt,occurredAt:endsAt});
+    self.experiences.at(-1)!.sourceVersion=2;
+    const first=worldInitiativeOpportunities(view, endsAt)[0];
+    const thought=worldInitiativeContext(view,first,endsAt);
+    expect(thought).toContain("第二天");
+    expect(thought).not.toMatch(/早安|昨天的我赢/);
+    const now=endsAt+3*hour;
+    const later = projectRevisit(page)!;
+    self.actions.push({...page,id:"amphoreus:personal:later",startsAt:now-hour,endsAt:now,resolvedAt:now,
+      revisited:{actionId:page.id,version:2},artifact:undefined,artifactDetail:undefined,outcome:later.outcome});
+    known(view,{id:"next",eventId:"amphoreus:personal:later",kind:"routine",version:2,text:later.outcome,knownAt:now,occurredAt:now});
+    self.experiences.at(-1)!.sourceVersion=2;
+    expect(worldInitiativeContext(view,first,now)).toBeUndefined();
+    const next=worldInitiativeOpportunities(view,now)[0];
+    expect(worldInitiativeContext(view,next,now)).toContain(later.thought);
+    self.experiences=self.experiences.filter(m=>m.eventId!==page.id);
+    expect(worldInitiativeContext(view,next,now)).toBeUndefined();
+  });
+
   it("uses only personally known committed changes, without inventing facts from future plans or the observer panel", () => {
     const view = world();
     view.events.push({ id: "future", date: "2026-11-17", startsAt: NOW + hour, endsAt: NOW + 2 * hour,

@@ -48,7 +48,7 @@ import { COMPANION_PRESENCE_SOURCE, companionPresenceOpportunity } from "./compa
 import { REPLY_FOLLOWUP_SOURCE, replyFollowupOpportunity } from "./reply-followup";
 import { CONTINUITY_SOURCE, continuityOpportunity, mayRecallThread, type ContinuityHistory } from "./continuity-opportunity";
 import { InitiativeOpportunityStore, type InitiativeOpportunityInput } from "./initiative-opportunities";
-import { worldInitiativeOpportunities, boredomInitiativeOpportunity, relatedConversationOpportunity } from "./world-initiative";
+import { worldInitiativeContext, worldInitiativeOpportunities, boredomInitiativeOpportunity, relatedConversationOpportunity } from "./world-initiative";
 import type { ProactiveCandidate, ProactiveCommitIntent, ProactiveEvaluationStatus, ProactiveRuntimeSnapshot, ProactiveDeliveryContext } from "./proactive-types";
 import { getSharedXilianWorldStore, type XilianWorldStore } from "../xilian-world/world-store";
 import type { ChatMessage } from "../../shared/chat-types";
@@ -68,12 +68,17 @@ import { buildXilianLifeSnapshot, buildXilianSelfiePrompt } from "../xilian-worl
 import { listXilianReferenceImages } from "../persona/xilian-reference-images";
 import { getSharedSelfieLog, normalizeSelfieFrequency, relationshipAllowsSelfie } from "../persona/xilian-selfie-moments";
 import { generateProactiveSelfie, SELFIE_CAPTION_NOTE, SELFIE_SOURCE, selfieOpportunity, selfieSlot } from "./proactive-selfie";
+import { bindCompanionRun } from "../companion/companion-run";
+import { initiativePreference, projectOpportunity, reconcileInitiatives } from "./companion-initiative";
+import type { CompanionStateSnapshot } from "../companion/companion-state-types";
+import type { CompanionStateService } from "../companion/companion-state-service";
 
 export interface ProactiveLifecycleOptions {
   loadGeneralSettings: () => GeneralSettings;
   conversationJournal: ConversationJournalService;
   /** What she remembers about the person in a conversation (chat social atoms). */
   listPersonMemory?: (conversationId: string, now: number, scope: string) => SocialAtom[];
+  companionStateService?: CompanionStateService;
 }
 
 export interface ProactiveLifecycle {
@@ -107,6 +112,39 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
   const lifeStore: CompanionLifeStore = createCompanionLifeStore(path.join(app.getPath("userData"), "companion-life.json"));
   const initiativeStore = new InitiativeOpportunityStore(path.join(app.getPath("userData"), "initiative-opportunities.json"));
   const worldStore: XilianWorldStore = getSharedXilianWorldStore(path.join(app.getPath("userData"), "xilian-world.json"));
+  const companionStateService = options.companionStateService;
+  const bindLocalCompanion = async () => {
+    if (!companionStateService || options.loadGeneralSettings().proactiveDeliveryTarget !== "local"
+      || normalizeMemoryMode(loadModelSettings().memoryMode) === "off") return;
+    const current = await bindCompanionRun(companionStateService, getMemoryModeVersion());
+    if (current) return () => options.loadGeneralSettings().proactiveDeliveryTarget === "local" ? current() : undefined;
+  };
+  const bestEffortCompanionState = (label: string, task: (service: CompanionStateService) => Promise<unknown>) => {
+    if (!companionStateService) return;
+    void bindLocalCompanion().then(current => {
+      const service = current?.();
+      if (service) return task(service);
+    }).catch(() => console.warn(`[CompanionState] ${label} update failed`));
+  };
+  const syncWorldState = (state: XilianWorldState) => {
+    if (!companionStateService) return;
+    const dataRevision = typeof worldStore.readDataSnapshot === "function" ? worldStore.readDataSnapshot().revision : state.revision;
+    if (!Number.isSafeInteger(dataRevision)) return;
+    bestEffortCompanionState("world", service => service.recordWorld({
+      sourceRevision: dataRevision,
+      timeBlock: state.currentActivity?.slotId,
+      activeIdeaIds: state.goals.filter(goal => goal.stage === "active").map(goal => goal.id),
+      correlationId: `world:${dataRevision}`,
+    }));
+  };
+  const projectDecision = (candidate: ProactiveCandidate) => {
+    const id = candidate.opportunityId;
+    if (!id) return;
+    bestEffortCompanionState("initiative outcome", async service => {
+      const entry = initiativeStore.find(id);
+      if (entry) await projectOpportunity(service, entry);
+    });
+  };
   const amphoreus = createAmphoreusRuntime(worldStore);
   const recapSettings = () => resolveSessionModelSettings(loadModelSettings(), {});
   const recaps = createDailyRecaps({
@@ -136,6 +174,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
   let generationShares: {
     history: ProactiveHistoryTurn[]; ordinary: ProactiveHistoryTurn[]; worldShare: boolean; careStale?: boolean;
     continuityCandidate?: ProactiveCandidate;
+    worldOpportunity?: InitiativeOpportunityInput;
     /** Material for the compose step, frozen with the decision prompt. */
     compose?: { candidate: ProactiveCandidate; epoch: number; direction: string; persona: string; personMemory: string; history: ProactiveHistoryTurn[]; timezone: string; replyBurden?: ProactiveCandidate["replyBurden"]; replyFollowup?: boolean; bilibiliVideo?: BilibiliVideoEvidence; sourceContext?: string };
     /** 主动自拍：先生成图片，再写配文。 */
@@ -215,8 +254,9 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
     if ((opportunity.source === REPLY_FOLLOWUP_SOURCE || opportunity.source === CONTINUITY_SOURCE)
       && (!opportunity.conversationId || isGroupBoundConversation(opportunity.conversationId))) return "followup_private_chat_required";
     if (opportunity.source === "amphoreus") {
-      const personal = worldStore.worldView().amphoreus?.personal;
-      if (!personal?.changes.some(change => change.eventId === opportunity.sourceEventId && String(change.version) === String(opportunity.evidenceVersion))) return "world_source_changed";
+      if (Boolean(opportunity.conversationId) !== (target !== "local")) return "opportunity_recipient_changed";
+      if (opportunity.summary !== candidate.momentSummary
+        || !worldInitiativeContext(worldStore.worldView().amphoreus, opportunity, Date.now())) return "world_source_changed";
     }
     if (opportunity.source === SELFIE_SOURCE) {
       if (!opportunity.conversationId || isGroupBoundConversation(opportunity.conversationId)) return "selfie_private_chat_required";
@@ -262,19 +302,28 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
   }
 
   async function getProactiveHistories(recipient?: RecentProactiveChannelRecipient, target: ProactiveDeliveryTarget = "local") {
+    // A local turn in a conversation shared with a group is still shared history.
+    // Discard it before building the prompt, including the proactive examples.
+    async function privateMessages(id: string) {
+      if (target !== "local" && !recipient?.recipientScope) return;
+      const { messages } = await conversationJournal.readProjection(id);
+      if (isGroupBoundConversation(id) || messages.some(message => message.channelSource?.chatType === "group")) return;
+      return target === "local" ? messages.filter(message => !message.channelSource)
+        : messages.filter(message => message.channelSource?.channel === target
+          && message.channelSource.chatType === "private" && message.channelSource.recipientScope === recipient?.recipientScope);
+    }
     if (recipient) {
       const conversationId = recipient.conversationId ?? recipient.sessionId;
-      const { messages } = await conversationJournal.readProjection(conversationId);
-      const scopedMessages = target === "local" ? messages.filter(message => !message.channelSource)
-        : messages.filter(message => !!recipient.recipientScope && message.channelSource?.channel === target
-          && message.channelSource.chatType === "private" && message.channelSource.recipientScope === recipient.recipientScope);
+      const local = target === "local" ? await chatsStore.getSessionRecord(conversationId) : null;
+      const eligible = target !== "local" || local?.mode === "chat" && !local.purpose;
+      const history = eligible ? await privateMessages(conversationId) : undefined;
+      const scopedMessages = history ?? [];
       return {
         visibleUserIds: scopedMessages.filter(m=>m.role === "user").slice(-500).map(m=>m.id),
         ordinary: toProactiveHistory(scopedMessages.filter(message => !isProactiveMessage(message))),
         proactive: toProactiveHistory(scopedMessages.filter(isProactiveMessage)),
-        careAllowed: (target === "local" || !!recipient.recipientScope)
-          && !isGroupBoundConversation(conversationId) && !messages.some(message => message.channelSource?.chatType === "group"),
-        conversationId,
+        careAllowed: !!history,
+        ...(history ? { conversationId } : {}),
       };
     }
     // Read the session index once so both projections come from the same
@@ -282,23 +331,24 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
     // ordinary session is the current conversation and the proactive session
     // remains the singleton dedicated history.
     const sessions = await chatsStore.listSessions();
-    const ordinaryMeta = sessions.find(session => !session.purpose && session.mode === "chat" && !isGroupBoundConversation(session.id))
-      ?? sessions.find((session) => session.purpose !== "proactive-chat");
-    const proactiveMeta = sessions.find((session) => session.purpose === "proactive-chat");
-    const [ordinaryProjection, proactiveProjection] = await Promise.all([
-      ordinaryMeta ? conversationJournal.readProjection(ordinaryMeta.id) : Promise.resolve(null),
-      proactiveMeta ? conversationJournal.readProjection(proactiveMeta.id) : Promise.resolve(null),
+    const ordinaryMeta = sessions.find(session => !session.purpose && session.mode === "chat" && !isGroupBoundConversation(session.id));
+    // A dedicated proactive history may have only a purpose on older hosts.
+    // It can rule out repeated drafts, but cannot supply an ordinary user turn.
+    const proactiveMeta = sessions.find(session => session.purpose === "proactive-chat"
+      && (session.mode === undefined || session.mode === "chat"));
+    const [ordinary, proactive] = await Promise.all([
+      ordinaryMeta && privateMessages(ordinaryMeta.id),
+      proactiveMeta && privateMessages(proactiveMeta.id),
     ]);
     return {
-      visibleUserIds: (ordinaryProjection?.messages ?? []).filter(m=>!m.channelSource && m.role === "user").slice(-500).map(m=>m.id),
-      ordinary: toProactiveHistory(ordinaryProjection?.messages.filter(message => !message.channelSource && !isProactiveMessage(message)) ?? []),
+      visibleUserIds: (ordinary ?? []).filter(m=>m.role === "user").slice(-500).map(m=>m.id),
+      ordinary: toProactiveHistory(ordinary?.filter(message => !isProactiveMessage(message)) ?? []),
       proactive: toProactiveHistory([
-        ...(ordinaryProjection?.messages.filter(message => !message.channelSource && isProactiveMessage(message)) ?? []),
-        ...(proactiveProjection?.messages ?? []),
+        ...(ordinary?.filter(isProactiveMessage) ?? []),
+        ...(proactive ?? []),
       ].sort((a, b) => a.at - b.at)),
-      careAllowed: !!ordinaryMeta && !ordinaryMeta.purpose && ordinaryMeta.mode === "chat" && !isGroupBoundConversation(ordinaryMeta.id)
-        && !ordinaryProjection?.messages.some(message => message.channelSource?.chatType === "group"),
-      ...(ordinaryMeta ? { conversationId: ordinaryMeta.id } : {}),
+      careAllowed: !!ordinary,
+      ...(ordinaryMeta && ordinary ? { conversationId: ordinaryMeta.id } : {}),
     };
   }
 
@@ -318,26 +368,32 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
   }
 
   async function hasCurrentReplyFollowupSource(candidate: ProactiveCandidate, target: ProactiveDeliveryTarget, replayIntentId?: string): Promise<boolean> {
-    if (candidate.sceneId !== REPLY_FOLLOWUP_SOURCE && candidate.sceneId !== CONTINUITY_SOURCE) return true;
+    const source = candidate.sceneId.startsWith("connection:") ? "shared_interest" : candidate.sceneId;
+    if (source !== REPLY_FOLLOWUP_SOURCE && source !== CONTINUITY_SOURCE && source !== "shared_interest") return true;
     const opportunity = candidate.opportunityId ? initiativeStore.find(candidate.opportunityId) : undefined;
-    if (opportunity?.source !== candidate.sceneId || !opportunity.conversationId) return false;
-    if (target === "local") {
-      const session = await chatsStore.getSessionRecord(opportunity.conversationId);
-      if (!session || session.mode !== "chat" || session.purpose) return false;
-    }
+    if (opportunity?.source !== source || !opportunity.conversationId) return false;
     const route = target === "local" ? null : getProactiveChannelAvailability(target, channelManager);
     if (route && !route.available) return false;
     const recipient = route?.available ? route.recipient
       : { conversationId: opportunity.conversationId, sessionId: opportunity.conversationId, targetId: "", updatedAt: 0 };
     const histories = await getProactiveHistories(recipient, target);
+    if (!histories.careAllowed || histories.conversationId !== opportunity.conversationId) return false;
+    if (source === "shared_interest") {
+      const lastUser = histories.ordinary.filter(turn => turn.role === "user").at(-1);
+      const current = relatedConversationOpportunity(worldStore.worldView().amphoreus, lastUser, Date.now(), histories.conversationId);
+      return current?.sceneId === candidate.sceneId && current.sourceEventId === opportunity.sourceEventId
+        && current.sourceEventId === candidate.sourceEventId && current.evidenceVersion === opportunity.evidenceVersion
+        && String(current.evidenceVersion) === candidate.evidenceVersion
+        && current.summary === opportunity.summary && current.summary === candidate.momentSummary;
+    }
     if (opportunity.source === CONTINUITY_SOURCE) {
-      if (histories.conversationId !== opportunity.conversationId || loadProactiveState().unansweredCount > 0) return false;
+      if (loadProactiveState().unansweredCount > 0) return false;
       const thread = await readConversationThread(histories, target, route?.available ? route.recipient : undefined,
         Date.now(), resolveChatContextTimezone(loadUserProfile().timezone), replayIntentId);
       return thread?.opportunity.sourceEventId === opportunity.sourceEventId;
     }
-    const current = histories.careAllowed ? replyFollowupOpportunity(histories.ordinary, histories.proactive,
-      histories.conversationId, { now: Date.now(), density: normalizeProactiveDensity(options.loadGeneralSettings().proactiveDensity) }, replayIntentId) : undefined;
+    const current = replyFollowupOpportunity(histories.ordinary, histories.proactive,
+      histories.conversationId, { now: Date.now(), density: normalizeProactiveDensity(options.loadGeneralSettings().proactiveDensity) }, replayIntentId);
     return current?.sourceEventId === opportunity.sourceEventId;
   }
 
@@ -477,7 +533,15 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
       if (!thread || initiative.sourceEventId !== thread.opportunity.sourceEventId) generationShares.careStale = true;
     }
     const presence = initiative?.source === COMPANION_PRESENCE_SOURCE;
-    const sourceContext = presence ? undefined : thread?.context ?? moment?.summary ?? candidate.momentSummary;
+    const sourceContext = initiative?.source === "amphoreus"
+      ? worldInitiativeContext(worldStore.worldView().amphoreus, initiative, snapshot.now)
+      : presence ? undefined : thread?.context ?? moment?.summary ?? candidate.momentSummary;
+    if (initiative?.source === "amphoreus") {
+      generationShares.worldOpportunity = initiative;
+      if (!sourceContext) generationShares.careStale = true;
+    }
+    if (initiative && ["amphoreus", "shared_interest", "inner_life"].includes(initiative.source)
+      && (!companion.relationship.innerLifeEnabled || !companion.relationship.proactiveLifeEnabled)) generationShares.careStale = true;
     const cue = presence && histories.careAllowed ? openingCue({
       ...histories, now: snapshot.now, localHour: snapshot.localHour, unanswered: state.unansweredCount,
       questionsToday: state.dailyMessageDate === snapshot.localDate ? state.dailyQuestionCount ?? 0 : 0,
@@ -652,9 +716,17 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
           ...(result.reason ? { error: result.reason } : {}),
           now,
         });
+        bestEffortCompanionState("moment delivery review", service => service.recordMoment({
+          momentId: input.candidate.momentId!,
+          status: reviewStatus,
+          correlationId: `moment:${input.candidate.momentId}:${reviewStatus}:${input.intentId ?? now}`,
+        }));
         return;
       }
       if (result.kind === "committed" && lifeStore.consume(input.candidate.momentId, "consumed", { now, dateKey: lifeDateKey(now) })) {
+        bestEffortCompanionState("moment consumed", service => service.recordMoment({
+          momentId: input.candidate.momentId!, status: "consumed", correlationId: `moment:${input.candidate.momentId}:consumed:${input.intentId ?? now}`,
+        }));
         void recordCompanionEvent({
           eventId: `moment-shared:${input.candidate.momentId}`,
           kind: "moment_shared",
@@ -863,10 +935,13 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
       validateCandidate: validateInitiative,
       beforeModel: candidate => !candidate.opportunityId || initiativeStore.markAttempt(candidate.opportunityId, Date.now(), lifeDateKey(Date.now()), Math.min(60, Math.max(8, (options.loadGeneralSettings().proactiveDailyLimit ?? DEFAULT_PROACTIVE_DAILY_LIMIT) * 2 + 4))),
       onOpportunityDecision: (candidate, decision, input) => {
-        if (candidate.opportunityId) initiativeStore.resolve(candidate.opportunityId, decision, input);
+        if (candidate.opportunityId && initiativeStore.resolve(candidate.opportunityId, decision, input)) projectDecision(candidate);
       },
       onGenerationFailed: (candidate, now, reason) => {
-        if (candidate.opportunityId) initiativeStore.retryGeneration(candidate.opportunityId, now, reason);
+        if (candidate.opportunityId) {
+          initiativeStore.retryGeneration(candidate.opportunityId, now, reason);
+          projectDecision(candidate);
+        }
       },
       buildMessages: async (candidate) => buildProactiveAgentMessages(candidate),
       runModel: async (messages, deliveryTarget) => {
@@ -879,10 +954,18 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
         // Resolve the delivery conversation, not whichever ordinary chat is open.
         // Use the route frozen by the service before building messages.
         const target = deliveryTarget ?? options.loadGeneralSettings().proactiveDeliveryTarget;
-        const changedContextReason = () => deliveryContextChanged(generationDeliveryContext, target)
-          ? "delivery_context_changed" as const : memorySettingsChanged() ? "memory_settings_changed" as const : undefined;
-        const initialContextChange = changedContextReason();
-        if (initialContextChange) return { kind: "drop", reason: initialContextChange };
+        const changedContextReason = async () => {
+          const candidate = generationShares.compose?.candidate;
+          const association = candidate?.sceneId.startsWith("connection:");
+          if (candidate && association && !await hasCurrentReplyFollowupSource(candidate, target)) return "source_no_longer_current" as const;
+          if (deliveryContextChanged(generationDeliveryContext, target)) return "delivery_context_changed" as const;
+          if (memorySettingsChanged()) return "memory_settings_changed" as const;
+          const selected = generationShares.worldOpportunity;
+          if ((selected || association) && getRelationshipStore().getControls().revision !== generationRelationshipRevision)
+            return "source_no_longer_current" as const;
+          if (selected && worldInitiativeContext(worldStore.worldView().amphoreus, selected, Date.now()) !== generationShares.compose?.sourceContext)
+            return "source_no_longer_current" as const;
+        };
         const sessionId = target === "local"
           ? generationDeliveryContext?.conversationId ?? (await chatsStore.listSessions()).find((session) => session.purpose === "proactive-chat")?.id
           : undefined;
@@ -890,6 +973,8 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
         // Their channel:<...> history IDs are not desktop Chat records, and
         // sharing desktop history does not currently inherit its model binding.
         const session = sessionId ? await chatsStore.getSessionRecord(sessionId) : null;
+        const initialContextChange = await changedContextReason();
+        if (initialContextChange) return { kind: "drop", reason: initialContextChange };
         if (sessionId && !session) return { kind: "error", reason: "session_unavailable" };
         // A not-yet-created local proactive conversation follows Chat's default
         // profile chain without creating a session just to generate a candidate.
@@ -913,7 +998,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
         const decision = await runProactiveModel({ settings: vendorSettings, messages, timeoutMs });
         const compose = generationShares.compose;
         if (decision.kind !== "send" || !compose) return decision;
-        const plannedContextChange = changedContextReason();
+        const plannedContextChange = await changedContextReason();
         if (plannedContextChange) return { kind: "drop", reason: plannedContextChange };
         const video = compose.bilibiliVideo;
         const plan = video ? bilibiliShareProse(decision.text) : decision.text;
@@ -951,7 +1036,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
           if (generationShares.continuityCandidate && !attempt && !await hasCurrentReplyFollowupSource(generationShares.continuityCandidate, target))
             return { kind: "drop", reason: "source_no_longer_current" };
           if (!await frozenExpressionIsCurrent(generationDeliveryContext, target)) return { kind: "drop", reason: "expression_source_changed" };
-          const composingContextChange = changedContextReason();
+          const composingContextChange = await changedContextReason();
           if (composingContextChange) return { kind: "drop", reason: composingContextChange };
           if (loadProactiveState().proactiveEpoch !== compose.epoch) return { kind: "drop", reason: "source_no_longer_current" };
           const result = await runProactiveModel({
@@ -970,7 +1055,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
           });
           if (result.kind === "invalid") return { kind: "error", reason: `compose_${result.reason}` };
           if (result.kind !== "send") return result;
-          const composedContextChange = changedContextReason();
+          const composedContextChange = await changedContextReason();
           if (composedContextChange) return { kind: "drop", reason: composedContextChange };
           const prose = video ? bilibiliShareProse(result.text) : result.text;
           if (!prose) return { kind: "drop", reason: "empty_message" };
@@ -1043,7 +1128,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
       onSuppressed: snapshot => initiativeStore.suspend(snapshot.now),
       getPendingCandidate: () => loadProactiveState().pendingCommitIntent?.candidate,
       onCandidateSuppressed: candidate => {
-        if (candidate.opportunityId) initiativeStore.resolve(candidate.opportunityId, "hold", { now: Date.now(), resumeOn: "user_message" });
+        if (candidate.opportunityId && initiativeStore.resolve(candidate.opportunityId, "hold", { now: Date.now(), resumeOn: "user_message" })) projectDecision(candidate);
       },
       evaluateCandidate: (c) => service.evaluateCandidate(c),
       getRuntimeSnapshot: getProactiveRuntimeSnapshot,
@@ -1092,11 +1177,23 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
             occurredAt: ctx.now, expiresAt: ctx.now + 24 * 3_600_000, strengthPerHour: 2, decayPerHour: 0.1,
             replyBurden: "question", ...item });
         }
-        worldStore.advance({ now: ctx.now, timezone: ctx.timezone });
+        syncWorldState(worldStore.advance({ now: ctx.now, timezone: ctx.timezone }));
         const world = worldStore.worldView().amphoreus;
         const personal = world?.personal;
         const lifeState = lifeStore.refreshState({ now: ctx.now, dateKey: ctx.localDate,
           ...(personal ? { energy: personal.energy, activity: personal.currentActivity?.activity === "rest" && personal.energy >= 55 ? "idle" : personal.currentActivity?.activity } : {}) });
+        let current: Awaited<ReturnType<typeof bindLocalCompanion>>;
+        let state: CompanionStateSnapshot | undefined;
+        if (companionStateService && companion.relationship.proactiveLifeEnabled && target === "local") {
+          try {
+            current = await bindLocalCompanion();
+            state = await current?.()?.advance({
+              now: ctx.now, life: lifeState, currentActivity: personal?.currentActivity?.activity, reason: "initiative_evaluation",
+            });
+          } catch {
+            console.warn("[CompanionState] initiative context unavailable");
+          }
+        }
         if (!companion.relationship.paused && companion.relationship.proactiveLifeEnabled) {
           if (route === null || route.available) {
             const histories = await getProactiveHistories(route?.available ? route.recipient : undefined, target);
@@ -1148,7 +1245,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
                 if (selfie) opportunities.push(selfie);
               }
             }
-            if (companion.relationship.innerLifeEnabled && histories.conversationId) {
+            if (companion.relationship.innerLifeEnabled && histories.careAllowed && histories.conversationId) {
               const association = relatedConversationOpportunity(world, lastUser, ctx.now, histories.conversationId);
               if (association) opportunities.push(association);
             }
@@ -1178,10 +1275,21 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
           const decision = canStartProactiveGeneration(ctx.snapshot, ctx.state, initiativeCandidate(opportunity));
           return decision.allowed ? undefined : decision.reason;
         };
-        const selected = initiativeStore.select({ now: ctx.now, opportunities,
+        const { selected, entries } = initiativeStore.evaluate({ now: ctx.now, opportunities,
+          ...(state && current?.() ? { preference: initiativePreference(state, ctx.now) } : {}),
           density: normalizeProactiveDensity(settings.proactiveDensity), dayKey: ctx.localDate,
           dailyAttemptLimit: Math.min(60, Math.max(8, (settings.proactiveDailyLimit ?? DEFAULT_PROACTIVE_DAILY_LIMIT) * 2 + 4)),
           eligible: opportunity => !blockReason(opportunity) });
+        if (state && current) {
+          await reconcileInitiatives(current, state, entries, selected)
+            .catch(() => console.warn("[CompanionState] initiative reconciliation failed"));
+          if (selected) {
+            await current()?.recordInitiativeDecision({
+              opportunityId: selected.key, decision: "allow", reason: "selected",
+              correlationId: `initiative:${selected.key}:${selected.lastSelectedAt}:selected`,
+            }).catch(() => console.warn("[CompanionState] initiative decision failed"));
+          }
+        }
         const blockers = opportunities.map(blockReason);
         noCandidateReason = route && !route.available ? route.reason
           : blockers.length && blockers.every(Boolean) ? blockers[0]
@@ -1221,7 +1329,9 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
       const now = input.now ?? Date.now();
       const timezone = input.timezone ?? resolveChatContextTimezone(loadUserProfile().timezone);
       const lifeState = lifeStore.getState({ now, dateKey: lifeDateKey(now) });
-      return worldStore.advance({ now, timezone, companion: { energy: lifeState.energy, curiosity: lifeState.curiosity, boredom: lifeState.boredom } });
+      const state = worldStore.advance({ now, timezone, companion: { energy: lifeState.energy, curiosity: lifeState.curiosity, boredom: lifeState.boredom } });
+      syncWorldState(state);
+      return state;
     },
     queryWorldTimeline: (input = {}) => worldStore.queryTimeline(input),
     getWorldView: (input = {}) => {
@@ -1229,7 +1339,9 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
         const now = input.now ?? Date.now();
         const timezone = input.timezone ?? resolveChatContextTimezone(loadUserProfile().timezone);
         const lifeState = lifeStore.getState({ now, dateKey: lifeDateKey(now) });
-        return worldStore.advance({ now, timezone, companion: { energy: lifeState.energy, curiosity: lifeState.curiosity, boredom: lifeState.boredom } });
+        const state = worldStore.advance({ now, timezone, companion: { energy: lifeState.energy, curiosity: lifeState.curiosity, boredom: lifeState.boredom } });
+        syncWorldState(state);
+        return state;
       })();
       return worldStore.worldView({ dateKey: state.worldDate, limit: input.limit ?? 80 });
     },
@@ -1249,10 +1361,22 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
         ...(diagnostics.failureReason ? { failureReason: diagnostics.failureReason } : {}),
       };
     },
-    enqueueCompanionMoment: (moment) => lifeStore.enqueue(moment),
+    enqueueCompanionMoment: (moment) => {
+      const saved = lifeStore.enqueue(moment);
+      bestEffortCompanionState("moment", service => service.recordMoment({ momentId: saved.id, status: "pending", correlationId: `moment:${saved.id}:pending` }));
+      return saved;
+    },
     observeCompanionActivity: (kind) => {
       const now = Date.now();
       lifeStore.observeInteraction({ kind, now, dateKey: lifeDateKey(now) });
+      bestEffortCompanionState("life episode", service => service.recordEpisode({
+        id: `activity:${kind}:${lifeDateKey(now)}`,
+        kind: "world",
+        summary: `昔涟的生活活动：${kind}`,
+        salience: 0.35,
+        source: "companion-life",
+        correlationId: `activity:${kind}:${lifeDateKey(now)}`,
+      }));
     },
     proactiveConversationLifecycle,
   };

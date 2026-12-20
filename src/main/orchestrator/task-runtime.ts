@@ -17,6 +17,7 @@ import { loadGeneralSettings } from "../settings/settings-facade";
 import { listSavedModelProfiles, loadModelSettings, resolveModelSettingsProfile } from "../settings/model-settings";
 import type { TaskDelegationPresentation } from "../../shared/task-session";
 import type { RunCapabilities } from "./run-capabilities";
+import type { RemoteOwnerSecurityContext } from "../../shared/owner-capabilities";
 import type { PromptLayers } from "./prompt-layers";
 import type { ToolOutputStore } from "./harness/tool-output/tool-output-store";
 import type { SkillEntry } from "../skills/types";
@@ -101,6 +102,8 @@ export interface TaskRuntimeParentContext {
   checkPermission?: HarnessInput["checkPermission"];
   includeInteractiveTools?: boolean;
   permissionMode?: import("./cyrene-agent").CyreneRunOptions["permissionMode"];
+  securityContext?: RemoteOwnerSecurityContext;
+  ensureDeviceElevation?: import("./cyrene-agent").CyreneRunOptions["ensureDeviceElevation"];
   toolOutputStore?: ToolOutputStore;
   /** 子任务 session 增量落库（SQLite transcript）的 userData 根。缺省时子任务不写轨迹（仅测试路径）。 */
   transcriptRoot?: string;
@@ -361,6 +364,8 @@ export function createTaskExecutor(input: {
       mode: input.parent.mode,
       allowedSkillIds: new Set(taskSkills.map((skill) => skill.id)),
       permissionMode: input.parent.permissionMode,
+      securityContext: input.parent.securityContext,
+      ensureDeviceElevation: input.parent.ensureDeviceElevation,
       allowUserInteraction: false,
       readOnly: accessMode === "read_only",
     };

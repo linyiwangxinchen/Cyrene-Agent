@@ -16,6 +16,10 @@ function requestLabel(messages: WorldMessages): string {
 
 /** Shared desktop/headless runtime; no dependency on the proactive message switch. */
 export function createAmphoreusRuntime(store: XilianWorldStore) {
+  if (store.story) {
+    // A persisted simulation switch must never start background generation in the reader.
+    return { async tick(_manual?: boolean) {}, start() {}, stop() {}, retryNarrative() {}, setNarrativeEnabled(_enabled: boolean) {} };
+  }
   const client = createLlmClient();
   const settings = () => resolveSessionModelSettings(loadModelSettings(), {});
   return createAmphoreusService({ store,

@@ -1,5 +1,6 @@
 import type { AmphoreusView } from "../../shared/amphoreus-world";
 import { isLegacyPersonalOutcome } from "../amphoreus-world/personal-life";
+import { previousInterest, projectInterest, publishedDetail, reviewedRevisit } from "../amphoreus-world/personal-projects";
 import { knownPersonalMemories } from "../amphoreus-world/engine";
 import type { CompanionLifeState } from "./companion-life";
 import type { InitiativeOpportunityInput } from "./initiative-opportunities";
@@ -22,6 +23,7 @@ export function worldInitiativeOpportunities(world: AmphoreusView | undefined, n
   if (!world || !personal) return [];
   const known = knownPersonalMemories(world, conversationId, now);
   const personalActions = new Map(personal.actions.map(action => [action.id, action]));
+  const reviewed = new Set(known.map(memory => personalActions.get(memory.eventId)?.revisited?.actionId));
   return personal.changes.filter(change => change.residentId === personal.residentId && change.knownAt <= now
     && change.knownAt > now - 6 * 3_600_000 && !change.id.startsWith("routine:")
     && !change.eventId.startsWith("amphoreus:personal:user:")
@@ -38,7 +40,7 @@ export function worldInitiativeOpportunities(world: AmphoreusView | undefined, n
       if (scope && scope !== conversationId) return false;
       if (change.kind !== "routine") return true;
       // Completing a routine slot is not itself a new detail to share.
-      return action?.status === "completed" && (!!action.artifact || !!action.revisited)
+      return action?.status === "completed" && !reviewed.has(action.id) && (!!action.artifact || !!action.revisited)
         && action.outcome === change.text && !isLegacyPersonalOutcome(change.text);
     })
     .map(change => ({
@@ -50,6 +52,32 @@ export function worldInitiativeOpportunities(world: AmphoreusView | undefined, n
       strengthPerHour: change.kind === "heard" ? 2.5 : 4, decayPerHour: 1,
       replyBurden: "none", sceneId: `world:${change.id}`, score: 76, sceneCooldownMs: 0,
     }));
+}
+
+/** Rebuild from the same visible facts at selection, generation and delivery.
+ * The earlier page and the later reaction stay out of the persisted opportunity. */
+export function worldInitiativeContext(world: AmphoreusView | undefined, selected: InitiativeOpportunityInput, now: number): string | undefined {
+  if (!world?.personal || selected.source !== "amphoreus") return;
+  const current = worldInitiativeOpportunities(world, now, selected.conversationId).find(item =>
+    item.id === selected.id && item.sourceEventId === selected.sourceEventId
+    && String(item.evidenceVersion) === String(selected.evidenceVersion)
+    && item.conversationId === selected.conversationId && item.occurredAt === selected.occurredAt
+    && item.summary === selected.summary);
+  if (!current) return;
+  const actions = world.personal.actions;
+  const action = actions.find(item => item.id === current.sourceEventId);
+  if (action?.revisited) {
+    const page = actions.find(item => item.id === action.revisited!.actionId);
+    const review = reviewedRevisit(action, page, world.clock.timezone);
+    if (!review || !page) return;
+    return [`之前自己做的事：${page.outcome}`, `这次回看：${review.outcome}`, `回看时的想法：${review.thought}`,
+      "对方未必听过前因，别预设一起经历过。"].join("\n");
+  }
+  if (action?.artifact && action.outcome && publishedDetail(action)) {
+    const interest = projectInterest(action.goalId, action.artifact, action.outcome);
+    if (interest) return `${current.summary}\n当时的念头（没有后续结果）：${previousInterest(interest)}`;
+  }
+  return current.summary;
 }
 
 /** A single ongoing mood episode, anchored to her activity rather than user absence. */

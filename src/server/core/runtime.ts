@@ -1,5 +1,8 @@
 import { registerMemoryGovernanceIpc } from "../../main/memory/memory-governance-ipc";
 import { registerCompanionIpc } from "../../main/persona/companion-ipc";
+import { createCompanionStateService } from "../../main/companion/companion-state-service";
+import { projectConfirmedDelivery } from "../../main/companion/companion-run";
+import { resolveChatContextTimezone } from "../../main/chat-time-context";
 import fs from "node:fs";
 import path from "node:path";
 import { IPC } from "../../shared/ipc-channels";
@@ -123,7 +126,9 @@ export async function startHeadlessCore() {
   const llmClient = createLlmClient();
   const journal = new ConversationJournalService({ store: getConversationTranscriptStore(root), runReader: getHarnessRunStore(root) });
   const social = createSocialContextService({ llmClient, enqueueLLMTask });
+  const companionStateService = createCompanionStateService(root, resolveChatContextTimezone(loadUserProfile().timezone));
   const proactive = createProactiveLifecycle({
+    companionStateService,
     loadGeneralSettings, conversationJournal: journal,
     listPersonMemory: (conversationId, now, scope) => social.store.listActive(conversationId, now, scope),
   });
@@ -203,6 +208,7 @@ export async function startHeadlessCore() {
   const pending = createPendingTurnLifecycle({ publisher: lifecycle });
   let plugins: Awaited<ReturnType<typeof startPluginRuntime>> | undefined;
   const runtime = createAgentRuntime({
+    companionStateService,
     runtimeStateService, llmClient, enqueueLLMTask, loadModelSettings, loadGeneralSettings, loadUserProfile,
     toolRegistry, skillRegistry, getStickerTextIndex: loadStickerTextIndex,
     broadcastRuntimeStateChanged: () => broadcast(IPC.RUNTIME_STATE_CHANGED, runtimeStateService.getState()),
@@ -264,10 +270,11 @@ export async function startHeadlessCore() {
   });
   registerMemoryUserToolIpc({ ipc, windowManager });
   registerWikiMemoryIpc(ipc);
-  registerCompanionIpc(ipc, undefined, proactive);
+  registerCompanionIpc(ipc, undefined, proactive, companionStateService);
   registerMemoryGovernanceIpc(ipc);
   registerKnowledgeBaseIpc(ipc);
   await registerChatsIpc(ipc, {
+    onWorkDeliveryConfirmed: record => projectConfirmedDelivery(companionStateService, record),
     llmClient, isPrimaryModelBusy: hasActiveConversationRun, transcriptCompactor,
     beforeWorkspaceBindingChange: prepareBackgroundSessionMutation,
     beforeSessionDelete: prepareBackgroundSessionMutation,

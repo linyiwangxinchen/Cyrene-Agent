@@ -145,12 +145,13 @@ export class WorkSupervisor {
       (receipt.sensitive && !failed)
     ) {
       this.unrelated = true;
-      return;
+      return step;
     }
     const key = failed
       ? loopKey(receipt.name, receipt.sensitive ? "" : argumentJson, "", receipt.category ?? receipt.outcome)
       : loopKey(receipt.name, argumentJson, receipt.result?.output ?? modelOutput, receipt.outcome);
     this.batch.push(key);
+    return step;
   }
 
   private decide(): WorkIntervention | undefined {

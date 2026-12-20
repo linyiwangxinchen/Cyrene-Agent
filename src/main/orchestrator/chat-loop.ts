@@ -255,8 +255,8 @@ export async function runChatLoop(options: ChatLoopOptions): Promise<AgentLoopRe
     };
     const onDelta = (delta: UnifiedStreamDelta) => {
       if (attempt.signal.aborted) return;
-      if (reviewEnabled || (delta.type !== "reasoning_delta" && delta.type !== "text_delta")) attempt.onProgress();
       if (delta.type === "reasoning_delta" && delta.delta) {
+        attempt.onReasoningDelta?.();
         if (reviewEnabled) return;
         emittedStreamContent = true;
         attempt.onVisibleDelta();
@@ -267,8 +267,9 @@ export async function runChatLoop(options: ChatLoopOptions): Promise<AgentLoopRe
           delta: delta.delta,
         });
       } else if (delta.type === "text_delta" && delta.delta) {
+        attempt.onTextDelta?.();
         emitTextDelta(timePrefixFilter.push(delta.delta));
-      }
+      } else attempt.onProgress();
     };
     try {
       const response = await (options.streamChat ?? streamChatWithSdk)({

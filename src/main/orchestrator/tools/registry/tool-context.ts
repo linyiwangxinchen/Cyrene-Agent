@@ -8,6 +8,7 @@ import type { ConversationMode } from "../../../../shared/chat-types";
 import type { ShellOutputUpdate } from "../../../../shared/shell-output";
 import type { ChannelChatType, ChannelId } from "../../../channels/types";
 import type { HistorySourceObserver } from "../../../../shared/companion-references";
+import type { RemoteOwnerSecurityContext } from "../../../../shared/owner-capabilities";
 
 export const contextRefRegistry = new ContextRefRegistry();
 
@@ -20,6 +21,8 @@ export interface ToolContext {
   /** 当前聊天会话 ID；需要跨轮隔离状态的工具必须使用该字段。 */
   conversationId?: string;
   memoryScope?: string;
+  securityContext?: RemoteOwnerSecurityContext;
+  ensureDeviceElevation?: (input: { reason: string; command?: string }) => Promise<boolean>;
   /** 运行开始时的记忆模式版本，用于拒绝设置变动后发起的查阅。 */
   memoryModeVersion?: number;
   memoryUserTurnId?: string;

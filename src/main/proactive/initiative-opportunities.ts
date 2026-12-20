@@ -61,6 +61,8 @@ export interface InitiativeSelectInput {
   continuous?: boolean;
   dayKey?: string;
   dailyAttemptLimit?: number;
+  /** A transient preference among already eligible, ready candidates of the same care priority. */
+  preference?: (entry: Readonly<InitiativeOpportunity>) => number;
 }
 const MAX_ENTRIES = 4096;
 const MAX_CONTINUOUS_GAP = 5 * 60_000;
@@ -138,6 +140,10 @@ export class InitiativeOpportunityStore {
   }
 
   select(input: InitiativeSelectInput): InitiativeOpportunity | undefined {
+    return this.evaluate(input).selected;
+  }
+
+  evaluate(input: InitiativeSelectInput): { selected?: InitiativeOpportunity; entries: readonly InitiativeOpportunity[] } {
     if (!finite(input.now)) throw new Error("Invalid initiative clock");
     const data: InitiativeData = this.read() ?? { version: 1, initializedAt: input.now, sequence: 0, entries: [] };
     const now = input.now;
@@ -211,10 +217,12 @@ export class InitiativeOpportunityStore {
       if (!presented.has(entry.key) || entry.status !== "pending") { entry.wasEligible = false; entry.lastAdvancedAt = Math.max(now, entry.lastAdvancedAt); }
     }
     // All eligible moments compete; one blocked high-scoring item cannot hide another.
-    const budgetAvailable = input.dailyAttemptLimit === undefined || data.attemptDate !== input.dayKey || (data.attemptCount ?? 0) < input.dailyAttemptLimit;
+    const attemptsToday = data.attemptDate === input.dayKey ? data.attemptCount ?? 0 : 0;
+    const budgetAvailable = input.dailyAttemptLimit === undefined || attemptsToday < input.dailyAttemptLimit;
     const ready = data.entries.filter(entry => budgetAvailable && entry.status === "pending" && entry.wasEligible && entry.accumulated >= entry.threshold);
+    const score = (entry: InitiativeOpportunity) => (entry.score ?? 0) + (input.preference?.(entry) ?? 0);
     ready.sort((a, b) => carePriority(b.source) - carePriority(a.source)
-      || (b.score ?? 0) - (a.score ?? 0) || b.accumulated / b.threshold - a.accumulated / a.threshold || b.occurredAt - a.occurredAt);
+      || score(b) - score(a) || b.accumulated / b.threshold - a.accumulated / a.threshold || b.occurredAt - a.occurredAt);
     const selected = ready[0];
     if (selected) { selected.status = "selected"; selected.lastSelectedAt = now; selected.wasEligible = false; }
     // Keep deduplication tombstones throughout the source replay horizon.
@@ -225,7 +233,7 @@ export class InitiativeOpportunityStore {
     }
     this.resumed = true;
     if (before !== JSON.stringify(data) || !fs.existsSync(this.filePath)) this.write(data);
-    return selected ? clone(selected) : undefined;
+    return { selected: selected ? clone(selected) : undefined, entries: data.entries };
   }
 
   resolve(id: string, decision: "send" | "hold" | "drop" | "delivery_review" | "delivery_partial" | "delivery_unknown", input: {

@@ -7,6 +7,10 @@ import { projectThreads, ready, relatedThread } from "../relationship/continuity
 import { timeOfQuote } from "../relationship/continuity/relative-time";
 import { writingTurns } from "../relationship/continuity/co-writing";
 import { REQUESTS_SPACE } from "./relationship-opportunities";
+import { personalContext, textOf } from "../relationship/continuity/personal-material";
+import { projectPursuits, pursuitContext, stillCurious } from "../relationship/continuity/pursuits";
+import { introducesCall } from "../relationship/continuity/familiar-reply";
+import { pickActivity } from "../relationship/continuity/shared-activity";
 
 export const CONTINUITY_SOURCE = "shared_conversation";
 export interface ContinuityHistory {
@@ -80,5 +84,43 @@ export function continuityOpportunity(input: {
       context:[meaning[kind],"对方在 " + time + " 说过（只读原话） " + JSON.stringify(item.quote),
         timeOfQuote(item.quote,item.openedAt,now,timeZone)].filter(Boolean).join("\n"),
     };
+  }
+
+  // An idea of her own can make a small, one-way offering. Only after the
+  // partner actually joined in, and only on the same fully verified route.
+  const ctx=personalContext({...view,turns:turns.filter(t=>!introducesCall(t.user))},conversationId,now,timeZone,written);
+  const offers=projectPursuits(ctx).filter(item=>stillCurious(item,ctx,true)).map(p=>({
+    origin:p.origin,turns:p.turns,idea:p.idea,last:p.last,context:pursuitContext(p,"","contact")
+  }));
+  const project=pickActivity(ctx);
+  if(project){
+    const {origin,pages,title}=project.activity;
+    const last=pages.at(-1)!.turn.at;
+    if(pages.length>1 && now-last<7*24*HOUR && last-origin.turn.at>=6*HOUR &&
+      pages.some(m=>/以后|下回|下一|再来|咱们|一起|记得给我|想听你|轮到你|你来/u.test(m.user))){
+      offers.push({origin,turns:pages,idea:title,last,context:project.context});
+    }
+  }
+  for(const item of offers) {
+    const source=item.origin.turn;
+    if(!source.userEntryId) continue;
+    const start=history.visibleUserIds.indexOf(source.userEntryId);
+    if(start<0 || history.visibleUserIds.slice(start).some(id=>!verified.has(id)) ||
+      item.turns.some(m=>!m.turn.userEntryId || !history.visibleUserIds.includes(m.turn.userEntryId) ||
+        sensitive.test(textOf(m)) || unsuitable.test(textOf(m)) || REQUESTS_SPACE.test(m.user))) continue;
+    if(turns.some(t=>t.at>=source.at && (deferral.test(t.user) || REQUESTS_SPACE.test(t.user) ||
+      hardStop.test(t.user) || /改天|等我|暂时不|以后再|没兴致|没兴趣|不喜欢|听够|换个|另一个|别再|先放/u.test(t.user)))) continue;
+    if(history.proactive.some(t=>t.role==="model" && t.at>=source.at &&
+      !(replayIntentId && t.runId===replayIntentId) && t.content.includes(item.idea))) continue;
+    const context=item.context;
+    if(!context || now>=item.last+7*24*HOUR) continue;
+    const sourceEventId=createHash("sha256").update(JSON.stringify([scope,channel,conversationId,
+      "interest",item.turns.map(m=>m.turn.id),context])).digest("hex");
+    return { opportunity:{
+      id:CONTINUITY_SOURCE+":"+sourceEventId,source:CONTINUITY_SOURCE,sourceEventId,evidenceVersion:1,
+      conversationId,motive:"interesting",summary:"这段私聊里有件一起聊过的趣事，只在原会话核对。",
+      occurredAt:now,expiresAt:item.last+7*24*HOUR,strengthPerHour:1.4,decayPerHour:0.04,
+      replyBurden:"none",sceneId:CONTINUITY_SOURCE,score:73,sceneCooldownMs:24*HOUR,
+    },context:context+"\n这次只在能添出新内容时分享一点，不问进度，不用对方接话。没有新意就放下。"};
   }
 }

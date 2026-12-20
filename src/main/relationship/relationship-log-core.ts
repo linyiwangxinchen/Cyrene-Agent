@@ -810,7 +810,7 @@ export class RelationshipLogStore {
     const view = await collectContinuity(request, relationshipState, entries, this.options.sourceAuthority);
     const current = () => this.repository.hasRevision(revision);
     if (!current()) return { enabled:false, storyRecall:false, spontaneous:false, habits:false, tastes:[], turns:[] };
-    const blocked = view.habits && view.turns.length && !request.localOnly
+    const blocked = view.habits && view.turns.length
       ? this.blockedExpressionsFrom(data, request.conversationId, "", request.scope) : [];
     return { ...view, current, phraseAllowed: word => !blocked.some(s=>s.includes(word) || word.includes(s)) };
   }
@@ -1090,7 +1090,8 @@ export class RelationshipLogStore {
       data.desireModel = checkpointDesire(data.desireModel, data.relationshipState, now);
       const learningAvailabilityChanged = beforePreferences.paused !== data.relationshipState.paused
         || beforePreferences.recordHistory !== data.relationshipState.recordHistory;
-      if (learningAvailabilityChanged || beforePreferences.conversationContinuity !== data.relationshipState.conversationContinuity
+      if (learningAvailabilityChanged || beforePreferences.innerLifeEnabled !== data.relationshipState.innerLifeEnabled
+        || beforePreferences.conversationContinuity !== data.relationshipState.conversationContinuity
         || beforePreferences.storyRecall !== data.relationshipState.storyRecall
         || beforePreferences.learnPrivateExpressions !== data.relationshipState.learnPrivateExpressions || beforePreferences.learnConversationStyle !== data.relationshipState.learnConversationStyle) {
         data.learningRevision++;
