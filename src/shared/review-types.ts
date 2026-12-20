@@ -22,6 +22,21 @@ export interface ReviewSnapshot {
 
 export type ReviewRunStatus = "completed" | "failed" | "cancelled" | "halted";
 
+/** 用户点击验收的目标，由主进程对照持久化的合同版本核验。 */
+export interface WorkDeliveryConfirmation {
+  conversationId: string;
+  runId: string;
+  contractId: string;
+  expectedRevision: number;
+}
+
+/** 文件变更快照不可变。交付状态来自同一运行的当前合同，可独立于文件变更存在。 */
+export interface MessageReview {
+  /** 气泡使用文件级摘要，打开文件检查器才读取完整 hunks。 */
+  snapshot: ReviewSnapshot | null;
+  delivery?: { status: "pending"; contractId: string; expectedRevision: number } | { status: "confirmed" };
+}
+
 /** 恢复操作的单文件级明细（跳过或失败的原因） */
 export interface ReviewRestoreDetail {
   path: string;

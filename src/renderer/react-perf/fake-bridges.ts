@@ -32,6 +32,7 @@ export interface FakeBridgeRuntime {
   onEmit: (callback: (event: AguiEvent, atMs: number) => void) => void;
   /** 事件脚本是否已全部发完 */
   isScriptFinished: () => boolean;
+  getPersistedAt: () => number | null;
   /** agui.run 被调用的次数（驱动成功的判定） */
   getRunCalls: () => number;
 }
@@ -58,6 +59,7 @@ export function installFakeBridges(options: FakeBridgeOptions): FakeBridgeRuntim
 
   let emitListener: ((event: AguiEvent, atMs: number) => void) | null = null;
   let scriptFinished = false;
+  let persistedAt: number | null = null;
   let runCalls = 0;
 
   // ── 内存版 agui：run() 被调用后按绝对时间表重放事件脚本 ──
@@ -74,7 +76,8 @@ export function installFakeBridges(options: FakeBridgeOptions): FakeBridgeRuntim
   };
 
   const fakeAgui: AguiApi = {
-    run: async () => {
+    run: async ({ assistantTurnId }) => {
+      session.messages.push({ id: assistantTurnId, role: "model", content: "", at: Date.now() });
       runCalls += 1;
       scriptFinished = false;
       const startedAt = performance.now();
@@ -104,7 +107,7 @@ export function installFakeBridges(options: FakeBridgeOptions): FakeBridgeRuntim
       scriptFinished = true;
       emit(runFinishedEvent("perf-run-1", "cancelled"));
     },
-    reportRunPersisted: () => {},
+    reportRunPersisted: () => { persistedAt = performance.now(); },
   };
 
   // ── 内存版 chatStore：完整实现 ChatStoreApi，所有变更只发生在内存 session 上 ──
@@ -112,8 +115,10 @@ export function installFakeBridges(options: FakeBridgeOptions): FakeBridgeRuntim
   let sidebarOrganization: SidebarOrganizationSnapshot = {
     version: 1,
     revision: 0,
-    projects: [],
-    projectOrder: [],
+    projects: session.workspaceBinding
+      ? [{ id: "perf-project", workspaceRoot: session.workspaceBinding.workspaceRoot, hidden: false }]
+      : [],
+    projectOrder: session.workspaceBinding ? ["perf-project"] : [],
     projectCategories: [],
     projectCategoryMembers: {},
     groups: [],
@@ -134,12 +139,12 @@ export function installFakeBridges(options: FakeBridgeOptions): FakeBridgeRuntim
     onSidebarOrganizationChanged: () => () => {},
     get: async (id) => (id === session.id ? cloneSession(session) : null),
     create: async () => cloneSession(session),
-      checkpointPresentation: async (id, messageId, _mutationKey, patch) => {
+    checkpointPresentation: async (id, messageId, _mutationKey, patch) => {
       if (id !== session.id) return { ok: false, error: "session not found" };
       const target = session.messages.find((item) => item.id === messageId);
-      if (target) {
-        Object.assign(target, patch);
-      }
+      if (!target) return { ok: false, error: "assistant not found" };
+      const { delta: _delta, ...fields } = patch;
+      Object.assign(target, fields);
       return { ok: true };
     },
     rename: async () => cloneSession(session),
@@ -226,6 +231,7 @@ export function installFakeBridges(options: FakeBridgeOptions): FakeBridgeRuntim
     close: () => {},
   };
   const fakeSettings = {
+    getGeneral: fakeChat.getGeneralSettings,
     onPermissionApprovalRequest: noopUnsubscribe,
     onPermissionApprovalSettled: noopUnsubscribe,
     onPopQuizRequest: noopUnsubscribe,
@@ -254,6 +260,7 @@ export function installFakeBridges(options: FakeBridgeOptions): FakeBridgeRuntim
       emitListener = callback;
     },
     isScriptFinished: () => scriptFinished,
+    getPersistedAt: () => persistedAt,
     getRunCalls: () => runCalls,
   };
 }

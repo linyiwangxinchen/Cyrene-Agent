@@ -10,7 +10,9 @@ vi.mock("@ant-design/x", async () => {
   const ReactModule = await import("react");
   return {
     Bubble: { List: () => null },
-    CodeHighlighter: ({ children }: { children?: React.ReactNode }) => ReactModule.createElement("code", null, children),
+    CodeHighlighter: ({ children, lang, highlightProps }: {
+      children?: React.ReactNode; lang?: string; highlightProps?: { language?: string };
+    }) => ReactModule.createElement("code", { "data-title": lang, "data-language": highlightProps?.language ?? lang }, children),
     Think: () => null,
     ThoughtChain: () => null,
   };
@@ -118,6 +120,43 @@ describe("MarkdownContent Streamdown lifecycle", () => {
     expect(container.querySelector("p:last-child")?.textContent).toBe("后文");
   });
 
+
+  it.each(["```", "~~~"])("defers only the unfinished code block and retains completed DOM (%s)", async (fence) => {
+    const first = "## 示例\n\n" + fence + "ts\nconst n = 1";
+    await update(first, true);
+    const block = container.querySelector('code[data-title="ts"]');
+    expect(block?.textContent).toContain("const n = 1");
+    expect(block?.getAttribute("data-language")).toBe("text");
+    const next = first + "\n" + fence + "\n\n接下来的内容";
+    await update(next, true);
+    expect(block?.getAttribute("data-language")).toBe("ts");
+    const paragraph = container.querySelector("p");
+    await update(next, false);
+    expect(container.querySelector("p")).toBe(paragraph);
+    expect(container.querySelector("code")).toBe(block);
+    expect(block?.getAttribute("data-language")).toBe("ts");
+  });
+
+  it("highlights an unterminated fence at the end of a response", async () => {
+    const source = "```ts\nlet a = 1";
+    await update(source, true);
+    expect(container.querySelector("code")?.getAttribute("data-language")).toBe("text");
+    await update(source, false);
+    expect(container.querySelector("code")?.getAttribute("data-language")).toBe("ts");
+  });
+
+  it("keeps an inline formula in a heading through streaming and completion", async () => {
+    const title = String.raw`###比较 \[\frac{\partial f}{\partial x}\] 与 $$\nabla f$$`;
+    for (let index = 2; index <= title.length; index++) await update(title.slice(0, index), true);
+    const source = title + "\n\n后文";
+    await update(source, true);
+    const formulas = [...container.querySelectorAll("h3 .katex")];
+    expect(formulas).toHaveLength(2);
+    await update(source, false);
+    expect(container.querySelector("h3 .katex-display, .katex-error")).toBeNull();
+    formulas.forEach((node, index) => expect(container.querySelectorAll("h3 .katex")[index]).toBe(node));
+    expect(container.querySelector("p:last-child")?.textContent).toBe("后文");
+  });
 
   it("keeps ordinary message completion stable without math-range analysis", async () => {
     const detect = vi.spyOn(streamdownMath, "analyzeCompletedMarkdown");

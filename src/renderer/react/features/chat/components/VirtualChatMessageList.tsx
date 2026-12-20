@@ -1,6 +1,6 @@
 import { Bubble, type BubbleItemType, type BubbleListProps } from "@ant-design/x";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 const OVERSCAN_ROWS = 6;
 const ESTIMATED_ROW_HEIGHT = 160;
@@ -10,7 +10,7 @@ const rowListStyles: BubbleListProps["styles"] = {
   scroll: { maxHeight: "none", overflowY: "visible" },
 };
 
-function VirtualBubbleRow({
+const VirtualBubbleRow = memo(function VirtualBubbleRow({
   item,
   roles,
 }: {
@@ -20,7 +20,7 @@ function VirtualBubbleRow({
   const singleItem = useMemo(() => [item], [item]);
   // 保留 Bubble.List 的角色、插槽与状态处理；每行独立撑高，供虚拟器测量。
   return <Bubble.List items={singleItem} role={roles} autoScroll={false} styles={rowListStyles} />;
-}
+});
 
 export function VirtualChatMessageList({
   items,
@@ -46,6 +46,10 @@ export function VirtualChatMessageList({
     getScrollElement,
     getItemKey,
     estimateSize: () => ESTIMATED_ROW_HEIGHT,
+    // 让虚拟器直接调整占位高度和行位置，尺寸通知移到下一帧，
+    // 避免在 ResizeObserver 回调里同步改变被观察区域的高度。
+    directDomUpdates: true,
+    useAnimationFrameWithResizeObserver: true,
     overscan: OVERSCAN_ROWS,
     scrollMargin,
     initialOffset,
@@ -66,25 +70,27 @@ export function VirtualChatMessageList({
     };
     updateScrollMargin();
     const observer = new ResizeObserver(updateScrollMargin);
-    observer.observe(list);
+    // 顶部距离只取决于视口和列表前的频道标签。末尾新增消息、审查卡片
+    // 或流式回答增高时，不必重新订阅或在布局提交中再次读取列表坐标。
+    if (list.previousElementSibling) observer.observe(list.previousElementSibling);
     observer.observe(scroll);
     window.addEventListener("resize", updateScrollMargin);
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", updateScrollMargin);
     };
-  }, [items.length, layoutKey, scrollRef]);
+  }, [layoutKey, scrollRef]);
 
   useLayoutEffect(() => {
     if (!nearBottomRef.current) return;
     const scroll = scrollRef.current;
     // 行高增长可能先触发滚动事件；在布局阶段贴底，避免误判为用户滚离底部。
     if (scroll) scroll.scrollTop = scroll.scrollHeight;
-  }, [items, nearBottomRef, scrollRef, totalSize]);
+  }, [items.length, nearBottomRef, scrollRef, totalSize]);
 
   return (
     <div ref={listRef} className="cy-message-list__virtual-list">
-      <div className="cy-message-list__virtual-spacer" style={{ height: totalSize }}>
+      <div ref={virtualizer.containerRef} className="cy-message-list__virtual-spacer">
         {virtualRows.map((virtualRow) => {
           const item = items[virtualRow.index];
           if (!item) return null;
@@ -94,7 +100,6 @@ export function VirtualChatMessageList({
               ref={virtualizer.measureElement}
               data-index={virtualRow.index}
               className="cy-message-list__virtual-row"
-              style={{ transform: `translateY(${virtualRow.start - scrollMargin}px)` }}
             >
               <VirtualBubbleRow item={item} roles={roles} />
             </div>

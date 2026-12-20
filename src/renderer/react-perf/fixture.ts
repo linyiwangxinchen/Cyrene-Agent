@@ -1,5 +1,5 @@
 // 阶段 0 性能基线 fixture：固定 seed 确定性生成会话数据与流式事件脚本。
-// 三种数据集：plain（纯文本短会话）/ markdown（Markdown+代码块重型）/ mixed（推理块+工具执行混合）。
+// Work 数据集还原候选正文逐步到达、最终答案整段提交的事件顺序。
 // 不读取、不写入任何真实用户数据；全部内容在内存中按 seed 重建，可无限次重放。
 
 import type {
@@ -12,7 +12,11 @@ import type {
 } from "../../shared/chat-types";
 import type { AguiEvent } from "../react/features/chat/pages/chat-page-bridge";
 
-export type PerfDataset = "plain" | "markdown" | "mixed";
+export type PerfDataset = "plain" | "markdown" | "mixed" | "work" | "work-math";
+
+export function isWorkDataset(dataset: PerfDataset): boolean {
+  return dataset === "work" || dataset === "work-math";
+}
 
 /** AguiEvent 接口未声明 RUN_FINISHED 的终态字段；AgentRunController 运行时以 event.result.status 读取 */
 type TerminalAguiEvent = AguiEvent & { result?: { status?: string } };
@@ -222,7 +226,10 @@ export function buildPerfSession(options: PerfFixtureOptions): ChatSession {
     createdAt: now - (count + 10) * 60_000,
     updatedAt: now - 60_000,
     schemaVersion: 1,
-    mode: "chat",
+    mode: isWorkDataset(dataset) ? "work" : "chat",
+    ...(isWorkDataset(dataset) ? {
+      workspaceBinding: { workspaceRoot: "D:/perf-project", displayName: "perf-project", boundAt: now },
+    } : {}),
   };
 }
 
@@ -235,7 +242,9 @@ export function perfSessionMeta(session: ChatSession): ChatSessionMeta {
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
     messageCount: session.messages.length,
-    mode: "chat",
+    mode: session.mode ?? "chat",
+    workspaceRoot: session.workspaceBinding?.workspaceRoot,
+    workspaceDisplayName: session.workspaceBinding?.displayName,
   };
 }
 
@@ -273,8 +282,19 @@ function buildStreamTarget(dataset: PerfDataset, rand: () => number, minLength: 
   let length = 0;
   let round = 0;
   while (length < minLength) {
-    parts.push(dataset === "plain" ? plainAnswer(rand) : markdownAnswer(rand));
-    length = parts.join("\n\n").length;
+    if (dataset === "work-math") {
+      parts.push([
+        `## ${round + 1}. 误差 $e_n$ 和 \\(\\alpha_{n+1}\\) 的关系`,
+        String.raw`当 $0 < q < 1$ 时，误差满足 $e_{n+1} \le q e_n$，由此得到`,
+        String.raw`\[\sum_{k=0}^n q^k=\frac{1-q^{n+1}}{1-q}\]`,
+        String.raw`### 比较 \[\frac{\partial f}{\partial x}\] 和 $$\nabla f$$`,
+        "代入初始条件后，下面的计算会给出误差的上界。",
+        "```ts\nconst bound = (q: number, n: number) => q ** n;\n```",
+      ].join("\n\n"));
+    } else {
+      parts.push(dataset === "plain" ? plainAnswer(rand) : markdownAnswer(rand));
+    }
+    length += parts[parts.length - 1]!.length + (parts.length > 1 ? 2 : 0);
     round += 1;
     if (round > 50) break;
   }
@@ -303,7 +323,8 @@ export function buildStreamingScript(options: StreamingScriptOptions): Streaming
   let cursor = 240;
 
   // mixed 数据集：先流一段推理，再执行若干工具，最后进入正文
-  if (dataset === "mixed") {
+  const work = isWorkDataset(dataset);
+  if (dataset === "mixed" || work) {
     const reasoningText = `${pick(rand, REASONING_TEXTS)}${pick(rand, REASONING_TEXTS)}`;
     const reasoningDeltas = sliceDeltas(reasoningText, rand, 16, 48);
     events.push({ atMs: cursor, event: { type: "REASONING_MESSAGE_START", runId, messageId: "perf-reasoning-1" } });
@@ -333,13 +354,30 @@ export function buildStreamingScript(options: StreamingScriptOptions): Streaming
     }
   }
 
-  // 正文流式：32ms 节拍、每次 8~32 字符，直到 durationMs
+  // 正文每隔 32ms 回放一段，Work 走候选正文和整篇提交两个阶段。
   const textStart = cursor + 120;
   const usable = Math.max(2000, durationMs - textStart - 400);
-  const avgCharsPerTick = 20;
+  const avgCharsPerTick = work ? 8 : 20;
   const targetLength = Math.ceil((usable / 32) * avgCharsPerTick);
   const targetText = buildStreamTarget(dataset, rand, targetLength);
-  const deltas = sliceDeltas(targetText, rand, 8, 32);
+  const deltas = work ? sliceDeltas(targetText, rand, 4, 12) : sliceDeltas(targetText, rand, 8, 32);
+
+  if (work) {
+    const roundId = "perf-answer-round";
+    events.push({ atMs: textStart, event: { type: "CUSTOM", name: "cyrene.round", runId, value: { action: "start", roundId } } });
+    let at = textStart + 40;
+    for (const delta of deltas) {
+      events.push({ atMs: at, event: { type: "CUSTOM", name: "cyrene.candidate_text", runId, value: { action: "delta", roundId, delta } } });
+      at += 32;
+    }
+    const messageId = "perf-stream-msg";
+    events.push({ atMs: at, event: { type: "CUSTOM", name: "cyrene.round", runId, value: { action: "end", roundId } } });
+    events.push({ atMs: at, event: { type: "TEXT_MESSAGE_START", runId, messageId } });
+    events.push({ atMs: at, event: { type: "TEXT_MESSAGE_CONTENT", runId, messageId, delta: targetText } });
+    events.push({ atMs: at, event: { type: "TEXT_MESSAGE_END", runId, messageId } });
+    events.push({ atMs: at + 16, event: runFinishedEvent(runId, "success") });
+    return { events, deltaCount: deltas.length, streamLength: targetText.length };
+  }
 
   events.push({ atMs: textStart, event: { type: "TEXT_MESSAGE_START", runId, messageId: "perf-stream-msg" } });
   let at = textStart + 40;

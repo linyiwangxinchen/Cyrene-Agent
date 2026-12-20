@@ -1,8 +1,9 @@
 import type { RunActivityRecord } from "../../../../../shared/chat-types";
+import type { LiveMessageText } from "./live-message-text";
 
 export interface AssistantVisibilityState {
   content: string;
-  transientText?: string;
+  transientText?: string | LiveMessageText;
   loading?: boolean;
   reasoning?: string;
   reasoningStreaming?: boolean;

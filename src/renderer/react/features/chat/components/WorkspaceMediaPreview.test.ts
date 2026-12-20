@@ -114,6 +114,60 @@ describe("Harness 工作区预览", () => {
     expect(shellFile).toHaveBeenCalledWith("s", "旧版.doc", "open");
   });
 
+  it("无文件变动时也能明确验收本轮，消息渲染和重复点击不重复提交", async () => {
+    const getMessageReview = vi.fn().mockResolvedValue({
+      snapshot: null, delivery: { status: "pending", contractId: "c1", expectedRevision: 5 },
+    });
+    let finish!: (value: unknown) => void;
+    const confirmDelivery = vi.fn().mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    vi.stubGlobal("review", { getMessageReview, confirmDelivery });
+    await act(async () => root.render(createElement(ReviewPanel, { runId: "r", conversationId: "s" })));
+    expect(getMessageReview).toHaveBeenCalledExactlyOnceWith("r", "s");
+    const button = host.querySelector<HTMLButtonElement>(".cy-review-delivery button")!;
+    expect(button.textContent).toContain("确认验收");
+    expect(confirmDelivery).not.toHaveBeenCalled();
+    await act(async () => { button.click(); button.click(); });
+    expect(button.disabled).toBe(true);
+    expect(confirmDelivery).toHaveBeenCalledExactlyOnceWith({ runId: "r", conversationId: "s", contractId: "c1", expectedRevision: 5 });
+    await act(async () => finish({ ok: true }));
+    expect(host.textContent).toContain("已验收");
+    expect(host.querySelector("button")).toBeNull();
+    await act(async () => root.render(createElement(ReviewPanel, { runId: "r", conversationId: "other" })));
+    expect(host.textContent).not.toContain("已验收");
+  });
+
+  it("验收回执丢失只重读当前状态，不重发确认", async () => {
+    const getMessageReview = vi.fn()
+      .mockResolvedValueOnce({ snapshot: null, delivery: { status: "pending", contractId: "c", expectedRevision: 1 } })
+      .mockResolvedValueOnce({ snapshot: null, delivery: { status: "confirmed" } });
+    const confirmDelivery = vi.fn().mockRejectedValue(new Error("offline"));
+    vi.stubGlobal("review", { getMessageReview, confirmDelivery });
+    await act(async () => root.render(createElement(ReviewPanel, { runId: "r", conversationId: "s" })));
+    await act(async () => host.querySelector<HTMLButtonElement>(".cy-review-delivery button")!.click());
+    expect(getMessageReview).toHaveBeenCalledTimes(2);
+    expect(confirmDelivery).toHaveBeenCalledOnce();
+    expect(host.textContent).toContain("已验收");
+  });
+
+  it("版本冲突后必须再次点击才能确认新合同，验收和文件审查共用读取", async () => {
+    const snapshot = { files: [{ kind: "created", oldPath: "", newPath: "report.md", additions: 1, deletions: 0 }] };
+    const getMessageReview = vi.fn()
+      .mockResolvedValueOnce({ snapshot, delivery: { status: "pending", contractId: "c", expectedRevision: 1 } })
+      .mockResolvedValueOnce({ snapshot, delivery: { status: "pending", contractId: "c", expectedRevision: 2 } });
+    const confirmDelivery = vi.fn().mockResolvedValueOnce({ ok: false }).mockResolvedValueOnce({ ok: true });
+    vi.stubGlobal("review", { getMessageReview, confirmDelivery });
+    await act(async () => root.render(createElement(ReviewPanel, { runId: "r", conversationId: "s" })));
+    const click = () => act(async () => host.querySelector<HTMLButtonElement>(".cy-review-delivery button")!.click());
+    expect(host.querySelector(".cy-review-panel__header")).not.toBeNull();
+    expect(getMessageReview).toHaveBeenCalledOnce();
+    await click();
+    expect(host.textContent).toContain("未能确认");
+    expect(confirmDelivery).toHaveBeenCalledOnce();
+    await click();
+    expect(confirmDelivery).toHaveBeenLastCalledWith({ runId: "r", conversationId: "s", contractId: "c", expectedRevision: 2 });
+    expect(host.textContent).toContain("已验收");
+  });
+
   it("回复的已更改文件可以右键打开、定位、取消，左键仍看差异，已删除项仅能定位", async () => {
     const shellFile = vi.fn().mockResolvedValue({ ok: true });
     const inspect = vi.fn();

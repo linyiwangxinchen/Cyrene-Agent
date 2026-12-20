@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { ChatSessionMeta } from "../../../../../shared/chat-types";
 import { collectNewlyUnreadSessionIds } from "./session-unread";
+import { SessionActivity } from "./SessionActivity";
 
 function meta(overrides: Partial<ChatSessionMeta> = {}): ChatSessionMeta {
   return {
@@ -105,7 +106,6 @@ describe("session unread integration", () => {
   });
 
   it("运行期间优先显示可读的任务标记，结束后仍保留未读提示", async () => {
-    const { SessionActivity } = await import("./ConversationSidebar");
     const render = (unread: boolean, runningLabel?: string) =>
       renderToStaticMarkup(createElement(SessionActivity, { unread, runningLabel }));
     expect(render(true, "任务进行中")).toContain('aria-label="任务进行中"');

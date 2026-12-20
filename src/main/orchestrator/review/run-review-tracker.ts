@@ -21,7 +21,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { createHash } from "node:crypto";
 import { logger, LogTag } from "../../logger";
-import { structuredPatch } from "diff";
+import { reviewDiffHunks } from "./review-diff";
 import type {
   ReviewSnapshot,
   ReviewFileChange,
@@ -48,6 +48,9 @@ const RETENTION_MAX_AGE_DAYS = 30;
 
 /** Review 目录数量上限：超过按最旧优先清理 */
 const RETENTION_MAX_DIRS = 200;
+
+/** 只缓存最近使用的文件列表，正文始终从完整快照读取。 */
+const MAX_RECENT_SUMMARIES = 32;
 
 /** Review 总大小上限：超过按最旧优先清理 */
 const RETENTION_MAX_BYTES = 500 * 1024 * 1024;
@@ -141,6 +144,8 @@ function detectFileKind(absPath: string): {
 
 export class RunReviewTracker {
   private readonly reviewsRoot: string;
+  /** 聊天气泡只需文件列表。保留近期快照的摘要，不持有差异源码或可变的验收状态。 */
+  private readonly summaries = new Map<string, ReviewSnapshot>();
 
   constructor(userDataRoot: string) {
     this.reviewsRoot = path.join(userDataRoot, "cyrene-runs", "reviews");
@@ -390,6 +395,7 @@ export class RunReviewTracker {
     };
 
     this.atomicWriteSnapshot(runId, snapshot);
+    this.cacheSummary(snapshot);
     logger.info(
       LogTag.Runtime,
       `[ReviewTracker] finalized: runId=${runId} files=${files.length} status=${status}`,
@@ -440,6 +446,22 @@ export class RunReviewTracker {
     if (existing) return existing;
     if (!this.hasReviewData(runId)) return null;
     return this.finalizeReview(runId, startedAt, status);
+  }
+
+  /** 完整快照留给文件检查器。崩溃恢复仍先生成并保存完整差异。 */
+  summaryIfPending(runId: string, startedAt: number, status: ReviewRunStatus): ReviewSnapshot | null {
+    const cached = this.summaries.get(runId);
+    if (cached && fs.existsSync(this.getSnapshotPath(runId))) return cached;
+    const snapshot = this.finalizeIfPending(runId, startedAt, status);
+    return snapshot ? this.summaries.get(runId) ?? this.cacheSummary(snapshot) : null;
+  }
+
+  private cacheSummary(snapshot: ReviewSnapshot): ReviewSnapshot {
+    const summary = { ...snapshot, files: snapshot.files.map(({ hunks: _hunks, ...file }) => file) };
+    this.summaries.delete(snapshot.runId);
+    if (this.summaries.size >= MAX_RECENT_SUMMARIES) this.summaries.delete(this.summaries.keys().next().value!);
+    this.summaries.set(snapshot.runId, summary);
+    return summary;
   }
 
   // ── restoreRun：把 Run 涉及的文件恢复到运行前状态 ───────
@@ -569,6 +591,7 @@ export class RunReviewTracker {
       if (entry.mtime >= cutoff && count <= maxDirs && totalSize <= maxBytes) break;
       try {
         fs.rmSync(entry.dirPath, { recursive: true, force: true });
+        this.summaries.delete(path.basename(entry.dirPath));
         removed.push(entry.dirPath);
         count--;
         totalSize -= entry.size;
@@ -711,11 +734,11 @@ export class RunReviewTracker {
     additions: number;
     deletions: number;
   } {
-    const patch = structuredPatch("", "", before, after, "", "", { context: 3 });
+    const changes = reviewDiffHunks(before, after);
     let additions = 0;
     let deletions = 0;
 
-    const hunks: ReviewHunk[] = patch.hunks.map((h) => {
+    const hunks: ReviewHunk[] = changes.map((h) => {
       let oldLine = h.oldStart;
       let newLine = h.newStart;
       const lines: ReviewLine[] = [];
@@ -788,7 +811,7 @@ export class RunReviewTracker {
     const snapshotPath = this.getSnapshotPath(runId);
     const tmpPath = `${snapshotPath}.${process.pid}.tmp`;
     fs.mkdirSync(path.dirname(snapshotPath), { recursive: true });
-    fs.writeFileSync(tmpPath, JSON.stringify(snapshot, null, 2), "utf8");
+    fs.writeFileSync(tmpPath, JSON.stringify(snapshot), "utf8");
     fs.renameSync(tmpPath, snapshotPath);
   }
 

@@ -1,4 +1,4 @@
-import { useMemo, type RefObject } from "react";
+import { memo, useMemo, type RefObject } from "react";
 import { useTranslation } from "../../../i18n";
 import type { TodoState } from "../../../../../shared/todo-types";
 import workTodoPngUrl from "../../../assets/status-moods/提醒.png?url";
@@ -66,7 +66,7 @@ function ModeCapsule({ mode }: { mode: TodoPanelProps["mode"] }) {
   );
 }
 
-export function TodoPanel({ state, mode, containerRef, compact }: TodoPanelProps) {
+export const TodoPanel = memo(function TodoPanel({ state, mode, containerRef, compact }: TodoPanelProps) {
   const { t } = useTranslation();
   const floating = useFloatingCard({ width: DEFAULT_WIDTH, containerRef, compact });
 
@@ -166,4 +166,4 @@ export function TodoPanel({ state, mode, containerRef, compact }: TodoPanelProps
       </div>
     </div>
   );
-}
+});

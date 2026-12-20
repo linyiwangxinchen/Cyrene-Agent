@@ -5,9 +5,9 @@
 // 点击某个文件 → 调用 onOpenInspector(runId, fileIndex) 打开右侧纯 diff 面板。
 // 展开态提供"恢复到运行前"按钮：两步确认（防误触），恢复结果内联展示。
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "../../../i18n";
-import type { ReviewFileChange, ReviewRestoreOutcome, ReviewSnapshot } from "../../../../../shared/review-types";
+import type { MessageReview, ReviewFileChange, ReviewRestoreOutcome, ReviewSnapshot } from "../../../../../shared/review-types";
 import reminderIconUrl from "../../../assets/status-moods/提醒.png?url";
 import { useWorkspaceFileMenu } from "./WorkspaceFileActions";
 import "./ReviewPanel.css";
@@ -37,15 +37,96 @@ function splitPath(filePath: string): { dir: string; base: string } {
   return { dir: filePath.slice(0, lastSlash + 1), base: filePath.slice(lastSlash + 1) };
 }
 
-export function ReviewPanel({
-  runId,
-  onOpenInspector,
-}: {
+interface ReviewPanelProps {
   runId: string;
+  conversationId?: string;
   onOpenInspector?: (runId: string, fileIndex: number, filePath: string) => void;
-}) {
+}
+
+export function ReviewPanel(props: ReviewPanelProps) {
+  // 虚拟列表可能复用节点。切换会话或运行时不沿用旧合同、异步回执或恢复按钮状态。
+  return <RunReview key={JSON.stringify([props.conversationId, props.runId])} {...props} />;
+}
+
+function RunReview({ runId, conversationId, onOpenInspector }: ReviewPanelProps) {
   const { t } = useTranslation();
-  const [snapshot, setSnapshot] = useState<ReviewSnapshot | null>(null);
+  const [review, setReview] = useState<MessageReview | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const inFlight = useRef(false);
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = async (attempt: number) => {
+      if (cancelled || !window.review) return;
+      try {
+        const result = conversationId && window.review.getMessageReview
+          ? await window.review.getMessageReview(runId, conversationId)
+          : { snapshot: await window.review.get(runId) };
+        if (cancelled) return;
+        if (result) {
+          setReview(result);
+          return;
+        }
+      } catch {
+        // 短暂断线与尚未结算的运行均可重读，空快照不重试。
+      }
+      if (!cancelled && attempt < 3) timer = setTimeout(() => void load(attempt + 1), 500);
+    };
+    void load(1);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [runId, conversationId]);
+
+  const confirmDelivery = async () => {
+    const delivery = review?.delivery;
+    if (!review || !conversationId || !window.review || delivery?.status !== "pending" || inFlight.current) return;
+    inFlight.current = true;
+    setSaving(true);
+    setFailed(false);
+    try {
+      const result = await window.review.confirmDelivery({
+        conversationId, runId, contractId: delivery.contractId, expectedRevision: delivery.expectedRevision,
+      }).catch(() => null);
+      if (result?.ok) {
+        setReview({ ...review, delivery: { status: "confirmed" } });
+        return;
+      }
+      // 回执丢失时只查询最新状态，不自动重发验收。
+      const current = await window.review.getMessageReview(runId, conversationId).catch(() => null);
+      if (current) setReview(current);
+      setFailed(current?.delivery?.status !== "confirmed");
+    } finally {
+      inFlight.current = false;
+      setSaving(false);
+    }
+  };
+
+  if (!review) return null;
+  return (
+    <>
+      {!!review.snapshot?.files.length && (
+        <FileReviewPanel runId={runId} snapshot={review.snapshot} onOpenInspector={onOpenInspector} />
+      )}
+      {conversationId && (review.delivery || failed) && (
+        <div className="cy-review-delivery" role="status">
+          {review.delivery?.status === "confirmed" ? <span className="is-confirmed">{t("review.deliveryConfirmed")}</span> : (
+            <>
+              <span>{t(failed ? "review.deliveryFailed" : "review.deliveryPrompt")}</span>
+              {review.delivery?.status === "pending" && (
+                <button type="button" disabled={saving} onClick={() => void confirmDelivery()}>
+                  {t(saving ? "review.deliverySaving" : "review.deliveryConfirm")}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+function FileReviewPanel({ runId, snapshot, onOpenInspector }: ReviewPanelProps & { snapshot: ReviewSnapshot }) {
+  const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const { open, menu } = useWorkspaceFileMenu();
 
@@ -97,44 +178,14 @@ export function ReviewPanel({
     });
   }, [restoreOutcome, t]);
 
-  useEffect(() => {
-    let cancelled = false;
-    let retryCount = 0;
-    const MAX_RETRIES = 3;
-    const RETRY_DELAY = 500;
-
-    const fetchData = async () => {
-      if (cancelled) return;
-      try {
-        const result = await window.review?.get(runId);
-        if (cancelled) return;
-        if (result && result.files.length > 0) {
-          setSnapshot(result);
-          return;
-        }
-      } catch {
-        // 忽略，进入重试
-      }
-      retryCount++;
-      if (retryCount < MAX_RETRIES && !cancelled) {
-        setTimeout(() => void fetchData(), RETRY_DELAY);
-      }
-    };
-
-    void fetchData();
-    return () => { cancelled = true; };
-  }, [runId]);
-
   const totalAdd = useMemo(
-    () => snapshot?.files.reduce((sum, f) => sum + f.additions, 0) ?? 0,
+    () => snapshot.files.reduce((sum, f) => sum + f.additions, 0),
     [snapshot],
   );
   const totalDel = useMemo(
-    () => snapshot?.files.reduce((sum, f) => sum + f.deletions, 0) ?? 0,
+    () => snapshot.files.reduce((sum, f) => sum + f.deletions, 0),
     [snapshot],
   );
-
-  if (!snapshot) return null;
 
   return (
     <section className={`cy-review-panel${expanded ? " is-expanded" : ""}`} aria-label={t("review.panelAria")}>

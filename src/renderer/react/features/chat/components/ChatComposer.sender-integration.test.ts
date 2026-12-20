@@ -43,6 +43,7 @@ const handlers = {
 interface MountOptions {
   mainModelFailure?: ModelFailureInfo;
   mode?: string;
+  workspaceName?: string;
   conversationId?: string;
   allowConversationReference?: boolean;
   waitingToSend?: boolean;
@@ -68,6 +69,7 @@ async function mountComposer(options: MountOptions = {}) {
       value,
       mainModelFailure: options.mainModelFailure,
       mode: options.mode ?? "chat",
+      workspaceName: options.workspaceName,
       conversationId: options.conversationId,
       conversationReference,
       onConversationReferenceChange: options.allowConversationReference ? setConversationReference : undefined,
@@ -100,6 +102,10 @@ async function mountComposer(options: MountOptions = {}) {
   });
   // flush 表情列表异步加载的 state 更新，避免 act 警告
   await act(async () => {});
+  return async (updates: Partial<MountOptions>) => {
+    options = { ...options, ...updates };
+    await act(async () => root!.render(createElement(Harness)));
+  };
 }
 
 it.each(["current", "legacy"])("explains an HTTP 200 parse failure with separate local diagnostics (%s)", async version => {
@@ -314,6 +320,29 @@ describe("ChatComposer 忙闲路由（真实 Sender）", () => {
     pressEnter();
     expect(handlers.onSubmit).toHaveBeenCalledWith("你好");
     expect(handlers.onQueueMessage).not.toHaveBeenCalled();
+  });
+
+  it("在等待、运行和完成间复用发送键，忙时只允许停止、插话或排队", async () => {
+    const update = await mountComposer({ mode: "work", workspaceName: "demo" });
+    const findSend = () => host!.querySelector<HTMLButtonElement>("button:has(.anticon-arrow-up)")!;
+    const send = findSend();
+    input("下一条消息");
+    for (const modelBusy of [false, true]) {
+      await update({ modelBusy, waitingToSend: !modelBusy });
+      expect(findSend()).toBe(send);
+      expect(send.disabled).toBe(true);
+      expect(send.style.display).toBe("none");
+      expect(buttonByLabel(t("composer.stopRun")).disabled).toBe(false);
+      act(() => send.click());
+      expect(handlers.onSubmit).not.toHaveBeenCalled();
+    }
+    await update({ modelBusy: false, waitingToSend: false });
+    expect(findSend()).toBe(send);
+    expect(send.disabled).toBe(false);
+    expect(send.style.display).toBe("");
+    expect(host!.querySelector(".cy-composer__running-actions")).toBeNull();
+    act(() => send.click());
+    expect(handlers.onSubmit).toHaveBeenCalledExactlyOnceWith("下一条消息");
   });
 
   it("空闲点击发送按钮提交消息", async () => {

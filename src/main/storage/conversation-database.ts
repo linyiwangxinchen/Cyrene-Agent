@@ -10,6 +10,7 @@ import type { ChatSessionRecord } from "../../shared/chat-types";
 import { ConversationStoreError } from "./conversation-store-error";
 import { migrateConversationHistoryIndex } from "./conversation-history-index-schema";
 import { migrateConversationSummaryIndex } from "./conversation-summary-index-schema";
+import { migrateCompanionState } from "../companion/companion-state-schema";
 export { ConversationStoreError } from "./conversation-store-error";
 /** JSON is the persistence boundary: transient undefined properties do not affect retries. */
 export function persisted<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T; }
@@ -41,6 +42,7 @@ function semantic(entry: TranscriptAppendInput | TranscriptEntry): unknown {
 /** Only the database worker may instantiate this class. All transaction callbacks are synchronous. */
 export class ConversationDatabase {
   readonly db: DatabaseSync;
+  readonly companionStateAvailable: boolean;
   private depth = 0;
   private retired = false;
   constructor(readonly userDataRoot: string) {
@@ -154,6 +156,16 @@ export class ConversationDatabase {
    user_entry_id TEXT NOT NULL, payload_json TEXT, status TEXT NOT NULL);
    CREATE INDEX IF NOT EXISTS memory_social_pending ON memory_social_jobs(status, conversation_id);
    INSERT INTO schema_migrations VALUES(10)`));
+    }
+    try {
+      migrateCompanionState(this);
+      this.companionStateAvailable = true;
+    } catch (error) {
+      if (this.retired) throw error;
+      // Migration is transactional. Keep the old rows intact for recovery and
+      // never expose them through the projection API after a failed upgrade.
+      this.companionStateAvailable = false;
+      console.warn("[CompanionState] 陪伴状态迁移失败，已停用本次连接的投影。原有数据已保留。");
     }
     migrateConversationHistoryIndex(this);
     migrateConversationSummaryIndex(this);

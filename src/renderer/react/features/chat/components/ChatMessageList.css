@@ -509,6 +509,13 @@
   visibility: hidden;
 }
 
+/* 活动卡、正文和 Review 共用一张可见头像。隐藏占位只需尺寸。 */
+:is(.cy-message--assistant-run, .cy-message--review-run, .cy-message--activity-continuation)
+  .ant-bubble-avatar .cy-message-avatar__image {
+  animation: none;
+  filter: none;
+}
+
 .cy-message--reasoning {
   width: var(--cy-message-reading-width);
   max-width: var(--cy-message-reading-width);
@@ -1586,6 +1593,23 @@
   font: 12px/1.6 Consolas, "Cascadia Code", monospace;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* 标题里的公式跟随字号和基线，长公式只在自身范围内横向滚动。 */
+.cy-message-markdown :is(h1, h2, h3, h4, h5, h6) .katex {
+  display: inline-block;
+  box-sizing: border-box;
+  max-width: 100%;
+  /* 给斜体、上下标的字形留出边距，避免 Windows 因一两个像素的溢出显示滚动条。 */
+  /* 额外的上下留白容纳分式中的中文，不改变标题的行距。 */
+  padding: 0.18em 0.16em;
+  margin-block: -0.1em;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  vertical-align: middle;
+  letter-spacing: normal;
+  white-space: nowrap;
 }
 
 /* 独占一行的公式建立清晰的阅读层级；行内公式仍跟随正文尺寸。 */

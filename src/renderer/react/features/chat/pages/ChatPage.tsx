@@ -9,7 +9,6 @@ import type { ConversationReferenceChoice } from "../components/ConversationRefe
 import { ChatCompanionCorrection } from "../components/ChatCompanionCorrection";
 import { ChatCompanionFollowups } from "../components/ChatCompanionFollowups";
 import { ChatCompanionReplyMode } from "../components/ChatCompanionReplyMode";
-import { ChatCompanionWorldSuggestions } from "../components/ChatCompanionWorldSuggestions";
 import { ChatQuietCompanion, useQuietCompanion } from "../components/ChatQuietCompanion";
 import { collectNewlyUnreadSessionIds } from "../components/session-unread";
 import { ComposerSlot } from "../components/ComposerSlot";
@@ -24,6 +23,7 @@ import {
   type ComposerInteraction,
 } from "../components/run-presentation";
 import { ChatMessageList, type ChatMessageItem } from "../components/ChatMessageList";
+import { withLiveMessageText } from "../components/live-message-text";
 import { ChatPageNavigation, type ChatPagePanel } from "../components/ChatPageNavigation";
 import {
   FileDropOverlay,
@@ -41,6 +41,7 @@ import type {
   TaskDelegationDisplayRecord,
 } from "../../../../../shared/chat-types";
 import type { CompanionReplyInput } from "../../../../../shared/companion";
+import type { MailDraftCardData } from "../../../../../shared/mail-draft-card";
 import type { SidebarOrganizationDraft, SidebarOrganizationSnapshot } from "../../../../../shared/sidebar-organization";
 import { isContextUsageSnapshot, type ContextUsageSnapshot } from "../../../../../shared/context-usage";
 import type { ModelFailureInfo } from "../../../../../shared/model-error";
@@ -332,6 +333,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
   }, []);
 
   // 消息域：渲染态消息按会话存储；补丁通道供 run 事件流、TTS、取消与附件预处理共用
+  const getActiveSessionForMode = useCallback((targetMode: ConversationMode) => activeSessionIdsRef.current[targetMode], []);
   const {
     messagesBySession,
     patchMessage: updateMessage,
@@ -339,7 +341,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
     replaceSessionMessages,
     appendMessages,
     patchMessageAttachments: updateMessageAttachments,
-  } = useSessionMessages((targetMode) => activeSessionIdsRef.current[targetMode]);
+  } = useSessionMessages(getActiveSessionForMode);
 
   // 定时任务执行事件：任务触发/流式回复/终态展示在当前会话（主进程 scheduler-runner 推送）
   useSchedulerEvents({
@@ -845,6 +847,26 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
     [activeSessionId],
   );
 
+  // roles 持有此回调。流式正文更新时只读取最新的控制器与消息，保留历史气泡的渲染配置。
+  const handleMailDraftChange = useCallback((messageId: string, card: MailDraftCardData) => {
+    if (!activeSessionId) return;
+    const controller = activeMailDraftControllersRef.current[messageId];
+    if (controller) {
+      controller.updateEmailDraftCard(card);
+      return;
+    }
+    const current = messagesBySessionRef.current[activeSessionId]?.find((message) => message.id === messageId);
+    if (!current) return;
+    const cards = current.emailDraftCards ?? [];
+    const index = cards.findIndex((item) => item.id === card.id);
+    const nextCards = index < 0 ? [...cards, card] : cards.map((item, itemIndex) => itemIndex === index ? card : item);
+    updateMessage(activeSessionId, messageId, { emailDraftCards: nextCards });
+    const mutationKey = `mail-card:${messageId}:${card.id}:${card.status}:${crypto.randomUUID()}`;
+    void chatStore()?.checkpointPresentation(activeSessionId, messageId, mutationKey, { emailDraftCards: nextCards })
+      .then((result) => { if (!result.ok) throw new Error(result.error); })
+      .catch((error) => console.error("[ChatPage] mail card checkpoint failed", error));
+  }, [activeSessionId, updateMessage]);
+
   function createEarlyTtsQueue(
     targetMode: ConversationMode,
     sessionId: string,
@@ -1086,7 +1108,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
           }
           activeMailDraftControllersRef.current[nextId] = controller;
         },
-        patchMessage: updateMessage,
+        patchMessage: withLiveMessageText(updateMessage),
         setInteraction: setInteractionForSession,
         clearInteraction: clearInteractionForSession,
         dismissAskIfMatched: (sessionId, value) => {
@@ -2317,23 +2339,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
             onEditLastUserMessage={mode === "chat" ? editLastChatUserMessage : undefined}
             onRegenerateLastResponse={mode === "chat" ? regenerateLastChatResponse : undefined}
             onTtsCacheKey={activeSessionId ? handleTtsCacheKeyForActiveSession : undefined}
-            onMailDraftChange={activeSessionId ? (messageId, card) => {
-              const controller = activeMailDraftControllersRef.current[messageId];
-              if (controller) {
-                controller.updateEmailDraftCard(card);
-                return;
-              }
-              const current = messagesBySessionRef.current[activeSessionId]?.find((message) => message.id === messageId);
-              if (!current) return;
-              const cards = current.emailDraftCards ?? [];
-              const index = cards.findIndex((item) => item.id === card.id);
-              const nextCards = index < 0 ? [...cards, card] : cards.map((item, itemIndex) => itemIndex === index ? card : item);
-              updateMessage(activeSessionId, messageId, { emailDraftCards: nextCards });
-              const mutationKey = `mail-card:${messageId}:${card.id}:${card.status}:${crypto.randomUUID()}`;
-              void chatStore()?.checkpointPresentation(activeSessionId, messageId, mutationKey, { emailDraftCards: nextCards })
-                .then((result) => { if (!result.ok) throw new Error(result.error); })
-                .catch((error) => console.error("[ChatPage] mail card checkpoint failed", error));
-            } : undefined}
+            onMailDraftChange={activeSessionId ? handleMailDraftChange : undefined}
             onScrollToBottomVisibilityChange={setScrollToBottomVisible}
             onRegisterScrollToBottom={registerScrollToBottom}
             onOpenReviewInspector={openDiffTab}
@@ -2386,16 +2392,10 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
                       onCorrectionChange={(correction) => updateCompanionReply({ correction })}
                     />
                     {activeSessionId && (
-                      <>
-                        <ChatCompanionFollowups
-                          conversationId={activeSessionId}
-                          conversationTitle={activeSessionTitle || undefined}
-                        />
-                        <ChatCompanionWorldSuggestions
-                          conversationId={activeSessionId}
-                          conversationTitle={activeSessionTitle || undefined}
-                        />
-                      </>
+                      <ChatCompanionFollowups
+                        conversationId={activeSessionId}
+                        conversationTitle={activeSessionTitle || undefined}
+                      />
                     )}
                   </Fragment>
                 )}

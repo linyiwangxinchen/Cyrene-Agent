@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { ChatMessageItem } from "../components/ChatMessageList";
 import type { ComposerAttachment } from "../components/ChatComposer";
 import type { ConversationMode } from "../../../../../shared/chat-types";
@@ -37,7 +37,7 @@ export function useSessionMessages(
 ): SessionMessagesApi {
   const [messagesBySession, setMessagesBySession] = useState<Record<string, ChatMessageItem[]>>({});
 
-  function patchMessage(targetScope: ConversationMode | string, id: string, patch: Partial<ChatMessageItem>) {
+  const patchMessage = useCallback((targetScope: ConversationMode | string, id: string, patch: Partial<ChatMessageItem>) => {
     setMessagesBySession((current) => {
       const ownerSessionId = isConversationMode(targetScope)
         ? Object.entries(current).find(([, items]) => items.some((item) => item.id === id))?.[0]
@@ -45,7 +45,7 @@ export function useSessionMessages(
         : targetScope;
       return ownerSessionId ? patchSessionMessage(current, ownerSessionId, id, patch) : current;
     });
-  }
+  }, [getActiveSessionId]);
 
   function hydrateMessages(sessionId: string, storedMessages: ChatMessageItem[], hasActiveRun: boolean) {
     setMessagesBySession((current) => hydrateSessionMessages(current, sessionId, storedMessages, hasActiveRun));

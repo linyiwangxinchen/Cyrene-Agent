@@ -1,5 +1,28 @@
 /* ReviewPanel — 气泡内的 Review 卡片（折叠头部 + 可展开文件列表） */
 
+.cy-review-delivery {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 8px 0 4px;
+  color: var(--rb-text-secondary);
+  font: 13px/1.5 var(--rb-font-sans, sans-serif);
+  app-region: no-drag;
+}
+.cy-review-delivery .is-confirmed { color: var(--rb-success); }
+.cy-review-delivery button {
+  padding: 7px 12px;
+  border: 1px solid var(--rb-border-default);
+  border-radius: 8px;
+  background: var(--rb-surface-elevated);
+  color: var(--rb-text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+.cy-review-delivery button:hover { background: var(--rb-surface-hover); }
+.cy-review-delivery button:disabled { opacity: 0.6; cursor: wait; }
+
 .cy-review-panel {
   width: 100%;
   box-sizing: border-box;

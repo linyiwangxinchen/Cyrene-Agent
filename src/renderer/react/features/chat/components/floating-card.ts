@@ -30,10 +30,10 @@ export function useFloatingCard(options: { width: number; top?: number; right?: 
   const [manual, setManual] = useState<boolean>();
   const collapsed = manual ?? !!options.compact;
   const [moved, setMoved] = useState(false);
-  const [position, setPosition] = useState<FloatingCardPosition>({
+  const [position, setPosition] = useState<FloatingCardPosition>(() => ({
     x: typeof window !== "undefined" ? getViewport().width - width - right : 0,
     y: top,
-  });
+  }));
   const [isDragging, setIsDragging] = useState(false);
   const dragRef = useRef<{
     startX: number;

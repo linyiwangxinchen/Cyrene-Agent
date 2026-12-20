@@ -7,12 +7,14 @@
 
 import React, { Profiler, type ProfilerOnRenderCallback } from "react";
 import { createRoot } from "react-dom/client";
-import "../ui/theme";
+import "@mantine/core/styles.css";
+import { applyUiTheme } from "../ui/theme";
 import { App } from "../react/App";
 import { AppProviders } from "../react/app/providers/AppProviders";
 import { initUiLocale } from "../react/i18n";
 import { installFakeBridges } from "./fake-bridges";
-import type { PerfDataset } from "./fixture";
+import { isWorkDataset, type PerfDataset } from "./fixture";
+import { LAST_MODE_STORAGE_KEY } from "../react/features/chat/pages/chat-page-normalizers";
 import type { ChatPerfProbeCounters } from "../react/features/chat/components/chat-perf-probe";
 
 // ── 参数 ──
@@ -31,9 +33,8 @@ function parseParams(): HarnessParams {
   const count = Number(params.get("count") ?? 200);
   const durationMs = Number(params.get("duration") ?? 30_000);
   return {
-    dataset: dataset === "markdown" || dataset === "mixed" ? dataset : "plain",
-    // 0 为 A0 空历史档（隔离流式消息本体成本与历史条目成本），基线矩阵只用 200/500
-    count: count === 0 || count === 500 ? count : 200,
+    dataset: dataset === "markdown" || dataset === "mixed" || dataset === "work" || dataset === "work-math" ? dataset : "plain",
+    count: Number.isInteger(count) && count >= 0 && count <= 500 ? count : 200,
     seed: Number(params.get("seed") ?? 42),
     durationMs: Math.min(120_000, Math.max(2_000, durationMs)),
     scrollMode: params.get("scroll") === "top" ? "top" : "bottom",
@@ -154,6 +155,9 @@ function frameLoop() {
 // ── 主流程 ──
 
 async function main() {
+  const work = isWorkDataset(params.dataset);
+  applyUiTheme("pearl-white");
+  localStorage.setItem(LAST_MODE_STORAGE_KEY, work ? "work" : "chat");
   const runtime = installFakeBridges({
     dataset: params.dataset,
     count: params.count,
@@ -222,7 +226,9 @@ async function main() {
     const list = document.querySelector<HTMLElement>(".cy-message-list");
     const bubbles = list ? list.querySelectorAll(".cy-message").length : 0;
     if (bubbles > 0 && firstBubbleAt === null) firstBubbleAt = performance.now();
-    if (bubbles >= expectedBubbles && bubbles === lastBubbleCount) {
+    // 虚拟列表只挂载可见窗口，不能用全部消息数作为水合条件。
+    const ready = list?.querySelector(".cy-message-list__virtual-row") ? bubbles > 0 : bubbles >= expectedBubbles;
+    if (ready && bubbles === lastBubbleCount) {
       stableCount += 1;
       if (stableCount >= 4) break;
     } else {
@@ -232,6 +238,10 @@ async function main() {
     await sleep(100);
   }
   const hydratedAt = performance.now();
+  if (stableCount < 4 || (work && localStorage.getItem(LAST_MODE_STORAGE_KEY) !== "work")) {
+    finishWithError("未能在目标模式下加载性能会话");
+    return;
+  }
   const probeAfterHydration = { ...probe };
   const domNodeCountAfterHydration = document.getElementsByTagName("*").length;
   const heapUsedAfterHydrationBytes = memory ? memory.usedJSHeapSize : null;
@@ -279,8 +289,20 @@ async function main() {
 
   // ── 等待流式脚本结束 + 终态渲染沉降 ──
   const streamDeadline = streamStartAt + params.durationMs + 60_000;
-  while (!runtime.isScriptFinished() && performance.now() < streamDeadline) {
+  while ((!runtime.isScriptFinished() || (work && runtime.getPersistedAt() === null)) && performance.now() < streamDeadline) {
     await sleep(200);
+  }
+  if (!runtime.isScriptFinished() || (work && runtime.getPersistedAt() === null)) {
+    finishWithError("流式脚本或 Work 终态未完成");
+    return;
+  }
+  if (work) {
+    const answer = runtime.script.events.find(({ event }) => event.type === "TEXT_MESSAGE_CONTENT")?.event.delta;
+    const saved = runtime.session.messages.at(-1);
+    if (!answer || saved?.role !== "model" || saved.content !== answer || saved.runSnapshot?.terminalStatus !== "success") {
+      finishWithError("Work 最终正文与回放输入不一致");
+      return;
+    }
   }
   await sleep(2_500);
   streamEndAt = performance.now();
@@ -301,6 +323,10 @@ async function main() {
     (task) => task.atMs >= streamStartAt && task.atMs <= streamEndAt,
   );
 
+  const lastEventMs = eventTimeline.at(-1)?.atMs ?? streamEndAt;
+  const persistedAt = runtime.getPersistedAt();
+  // 从最后一个事件前两秒到正式提交并沉降，包含网络结束后仍阻塞渲染的时间。
+  const finishStart = Math.max(streamStartAt, lastEventMs - 2000);
   perfWindow.__perfDone = {
     ok: true,
     params,
@@ -310,6 +336,7 @@ async function main() {
       streamStartAt: Math.round(streamStartAt),
       streamEndAt: Math.round(streamEndAt),
       streamDurationMs: Math.round(streamEndAt - streamStartAt),
+      persistedAfterLastEventMs: persistedAt === null ? null : Math.round(persistedAt - lastEventMs),
     },
     reactChannel: {
       profilerActive: commits.length > 0,
@@ -346,6 +373,8 @@ async function main() {
       frameTimesOverall: stats(frameRecords.map((frame) => frame.delta)),
       // 流式窗口内帧间隔：掉帧验收的主指标
       frameTimesDuringStreaming: stats(streamingFrames.map((frame) => frame.delta)),
+      finishFrameTimes: stats(streamingFrames.filter((frame) => frame.atMs >= finishStart).map((frame) => frame.delta)),
+      finishLongTasks: stats(streamingLongtasks.filter((task) => task.atMs + task.duration >= finishStart).map((task) => task.duration)),
       longTasks: {
         ...stats(streamingLongtasks.map((task) => task.duration)),
         countOver32ms: streamingLongtasks.filter((task) => task.duration > 32).length,

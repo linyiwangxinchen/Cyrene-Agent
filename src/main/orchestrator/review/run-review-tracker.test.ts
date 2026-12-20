@@ -588,6 +588,26 @@ describe("RunReviewTracker.cleanupOldReviews", () => {
 });
 
 describe("RunReviewTracker.finalizeIfPending", () => {
+  it("气泡只取摘要，重启后还能读到完整差异并恢复文件", () => {
+    const target = path.join(tmpRoot, "rewrite.ts");
+    const original = "旧内容\n".repeat(350);
+    fs.writeFileSync(target, original);
+    tracker.captureBefore("rewrite", target, "rewrite.ts");
+    fs.writeFileSync(target, "新内容\n".repeat(320));
+    const full = tracker.finalizeReview("rewrite", 10, "completed")!;
+    expect(full.files[0].hunks![0].lines).toHaveLength(670);
+    const summary = tracker.summaryIfPending("rewrite", 20, "halted");
+    expect(summary?.files[0]).toMatchObject({ additions: 320, deletions: 350 });
+    expect(summary?.files[0]).not.toHaveProperty("hunks");
+    const restarted = new RunReviewTracker(tmpRoot);
+    expect(restarted.summaryIfPending("rewrite", 20, "halted")).toEqual(summary);
+    expect(restarted.loadReview("rewrite")).toEqual(full);
+    expect(restarted.restoreRun("rewrite").restored).toBe(1);
+    expect(fs.readFileSync(target, "utf8")).toBe(original);
+    restarted.cleanupOldReviews({ maxDirs: 0 });
+    expect(restarted.summaryIfPending("rewrite", 20, "halted")).toBeNull();
+  });
+
   it("已 finalize 的 Run:直接返回缓存,不重复生成", () => {
     const filePath = path.join(tmpRoot, "foo.ts");
     fs.writeFileSync(filePath, "original\n", "utf8");

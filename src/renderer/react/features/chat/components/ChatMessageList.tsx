@@ -1,5 +1,6 @@
 import { Bubble, Think, ThoughtChain, type BubbleItemType } from "@ant-design/x";
-import { Component, createContext, createElement, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ErrorInfo, type KeyboardEvent, type ReactNode } from "react";
+import { Component, createContext, createElement, lazy, memo, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ErrorInfo, type KeyboardEvent, type ReactNode } from "react";
+import type { LiveMessageText } from "./live-message-text";
 import { t, useTranslation } from "../../../i18n";
 import { normalizeModelMarkdown } from "./markdown-normalize";
 import { isUnfencedSource } from "./user-message-text";
@@ -70,7 +71,7 @@ export interface ChatMessageItem {
   role: "user" | "assistant" | "system";
   content: string;
   /** 当前模型轮尚未结算的可见正文；只存在于渲染态，不写入会话消息。 */
-  transientText?: string;
+  transientText?: string | LiveMessageText;
   reasoning?: string;
   reasoningBlocks?: ReasoningBlock[];
   processMessages?: ProcessMessageRecord[];
@@ -296,7 +297,7 @@ class MarkdownRenderBoundary extends Component<{
   }
 }
 
-export function MarkdownContent({
+export const MarkdownContent = memo(function MarkdownContent({
   content,
   streaming,
 }: {
@@ -316,7 +317,7 @@ export function MarkdownContent({
       </MessageStreamingContext.Provider>
     </MarkdownRenderBoundary>
   );
-}
+});
 
 interface EnabledSticker {
   id: string;
@@ -331,24 +332,30 @@ function resolveStickerUrl(id: string, stickers: readonly EnabledSticker[]): str
   return raw.startsWith("/stickers/") ? resolveAsset(raw) : raw;
 }
 
+const noPreview = () => () => {};
+
 function AssistantContent({
   content,
+  preview,
   streaming,
   stickerUrl,
   channelSource,
   attachments,
 }: {
   content: string;
+  preview?: LiveMessageText;
   streaming: boolean;
   stickerUrl?: string;
   channelSource?: ChatMessageChannelSource;
   attachments?: ChatMessageAttachment[];
 }) {
+  const getText = preview?.getSnapshot ?? (() => content);
+  const text = useSyncExternalStore(preview?.subscribe ?? noPreview, getText, getText);
   const generatedImages = (attachments ?? []).filter(isGeneratedImageAttachment);
   return (
     <div className="cy-message__assistant-body">
       {channelSource && <ChannelSourceLabel source={channelSource} direction="outgoing" />}
-      {content && <MarkdownContent content={content} streaming={streaming} />}
+      {text && <MarkdownContent content={text} streaming={streaming} />}
       <GeneratedImageAttachments attachments={generatedImages} />
       {stickerUrl && <img className="cy-message__sticker" src={stickerUrl} alt={t("messageList.assistantStickerAlt")} draggable={false} />}
     </div>
@@ -1181,9 +1188,10 @@ function createRoles(
     variant: "filled" as const,
     rootClassName: "cy-message cy-message--assistant",
     avatar: <AssistantMessageAvatar />,
-    contentRender: (content: string, info: { extraInfo?: { streaming?: boolean; stickerUrl?: string; channelSource?: ChatMessageChannelSource; attachments?: ChatMessageAttachment[] } }) => (
+    contentRender: (content: string, info: { extraInfo?: { preview?: LiveMessageText; streaming?: boolean; stickerUrl?: string; channelSource?: ChatMessageChannelSource; attachments?: ChatMessageAttachment[] } }) => (
       <AssistantContent
         content={content}
+        preview={info.extraInfo?.preview}
         streaming={Boolean(info.extraInfo?.streaming)}
         stickerUrl={info.extraInfo?.stickerUrl}
         channelSource={info.extraInfo?.channelSource}
@@ -1324,7 +1332,7 @@ function createRoles(
     rootClassName: "cy-message cy-message--review",
     contentRender: (_content: string, info: { extraInfo?: { runId?: string } }) => (
       info.extraInfo?.runId
-        ? <ReviewPanel runId={info.extraInfo.runId} onOpenInspector={onOpenReviewInspector} />
+        ? <ReviewPanel runId={info.extraInfo.runId} conversationId={conversationId} onOpenInspector={onOpenReviewInspector} />
         : null
     ),
   },
@@ -1470,14 +1478,16 @@ function convertMessage(message: ChatMessageItem, enabledStickers: readonly Enab
     // 保留头像占位只做视觉隐藏，正文左边缘与活动卡时间线内容精确对齐。
     // 活动卡未渲染时（如首轮直接回答的纯文本运行）正文保留自己的头像。
     const hideAvatar = activityVisible || display?.continuation;
+    const preview = typeof message.transientText === "object" ? message.transientText : undefined;
     assistantItems.push({
       key: message.id,
       role: "assistant",
-      content: message.transientText ?? message.content,
+      content: typeof message.transientText === "string" ? message.transientText : preview?.getSnapshot() ?? message.content,
       streaming: message.streaming,
       ...(hideAvatar ? { rootClassName: "cy-message cy-message--assistant cy-message--assistant-run" } : {}),
       extraInfo: {
         messageId: message.id,
+        preview,
         streaming: message.streaming,
         at: message.at,
         ttsCacheKey: message.ttsCacheKey,
@@ -1654,7 +1664,8 @@ export function ChatMessageList({
     });
   }, [editDraft, editingMessageId, onEditLastUserMessage, revisionBusy]);
   const { containerRef, contentRef, isNearBottomRef, scrollToBottom, updateScrollState } = useChatScrollFollow({
-    conversationId, revision: messages,
+    // 文本增量由 ResizeObserver 在高度变化时跟随，避免每个字都强制布局。
+    conversationId, revision: messages.length,
     latestUserId: messages.findLast((message) => message.role === "user")?.id,
     onVisibilityChange: onScrollToBottomVisibilityChange,
   });

@@ -60,12 +60,17 @@ export function patchSessionMessage(
   messageId: string,
   patch: Partial<ChatMessageItem>,
 ): Record<string, ChatMessageItem[]> {
-  return {
-    ...state,
-    [sessionId]: (state[sessionId] ?? []).map((item) => (
-      item.id === messageId ? { ...item, ...patch } : item
-    )),
-  };
+  const messages = state[sessionId];
+  if (!messages) return { ...state, [sessionId]: [] };
+  // 流式补丁通常命中末条助手消息，重复状态无需让整个页面重绘。
+  const index = messages.findLastIndex((message) => message.id === messageId);
+  if (index < 0) return state;
+  const message = messages[index]!;
+  const keys = Object.keys(patch) as Array<keyof ChatMessageItem>;
+  if (keys.every((key) => Object.is(message[key], patch[key]))) return state;
+  const next = messages.slice();
+  next[index] = { ...message, ...patch };
+  return { ...state, [sessionId]: next };
 }
 
 export function hydrateSessionMessages(

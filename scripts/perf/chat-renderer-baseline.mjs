@@ -10,6 +10,7 @@
 //   pnpm run perf:chat-baseline -- --runs 1 --only-b  # 快速验证：B 通道 12 配置各 1 次（探针计数确定性高，阶段间验证用）
 //   pnpm run perf:chat-baseline -- --skip-build    # 复用已有 dist/perf-* 产物（调试 harness 用）
 //   pnpm run perf:chat-baseline -- --out <file>    # 指定报告输出路径
+//   node scripts/perf/chat-renderer-baseline.mjs --only-b --datasets work,work-math --counts 20,200 --scrolls bottom --runs 3
 //   pnpm run perf:chat-baseline -- --headed --record-video <dir>  # 将每次可见窗口回放录为 WebM
 
 import { spawnSync } from "node:child_process";
@@ -179,7 +180,7 @@ async function runCase(context, baseUrl, { dataset, count, scroll }, recordingNa
   const url = `${baseUrl}/react-perf/index.html?dataset=${dataset}&count=${count}&seed=${SEED}&duration=${DURATION_MS}&scroll=${scroll}`;
   await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60_000 });
 
-  await page.waitForFunction(() => window.__perfHydrated === true, null, { timeout: 120_000 });
+  await page.waitForFunction(() => window.__perfHydrated === true || window.__perfDone, null, { timeout: 120_000 });
   const metricsBefore = toMetricMap(await cdp.send("Performance.getMetrics"));
 
   const doneHandle = await page.waitForFunction(
@@ -189,6 +190,27 @@ async function runCase(context, baseUrl, { dataset, count, scroll }, recordingNa
   );
   const report = await doneHandle.jsonValue();
   const metricsAfter = toMetricMap(await cdp.send("Performance.getMetrics"));
+  // 在采样结束后核对真实 DOM，避免把漏绘公式当作性能提升。
+  // work-math 每个示例有两个标题，每个标题两条公式，后跟一个代码块。
+  if (report?.ok && dataset === "work-math" && scroll === "bottom") {
+    const result = await page.evaluate(() => {
+      const list = document.querySelector(".cy-message-list");
+      const answer = Array.from(list?.querySelectorAll(".cy-message--assistant") ?? []).at(-1);
+      const headings = Array.from(answer?.querySelectorAll("h2,h3") ?? []);
+      return {
+        headings: headings.length,
+        examples: answer?.querySelectorAll("pre").length ?? 0,
+        invalid: headings.filter(h => h.querySelectorAll(".katex").length !== 2
+          || h.querySelector(".katex-error,.katex-display") || h.scrollWidth > h.clientWidth + 1).length,
+        overflow: list ? list.scrollWidth - list.clientWidth : null,
+      };
+    });
+    if (!result.examples || result.headings !== result.examples * 2 || result.invalid || result.overflow > 1) {
+      await page.close();
+      throw new Error("Work 标题公式回放异常 " + JSON.stringify(result));
+    }
+    report.diagnostics.headingMath = result;
+  }
   await page.close();
 
   if (!report || report.ok !== true) {
@@ -219,6 +241,11 @@ function median(values) {
 const AGG_PATHS = [
   "timings.firstBubbleMs",
   "timings.hydratedMs",
+  "timings.persistedAfterLastEventMs",
+  "userChannel.finishFrameTimes.p95",
+  "userChannel.finishFrameTimes.max",
+  "userChannel.finishLongTasks.count",
+  "userChannel.finishLongTasks.total",
   "userChannel.frameTimesDuringStreaming.median",
   "userChannel.frameTimesDuringStreaming.p95",
   "userChannel.frameTimesDuringStreaming.max",
@@ -303,9 +330,9 @@ function printSummary(report, outPath) {
   console.log("\n================ 聊天渲染性能基线摘要（每配置取中位数） ================");
   // A0 归因实验核心列：scriptS/layoutS（CDP 脚本与布局耗时）、mdDelta/listDelta（正文与列表外壳执行次数）
   const rows = [
-    ["config", "frameP95ms", "LT>32", "LT>100", "mdDelta", "listDelta", "navDelta", "sideDelta", "commit/s", "cmtP95ms", "scriptS", "layoutS", "evtP95ms"],
+    ["config", "frameP95ms", "LT>32", "LT>100", "mdDelta", "listDelta", "navDelta", "sideDelta", "commit/s", "cmtP95ms", "scriptS", "layoutS", "evtP95ms", "endP95ms", "endLTms", "persistMs"],
   ];
-  const widths = [26, 10, 6, 7, 8, 10, 9, 10, 9, 9, 8, 8, 9];
+  const widths = [26, 10, 6, 7, 8, 10, 9, 10, 9, 9, 8, 8, 9, 9, 8, 10];
   for (const [key, label] of [
     ["channelB", "通道 B（普通生产构建）"],
     ["channelA", "通道 A（react-dom/profiling）"],
@@ -329,6 +356,9 @@ function printSummary(report, outPath) {
         fmt(a["cdp.ScriptDuration"], 2),
         fmt(a["cdp.LayoutDuration"], 2),
         fmt(a["userChannel.eventToPaint.p95"], 1),
+        fmt(a["userChannel.finishFrameTimes.p95"], 1),
+        fmt(a["userChannel.finishLongTasks.total"], 0),
+        fmt(a["timings.persistedAfterLastEventMs"], 0),
       ];
       console.log(cells.map((c, i) => c.padEnd(widths[i])).join(" "));
     }

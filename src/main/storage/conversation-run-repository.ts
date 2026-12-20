@@ -4,8 +4,33 @@ import { isDeepStrictEqual } from "node:util";
 import { ConversationDatabase, persisted, withoutStickerModelText, comparableRequestFacts } from "./conversation-database";
 import { ConversationStoreError, diagnosticHash } from "./conversation-store-error";
 import { reduceTranscriptProjection } from "../orchestrator/conversation-transcript-projection";
-import type { CreateHarnessRunInput, HarnessRunSession } from "../orchestrator/harness/run-store";
+import type { CreateHarnessRunInput, HarnessRunSession, WorkDeliveryConfirmation } from "../orchestrator/harness/run-store";
+import { canConfirmWorkDelivery, WorkStateMachine, workEvidenceFingerprint } from "../orchestrator/harness/work-state-machine";
+
+/** Only Work evidence used the unredacted retry key. Leave actual replay keys and all other run fields intact. */
+function redactWorkEvidence(record: HarnessRunSession): boolean {
+  if (record.schemaVersion !== 2 || !Array.isArray(record.workEvidence)) return false;
+  let changed = false;
+  for (const item of record.workEvidence) {
+    if (!item || typeof item.fingerprint !== "string" || /^[a-f0-9]{64}$/.test(item.fingerprint)) continue;
+    item.fingerprint = workEvidenceFingerprint(String(item.evidenceId));
+    changed = true;
+  }
+  return changed;
+}
+
 export function importRuns(database: ConversationDatabase): void {
+  if (!database.db.prepare("SELECT version FROM schema_migrations WHERE version=106").get()) {
+    database.transaction(() => {
+      const update = database.db.prepare("UPDATE runs SET record_json=? WHERE run_id=?");
+      const rows = database.db.prepare("SELECT run_id,record_json FROM runs WHERE json_type(record_json,'$.workEvidence')='array'").all();
+      for (const row of rows) {
+        const record = JSON.parse(row.record_json as string) as HarnessRunSession;
+        if (redactWorkEvidence(record)) update.run(JSON.stringify(record), row.run_id);
+      }
+      database.db.prepare("INSERT OR IGNORE INTO schema_migrations VALUES(106)").run();
+    });
+  }
   if (database.db.prepare("SELECT version FROM schema_migrations WHERE version=101").get())
     return;
   const directory = path.join(database.userDataRoot, "cyrene-runs", "sessions");
@@ -32,6 +57,7 @@ export function importRuns(database: ConversationDatabase): void {
           database.ensure(record.conversationId);
           if (record.status === "running")
             record = { ...record, status: "interrupted", updatedAt: Date.now() };
+          redactWorkEvidence(record);
           database.db.prepare("INSERT OR IGNORE INTO runs(run_id,conversation_id,status,record_json) VALUES(?,?,?,?)")
             .run(record.runId, record.conversationId, record.status, JSON.stringify(record));
         });
@@ -158,7 +184,16 @@ export function runCommand(database: ConversationDatabase, method: string, args:
       if (existing && (existing.conversation_id !== input.conversationId || existing.status !== "prepared"))
         throw new ConversationStoreError("HARNESS_RUN_EXISTS");
       const now = args[1] ?? Date.now();
-      const record = existing ? JSON.parse(existing.record_json as string) : { schemaVersion: 2, ...input, createdAt: now };
+      const record = existing ? JSON.parse(existing.record_json as string) : {
+        schemaVersion: 2,
+        conversationId: input.conversationId,
+        runId: input.runId,
+        createdAt: now,
+        ...(input.workContract ? { workContract: input.workContract } : {}),
+        ...(input.workPhase ? { workPhase: input.workPhase } : {}),
+      };
+      if (input.workContract && !record.workContract) record.workContract = persisted(input.workContract);
+      if (input.workPhase && !record.workPhase) record.workPhase = persisted(input.workPhase);
       record.status = "running";
       record.updatedAt = now;
       db.prepare(`INSERT INTO runs(run_id,conversation_id,status,record_json) VALUES(?,?,'running',?)
@@ -186,6 +221,84 @@ export function runCommand(database: ConversationDatabase, method: string, args:
       db.prepare("UPDATE conversation_requests SET status=?,error_code=? WHERE run_id=?").run(status, error ?? null, runId);
       return record;
     });
+  if (method === "runs.confirmDelivery") {
+    return database.transaction(() => {
+      const [input, at] = args as [WorkDeliveryConfirmation, number];
+      const row = db.prepare("SELECT record_json FROM runs WHERE run_id=? AND conversation_id=? AND status='completed'")
+        .get(input.runId, input.conversationId);
+      if (!row) throw new ConversationStoreError("WORK_DELIVERY_NOT_AVAILABLE");
+      const record = JSON.parse(row.record_json as string) as HarnessRunSession;
+      if (!canConfirmWorkDelivery(record) || record.runId !== input.runId || record.conversationId !== input.conversationId
+        || record.workContract.contractId !== input.contractId || record.workContract.revision !== input.expectedRevision)
+        throw new ConversationStoreError("WORK_DELIVERY_NOT_AVAILABLE");
+      const machine = new WorkStateMachine(record.workContract, record.workPhase, record.workEvidence);
+      const evidenceId = `${input.runId}:delivery:${input.expectedRevision}`;
+      const evidence = machine.recordEvidence({
+        evidenceId, runId: input.runId, kind: "user_confirmation", status: "passed", occurredAt: at,
+        summary: "用户已确认本次交付", fingerprint: workEvidenceFingerprint(evidenceId),
+        criterionIds: record.workContract.successCriteria.filter(item => item.required && item.kind === "user_confirmed" && item.status !== "passed").map(item => item.id),
+      });
+      record.workContract = machine.getContract();
+      // The one host receipt is additional to the bounded tool history, so it cannot evict the proof just checked.
+      record.workEvidence = [...(record.workEvidence ?? []), evidence];
+      record.workPhase = machine.transition({
+        target: "completed", source: "user", reason: "user_confirmed_delivery",
+        expectedRevision: record.workPhase.revision, evidenceIds: [evidenceId], at,
+      });
+      record.updatedAt = at;
+      db.prepare("UPDATE runs SET record_json=? WHERE run_id=?").run(JSON.stringify(record), record.runId);
+      return record;
+    });
+  }
+  if (method === "runs.workPhase") {
+    return database.transaction(() => {
+      const [runId, phase, at = Date.now()] = args;
+      const row = db.prepare("SELECT record_json,status FROM runs WHERE run_id=?").get(runId);
+      if (!row) throw new ConversationStoreError("HARNESS_RUN_NOT_FOUND");
+      const record = JSON.parse(row.record_json as string);
+      if (record.schemaVersion === 1) throw new ConversationStoreError("HARNESS_RUN_LEGACY_READ_ONLY");
+      if (row.status !== "running" || record.workPhase?.revision >= phase.revision) return record;
+      record.workPhase = persisted(phase);
+      record.updatedAt = at;
+      db.prepare("UPDATE runs SET record_json=? WHERE run_id=?").run(JSON.stringify(record), runId);
+      return record;
+    });
+  }
+  if (method === "runs.workEvidence") {
+    return database.transaction(() => {
+      const [runId, evidence, at = Date.now()] = args;
+      const row = db.prepare("SELECT record_json FROM runs WHERE run_id=?").get(runId);
+      if (!row) throw new ConversationStoreError("HARNESS_RUN_NOT_FOUND");
+      const record = JSON.parse(row.record_json as string);
+      if (record.schemaVersion === 1) throw new ConversationStoreError("HARNESS_RUN_LEGACY_READ_ONLY");
+      if (record.status !== "running") return record;
+      if (evidence.runId !== runId || typeof evidence.evidenceId !== "string")
+        throw new ConversationStoreError("WORK_EVIDENCE_RUN_MISMATCH");
+      const previous = Array.isArray(record.workEvidence) ? record.workEvidence : [];
+      if (!previous.some((item: any) => item?.evidenceId === evidence?.evidenceId)) {
+        record.workEvidence = [...previous, { ...persisted(evidence), fingerprint: workEvidenceFingerprint(evidence.evidenceId) }].slice(-256);
+      }
+      record.updatedAt = at;
+      db.prepare("UPDATE runs SET record_json=? WHERE run_id=?").run(JSON.stringify(record), runId);
+      return record;
+    });
+  }
+  if (method === "runs.workContract") {
+    return database.transaction(() => {
+      const [runId, contract, at = Date.now()] = args;
+      const row = db.prepare("SELECT record_json FROM runs WHERE run_id=?").get(runId);
+      if (!row) throw new ConversationStoreError("HARNESS_RUN_NOT_FOUND");
+      const record = JSON.parse(row.record_json as string);
+      if (record.schemaVersion === 1) throw new ConversationStoreError("HARNESS_RUN_LEGACY_READ_ONLY");
+      if (record.status !== "running" || record.workContract?.revision >= contract.revision) return record;
+      if (contract.runId !== runId || contract.conversationId !== record.conversationId)
+        throw new ConversationStoreError("WORK_CONTRACT_RUN_MISMATCH");
+      record.workContract = persisted(contract);
+      record.updatedAt = at;
+      db.prepare("UPDATE runs SET record_json=? WHERE run_id=?").run(JSON.stringify(record), runId);
+      return record;
+    });
+  }
   if (method === "runs.delete") {
     db.prepare("DELETE FROM runs WHERE conversation_id=?").run(args[0]);
     return;

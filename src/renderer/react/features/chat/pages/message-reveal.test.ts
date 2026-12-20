@@ -47,6 +47,21 @@ describe("SmoothTextRevealQueue", () => {
     expect(Math.max(...sizes)).toBeLessThanOrEqual(9);
   });
 
+  it("keeps up with a fast feed without losing graphemes across queue compaction", () => {
+    const queue = new SmoothTextRevealQueue({ catchUpMs: 320 });
+    const chunk = "👨‍👩‍👧‍👦" + "渐".repeat(39);
+    let visible = "";
+    for (let index = 0; index < 180; index++) {
+      visible += queue.push(chunk);
+      visible += queue.takeNext(40);
+    }
+    expect(queue.pendingCount).toBeLessThan(8 * 40);
+    expect(visible + queue.drain()).toBe(chunk.repeat(180));
+    expect(queue.hasPending).toBe(false);
+    queue.clear();
+    expect(queue.push("下一段")).toBe("下一段");
+  });
+
   it("never splits an emoji grapheme cluster", () => {
     const family = "👨‍👩‍👧‍👦";
     const queue = new SmoothTextRevealQueue();

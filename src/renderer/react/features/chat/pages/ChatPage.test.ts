@@ -5,6 +5,11 @@ import { describe, expect, it } from "vitest";
 const chatPageSource = fs.readFileSync(fileURLToPath(new URL("./ChatPage.tsx", import.meta.url)), "utf8");
 const runControllerSource = fs.readFileSync(fileURLToPath(new URL("./run/AgentRunController.ts", import.meta.url)), "utf8");
 
+it("保留普通聊天的跟进入口，不再加载翁法罗斯模拟建议", () => {
+  expect(chatPageSource).toContain("<ChatCompanionFollowups");
+  expect(chatPageSource).not.toContain("ChatCompanionWorldSuggestions");
+});
+
 it("列表撤回连接到会继续消费队列的流程入口", () => {
   expect(chatPageSource).toContain("onRemoveQueuedMessage={(id) => activeSessionId && void queueFlow.removeMessage(mode, activeSessionId, id)}");
 });

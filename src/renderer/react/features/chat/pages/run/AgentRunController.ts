@@ -308,7 +308,7 @@ export class AgentRunController {
   private candidateRoundId: string | undefined;
   private candidateText = "";
   private candidateVisibleText = "";
-  private readonly candidateRevealQueue = new SmoothTextRevealQueue();
+  private readonly candidateRevealQueue = new SmoothTextRevealQueue({ catchUpMs: 320 });
   /** 候选正文开始流式时的时间线序号：轮闭合转过程消息时沿用，保证正文排在同轮工具之前。 */
   private candidateSeq: number | undefined;
   private candidateFrameId: number | undefined;
@@ -320,6 +320,8 @@ export class AgentRunController {
   private toolExecutions: ToolExecutionRecord[] = [];
   private emailDraftCards: MailDraftCardData[] = [];
   private runStarted = false;
+  // RUN_STARTED 已经清掉首轮的等待状态。中途插话会创建新的助手段，需要再清一次。
+  private waitingForSegmentEvent = false;
   /** run 已被主进程接受（ack 成功）。 */
   private runAccepted = false;
   private runActivity: RunActivityRecord | undefined;
@@ -873,7 +875,12 @@ export class AgentRunController {
 
   private publishCandidateChunk(chunk: string): void {
     if (!chunk) return;
+    const first = !this.candidateVisibleText;
     this.candidateVisibleText += chunk;
+    if (!first) {
+      this.deps.host.patchMessage(this.input.sessionId, this.input.assistantId, { transientText: this.candidateVisibleText });
+      return;
+    }
     this.deps.host.patchMessage(this.input.sessionId, this.input.assistantId, {
       transientText: this.candidateVisibleText,
       loading: false,
@@ -1087,6 +1094,8 @@ export class AgentRunController {
 
   /** 首个可视事件到达：关闭「等待首个事件」占位。 */
   private markFirstResponse() {
+    if (!this.waitingForSegmentEvent) return;
+    this.waitingForSegmentEvent = false;
     this.deps.host.patchMessage(this.input.sessionId, this.input.assistantId, { waitingForFirstEvent: false });
   }
 
@@ -1199,6 +1208,7 @@ export class AgentRunController {
     this.earlyTtsQueue?.cancel();
     const previousId = this.input.assistantId;
     this.input.assistantId = adjustment.assistantMessageId;
+    this.waitingForSegmentEvent = true;
     this.streamContent = "";
     this.reasoningContent = "";
     this.reasoningBlocks = [];
@@ -1298,6 +1308,7 @@ export class AgentRunController {
       }
     } else if (event.type === "RUN_STARTED") {
       this.runStarted = true;
+      this.waitingForSegmentEvent = false;
       this.runActivity = { startedAt: Date.now(), reasoningMs: 0 };
       if (event.runId) {
         // RUN_STARTED.runId 必须与 ack.runId 一致（由 bridge 注入 options.runId 保证）。
@@ -1600,6 +1611,11 @@ export class AgentRunController {
       this.terminalStatus = result?.status;
       if (this.terminalStatus !== "success") {
         this.revealCancelled = true;
+        this.abortCandidateReveal();
+      } else if (!this.pendingCandidateClassification && this.candidateText
+        && isFormalAnswerCommitted(this.streamContent, this.terminalStatus, this.finalMessageCompleted)) {
+        // 权威全文已收齐。跳过尚未展示的预览，直接走下方统一的终态提交，
+        // 保留工具轮归类顺序，早播也不再接收一遍全文。
         this.abortCandidateReveal();
       }
       const stage = resolveRunFinishedStage(result);

@@ -626,6 +626,7 @@ export function ChatComposer({
   const canSteer = modelBusy && (mode === "work" || mode === "code" || mode === "learn") && !!onSteerMessage
     && !attachments.length && !selectedConversationReference && !selectedStickers.length && !restoringSession;
   const canSendDraft = !!value.trim() && !restoringSession;
+  const senderBusy = Boolean(modelBusy || waitingToSend);
 
   // Sender 的 onKeyDown 声明在 Element 层级；函数体只用基类属性，参数随组件声明放宽
   const handleSenderKeyDown = (
@@ -654,7 +655,7 @@ export function ChatComposer({
       const count = Math.max(filteredSkillSuggestionsRef.current.length, 1);
       setActiveSlashSuggestionIndex((current) => (current + (event.key === "ArrowDown" ? 1 : count - 1)) % count);
     }
-    if ((!modelBusy && !waitingToSend) || event.key !== "Enter" || event.shiftKey || event.altKey || composing) return;
+    if (!senderBusy || event.key !== "Enter" || event.shiftKey || event.altKey || composing) return;
     const queueShortcut = event.ctrlKey || event.metaKey;
     if (queueShortcut && !canSteer) return;
     event.preventDefault();
@@ -786,7 +787,7 @@ export function ChatComposer({
         value={value}
         placeholder={canSteer ? t("composer.steerPlaceholder") : modelBusy ? t("composer.placeholderBusy") : placeholder}
         // Keep the stop action available alongside direct steering and the normal queue.
-        loading={modelBusy || waitingToSend}
+        loading={senderBusy}
         disabled={restoringSession || (!modelBusy && requiresWorkspace && !workspaceName)}
         autoSize={composerAutoSize}
         onChange={handleComposerValueChange}
@@ -805,30 +806,40 @@ export function ChatComposer({
           if (!submitValue.trim()) return;
           onSubmit(submitValue);
         }}
-        suffix={(actionNode, { components }) => modelBusy || waitingToSend ? (
-          <div className="cy-composer__running-actions">
-            {canSteer && (
-              <button type="button" className="cy-composer__steer" disabled={!canSendDraft}
-                title={t("composer.steerHint")} aria-keyshortcuts="Enter"
-                onClick={() => onSteerMessage(value)}>
-                <MessageSquareText size={16} aria-hidden="true" />
-                <span>{t("composer.steer")}</span>
-              </button>
-            )}
-            {onQueueMessage && mode !== "chat" && (
-              <button type="button" className="cy-composer__queue" disabled={!canSendDraft}
-                aria-label={t("composer.queueSend")} title={canSteer ? t("composer.queueShortcut") : t("composer.queueSend")}
-                aria-keyshortcuts={canSteer ? "Control+Enter Meta+Enter" : "Enter"}
-                onClick={() => onQueueMessage(value)}>
-                <ListPlus size={18} aria-hidden="true" />
-              </button>
-            )}
-            <components.LoadingButton
-              title={t("composer.stopRun")}
-              aria-label={t("composer.stopRun")}
+        suffix={(_, { components }) => (
+          <>
+            {/* 保持发送键挂载。切换停止键时卸载最后一个 antd Button 会重写全局主题变量，
+                触发包括整篇回答在内的样式重算。运行中仅停止、插话和入队可用。 */}
+            <components.SendButton
+              disabled={senderBusy ? true : undefined}
+              style={senderBusy ? { display: "none" } : undefined}
             />
-          </div>
-        ) : actionNode}
+            {senderBusy && (
+              <div className="cy-composer__running-actions">
+                {canSteer && (
+                  <button type="button" className="cy-composer__steer" disabled={!canSendDraft}
+                    title={t("composer.steerHint")} aria-keyshortcuts="Enter"
+                    onClick={() => onSteerMessage(value)}>
+                    <MessageSquareText size={16} aria-hidden="true" />
+                    <span>{t("composer.steer")}</span>
+                  </button>
+                )}
+                {onQueueMessage && mode !== "chat" && (
+                  <button type="button" className="cy-composer__queue" disabled={!canSendDraft}
+                    aria-label={t("composer.queueSend")} title={canSteer ? t("composer.queueShortcut") : t("composer.queueSend")}
+                    aria-keyshortcuts={canSteer ? "Control+Enter Meta+Enter" : "Enter"}
+                    onClick={() => onQueueMessage(value)}>
+                    <ListPlus size={18} aria-hidden="true" />
+                  </button>
+                )}
+                <components.LoadingButton
+                  title={t("composer.stopRun")}
+                  aria-label={t("composer.stopRun")}
+                />
+              </div>
+            )}
+          </>
+        )}
         header={hasComposerHeader ? (
           <div className="cy-composer__attachments" aria-label={t("composer.attachmentsLabel")}>
             {selectedConversationReference && (

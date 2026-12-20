@@ -15,6 +15,7 @@ import { reportChatPerfRender } from "./chat-perf-probe";
 import type { ChatSessionMeta, ConversationMode } from "../../../../../shared/chat-types";
 import type { SidebarOrganizationDraft, SidebarOrganizationSnapshot } from "../../../../../shared/sidebar-organization";
 import { sidebarWorkspaceKey } from "../../../../../shared/sidebar-organization";
+import { SessionActivity } from "./SessionActivity";
 
 interface ConversationSidebarProps {
   mode: ConversationMode;
@@ -287,11 +288,6 @@ function SessionTimeTag({ updatedAt }: { updatedAt: number }) {
       <span className="cy-session-time">{label}</span>
     </Tooltip>
   );
-}
-
-export function SessionActivity({ runningLabel, unread }: { runningLabel?: string; unread?: boolean }) {
-  if (runningLabel) return <span className="cy-session-running" role="img" aria-label={runningLabel} title={runningLabel} />;
-  return unread ? <span className="cy-session-unread-dot" /> : null;
 }
 
 function SidebarSessionRow({

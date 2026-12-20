@@ -35,6 +35,8 @@ interface SmoothTextRevealOptions {
   maxGroupSize: number;
   accelerationMs: number;
   decelerationMs: number;
+  /** 高速流下按此时间窗口追赶积压。未设置时严格限制每步字数。 */
+  catchUpMs?: number;
 }
 
 const DEFAULT_SMOOTH_REVEAL_OPTIONS: SmoothTextRevealOptions = {
@@ -53,6 +55,7 @@ const DEFAULT_SMOOTH_REVEAL_OPTIONS: SmoothTextRevealOptions = {
 export class SmoothTextRevealQueue {
   private readonly options: SmoothTextRevealOptions;
   private pending: string[] = [];
+  private head = 0;
   private started = false;
   private currentRate: number;
   private credit = 0;
@@ -63,28 +66,29 @@ export class SmoothTextRevealQueue {
   }
 
   get hasPending(): boolean {
-    return this.pending.length > 0;
+    return this.pendingCount > 0;
   }
 
   get pendingCount(): number {
-    return this.pending.length;
+    return this.pending.length - this.head;
   }
 
   push(text: string): string {
     const incoming = splitGraphemes(text);
     if (incoming.length === 0) return "";
-    this.pending.push(...incoming);
+    for (const grapheme of incoming) this.pending.push(grapheme);
     if (this.started) return "";
     this.started = true;
-    return this.takeExact(Math.min(this.options.initialGroupSize, this.pending.length));
+    return this.takeExact(Math.min(this.options.initialGroupSize, this.pendingCount));
   }
 
   takeNext(elapsedMs = SMOOTH_REVEAL_TICK_MS): string {
-    if (!this.pending.length) return "";
+    const pending = this.pendingCount;
+    if (!pending) return "";
     const duration = Math.max(0, elapsedMs);
     const targetRate = Math.min(
       this.options.maxRate,
-      this.options.baseRate + this.pending.length * 0.9,
+      this.options.baseRate + pending * 0.9,
     );
     const transitionMs = targetRate > this.currentRate
       ? this.options.accelerationMs
@@ -93,26 +97,40 @@ export class SmoothTextRevealQueue {
     this.currentRate += (targetRate - this.currentRate) * blend;
     this.credit += this.currentRate * duration / 1000;
 
-    let count = Math.min(this.options.maxGroupSize, this.pending.length, Math.floor(this.credit));
+    let count = Math.min(this.options.maxGroupSize, pending, Math.floor(this.credit));
+    const windowMs = this.options.catchUpMs;
+    if (windowMs && windowMs > 0) {
+      // 输入持续快于平滑上限时，每帧多展示一部分积压，避免把大量 Markdown 留给最后一帧。
+      const catchUp = Math.floor(pending * Math.min(duration / windowMs, 1));
+      if (catchUp > this.options.maxGroupSize) count = catchUp;
+    }
     if (count === 0) return "";
     // 避免常规节奏在末尾孤零零只剩一个字；极短尾段仍会完整显示。
-    if (this.pending.length - count === 1 && count < this.options.maxGroupSize) count += 1;
+    if (pending - count === 1 && count < this.options.maxGroupSize) count += 1;
     this.credit = Math.max(0, this.credit - count);
     return this.takeExact(count);
   }
 
   drain(): string {
-    return this.takeExact(this.pending.length);
+    return this.takeExact(this.pendingCount);
   }
 
   clear(): void {
     this.pending = [];
+    this.head = 0;
     this.started = false;
     this.currentRate = this.options.baseRate;
     this.credit = 0;
   }
 
   private takeExact(count: number): string {
-    return this.pending.splice(0, count).join("");
+    const chunk = this.pending.slice(this.head, this.head + count).join("");
+    this.head += count;
+    // 不在每一帧移动整个队列。已消费的前缀在清空或占一半以上时才释放。
+    if (!this.pendingCount || (this.head >= 1024 && this.head >= this.pendingCount)) {
+      this.pending = this.pending.slice(this.head);
+      this.head = 0;
+    }
+    return chunk;
   }
 }

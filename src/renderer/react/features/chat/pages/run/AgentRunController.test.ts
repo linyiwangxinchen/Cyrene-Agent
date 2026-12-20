@@ -1065,6 +1065,32 @@ describe("AgentRunController", () => {
     expect(registries.activeRuns.current).toEqual({});
   });
 
+  it("完整终态不等待积压的预览帧，正式回答只提交一次且不重复早播", async () => {
+    const { flushFrames } = installManualAnimationFrame();
+    const api = createFakeApi({ success: true, runId: "run-1" });
+    const store = createFakeStore();
+    const { host, earlyTtsQueue } = createRecordingHost();
+    const { promise } = launch(createInput(), { api, store, host, registries: createRegistries() });
+    await flush();
+    const text = "长回答中的代码与公式。".repeat(300);
+    const final = text + "完整结论";
+    api.emit(RUN_STARTED_EVENT);
+    api.emit({ type: "CUSTOM", name: "cyrene.round", runId: "run-1", value: { action: "start", roundId: "r" } });
+    api.emit({ type: "CUSTOM", name: "cyrene.candidate_text", runId: "run-1", value: { action: "delta", roundId: "r", delta: text } });
+    expect(host.patchMessage).toHaveBeenCalledWith("session-1", "assistant-1", expect.objectContaining({ transientText: "长回答" }));
+    api.emit({ type: "TEXT_MESSAGE_START", runId: "run-1", messageId: "m-1" });
+    api.emit({ type: "TEXT_MESSAGE_CONTENT", runId: "run-1", delta: final });
+    api.emit({ type: "TEXT_MESSAGE_END", runId: "run-1", messageId: "m-1" });
+    expect(host.patchMessage.mock.calls.some((call) => call[2]?.content === final)).toBe(false);
+    api.emit({ type: "RUN_FINISHED", runId: "run-1", result: { status: "success" } });
+    await promise;
+    flushFrames();
+    expect(host.patchMessage.mock.calls.filter((call) => call[2]?.content === final)).toHaveLength(1);
+    expect(host.patchMessage.mock.calls.filter((call) => call[2]?.transientText)).toHaveLength(1);
+    expect(earlyTtsQueue.append).toHaveBeenCalledTimes(1);
+    expect(host.earlyTts.finish).toHaveBeenCalledWith(earlyTtsQueue, final);
+  });
+
   it("已有候选预览时先收齐权威最终全文，只在成功终态原地提交", async () => {
     const { flushAllFrames } = installManualAnimationFrame();
     const api = createFakeApi({ success: true, runId: "run-1" });

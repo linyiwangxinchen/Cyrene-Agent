@@ -55,6 +55,18 @@ describe("session runtime presentation state", () => {
     expect(sessionInteraction(next, "session-b")?.interaction.id).toBe("ask-b");
   });
 
+  it("重复状态和过期补丁保留整个会话引用，清空已有内容仍触发更新", () => {
+    const assistant: ChatMessageItem = { id: "a", role: "assistant", content: "", waitingForFirstEvent: false, transientText: "草稿" };
+    const state = { session: [assistant] };
+    expect(patchSessionMessage(state, "session", "a", { waitingForFirstEvent: false })).toBe(state);
+    expect(patchSessionMessage(state, "session", "missing", { content: "迟到" })).toBe(state);
+    expect(patchSessionMessage(state, "missing", "a", { content: "迟到" }).missing).toEqual([]);
+    const next = patchSessionMessage(state, "session", "a", { transientText: undefined });
+    expect(next).not.toBe(state);
+    expect(next.session[0].transientText).toBeUndefined();
+    expect(assistant.transientText).toBe("草稿");
+  });
+
   it("keeps updating the background session message", () => {
     const state: Record<string, ChatMessageItem[]> = {
       "session-a": [{ id: "assistant-a", role: "assistant", content: "" }],

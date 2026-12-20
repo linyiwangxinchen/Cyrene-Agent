@@ -456,6 +456,57 @@ async function execute(method: string, args: any[]): Promise<unknown> {
   if (method.startsWith('shellJobs.')) {
     return database.transaction(() => runShellJobCommand(database, method, args));
   }
+  if (method.startsWith('companion.')) {
+    if (!database.companionStateAvailable) throw new ConversationStoreError('COMPANION_STATE_MIGRATION_FAILED');
+    const scopeId = method === 'companion.append'
+      ? (args[0] as { event?: { scopeId?: string } })?.event?.scopeId
+      : args[0] as string;
+    if (typeof scopeId !== 'string' || !scopeId || scopeId.length > 256 || scopeId.includes('\0'))
+      throw new ConversationStoreError('COMPANION_STATE_INVALID_SCOPE');
+    if (method === 'companion.load') {
+      const snapshotRow = database.db.prepare('SELECT snapshot_json FROM companion_state_snapshots WHERE scope_id=?').get(scopeId);
+      return snapshotRow ? JSON.parse(snapshotRow.snapshot_json as string) : undefined;
+    }
+    if (method === 'companion.events') {
+      return database.db.prepare('SELECT payload_json FROM companion_state_events WHERE scope_id=? ORDER BY revision').all(scopeId)
+        .map(row => JSON.parse(row.payload_json as string));
+    }
+    if (method === 'companion.append') {
+      const input = args[0] as { event: { eventId: string; scopeId: string; kind: string; source: string; correlationId: string; occurredAt: number; [key: string]: unknown }; snapshot: { schemaVersion: number; scopeId: string; revision: number; [key: string]: unknown }; expectedRevision: number };
+      if (!input || input.event.scopeId !== scopeId || input.snapshot.scopeId !== scopeId)
+        throw new ConversationStoreError('COMPANION_STATE_SCOPE_MISMATCH');
+      return database.transaction(() => {
+        const existing = database.db.prepare('SELECT 1 FROM companion_state_events WHERE scope_id=? AND event_id=?').get(scopeId, input.event.eventId);
+        if (existing) {
+          const row = database.db.prepare('SELECT snapshot_json FROM companion_state_snapshots WHERE scope_id=?').get(scopeId);
+          if (!row) throw new ConversationStoreError('COMPANION_STATE_CORRUPT');
+          return { snapshot: JSON.parse(row.snapshot_json as string), duplicate: true };
+        }
+        const current = database.db.prepare('SELECT revision FROM companion_state_snapshots WHERE scope_id=?').get(scopeId);
+        const currentRevision = Number(current?.revision ?? 0);
+        if (currentRevision !== input.expectedRevision)
+          throw new ConversationStoreError('COMPANION_STATE_REVISION_CONFLICT', { expected: input.expectedRevision, actual: currentRevision });
+        if (input.snapshot.revision !== input.expectedRevision + 1)
+          throw new ConversationStoreError('COMPANION_STATE_INVALID_REVISION');
+        const eventJson = JSON.stringify(persisted(input.event));
+        const snapshotJson = JSON.stringify(persisted(input.snapshot));
+        database.db.prepare(`INSERT INTO companion_state_events(event_id,scope_id,revision,kind,source,correlation_id,conversation_id,occurred_at,payload_json)
+          VALUES(?,?,?,?,?,?,?,?,?)`).run(input.event.eventId, scopeId, input.snapshot.revision, input.event.kind, input.event.source,
+          input.event.correlationId, typeof input.event.conversationId === 'string' ? input.event.conversationId : null, input.event.occurredAt, eventJson);
+        database.db.prepare(`INSERT INTO companion_state_snapshots(scope_id,schema_version,revision,snapshot_json,updated_at)
+          VALUES(?,?,?,?,?) ON CONFLICT(scope_id) DO UPDATE SET schema_version=excluded.schema_version,revision=excluded.revision,snapshot_json=excluded.snapshot_json,updated_at=excluded.updated_at`)
+          .run(scopeId, input.snapshot.schemaVersion, input.snapshot.revision, snapshotJson, Date.now());
+        return { snapshot: input.snapshot, duplicate: false };
+      });
+    }
+    if (method === 'companion.reset') {
+      database.transaction(() => {
+        database.db.prepare('DELETE FROM companion_state_events WHERE scope_id=?').run(scopeId);
+        database.db.prepare('DELETE FROM companion_state_snapshots WHERE scope_id=?').run(scopeId);
+      });
+      return;
+    }
+  }
   if (method.startsWith('tools.')) {
     const [scope, id, fingerprint] = args;
     if (method === 'tools.begin')
