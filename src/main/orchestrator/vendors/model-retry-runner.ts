@@ -36,6 +36,10 @@ export interface ModelRetryAttemptInput {
   onProgress: () => void;
   /** 标记用户可见文本或推理，默认禁止重发。 */
   onVisibleDelta: () => void;
+  /** 收到推理正文增量。推理阶段可能比普通流更久，单独延长空闲窗口。 */
+  onReasoningDelta?: () => void;
+  /** 收到可见正文增量。正文开始后恢复普通空闲窗口。 */
+  onTextDelta?: () => void;
   /** 成图可能已计费。切换到成图空闲时间，任何错误均不得重放文本或图片。 */
   onImageStart: () => void;
   retryNumber: number;
@@ -49,6 +53,12 @@ export interface ModelRetryRunnerOptions {
   signal?: AbortSignal;
   /** 支持在 waiting 时撤销这一轮的未提交草稿。 */
   recoverDraft?: boolean;
+  /** 推理增量之间允许的最大空闲时间。未指定时为五分钟。 */
+  reasoningIdleTimeoutMs?: number;
+  /** RESPONSE_FORMAT/reasoning_only 的额外修复次数，默认为一次。 */
+  maxRepairRetries?: number;
+  /** 允许重试的响应协议问题。未指定时沿用完整重试策略。 */
+  retryResponseIssues?: readonly NonNullable<ModelFailureInfo["responseIssue"]>[];
   getRemainingBudgetMs?: () => number;
   onStatus?: (status: ModelRetryStatus) => void;
 }
@@ -103,14 +113,33 @@ async function runAttempt<T>(
   let budgetTimer: ReturnType<typeof setTimeout> | undefined;
   let progressTimer: ReturnType<typeof setTimeout> | undefined;
   let generatingImage = false;
-  let idleMs = options.idleTimeoutMs;
+  const baseIdleMs = options.idleTimeoutMs;
+  const configuredReasoningIdleMs = options.reasoningIdleTimeoutMs;
+  const reasoningIdleMs = baseIdleMs > 0
+    ? Math.max(baseIdleMs, Number.isFinite(configuredReasoningIdleMs) && configuredReasoningIdleMs! > 0
+      ? Math.trunc(configuredReasoningIdleMs!) : 300_000)
+    : baseIdleMs;
+  let idleMs = baseIdleMs;
+  let armedIdleMs: number | undefined;
   let settled = false;
   const onCallerAbort = () => controller.abort(options.signal?.reason);
   const onStreamActivity = () => {
     if (settled || signal.aborted || !Number.isFinite(idleMs) || idleMs <= 0) return;
-    if (idleTimer?.refresh) { idleTimer.refresh(); return; }
+    if (idleTimer?.refresh && armedIdleMs === idleMs) { idleTimer.refresh(); return; }
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => controller.abort(makeIdleTimeoutError(options.provider, options.model, undefined)), idleMs);
+    armedIdleMs = idleMs;
+  };
+  const setIdleMs = (next: number) => {
+    if (settled || signal.aborted || next === idleMs) {
+      onStreamActivity();
+      return;
+    }
+    idleMs = next;
+    clearTimeout(idleTimer);
+    idleTimer = undefined;
+    armedIdleMs = undefined;
+    onStreamActivity();
   };
   const onProgress = () => {
     if (settled || signal.aborted) return;
@@ -129,6 +158,16 @@ async function runAttempt<T>(
     onProgress();
     markVisible(false);
   };
+  const onReasoningDelta = () => {
+    if (settled || signal.aborted) return;
+    setIdleMs(reasoningIdleMs);
+    onProgress();
+  };
+  const onTextDelta = () => {
+    if (settled || signal.aborted) return;
+    setIdleMs(baseIdleMs);
+    onProgress();
+  };
   const onImageStart = () => {
     // 防止不遵守 AbortSignal 的旧请求在恢复之后启动计费调用。
     signal.throwIfAborted();
@@ -137,7 +176,7 @@ async function runAttempt<T>(
     clearTimeout(progressTimer);
     clearTimeout(idleTimer);
     idleTimer = undefined;
-    if (idleMs > 0) idleMs = Math.max(idleMs, 180_000);
+    if (idleMs > 0) setIdleMs(Math.max(idleMs, 180_000));
     onStreamActivity();
     markVisible(true);
   };
@@ -149,7 +188,8 @@ async function runAttempt<T>(
   onProgress();
   try {
     options.signal?.throwIfAborted();
-    const pending = attempt({ signal, onStreamActivity, onProgress, onVisibleDelta, onImageStart, retryNumber });
+    const pending = attempt({ signal, onStreamActivity, onProgress, onVisibleDelta,
+      onReasoningDelta, onTextDelta, onImageStart, retryNumber });
     const interrupted = new Promise<never>((_, reject) => {
       if (signal.aborted) reject(signal.reason);
       else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
@@ -192,7 +232,9 @@ function retryKind(failure: Failure, canDiscard: boolean, visible: boolean): "tr
       || (responseIssue === "invalid_response_schema" && status !== undefined && status >= 200 && status < 300)) return "transient";
     if (responseIssue === "reasoning_only" || responseIssue === "invalid_response_schema") return "repair";
   }
-  if (canDiscard && status !== undefined && status >= 200 && status < 300 && (TEMPORARY.has(category) || category === "CONFLICT")) return "transient";
+  // 已经收到半截输出时，模型运行时会将 retryable 标记为 false，表示这个草稿不能继续拼接。
+  // Harness 能撤回草稿时仍应重发一次，避免 200/upstream_error、代理断流直接终止对话。
+  if (canDiscard && (TEMPORARY.has(category) || category === "CONFLICT")) return "transient";
   if (retryable === false || category === "RESPONSE_FORMAT") return;
   if (TEMPORARY.has(category) || (!visible && (category === "UNKNOWN" || category === "CONFLICT"))) return "transient";
   return;
@@ -207,7 +249,9 @@ export async function runModelRequestWithRetry<T>(
     : 5;
   let activeRetryNumber = 0;
   let statusActive = false;
-  let repaired = false;
+  let repairRetries = 0;
+  const maxRepairRetries = Number.isFinite(options.maxRepairRetries)
+    ? Math.max(0, Math.min(5, Math.trunc(options.maxRepairRetries!))) : 1;
 
   const emitStatus = (status: ModelRetryStatus): void => {
     statusActive = status.phase !== "cleared";
@@ -236,9 +280,13 @@ export async function runModelRequestWithRetry<T>(
         if (options.signal?.aborted || imageStarted || error instanceof TranscriptCompactionRequiredError
           || retryNumber >= maxRetries) throw error;
         const failure = findModelFailure(error, options);
+        if (failure.category === "RESPONSE_FORMAT" && options.retryResponseIssues
+          && (!failure.responseIssue || !options.retryResponseIssues.includes(failure.responseIssue))) throw error;
         const kind = retryKind(failure, !!options.recoverDraft, visible);
-        if (!kind || (kind === "repair" && repaired)) throw error;
-        if (kind === "repair") repaired = true;
+        if (!kind || (kind === "repair" && repairRetries >= maxRepairRetries)) throw error;
+        if (kind === "repair") {
+          repairRetries += 1;
+        }
 
         const retryAfterMs = readRetryAfterMs(error);
         if (retryAfterMs !== undefined && retryAfterMs > MAX_RETRY_AFTER_MS) throw error;

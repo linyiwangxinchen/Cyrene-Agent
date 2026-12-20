@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { locateSettingsSearchTarget } from "./settings-search-navigation";
 import { ModelCatalogPicker } from "./ModelCatalogPicker";
-import { imageEndpoint, type ImageGenerationSettings } from "../../../../shared/image-generation";
+import { imageEndpoint, imageResponsesClient, type ImageGenerationSettings } from "../../../../shared/image-generation";
 import { isValidContextWindowTokens, type VisionModelConfig } from "../../../../shared/vision-model";
 import {
   Alert,
@@ -277,10 +277,10 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
   const [responsesClient, setResponsesClient] = useState<ResponsesClientConfig | undefined>();
   const [image, setImage] = useState<ImageGenerationSettings>(emptyImageSettings);
   const imageTarget = imageEndpoint(image.baseUrl);
+  const imageClient = imageTarget?.kind === "responses" ? imageResponsesClient(image.responsesClient) : undefined;
   const followTextVersion = transport === "responses" && !responsesClient?.version?.trim()
     && usesCodexResponsesClient(baseUrl, responsesClient);
-  const followImageVersion = image.enabled && imageTarget?.kind === "responses" && !image.responsesClient?.version
-    && usesCodexResponsesClient(image.baseUrl ?? "", image.responsesClient);
+  const followImageVersion = image.enabled && !!imageClient && !image.responsesClient?.version?.trim();
   const followVersion = followTextVersion || followImageVersion;
   const [release, setRelease] = useState<ResponsesVersionInfo>();
   const [refresh, setRefresh] = useState(0);
@@ -314,6 +314,19 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
   const versionHint = t(`settingsPage.modelSettings.responsesVersionSource.${release?.source ?? "bundled"}`,
     { version: release?.version ?? DEFAULT_RESPONSES_CLIENT_VERSION });
   const refreshVersion = t("settingsPage.modelSettings.refreshVersion");
+  function versionInput(label: string, client: ResponsesClientConfig | undefined, follow: boolean,
+    onEdit: (version: string) => void, disabled = false) {
+    return <>
+      <Input aria-label={label} addonBefore={label} disabled={disabled}
+        value={client?.version ?? ""} allowClear placeholder={t("settingsPage.modelSettings.followVersion")}
+        addonAfter={follow ? <Button type="text" size="small" loading={checkingVersion}
+          aria-label={refreshVersion} title={refreshVersion} onClick={() => setRefresh(n => n + 1)}><RefreshCw size={13} /></Button> : undefined}
+        onChange={(event) => onEdit(event.target.value)} />
+      {follow && <small className="cy-responses-version" role="status" aria-busy={checkingVersion}>
+        {versionHint}
+      </small>}
+    </>;
+  }
   const [vision, setVision] = useState<VisionModelConfig>({ baseUrl: "", apiKey: "", model: "" });
   const [visionContextWindow, setVisionContextWindow] = useState("");
   const visionTokens = parseContextWindow(visionContextWindow);
@@ -676,6 +689,9 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
       if (imageTarget.kind === "responses" && !image.responsesModel?.trim()) {
         return t("settingsPage.modelSettings.imageGenerationResponsesModelRequired");
       }
+      if (imageClient && image.responsesClient?.version?.trim() && !imageClient.version) {
+        return t("settingsPage.modelSettings.responsesClientVersionInvalid");
+      }
     }
     return null;
   }
@@ -710,7 +726,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
         responsesNative,
         responsesClient,
         reasoning,
-        imageGeneration: image,
+        imageGeneration: { ...image, responsesClient: imageClient },
         // 新字段按模型保存；兼容字段镜像默认模型值，确保旧版读取时保持合理行为。
         modelOptions: savedModelOptions,
         contextWindowTokens: defaultOption.contextWindowTokens,
@@ -1048,16 +1064,8 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
                     onChange={(mode: ResponsesClientConfig["mode"]) => setResponsesClient({ ...responsesClient, mode })}
                     options={["auto", "standard", "codex"].map((value) => ({ value, label: t(`settingsPage.modelSettings.responsesClientModes.${value}`) }))} />
                   <small>{t("settingsPage.modelSettings.responsesClientHint")}</small>
-                  {responsesClient?.mode !== "standard" && <Input aria-label={t("settingsPage.modelSettings.responsesClientVersion")}
-                    value={responsesClient?.version ?? ""} allowClear
-                    placeholder={t("settingsPage.modelSettings.followVersion")}
-                    addonAfter={followTextVersion ? <Button type="text" size="small" loading={checkingVersion}
-                      aria-label={refreshVersion} title={refreshVersion} onClick={() => setRefresh(n => n + 1)}><RefreshCw size={13} /></Button> : undefined}
-                    onChange={(event) => setResponsesClient({ mode: responsesClient?.mode ?? "auto", version: event.target.value })}
-                    addonBefore={t("settingsPage.modelSettings.responsesClientVersion")} />}
-                  {followTextVersion && <small className="cy-responses-version" role="status" aria-busy={checkingVersion}>
-                    {versionHint}
-                  </small>}
+                  {responsesClient?.mode !== "standard" && versionInput(t("settingsPage.modelSettings.responsesClientVersion"),
+                    responsesClient, followTextVersion, version => setResponsesClient({ mode: responsesClient?.mode ?? "auto", version }))}
                 </div>}
                 {transport === "responses" && <div className="cy-model-field">
                   <div className="cy-settings-row">
@@ -1171,7 +1179,6 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
                       ? { ...current, baseUrl: value }
                       : { ...current, baseUrl: value, apiKey: "", hasApiKey: false, responsesClient: undefined })} />
                   {imageTarget && <small>{imageTarget.url}</small>}
-                  {followImageVersion && <small className="cy-responses-version">{versionHint}</small>}
                 </label>
                 <div className="cy-model-field">
                   <span data-settings-search-id="settingsPage.modelSettings.imageGenerationKey">{t("settingsPage.modelSettings.imageGenerationKey")}</span>
@@ -1186,7 +1193,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
                 {image.enabled && <ModelCatalogPicker key={"image-"+(activeId ?? "draft")}
                   query={{purpose:"image",baseUrl:image.baseUrl ?? "",apiKey:image.apiKey,provider:"OpenAI",
                     imageProfileId:image.hasApiKey && !image.clearApiKey ? activeId : undefined,
-                    transport:imageTarget?.kind === "responses" ? "responses" : "openai",responsesClient:image.responsesClient}}
+                    transport:imageTarget?.kind === "responses" ? "responses" : "openai",responsesClient:imageClient}}
                   onPick={choice => setImage(current => ({...current,model:choice.id}))}
                   onPickHost={imageTarget?.kind === "responses"
                     ? choice => setImage(current => ({...current,responsesModel:choice.id})) : undefined} />}
@@ -1200,6 +1207,12 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
                   <SettingsInput value={image.responsesModel ?? ""} disabled={!image.enabled}
                     onChange={({ target: { value } }) => setImage(current => ({ ...current, responsesModel: value }))} />
                 </label>}
+                {imageClient && <div className="cy-model-field">
+                  <span>{t("settingsPage.modelSettings.responsesClientModes.codex")}</span>
+                  <small>{t("settingsPage.modelSettings.imageGenerationCodexHint")}</small>
+                  {versionInput(t("settingsPage.modelSettings.imageGenerationCodexVersion"), image.responsesClient, followImageVersion,
+                    version => setImage(current => ({ ...current, responsesClient: { mode: "codex", version } })), !image.enabled)}
+                </div>}
               </div>
             </div>
 

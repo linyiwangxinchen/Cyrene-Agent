@@ -17,7 +17,7 @@ describe("model catalog", () => {
     expect(resolveModelSettingsProfile(settings, "legacy").imageGeneration).toBeUndefined();
     expect(resolveModelSettingsProfile(settings, "images").imageGeneration)
       .toEqual({ enabled: true, model: "gpt-image-2.5-flare", baseUrl: "https://api.openai.com/v1/responses",
-        apiKey: "key", responsesModel: "gpt-5.6" });
+        apiKey: "key", responsesModel: "gpt-5.6", responsesClient: { mode: "codex" } });
   });
   it("keeps the first saved model as the default and rejects a duplicate key plus model", () => {
     const first = addModelProfile([], {

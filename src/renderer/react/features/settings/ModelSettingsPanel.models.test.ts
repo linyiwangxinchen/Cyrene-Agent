@@ -124,12 +124,16 @@ async function addModel(host: ParentNode, value: string) {
   await act(async () => { confirmButton.click(); });
 }
 
-/** 点击"保存档案"并返回 saveModelProfile 收到的载荷 */
-async function saveAndGetPayload(settings: { saveModelProfile: ReturnType<typeof vi.fn> }): Promise<Record<string, unknown>> {
+async function clickSave() {
   const saveButton = Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
     .find((button) => button.textContent?.replace(/\s/g, "") === "保存档案");
   if (!saveButton) throw new Error("save button not found");
   await act(async () => { saveButton.click(); });
+}
+
+/** 点击"保存档案"并返回 saveModelProfile 收到的载荷 */
+async function saveAndGetPayload(settings: { saveModelProfile: ReturnType<typeof vi.fn> }): Promise<Record<string, unknown>> {
+  await clickSave();
   const calls = settings.saveModelProfile.mock.calls;
   if (!calls.length) throw new Error("saveModelProfile was not called");
   return calls[calls.length - 1][0] as Record<string, unknown>;
@@ -164,30 +168,84 @@ afterEach(async () => {
 });
 
 describe("独立成图配置", () => {
+  const edit = async (input: HTMLInputElement, value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const imageGeneration = { enabled: true, baseUrl: "https://pictures.test/custom/responses/",
+    responsesModel: "image-host", model: "gpt-image-2", hasApiKey: true, apiKey: "" };
+
+  it("任意 Responses 成图地址都启用 Codex 兼容，清空旧版固定值后可单独跟随和刷新稳定版", async () => {
+    const profile = { ...MULTI_PROFILE, explicitTransport: "responses", responsesClient: { mode: "standard" },
+      imageGeneration: { ...imageGeneration, responsesClient: { mode: "standard", version: "0.178.0" } } };
+    const settings = installSettings([profile], profile.id);
+    const lookup = vi.fn(async (force: boolean) => ({ version: force ? "0.190.0" : "0.189.0", source: "registry" }));
+    Object.assign(settings, { getResponsesVersion: lookup });
+    const host = await renderPanel();
+    const version = host.querySelector<HTMLInputElement>('[aria-label="成图兼容版本"]')!;
+    expect(version.value).toBe("0.178.0");
+    expect(lookup).not.toHaveBeenCalled();
+    expect(host.querySelector('[aria-label="兼容版本"]')).toBeNull();
+    await edit(version, "");
+    expect(host.querySelector(".cy-responses-version")?.textContent).toContain("0.189.0");
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="刷新 Codex 稳定版"]')!.click(); });
+    expect(host.querySelector(".cy-responses-version")?.textContent).toContain("0.190.0");
+    expect(version.value).toBe("");
+    const payload = await saveAndGetPayload(settings);
+    expect(payload.responsesClient).toEqual({ mode: "standard" });
+    expect(payload.imageGeneration).toMatchObject({ ...imageGeneration, responsesClient: { mode: "codex" } });
+  });
+
+  it("成图目录和保存使用同一个兼容版本，输入未完成时可继续编辑且不能保存", async () => {
+    const profile = { ...MULTI_PROFILE, imageGeneration: { ...imageGeneration, baseUrl: "http://127.0.0.1:9000/v1/responses" } };
+    const settings = installSettings([profile], profile.id);
+    const discoverModels = vi.fn(async () => ({ ok: true, models: [] }));
+    Object.assign(settings, { discoverModels });
+    vi.useFakeTimers();
+    try {
+      const host = await renderPanel();
+      const version = host.querySelector<HTMLInputElement>('[aria-label="成图兼容版本"]')!;
+      await act(async () => { await vi.advanceTimersByTimeAsync(1200); });
+      expect(discoverModels).toHaveBeenCalledWith(expect.objectContaining({
+        purpose: "image", transport: "responses", imageProfileId: profile.id,
+        responsesClient: expect.objectContaining({ mode: "codex" }),
+      }));
+      await edit(version, "0.192.");
+      await clickSave();
+      expect(settings.saveModelProfile).not.toHaveBeenCalled();
+      expect(host.querySelector(".cy-model-status")?.textContent).toContain("版本号");
+      expect(version.value).toBe("0.192.");
+      const client = { mode: "codex", version: "0.192.1-beta.1" };
+      await edit(version, client.version);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1200); });
+      expect(discoverModels).toHaveBeenCalledWith(expect.objectContaining({ purpose: "image", responsesClient: client }));
+      const payload = await saveAndGetPayload(settings);
+      expect(payload.responsesClient).toBeUndefined();
+      expect(payload.imageGeneration).toMatchObject({ responsesClient: client });
+    } finally { vi.useRealTimers(); }
+  });
+
   it("切换成图地址清除旧密钥，主模型连接测试不发送图片配置", async () => {
-    const profile = { ...MULTI_PROFILE, imageGeneration: { enabled: true, baseUrl: "https://old.test/v1",
-      model: "gpt-image-2", hasApiKey: true, apiKey: "" } };
+    const profile = { ...MULTI_PROFILE, imageGeneration: { ...imageGeneration, responsesClient: { mode: "codex", version: "0.185.0" } } };
     const settings = installSettings([profile], profile.id);
     const host = await renderPanel();
     const key = host.querySelector<HTMLInputElement>('input[aria-label="成图 API Key"]')!;
     const url = host.querySelector<HTMLInputElement>('[data-settings-search-id$=".imageGenerationUrl"] + input')!;
-    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-    const edit = async (input: HTMLInputElement, value: string) => act(async () => {
-      setValue.call(input, value);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
     expect(key.type).toBe("password");
     expect(key.value).toBe("");
     expect(key.placeholder).toContain("已保存");
     await edit(key, "discard-on-address-change");
     await edit(url, "https://pictures.test/v1");
+    expect(host.querySelector('[aria-label="成图兼容版本"]')).toBeNull();
     expect(key.value).toBe("");
     expect(key.placeholder).not.toContain("已保存");
     const textTest = await testAndGetPayload(host, settings);
     expect(textTest).not.toHaveProperty("imageGeneration");
     expect(textTest).toMatchObject({ baseUrl: profile.baseUrl, apiKey: profile.apiKey });
     await edit(key, "new-image-key");
-    expect(await saveAndGetPayload(settings)).toMatchObject({ apiKey: profile.apiKey,
+    const payload = await saveAndGetPayload(settings);
+    expect(payload.imageGeneration).not.toHaveProperty("responsesClient.mode");
+    expect(payload).toMatchObject({ apiKey: profile.apiKey,
       imageGeneration: { apiKey: "new-image-key", baseUrl: "https://pictures.test/v1", enabled: true } });
   });
 });

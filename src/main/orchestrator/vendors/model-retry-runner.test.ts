@@ -245,6 +245,48 @@ describe("runModelRequestWithRetry", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("推理增量使用较长空闲窗口，正文到达后恢复普通窗口", async () => {
+    const { runModelRequestWithRetry } = await loadRunner();
+    vi.useFakeTimers();
+    try {
+      const pending = runModelRequestWithRetry(async input => new Promise<string>(resolve => {
+        setTimeout(() => input.onReasoningDelta?.(), 0);
+        setTimeout(() => input.onTextDelta?.(), 100);
+        setTimeout(() => resolve("正文"), 110);
+      }), {
+        provider: "deepseek", model: "deepseek-v4.1-flash", maxRetries: 0,
+        idleTimeoutMs: 20, reasoningIdleTimeoutMs: 200,
+      });
+      await vi.advanceTimersByTimeAsync(90);
+      await vi.advanceTimersByTimeAsync(20);
+      await expect(pending).resolves.toBe("正文");
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("可撤回草稿时，半截输出后的 retryable=false 服务端错误仍重试", async () => {
+    const { runModelRequestWithRetry } = await loadRunner();
+    const error = new AgentRuntimeError("E_MODEL_REQUEST_FAILED", "上游中断", {
+      modelFailure: { provider: "test", model: "m", category: "SERVER_ERROR", retryable: false },
+      retryAfterMs: 0,
+    });
+    let calls = 0;
+    vi.useFakeTimers();
+    try {
+      const pending = runModelRequestWithRetry(async input => {
+        calls += 1;
+        if (calls === 1) {
+          input.onVisibleDelta();
+          throw error;
+        }
+        return "recovered";
+      }, { provider: "test", model: "m", maxRetries: 1, idleTimeoutMs: 1_000, recoverDraft: true });
+      await vi.runAllTimersAsync();
+      await expect(pending).resolves.toBe("recovered");
+      expect(calls).toBe(2);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("首次请求收到可见增量后不重发", async () => {
     const { runModelRequestWithRetry } = await loadRunner();
     let calls = 0;

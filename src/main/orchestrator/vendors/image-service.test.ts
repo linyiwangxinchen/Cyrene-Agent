@@ -4,6 +4,7 @@ import { imageEndpoint } from "../../../shared/image-generation";
 import { getAdapterForConfig } from "./index";
 import { generateChatWithAiSdk, streamChatWithAiSdk } from "./model-runtime";
 import { generateImage, imageToolInput } from "./image-service";
+import { responsesVersion } from "./responses-version";
 import { jsonResponse, responseBody, sseResponse, streamEvents } from "./sdk-stream/model-fixtures";
 import type { VendorConfig } from "./types";
 
@@ -11,7 +12,7 @@ const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQU
 const image = { enabled: true, baseUrl: "https://images.test/v1", apiKey: "image-only-secret", model: "gpt-image-2.5-flare" };
 const signal = () => new AbortController().signal;
 const cleanup: Array<() => Promise<void>> = [];
-afterEach(async () => { vi.unstubAllGlobals(); await Promise.all(cleanup.splice(0).map(close => close())); });
+afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllGlobals(); await Promise.all(cleanup.splice(0).map(close => close())); });
 
 async function listen(handle: (request: IncomingMessage, response: ServerResponse, body: string) => void) {
   const server = createServer(async (req, res) => {
@@ -96,7 +97,8 @@ describe("independent GPT Image requests", () => {
     expect(Buffer.from(await (form.get("image") as Blob).arrayBuffer()).toString("base64")).toBe(png);
   });
 
-  it("sends a minimal forced image request to a dedicated Responses service and understands SSE", async () => {
+  it("uses a Codex Responses request for a dedicated image service and understands SSE", async () => {
+    const release = vi.spyOn(responsesVersion, "get").mockResolvedValue(responsesVersion.peek());
     const item = { type: "image_generation_call", status: "completed", id: "img", result: png };
     const send = vi.fn(async (_url: string, _options: RequestInit) => sseResponse([
       { type: "response.output_item.done", item }, { type: "response.completed", response: { status: "completed", output: [item] } },
@@ -106,12 +108,160 @@ describe("independent GPT Image requests", () => {
       responsesModel: "gateway-model" }, prompt: "山水", signal: signal() });
     const [url, init] = send.mock.calls[0];
     expect(url).toBe("https://images.test/v1/responses");
+    expect(release).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledOnce();
+    expect(init.headers).toMatchObject({ Authorization: "Bearer image-only-secret", Originator: "cyrene",
+      "User-Agent": expect.stringContaining("Codex compatibility/" + responsesVersion.peek().version),
+      version: responsesVersion.peek().version, "x-codex-window-id": expect.any(String) });
     const body = JSON.parse(String(init.body));
-    expect(body).toMatchObject({ model: "gateway-model", store: false, stream: true, tool_choice: { type: "image_generation" },
-      input: [{ role: "user", content: [{ type: "input_text", text: "山水" }] }],
-      tools: [{ type: "image_generation", model: image.model, quality: "low" }] });
+    expect(init.headers).toMatchObject({ Accept: "text/event-stream", "Content-Type": "application/json" });
+    expect(body).toEqual({ model: "gateway-model", store: false, stream: true,
+      instructions: expect.stringContaining("image_generation"),
+      tool_choice: "auto", parallel_tool_calls: false, include: ["reasoning.encrypted_content"],
+      input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "山水" }] }],
+      tools: [{ type: "image_generation", model: image.model, quality: "low", size: "1024x1024", output_format: "png", partial_images: 0 }] });
     expect(body).not.toHaveProperty("reasoning");
     expect(result.base64).toBe(png);
+  });
+
+  it.each(["auto", "standard", "codex"] as const)("uses the image version on any Responses route, including references and legacy %s profiles", async mode => {
+    const release = vi.spyOn(responsesVersion, "get").mockResolvedValue(responsesVersion.peek());
+    const send = vi.fn(async (_url:string, _options:RequestInit) =>
+      jsonResponse({ status:"completed", output:[{type:"image_generation_call", id:"i", result:png}] }));
+    vi.stubGlobal("fetch", send);
+    const responsesClient = { mode, version:"2.3.4" };
+    const ref = "data:image/png;base64," + png;
+    for (const baseUrl of ["http://127.0.0.1:7000/relay/responses/", "https://custom.example/org/pictures/v2/responses", "https://api.openai.com/v1/responses"]) {
+      await generateImage({image:{...image,baseUrl,responsesModel:"private-host",responsesClient}, prompt:"画花", references:[ref], signal:signal()});
+      const [url,init] = send.mock.calls.at(-1)!;
+      expect(url).toBe(baseUrl.replace(/\/$/,""));
+      expect(init.headers).toMatchObject({version:"2.3.4",Originator:"cyrene","User-Agent":expect.stringContaining("Codex compatibility/2.3.4")});
+      expect(JSON.parse(String(init.body)).input[0].content[1]).toMatchObject({type:"input_image",image_url:ref});
+    }
+    expect(release).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(responsesClient.mode).toBe(mode);
+  });
+
+  it.each([false, true])("streams Codex requests through a custom relay without waiting for EOF (references %s)", async withRef => {
+    const requests: Array<{ path?: string; headers: IncomingMessage["headers"]; body: unknown }> = [];
+    const ref = "data:image/png;base64," + png;
+    const host = await listen((req, res, text) => {
+      requests.push({ path: req.url, headers: req.headers, body: JSON.parse(text) });
+      res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8" });
+      res.write(": ping\r\n\r\nevent: response.output_item.done\r\ndata: {\r\ndata: \"item\": ");
+      res.write(JSON.stringify({ type: "image_generation_call", status: "completed", result: png }));
+      res.write("}\r\n\r\nevent: response.completed\r\ndata: {\"response\":{\"status\":\"completed\",\"output\":[]}}\r\n\r\n");
+      // Deliberately leave the connection open. The completed event is authoritative.
+    });
+    const response = await generateImage({
+      image: { ...image, baseUrl: host + "/proxy/responses/", responsesModel: "gateway-model",
+        responsesClient: { mode: "codex", version: "2.3.4" } },
+      references: withRef ? [ref, ref] : [], prompt: "画一棵树", signal: AbortSignal.timeout(3000),
+    });
+    expect(response.base64).toBe(png);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      path: "/v1/proxy/responses",
+      headers: { accept: "text/event-stream", "content-type": "application/json",
+        authorization: "Bearer image-only-secret", version: "2.3.4", originator: "cyrene" },
+      body: {
+        model: "gateway-model", instructions: expect.stringContaining("image_generation"),
+        store: false, stream: true, tool_choice: "auto", parallel_tool_calls: false,
+        input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "画一棵树" },
+          ...(withRef ? [{ type: "input_image", image_url: ref, detail: "auto" }] : [])] }],
+        tools: [{ type: "image_generation", model: image.model }],
+      },
+    });
+  });
+
+  it.each([
+    "event: response.failed\ndata: {\"response\":{\"status\":\"failed\"}}\n\n",
+    "event: response.incomplete\ndata: {}\n\n",
+    "event: response.failed\ndata: {\"type\":\"response.completed\"}\n\n",
+    "event: error\ndata: {\"type\":\"response.completed\"}\n\n",
+    "data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"image_generation_call\",\"status\":\"failed\"}]}}\n\n",
+    "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"incomplete\"}}\n\n",
+    "data: [DONE]\n\n", "",
+  ])("rejects an uncommitted image even after output_item.done (%s)", async ending => {
+    const event = { type: "response.output_item.done", item: { type: "image_generation_call", result: png } };
+    const send = vi.fn(async () => new Response("data: " + JSON.stringify(event) + "\n\n" + ending));
+    vi.stubGlobal("fetch", send);
+    await expect(generateImage({
+      image: { ...image, baseUrl: image.baseUrl + "/responses", responsesModel: "gateway-model",
+        responsesClient: { mode: "codex", version: "2.3.4" } },
+      prompt: "山水", signal: signal(),
+    })).rejects.toThrow(/未完成|中途结束|不一致/);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("handles split UTF-8, base64 and CRLF, skipping partial images and closing on the final frame", async () => {
+    const output = [{ type: "image_generation_call", result: png }];
+    const bytes = new TextEncoder().encode(": 心跳\r\n\r\ndata: {\"type\":\"response.image_generation_call.partial_image\",\"partial_image_b64\":\"bad\"}\r\n\r\n"
+      + "event: response.completed\r\ndata: " + JSON.stringify({ response: { status: "completed", output } }) + "\r\n\r\n");
+    let index = 0;
+    const cancel = vi.fn();
+    const stream = new ReadableStream({
+      pull(controller) {
+        if (index < bytes.length) controller.enqueue(bytes.subarray(index, ++index));
+      },
+      cancel,
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(stream)));
+    const activity = vi.fn();
+    const result = await generateImage({
+      image: { ...image, baseUrl: image.baseUrl + "/responses", responsesModel: "gateway-model",
+        responsesClient: { mode: "codex", version: "2.3.4" } },
+      prompt: "山水", signal: signal(), onStreamActivity: activity,
+    });
+    expect(result.base64).toEqual(png);
+    expect(activity).toHaveBeenCalledTimes(bytes.length);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("respects cancellation during a live image stream without resending", async () => {
+    let requests = 0;
+    const host = await listen((_req, res) => {
+      requests++;
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write("event: response.in_progress\ndata: {}\n\n");
+    });
+    const abort = new AbortController();
+    await expect(generateImage({
+      image: { ...image, baseUrl: host + "/responses", responsesModel: "gateway-model",
+        responsesClient: { mode: "codex", version: "2.3.4" } },
+      prompt: "画花", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(3000)]),
+      onStreamActivity: () => abort.abort(),
+    })).rejects.toMatchObject({ name: "AbortError" });
+    expect(requests).toBe(1);
+  });
+
+  it("rejects a text-only response without retrying or charging for another tool call", async () => {
+    const send = vi.fn(async () => sseResponse([{ type: "response.completed", response: {
+      status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "没有图片" }] }],
+    } }]));
+    vi.stubGlobal("fetch", send);
+    await expect(generateImage({
+      image: { ...image, baseUrl: image.baseUrl + "/responses", responsesModel: "gateway-model",
+        responsesClient: { mode: "codex", version: "2.3.4" } },
+      prompt: "画花", signal: signal(),
+    })).rejects.toThrow("未收到有效图片");
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it.each([200, "success"])("accepts a JSON Images response wrapped in a %s status", async status => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ status, data: [{ b64_json: png }] })));
+    expect((await generateImage({ image, prompt: "画花", signal: signal() })).base64).toBe(png);
+  });
+
+  it("does not add Codex metadata to Images generations or edits even with saved Responses settings", async () => {
+    const send = vi.fn(async (_url:string, _options:RequestInit) => jsonResponse({ data: [{ b64_json: png }] }));
+    vi.stubGlobal("fetch",send);
+    for (const references of [[],["data:image/png;base64," + png]]) {
+      await generateImage({image:{...image,responsesClient:{mode:"codex",version:"2.3.4"}},prompt:"画花",references,signal:signal()});
+      const headers = new Headers(send.mock.calls.at(-1)![1].headers);
+      for(const key of ["user-agent","originator","version","x-codex-window-id"]) expect(headers.has(key)).toBe(false);
+    }
   });
 
   it("never forwards historical or tool images, or fetches reference URLs", () => {

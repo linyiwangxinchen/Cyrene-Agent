@@ -306,6 +306,21 @@ describe("统一模型客户端的 SDK 集成", () => {
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("CANCELLED"));
   });
 
+  it("流式调用也会传递调用方取消信号", async () => {
+    const controller = new AbortController();
+    const reason = new DOMException("已取消", "AbortError");
+    const network = vi.fn(async (_url: unknown, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init.signal!.addEventListener("abort", () => reject(init.signal!.reason), { once: true });
+    }));
+    vi.stubGlobal("fetch", network);
+    const pending = createLlmClient().chat(settings("openai"), messages, undefined, 2000, "流式取消", false, controller.signal);
+    const rejected = expect(pending).rejects.toBe(reason);
+    await vi.waitFor(() => expect(network).toHaveBeenCalledTimes(1));
+    controller.abort(reason);
+    await rejected;
+    expect(recordRequest).not.toHaveBeenCalled();
+  });
+
   it.each(["non-stream", "stream"])("%s 超时保留运行时错误码", async mode => {
     vi.stubGlobal("fetch", vi.fn(async (_url: unknown, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
       init.signal!.addEventListener("abort", () => reject(init.signal!.reason), { once: true });

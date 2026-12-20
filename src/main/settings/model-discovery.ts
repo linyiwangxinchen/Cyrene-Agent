@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isLocalModelUrl, isModelAddress, type CatalogModel, type ModelCatalogQuery, type ModelCatalogResult } from "../../shared/model-discovery";
 import { normalizeResponsesClient, usesCodexResponsesClient } from "../../shared/responses-client";
+import { imageEndpoint, imageResponsesClient } from "../../shared/image-generation";
 import { authHeaderFor } from "../orchestrator/vendors/auth";
 import { getCapabilityOrOpenAI } from "../orchestrator/vendors/capabilities";
 import { providerMessage, readErrorBody } from "../orchestrator/vendors/provider-message";
@@ -186,10 +187,15 @@ export function createModelCatalog() {
     }
     if ((!apiKey && !request.allowAnonymous && !isLocalModelUrl(baseUrl)) || /[\r\n]/.test(apiKey) || apiKey.length > 8192)
       return {ok:false,reason:"key"};
+    let responsesClient = normalizeResponsesClient(request.responsesClient);
+    if (request.purpose === "image") {
+      responsesClient = request.transport === "responses" || imageEndpoint(baseUrl)?.kind === "responses"
+        ? imageResponsesClient(responsesClient) : { mode: "standard" };
+    }
     const input: ModelCatalogQuery = {
       baseUrl, purpose: request.purpose, provider: typeof request.provider === "string" ? request.provider : "",
       transport: request.transport === "anthropic" || request.transport === "responses" ? request.transport : "openai",
-      responsesClient: normalizeResponsesClient(request.responsesClient), allowAnonymous: request.allowAnonymous === true,
+      responsesClient, allowAnonymous: request.allowAnonymous === true,
     };
     const id = createHash("sha256").update(JSON.stringify([input,apiKey])).digest("hex");
     const cached = cache.get(id);

@@ -24,6 +24,7 @@ export interface LlmClient {
     timeoutMs: number,
     label: string,
     logTiming?: boolean,
+    signal?: AbortSignal,
   ): Promise<string>;
 
   stream(
@@ -34,6 +35,7 @@ export interface LlmClient {
     label: string,
     onChunk: (text: string) => void,
     logTiming?: boolean,
+    signal?: AbortSignal,
   ): Promise<string>;
 
   chatNonStream(
@@ -93,6 +95,7 @@ export function createLlmClient(): LlmClient {
     label: string,
     onChunk: (text: string) => void,
     logTiming = true,
+    signal?: AbortSignal,
   ): Promise<string> {
     const startTime = Date.now();
     if (logTiming) {
@@ -116,6 +119,7 @@ export function createLlmClient(): LlmClient {
           stream: true,
         }),
         timeoutMs,
+        signal,
         onDelta: (delta) => {
           if (delta.type !== "text_delta") return;
           const visibleDelta = visibleFilter.push(delta.delta);
@@ -148,8 +152,9 @@ export function createLlmClient(): LlmClient {
     timeoutMs: number,
     label: string,
     logTiming = true,
+    signal?: AbortSignal,
   ): Promise<string> {
-    return stream(settings, messages, temperature, timeoutMs, label, () => {}, logTiming);
+    return stream(settings, messages, temperature, timeoutMs, label, () => {}, logTiming, signal);
   }
 
   async function chatNonStream(

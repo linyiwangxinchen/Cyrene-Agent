@@ -30,6 +30,21 @@ function temp(): string {
 }
 
 describe("CLI config file", () => {
+  it.each(["desktop", "web"] as const)("keeps a pinned image Responses version independent on %s", target => {
+    const root = temp();
+    const config = resolveConfigDocument({ model: {
+      provider:"Test", model:"chat", baseUrl:"https://chat.test/v1", apiKey:"chat-only",
+      imageGeneration:{ enabled:true, model:"custom-image", baseUrl:"https://images.test/custom/responses/",
+        apiKey:"image-only", responsesModel:"gateway-model", responsesClient:{mode:"standard", version:"2.3.4"} },
+    } }, "test.json");
+    applyConfig(config, target, root);
+    const file = target === "desktop" ? "model-settings.json" : "web-data.json";
+    const saved = JSON.parse(readFileSync(path.join(root, file), "utf8"));
+    const profile = (target === "desktop" ? saved : saved.settings).modelProfiles[0];
+    expect(profile.imageGeneration.responsesClient).toEqual({mode:"codex", version:"2.3.4"});
+    expect(profile.responsesClient).toBeUndefined();
+  });
+
   it.each(["desktop", "web"] as const)("keeps the %s image key separate when rotating the text key", target => {
     const root = temp();
     process.env.CYRENE_CONFIG_TEST_KEY = "image-only";

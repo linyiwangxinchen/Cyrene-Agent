@@ -46,6 +46,25 @@ describe("provider catalog discovery",()=>{
       expect(fetcher).toHaveBeenCalledTimes(1);
     }
   });
+  it("uses image Responses compatibility across hosts without changing text or Images discovery", async () => {
+    const fetcher=vi.fn(async (_url:string|URL|Request,_init?:RequestInit)=>Response.json(found));
+    const discover=createModelCatalog();
+    const request={...q,baseUrl:q.baseUrl+"/pictures/responses/",transport:"responses",responsesClient:{mode:"standard",version:"2.3.4"}} as const;
+    await discover({...request,purpose:"image"},{fetcher});
+    expect(String(fetcher.mock.calls[0][0])).toBe(q.baseUrl+"/pictures/models?client_version=2.3.4");
+    expect(fetcher.mock.calls[0][1]?.headers).toMatchObject({version:"2.3.4",Originator:"cyrene",Authorization:"Bearer unit-secret"});
+    await discover({...request,purpose:"image",baseUrl:q.baseUrl},{fetcher});
+    expect(String(fetcher.mock.calls[1][0])).toBe(q.baseUrl+"/models?client_version=2.3.4");
+    await discover({...request,purpose:"image",transport:undefined},{fetcher});
+    expect(fetcher.mock.calls[2][1]?.headers).toMatchObject({version:"2.3.4",Originator:"cyrene"});
+    await discover(request,{fetcher});
+    await discover({...q,purpose:"image",responsesClient:{mode:"codex",version:"2.3.4"}},{fetcher});
+    for (const [url,init] of fetcher.mock.calls.slice(3)) {
+      expect(String(url)).not.toContain("client_version");
+      expect(init?.headers).not.toHaveProperty("x-codex-window-id");
+    }
+    expect(fetcher).toHaveBeenCalledTimes(5);
+  });
   it("keeps pagination on the same origin and handles Gemini resource names",async()=>{
     const fetcher=vi.fn(async (_url:string|URL|Request,_init?:RequestInit)=>Response.json({models:[{name:"models/gemini-flash",inputTokenLimit:65536}]}));
     fetcher.mockResolvedValueOnce(Response.json({models:[{name:"models/first"}],nextPageToken:"https://other.invalid/p?a=b"}));

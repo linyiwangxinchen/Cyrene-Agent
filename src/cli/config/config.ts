@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { imageGenerationReady, migrateImageGeneration, type ImageGenerationSettings } from "../../shared/image-generation";
+import { imageGenerationReady, migrateImageGeneration, normalizeImageGeneration, type ImageGenerationSettings } from "../../shared/image-generation";
 import os from "node:os";
 import path from "node:path";
 
@@ -193,7 +193,7 @@ function resolveModel(input: ModelConfigFile): ResolvedModelConfig {
       if (config.enabled && !imageGenerationReady(config)) {
         throw new Error("启用 GPT Image 需要独立的成图地址和密钥，使用 /responses 时还需填写 responsesModel");
       }
-      return config;
+      return normalizeImageGeneration({ ...config, responsesClient: value.responsesClient });
     })();
   const apiKeyProvided = input.apiKey !== undefined || input.apiKeyEnv !== undefined;
   return {

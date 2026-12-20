@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { imageEndpoint, imageGenerationReady } from "../../../shared/image-generation";
+import { imageEndpoint, imageGenerationReady, imageResponsesClient } from "../../../shared/image-generation";
 import type { GeneratedImageOutput } from "../../../shared/generated-image";
 import { providerMessage, readErrorBody, isProviderError } from "./provider-message";
 import { resolveResponsesClientHeaders } from "./responses-client-headers";
+import { parseSseBlock } from "./sse-block";
 import type { ChatMessage, ImageGenerationRequestConfig, ToolCall, ToolSpec } from "./types";
 
 /** Only this public schema goes to the text model. Endpoint, credentials and character references stay local. */
@@ -64,53 +65,105 @@ function parseReference(url: string) {
 
 type Row = Record<string, unknown>;
 function resultFrom(payload: Row, key: string, status: number) {
-  if (isProviderError(payload) || payload.status === "incomplete" || payload.type === "response.incomplete") {
+  // Images relays may wrap data[] in a numeric or "success" status.
+  const unfinished = ["incomplete", "cancelled", "canceled", "queued", "in_progress"].includes(String(payload.status));
+  if (isProviderError(payload) || unfinished || payload.type === "response.incomplete") {
     throw new ImageServiceError("成图服务未完成请求", status, providerMessage(payload, key));
   }
   const images = Array.isArray(payload.data) ? payload.data : [];
   const output = Array.isArray(payload.output) ? payload.output : [];
-  const item = output.find(entry => entry?.type === "image_generation_call" && (!entry.status || entry.status === "completed"));
+  const item = output.find(entry => entry?.type === "image_generation_call");
+  if (item?.status && item.status !== "completed") {
+    throw new ImageServiceError("成图服务未完成请求", status, providerMessage(item, key));
+  }
   return images[0]?.b64_json ?? item?.result;
 }
 
-async function readImage(response: Response, key: string, activity?: () => void): Promise<string> {
+/** A proxy may return a JSON body even when asked for SSE. Detect the wire format
+ * from the first non-whitespace character. Keep fragments of long base64 lines
+ * separate until the event boundary so each chunk is only scanned once. */
+async function* imageFrames(response: Response, activity?: () => void) {
   if (!response.body) throw new ImageServiceError("成图服务未返回内容");
   const reader = response.body.getReader();
+  const decoder = new TextDecoder();
   let size = 0;
-  const chunks: Uint8Array[] = [];
+  let json: boolean | undefined;
+  let fragments: string[] = [];
+  const lines: string[] = [];
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
-      activity?.();
-      size += value.length;
-      if (size > MAX_RESPONSE_BYTES) throw new ImageServiceError("成图服务返回内容过大");
-      chunks.push(value);
+      if (!done) {
+        activity?.();
+        size += value.byteLength;
+        if (size > MAX_RESPONSE_BYTES) throw new ImageServiceError("成图服务返回内容过大");
+      }
+      const text = decoder.decode(value, { stream: !done });
+      if (json === undefined && text.trimStart()) json = text.trimStart().startsWith("{");
+      if (json) {
+        fragments.push(text);
+        if (done) {
+          yield { eventType: null, data: fragments.join("") };
+          return;
+        }
+        continue;
+      }
+      let start = 0;
+      for (let end = text.indexOf("\n"); end !== -1; end = text.indexOf("\n", start)) {
+        fragments.push(text.slice(start, end));
+        const line = fragments.join("").replace(/\r$/, "");
+        fragments = [];
+        start = end + 1;
+        if (line) lines.push(line);
+        else if (lines.length) {
+          const frame = parseSseBlock(lines.join("\n"));
+          lines.length = 0;
+          if (frame) yield frame;
+        }
+      }
+      if (start < text.length) fragments.push(text.slice(start));
+      if (done) {
+        lines.push(fragments.join(""));
+        const frame = parseSseBlock(lines.join("\n"));
+        if (frame) yield frame;
+        return;
+      }
     }
   } finally {
     await reader.cancel().catch(() => {});
   }
-  const text = Buffer.concat(chunks).toString("utf8").trim();
-  let encoded: unknown;
-  if (text.startsWith("{")) {
-    encoded = resultFrom(JSON.parse(text), key, response.status);
-  } else {
-    let complete = false;
-    for (const block of text.split(/\r?\n\r?\n/)) {
-      const data = block.split(/\r?\n/).filter(line => line.startsWith("data:")).map(line => line.slice(5).trim()).join("\n");
-      if (!data || data === "[DONE]") continue;
-      const event = JSON.parse(data);
-      if (isProviderError(event) || event.type === "response.incomplete") {
-        throw new ImageServiceError("成图服务未完成请求", response.status, providerMessage(event, key));
-      }
-      if (event.type === "response.output_item.done") encoded = resultFrom({ output: [event.item] }, key, response.status) ?? encoded;
-      if (event.type === "response.completed") {
-        encoded = resultFrom(event.response, key, response.status) ?? encoded;
-        complete = true;
-      }
+}
+
+async function readImageResult(response: Response, key: string, activity?: () => void): Promise<unknown> {
+  let candidate: unknown;
+  for await (const { eventType, data } of imageFrames(response, activity)) {
+    if (!data.trim()) continue;
+    if (data.trim() === "[DONE]") break;
+    const event = JSON.parse(data);
+    // A typed SSE frame cannot also declare a different Responses event in its data.
+    if (eventType?.startsWith("response.") && event.type && event.type !== eventType) {
+      throw new ImageServiceError("成图服务返回了不一致的事件", response.status);
     }
-    if (!complete) throw new ImageServiceError("图片响应中途结束");
+    const type = event.type ?? eventType;
+    if (isProviderError(event) || eventType === "error" || type === "response.failed" || type === "error"
+      || type === "response.incomplete" || type === "response.cancelled") {
+      throw new ImageServiceError("成图服务未完成请求", response.status, providerMessage(event, key));
+    }
+    if (type === "response.output_item.done") {
+      candidate = resultFrom({ output: [event.item] }, key, response.status) ?? candidate;
+    } else if (type === "response.completed") {
+      // Some gateways omit output in the terminal frame. A done item alone
+      // isn't sufficient as the overall request can still fail.
+      return resultFrom(event.response ?? event, key, response.status) ?? candidate;
+    } else if (eventType === null) {
+      return resultFrom(event, key, response.status);
+    }
   }
+  throw new ImageServiceError("图片响应中途结束");
+}
+
+async function readImage(response: Response, key: string, activity?: () => void): Promise<string> {
+  const encoded = await readImageResult(response, key, activity);
   if (typeof encoded !== "string" || !encoded || encoded.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4) {
     throw new ImageServiceError("未收到有效图片，请检查成图协议和模型 ID");
   }
@@ -145,13 +198,23 @@ export async function generateImage(input: ImageServiceInput): Promise<Generated
   const options = { size: "1024x1024", quality: image.quality ?? "low", output_format: "png" };
   let body: FormData | string;
   if (endpoint.kind === "responses") {
-    Object.assign(headers, await resolveResponsesClientHeaders(image, signal));
+    Object.assign(headers, await resolveResponsesClientHeaders({
+      baseUrl: endpoint.url, responsesClient: imageResponsesClient(image.responsesClient),
+    }, signal));
+    headers.Accept = "text/event-stream";
     body = JSON.stringify({
-      model: image.responsesModel!.trim(), store: false, stream: true,
-      input: [{ role: "user", content: [{ type: "input_text", text: prompt },
+      // 路由字段放在可能很大的参考图之前，便于流式网关尽早选择后端。
+      model: image.responsesModel!.trim(),
+      stream: true,
+      instructions: "Call image_generation exactly once to create the requested image. Use the supplied images as references when present. Do not return a text-only answer.",
+      input: [{ type: "message", role: "user", content: [{ type: "input_text", text: prompt },
         ...references.map(ref => ({ type: "input_image", image_url: ref.url, detail: "auto" }))] }],
       tools: [{ type: "image_generation", model: normalizeImageGenerationModel(image.model), ...options, partial_images: 0 }],
-      tool_choice: { type: "image_generation" },
+      // Codex uses a string tool choice. Only expose the image tool, with no parallel calls.
+      tool_choice: "auto",
+      parallel_tool_calls: false,
+      store: false,
+      include: ["reasoning.encrypted_content"],
     });
   } else if (references.length) {
     body = new FormData();

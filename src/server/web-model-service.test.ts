@@ -22,11 +22,11 @@ async function fixture(transport: "openai" | "anthropic" | "responses", options:
   streamFailureCode?: string; overloadFirstRequest?: boolean;
   toneReviewEnabled?: boolean; responseTexts?: string[]; onRequest?: (number: number) => void;
 } = {}) {
-  const requests: Array<{ url?: string; body: any }> = [];
+  const requests: Array<{ url?: string; body: any; headers: import("node:http").IncomingHttpHeaders }> = [];
   const server: Server = createServer(async (req, res) => {
     req.setEncoding("utf8");
     let text = ""; for await (const chunk of req) text += chunk;
-    const body = JSON.parse(text); requests.push({ url: req.url, body });
+    const body = JSON.parse(text); requests.push({ url: req.url, body, headers:req.headers });
     options.onRequest?.(requests.length);
     if (options.generatedImage && req.url?.endsWith("/pictures/responses")) {
       res.writeHead(200, { "content-type": "application/json" });
@@ -423,13 +423,16 @@ describe("headless model service", () => {
       models: ["gpt-6-astra"],
       explicitTransport: "responses",
       imageGeneration: { enabled: true, model: "gpt-image-2", baseUrl: f.profile.baseUrl + "/pictures/responses",
-        apiKey: "image-only", responsesModel: "image-relay" },
+        apiKey: "image-only", responsesModel: "image-relay", responsesClient:{mode:"standard",version:"2.3.4"} },
     }], "chosen");
     await f.store.updateSession(f.session.id, { model: "gpt-6-astra" });
     const result = await requestSessionModel(f.store, f.session.id, "给我一张昔涟自拍", { media: new WebMediaStore(f.data) });
     expect(result.text).toBe("");
     expect(f.requests).toHaveLength(2);
     expect(f.requests[1].url).toBe("/v1/pictures/responses");
+    expect(f.requests[0].headers).not.toHaveProperty("x-codex-window-id");
+    expect(f.requests[1].headers).toMatchObject({originator:"cyrene",version:"2.3.4",authorization:"Bearer image-only",
+      "user-agent":expect.stringContaining("Codex compatibility/2.3.4"),"x-codex-window-id":expect.any(String)});
     expect(f.requests[1].body).toMatchObject({ model: "image-relay", tools: [{ type: "image_generation", model: "gpt-image-2.5-flare" }] });
     expect(JSON.stringify(f.requests[1].body)).not.toContain("你好");
     expect(result.generatedAttachments).toHaveLength(1);

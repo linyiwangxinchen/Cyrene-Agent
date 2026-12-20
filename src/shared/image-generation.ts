@@ -17,13 +17,23 @@ export interface ImageGenerationSettings {
 
 const clean = (value: unknown) => typeof value === "string" ? value.trim() : "";
 
+/** Responses image tools use Codex metadata on every host. A legacy profile
+ * may pin the version, but its text client's address policy doesn't apply. */
+export function imageResponsesClient(client?: unknown): ResponsesClientConfig {
+  const version = normalizeResponsesClient(client)?.version;
+  return version ? { mode: "codex", version } : { mode: "codex" };
+}
+
 export function normalizeImageGeneration(value: unknown): ImageGenerationSettings | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const input = value as Record<string, unknown>;
   if (typeof input.enabled !== "boolean" || typeof input.model !== "string") return undefined;
-  const client = normalizeResponsesClient(input.responsesClient);
+  const baseUrl = clean(input.baseUrl);
+  const client = imageEndpoint(baseUrl)?.kind === "responses"
+    ? imageResponsesClient(input.responsesClient)
+    : normalizeResponsesClient(input.responsesClient);
   return {
-    enabled: input.enabled, model: input.model.trim(), baseUrl: clean(input.baseUrl), apiKey: clean(input.apiKey),
+    enabled: input.enabled, model: input.model.trim(), baseUrl, apiKey: clean(input.apiKey),
     ...(clean(input.responsesModel) ? { responsesModel: clean(input.responsesModel) } : {}),
     ...(client ? { responsesClient: client } : {}),
   };
@@ -39,7 +49,7 @@ export function migrateImageGeneration(profile: {
   if (!image?.enabled || !raw || typeof raw !== "object" || "baseUrl" in raw || "apiKey" in raw
     || profile.explicitTransport !== "responses" || !clean(profile.baseUrl) || !clean(profile.apiKey)) return image;
   return normalizeImageGeneration({ ...image, baseUrl: resolveApiEndpoint(clean(profile.baseUrl), "responses").url,
-    apiKey: profile.apiKey, responsesModel: profile.model, responsesClient: profile.responsesClient });
+    apiKey: profile.apiKey, responsesModel: profile.model, responsesClient: image.responsesClient ?? profile.responsesClient });
 }
 
 /** Keep endpoint preview, validation and the network request in agreement. */
