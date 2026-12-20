@@ -5,6 +5,22 @@ Cyrene-Agent 的版本变更记录。格式参考 [Keep a Changelog](https://kee
 
 > 本文件由 `pnpm run release` 生成，请勿手工编辑；需要调整措辞请改写对应的提交信息。
 
+## [2.0.2](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v2.0.1...v2.0.2) (2026-12-20)
+
+### 新增
+
+* **陪伴:** 让昔涟在共同经历与任务交付中延续相处状态 ([dba6d4a](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/dba6d4af6093281eabe558b8c339006dba542942))
+
+### 修复
+
+* **成图:** 兼容 Codex 请求格式和流式成图结果 ([4853938](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/48539381d80d859b01e6d4a99da55390ef8187bf))
+* **对话:** 修复粘贴长代码时光标错位和消息内容被裁切的问题 ([d568433](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/d56843366c4372b73e6bf51c7e7e913ea3b44973))
+* **排版:** 让各级标题中的数学公式随行显示 ([741a710](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/741a710cfec2ec6c108dde5877615ac3e75102b5))
+
+### 性能
+
+* **工作区:** 减少长回答收尾和文件差异预览的重复计算 ([710eccd](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/710eccd8952be3b6bebd63ae070b4128150b2732))
+
 ## [2.0.1-1](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v2.0.1...v2.0.1-1) (2026-12-17)
 
 ### 修复
