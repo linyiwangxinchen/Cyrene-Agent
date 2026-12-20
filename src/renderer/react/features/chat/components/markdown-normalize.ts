@@ -19,6 +19,22 @@ const HEADING_NO_SPACE_RE = /^(#{1,6})(?=[^#\s])/;
 /** 围栏粘在文字后面且带语言标注（如 `文字```js`）——语言标注是明确的围栏意图 */
 const GLUED_FENCE_RE = /(\S)(`{3})(\w+)\s*$/;
 
+/** 仅在标题正文的句号处断开。流式输出中，公式和代码的闭合符可能还没到。 */
+function headingPeriod(text: string): number {
+  if (!text.includes("。")) return -1;
+  let closer = "";
+  for (const token of text.matchAll(/\\.|`+|\$+|。/g)) {
+    const value = token[0];
+    if (closer) {
+      if (value === closer) closer = "";
+    } else if (value === "。") return token.index;
+    else if (value === "\\(") closer = "\\)";
+    else if (value === "\\[") closer = "\\]";
+    else if (value.startsWith("`") || value.startsWith("$")) closer = value;
+  }
+  return -1;
+}
+
 /**
  * 归一化代码块外的单行，可能展开为多行。
  */
@@ -31,7 +47,7 @@ function normalizeLine(line: string): string[] {
   // 修复 2：标题行里混入正文（模型漏了换行）。启发式：标题不应含句号，
   // 第一个句号后若还有实质内容，就把后半截拆成正文段落（句号删除，
   // 它本来是正文段落的句中停顿）。句号后没有内容则保持原样。
-  const periodIndex = text.indexOf("。");
+  const periodIndex = headingPeriod(text);
   if (periodIndex > 0) {
     const body = text.slice(periodIndex + 1).trim();
     if (body.length >= 2) {

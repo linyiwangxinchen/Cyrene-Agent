@@ -15,7 +15,7 @@ interface MarkdownNode {
   position?: { start: { offset?: number }; end: { offset?: number } };
 }
 
-interface MathRange { end: number }
+interface MathRange { end: number; inHeading?: boolean }
 
 const protectedTypes = new Set([
   "code", "inlineCode", "html", "link", "linkReference", "image", "imageReference",
@@ -102,8 +102,8 @@ export function findBackslashMath(input: string, tree: MarkdownNode, includeUncl
       if (overlaps(open, close + 2)) continue;
       const body = input.slice(open + 2, close);
       if (!body.trim() || /(^|[^\\])\$/.test(body)) continue;
-      if (opener === "[" && (node.type === "tableCell" || node.type === "heading")) continue;
-      ranges.set(open, { end: close + 2 });
+      if (opener === "[" && node.type === "tableCell") continue;
+      ranges.set(open, node.type === "heading" ? { end: close + 2, inHeading: true } : { end: close + 2 });
     }
   }
   visit(tree);
@@ -136,20 +136,15 @@ export function getStreamingMathRanges(input: string): { ranges: StreamingMathRa
   return { ranges: ranges.sort((a, b) => a.start - b.start), stableEnd };
 }
 
-export function analyzeCompletedMarkdown(input: string): { hasMath: boolean; hasReferences: boolean } {
-  if (!input.includes("\\(") && !input.includes("\\[") && !input.includes("$")) {
-    return { hasMath: false, hasReferences: false };
+export function analyzeCompletedMarkdown(input: string): { hasReferences: boolean } {
+  // Python 的 list[int]: 也包含 "]:"。只有行首（含列表和引用前缀）可能出现定义时，
+  // 才需要解析整篇以确认跨块引用。保留多行标签、转义字符和嵌套容器的原生解析。
+  if (!input.includes("]:") || !/^[\t \uFEFF>+*0-9.)-]*\[/m.test(input)) return { hasReferences: false };
+  function needsDocument(node: MarkdownNode): boolean {
+    return node.type === "linkReference" || node.type === "imageReference" || node.type === "footnoteReference"
+      || Boolean(node.children?.some(needsDocument));
   }
-  const tree = protectionParser.parse(input);
-  let hasMath = findBackslashMath(input, tree).size > 0;
-  let hasReferences = false;
-  function visit(node: MarkdownNode) {
-    hasMath ||= node.type === "math" || node.type === "inlineMath";
-    hasReferences ||= node.type === "linkReference" || node.type === "imageReference";
-    node.children?.forEach(visit);
-  }
-  visit(tree);
-  return { hasMath, hasReferences };
+  return { hasReferences: needsDocument(protectionParser.parse(input)) };
 }
 
 declare module "micromark-util-types" {
@@ -202,7 +197,8 @@ function remarkBackslashMath(this: Processor) {
     enter: {
       cyreneBackslashMath(token) {
         const raw = this.sliceSerialize(token);
-        const display = raw[1] === "[";
+        // 标题中的 \[...\] 与 $$...$$ 一样跟随标题排版，不能生成块级 KaTeX 容器。
+        const display = raw[1] === "[" && !ranges.get(token.start.offset)?.inHeading;
         // 仅去掉显示分隔符独占行造成的首尾换行，不能 trim 掉 TeX 控制空格。
         let value = raw.slice(2, -2).replace(/\r\n?/g, "\n");
         if (display) {

@@ -2,12 +2,14 @@ import { CodeHighlighter } from "@ant-design/x";
 import {
   defaultRehypePlugins,
   Streamdown,
+  useIsCodeFenceIncomplete,
   type Components,
   type ControlsConfig,
 } from "streamdown";
 import type { PluggableList, Plugin } from "unified";
 import React, { isValidElement, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { messageMathPlugin, analyzeCompletedMarkdown } from "./streamdown-math";
+import { renderLongCode } from "./long-code";
 import { createMessageRemendOptions } from "./streamdown-termination";
 import { useTranslation } from "../../../i18n";
 import { MessageStreamingContext } from "./message-render-context";
@@ -53,15 +55,39 @@ function extractCodeBlock(children: ReactNode): { code: string; lang: string } |
 
 function StreamdownPre({ children }: { children?: ReactNode }) {
   const streaming = useContext(MessageStreamingContext);
+  const incomplete = useIsCodeFenceIncomplete();
   const info = extractCodeBlock(children);
   if (!info) return <pre>{children}</pre>;
   if (info.lang === "mermaid") return <MermaidBlock code={info.code} streaming={streaming} />;
   if (info.lang === "svg") return <SvgCardBlock code={info.code} streaming={streaming} />;
+  return <HighlightedCode lang={info.lang || "text"} code={info.code} incomplete={incomplete} />;
+}
+
+// 短代码直接着色。超过约百行的代码改为分段挂载，避免一次插入上万个高亮节点。
+const LONG_CODE_CHARS = 6000;
+
+// 表达式、段落及流式状态变化不需要重新为已经闭合的代码块着色。
+const HighlightedCode = React.memo(function HighlightedCode({ lang, code, incomplete }: {
+  lang: string;
+  code: string;
+  incomplete: boolean;
+}) {
+  const longCode = !incomplete && code.length >= LONG_CODE_CHARS;
   return (
     <CodeHighlighter
       className="cy-message-code-block"
-      lang={info.lang || "text"}
+      lang={lang}
       prismLightMode={false}
+      // 保留语言标题、复制按钮与原始文本，直到围栏闭合再对整块分词。
+      highlightProps={{
+        useInlineStyles: false,
+        wrapLines: longCode,
+        // 高亮完成会把单个文本节点替换成很多 token。以 code 为边界一次挂载，
+        // 避免 React 插入每个 token 时反复寻找后面的 DOM 兄弟。
+        codeTagProps: { key: incomplete ? "preview" : "highlighted" },
+        ...(incomplete ? { language: "text", renderer: () => code } : {}),
+        ...(longCode ? { renderer: renderLongCode } : {}),
+      }}
       styles={{
         root: {
           color: "var(--rb-text-primary)",
@@ -78,10 +104,10 @@ function StreamdownPre({ children }: { children?: ReactNode }) {
         },
       }}
     >
-      {info.code}
+      {code}
     </CodeHighlighter>
   );
-}
+});
 
 /** 演示会话中的文件名代码片段：复用项目后缀映射，仅展示图标，不改变交互。 */
 function StreamdownInlineCode({
@@ -384,12 +410,13 @@ const rehypePlugins: PluggableList = [
 export function StreamdownMessageContent({ content, streaming }: StreamdownMessageContentProps) {
   const completed = useMemo(() => streaming ? null : analyzeCompletedMarkdown(content), [content, streaming]);
   const remendOptions = useMemo(createMessageRemendOptions, []);
-  // 普通公式保留 DOM；引用链接需要整篇解析，才能共享前后块的定义。
-  const useBlockMode = streaming || Boolean(completed?.hasMath && !completed.hasReferences);
+  // 保留已解析块和高亮结果。跨块引用、脚注必须共享整篇文档的定义。
+  const useBlockMode = streaming || !completed?.hasReferences;
 
   return (
     <Streamdown
       mode={useBlockMode ? "streaming" : "static"}
+      isAnimating={streaming}
       parseIncompleteMarkdown={streaming}
       remend={remendOptions}
       plugins={messagePlugins}

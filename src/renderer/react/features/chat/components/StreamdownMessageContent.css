@@ -24,27 +24,50 @@
   font: inherit;
 }
 
-/* Ant Design X supplies a light Prism pre background inline; keep the wrapper and
-   code surface on the app theme tokens while leaving Prism's syntax colors intact. */
-.cy-message-code-block pre[class*="language-"] {
-  background: var(--rb-code-bg) !important;
-  color: var(--rb-text-primary) !important;
+/* Prism 只生成语法类，避免为每个 token 遍历整个高亮主题。 */
+.cy-message-code-block {
+  --cy-code-comment: #717885;
+  --cy-code-keyword: #a626a4;
+  --cy-code-name: #b52b41;
+  --cy-code-value: #986801;
+  --cy-code-string: #467a35;
+  --cy-code-function: #315fc3;
+  --cy-code-operator: #146981;
 }
 
-.cy-message-code-block code[class*="language-"] {
-  background: transparent !important;
-  color: var(--rb-text-primary) !important;
+html[data-ui-theme="charcoal-pink"] .cy-message-code-block {
+  --cy-code-comment: #a8aebc;
+  --cy-code-keyword: #d3a3f9;
+  --cy-code-name: #ff929f;
+  --cy-code-value: #f2bf84;
+  --cy-code-string: #aad997;
+  --cy-code-function: #90bfff;
+  --cy-code-operator: #79d0dc;
 }
 
-/* CodeHighlighter forwards its custom class to a wrapper. Override the inline
-   Prism surface on the actual pre/code elements inside that wrapper. */
-.cy-message-code-block pre,
-.cy-message-code-block pre[class*="language-"] {
-  background-color: var(--rb-code-bg) !important;
-  color: var(--rb-text-primary) !important;
+.cy-message-code-block pre.prismjs {
+  margin: 0;
+  padding: 1em;
+  color: var(--rb-text-primary);
+  background: var(--rb-code-bg);
+  overflow: auto;
+  font-family: var(--rb-font-mono);
+  line-height: 1.5;
+  text-align: left;
+  direction: ltr;
+  tab-size: 4;
 }
 
-.cy-message-code-block pre code { background: transparent !important; }
+.cy-message-code-block pre code { color: inherit; background: transparent; }
+.cy-message-code-block .token:is(.comment, .prolog, .doctype, .cdata) { color: var(--cy-code-comment); }
+.cy-message-code-block .token:is(.keyword, .atrule, .rule, .important) { color: var(--cy-code-keyword); }
+.cy-message-code-block .token:is(.property, .tag, .deleted, .variable, .symbol) { color: var(--cy-code-name); }
+.cy-message-code-block .token:is(.boolean, .number, .constant, .class-name, .attr-name) { color: var(--cy-code-value); }
+.cy-message-code-block .token:is(.string, .char, .attr-value, .inserted, .selector, .regex) { color: var(--cy-code-string); }
+.cy-message-code-block .token:is(.function, .function-name, .builtin) { color: var(--cy-code-function); }
+.cy-message-code-block .token:is(.operator, .entity, .url) { color: var(--cy-code-operator); }
+.cy-message-code-block .token.bold { font-weight: bold; }
+.cy-message-code-block .token.italic { font-style: italic; }
 
 .cy-demo-file-code {
   display: inline-flex;

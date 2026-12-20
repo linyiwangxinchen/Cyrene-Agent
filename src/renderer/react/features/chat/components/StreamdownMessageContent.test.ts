@@ -159,6 +159,19 @@ describe("StreamdownMessageContent", () => {
     }
   });
 
+  it.each([false, true])("typesets all four delimiters inline inside headings (streaming=%s)", (streaming) => {
+    for (let level = 1; level <= 6; level++) {
+      const title = String.raw`比较 \[\frac{\partial f}{\partial x}\] 和 $$\nabla f$$，再看 $x_n$ 与 \(\alpha\)`;
+      const markup = render("#".repeat(level) + " " + title + "\n\n正文\n\n\\[y^2\\]", streaming);
+      const heading = new RegExp(`<h${level}\\b[^>]*>([\\s\\S]*?)</h${level}>`).exec(markup)?.[1] ?? "";
+      expect(texAnnotations(heading)).toEqual([String.raw`\frac{\partial f}{\partial x}`, "\\nabla f", "x_n", "\\alpha"]);
+      expect(heading).not.toContain("katex-display");
+      expect(markup).not.toContain("katex-error");
+      expect(markup.match(/class="katex-display"/g)).toHaveLength(1);
+      expect(markup).toContain("<p>正文</p>");
+    }
+  });
+
   it.each([false, true])("preserves aligned and matrix row spacing (streaming=%s)", (streaming) => {
     for (const tex of [
       String.raw`\begin{aligned}a&=b\\[4pt]c&=d\end{aligned}`,

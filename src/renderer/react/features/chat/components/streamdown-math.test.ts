@@ -3,7 +3,7 @@ import remarkParse from "remark-parse";
 import { defaultRemarkPlugins } from "streamdown";
 import { createMathPlugin } from "@streamdown/math";
 import { unified } from "unified";
-import { containsBackslashMath, findBackslashMath, messageMathPlugin } from "./streamdown-math";
+import { analyzeCompletedMarkdown, containsBackslashMath, findBackslashMath, messageMathPlugin } from "./streamdown-math";
 
 const parser = unified().use(remarkParse).use([defaultRemarkPlugins.gfm, messageMathPlugin.remarkPlugin]);
 const nativeParser = unified().use(remarkParse).use([defaultRemarkPlugins.gfm, createMathPlugin({ singleDollarTextMath: true }).remarkPlugin]);
@@ -19,7 +19,30 @@ function mathValues(input: string): string[] {
   return values;
 }
 
+describe("completed Markdown references", () => {
+  it.each([
+    "正文见 [文档][r]\n\n> 1. [r]: https://example.com",
+    "正文见 [文档][r]\n\n- > [r]: https://example.com",
+    "正文见 ![图][a b]\n\n[a\nb]: https://example.com/p.png",
+    "\uFEFF[r]: https://example.com\n\n参阅 [r]",
+    "正文[^n]\n\n  [^n]: 脚注",
+  ])("keeps definition blocks with container prefixes and multiline labels: %s", (content) => {
+    expect(analyzeCompletedMarkdown(content).hasReferences).toBe(true);
+  });
+
+  it("leaves typed Python, slices and quoted definitions in code in block mode", () => {
+    expect(analyzeCompletedMarkdown("```py\ndef keys() -> list[int]:\n  return A[i:]\n```").hasReferences).toBe(false);
+    expect(analyzeCompletedMarkdown("[ref]\n\n```\n[ref]: https://example.com\n```").hasReferences).toBe(false);
+  });
+});
+
 describe("backslash math tokenizer", () => {
+
+  it("keeps backslash math in ATX and Setext headings, without interpreting code or links", () => {
+    expect(mathValues(String.raw`## 比较 \[x^2\] 与 \(y\)`)).toEqual(["x^2", "y"]);
+    expect(mathValues("比较 \\[x\\] 和 $y$\n---")).toEqual(["x", "y"]);
+    expect(mathValues("# `\\[例子\\]` [\\[链接\\]](https://example.com) \\[z\\]")).toEqual(["z"]);
+  });
 
   it.each(["paragraph", "separate paragraph", "inline code", "formula body"])("has bounded scan growth for a long slash run in %s", (layout) => {
     const build = (length: number) => {
@@ -132,7 +155,8 @@ describe("backslash math tokenizer", () => {
     String.raw`<code>\(literal\)</code>`, "<pre>\n\\[literal\\]\n</pre>",
     String.raw`\(before ` + "`code`" + String.raw` after\)`,
     String.raw`\[before [link](https://example.com) after\]`,
-    String.raw`# \[x\]`,
+    String.raw`# 未完成的 \[x`,
+    String.raw`# 转义 \\[x\\]`,
     "| formula |\n| --- |\n| \\[x\\] |",
   ];
 

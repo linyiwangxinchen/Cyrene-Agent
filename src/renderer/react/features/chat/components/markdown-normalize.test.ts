@@ -22,6 +22,16 @@ describe("normalizeModelMarkdown", () => {
     expect(lines[2]).toBe("**新代码只用后两个**：");
   });
 
+  it("保留标题公式和代码中的句号，只在公式外拆开正文", () => {
+    for (const formula of [
+      String.raw`\[\text{甲。乙}\]`, String.raw`\(\text{甲。乙}\)`,
+      String.raw`$\text{甲。乙}$`, String.raw`$$\text{甲。乙}$$`, "`甲。乙`",
+    ]) {
+      expect(normalizeModelMarkdown("##比较 " + formula + "。接着解释")).toBe("## 比较 " + formula + "\n\n接着解释");
+    }
+    expect(normalizeModelMarkdown("## \\[\\text{甲。乙}")).toBe("## \\[\\text{甲。乙}");
+  });
+
   it("句号在标题行末尾（后面没有正文）时不拆分", () => {
     const input = "### 2. JS 有哪些数据类型JS 里有 7 种「基本类型」。";
     expect(normalizeModelMarkdown(input)).toBe(input);
