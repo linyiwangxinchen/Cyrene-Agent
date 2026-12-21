@@ -277,4 +277,5 @@ key.txt
 # Private reading notes, isolated conversations and replay checkpoints.
 /artifacts/cyrene-growth-*/
 /artifacts/cyrene-us-*/
+/artifacts/cyrene-life-*/
 

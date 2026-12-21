@@ -131,6 +131,7 @@ async function checkTurn(session,user,response,expectation={}) {
     reveal:context.includes("【等他自己说】"),
     sharedName:context.includes("【我们一起做的事】"),
     personalIdea:context.includes("【我自己起过的念头】"),
+    life:context.includes("【手边一页】"),
   };
   results.push({user,...seen});
   console.log(user,Object.keys(seen).filter(key=>seen[key]).join(",")||"-");
@@ -181,6 +182,8 @@ async function settings() {
    assert.equal(saved.relationship.storyRecall,false);
    assert.equal(saved.relationship.conversationContinuity,"recipient");
    assert.equal(saved.relationship.proactiveLifeEnabled,false);
+   await search("虚拟生活","昔涟的独处时间","life");
+   assert.equal(await target("life").getByRole("switch",{name:"开启独处时间"}).getAttribute("aria-checked"),"false");
    await page.setViewportSize({width:390,height:844});
    await button("设置导航").click();
    await search("共同记忆","延续相处中的小事","scope");
@@ -275,6 +278,47 @@ try {
  await checkTurn(naming,nameQuestion,"我没留下来。",{sharedName:false});
  assert.equal((await snapshot()).relationship.proactiveLifeEnabled,false);
  assert.equal((await invoke("settings:get-general")).proactiveChatMode,"off");
+ // An actual standalone page, no delivery consent, no private turn import and no mock context.
+ const life=open=>invoke("companion:life:get",open);
+ const change=async command=>invoke("companion:life:change",{revision:(await life(false)).revision,...command});
+ assert.equal((await life(false)).policy.enabled,false);
+ await preferences({relationshipMode:"friend",innerLifeEnabled:true});
+ assert.equal((await change({type:"configure",patch:{enabled:true}})).view.policy.automatic,false);
+ reply=JSON.stringify({action:"write",title:"橘子石拱桥",note:"我想让影子比桥面更宽",text:"桥的另一边没有陆地。",reach:"talk"});
+ assert.equal((await change({type:"step"})).outcome,"saved");
+ const stored=(await life(true)).works[0];
+ assert.equal(stored.title,"橘子石拱桥");
+ assert.equal((await life(false)).works,undefined);
+ await restart();
+ assert.deepEqual((await life(true)).works[0],stored);
+ const own=await newChat("手边的一页");
+ const context=await checkTurn(own,"这几天你自己在忙些什么呀？","试写过一段小短文。",{life:true});
+ assert.match(context,/橘子石拱桥/u);
+ await checkTurn(own,"今天我只想安静待会儿。","好。",{life:false});
+ const mark=await change({type:"reply",workId:stored.id,editionId:stored.editions[0].id,text:"我想给桥添一条船。"});
+ assert.equal(mark.error,undefined);
+ const annotated=(await life(true)).works;
+ assert.equal(annotated.length,2);
+ const branch=annotated.find(w=>w.id!==stored.id);
+ assert.deepEqual(branch.responseTo,{workId:stored.id,editionId:stored.editions[0].id});
+ const addition=branch.editions[0];
+ assert.equal(addition.by,"owner");
+ reply=JSON.stringify({action:"revisit",work:1,note:"我还是想把水面留空。",reach:"private"});
+ assert.equal((await change({type:"step",invitation:{workId:stored.id,editionId:addition.id}})).error,"missing");
+ assert.equal((await change({type:"step",invitation:{workId:branch.id,editionId:addition.id}})).outcome,"saved");
+ const after=(await life(true)).works;
+ assert.deepEqual(after.find(w=>w.id===stored.id),stored);
+ assert.equal(after.find(w=>w.id===branch.id).editions[1].basedOn,addition.id);
+ const again=await newChat("未公开的一页");
+ const quiet=await checkTurn(again,"你自己最近在忙些什么？","嗯，今天想慢一点。",{life:true});
+ assert.match(quiet,/橘子石拱桥/u);
+ assert.doesNotMatch(quiet,/水面留空|给桥添一条船/u);
+ assert.equal((await change({type:"remove",id:branch.id})).view.workCount,1);
+ assert.deepEqual((await life(true)).works,[stored]);
+ assert.equal((await change({type:"clear"})).view.workCount,0);
+ assert.equal((await life(true)).today,2);
+ assert.equal((await invoke("settings:get-general")).proactiveChatMode,"off");
+ console.log("PASS personal desk, restart, chat, invitation, privacy and deletion");
  console.log("PASS",results.length,"turns",requests.length,"requests");
 } finally {
  if(browser)await browser.close();

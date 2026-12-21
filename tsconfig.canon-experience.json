@@ -18,7 +18,10 @@
     "scripts/verify/cyrene-reread.ts",
     "scripts/verify/cyrene-replay.ts",
     "scripts/verify/cyrene-reaction-study.ts",
-    "scripts/verify/cyrene-life-study.ts"
+    "scripts/verify/cyrene-life-study.ts",
+    "scripts/verify/cyrene-life.ts",
+    "scripts/verify/cyrene-life-replay.ts",
+    "scripts/verify/cyrene-life-review.ts"
   ],
   "exclude": ["**/*.test.ts"]
 }

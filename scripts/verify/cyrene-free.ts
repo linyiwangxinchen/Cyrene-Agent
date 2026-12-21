@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import {createHash,randomBytes} from "node:crypto";
+import { createCompanionLifeStore } from "../../src/main/proactive/companion-life";
 import { createLiveCaller, readExperimentJson } from "./canon-experience";
 import { buildEvaluationPrompt, createEvaluationPromptLoader } from "./companion-multiturn-evaluation";
 import { getConversationDatabase } from "../../src/main/storage/conversation-database-client";
@@ -56,14 +57,14 @@ interface Data {recovery?:{source:string;file:string;sha:string;calls:number;tur
 export type Print=(s:unknown)=>void;
 export type Request=(key:string,body:Omit<ChatRequest,"model">)=>Promise<string>;
 
-export async function openStudyStore(){
+export async function openStudyStore(friend=false){
   const parent=fs.realpathSync(os.tmpdir());
   const dir=fs.mkdtempSync(path.join(parent,"cyrene-free-chat-"));
   const database=()=>getConversationDatabase(dir);
   const create=()=>new RelationshipLogStore(path.join(dir,"relationship-log.json"),{sourceAuthority:createCompanionSourceAuthority(dir)});
   let store=create();
   try {
-    await store.updatePreferences({relationshipMode:"partner",affection:true,userLabel:"小橘",recordHistory:true,
+    await store.updatePreferences({relationshipMode:friend?"friend":"partner",affection:!friend,userLabel:"小橘",recordHistory:true,
       conversationContinuity:"conversation",learnConversationStyle:true,learnPrivateExpressions:true,proactiveLifeEnabled:true});
   }catch(e){await cleanup();throw e;}
   async function cleanup(){
@@ -74,6 +75,8 @@ export async function openStudyStore(){
   }
   return {
     cleanup,
+    get presence() { return createCompanionLifeStore(path.join(dir,"companion-life.json")); },
+    get relationship() { return store; },
     async restart(){await database().close();store=create();},
     async view(now:number,contact=false){return store.getContinuity({conversationId:conversation,channel:"desktop",scope:"owner",memory:true,now,localOnly:contact});},
     async add(turn:Turn){
@@ -104,6 +107,11 @@ function partnerMessages(profile:Profile,at:number,history:Turn[],first:boolean)
     实际说过的话的节选:[...retained,...recent].map(t=>[date(t.at),t.user,t.assistant])
   })}];
 }
+export function studyBuilder(friend=false):typeof buildEvaluationPrompt {
+  if(!friend)return buildEvaluationPrompt;
+  return options=>buildEvaluationPrompt({...options,
+    relationshipContext:"【评测合成关系】你是昔涟，对方与你是朋友，昵称是小橘。当前没有工具。只凭合成对话理解语境，不能声称完成现实操作或已写入长期记忆。"});
+}
 export function prepareFree(load:(name:string)=>string,text:string,at:number,recent:Turn[],view:ContinuityView,
   build=buildEvaluationPrompt,attention=privateConversationAttention){
   const history:ChatMessage[]=recent.flatMap(t=>[{role:"user" as const,content:t.user},{role:"assistant" as const,content:t.assistant}]);
@@ -114,11 +122,16 @@ export function prepareFree(load:(name:string)=>string,text:string,at:number,rec
   check(!cue || body.messages.some(m=>typeof m.content==="string" && m.content.includes(cue)),"PROMPT_DISAGREEMENT");
   return {cue,hash:body.promptSha256,messages:body.messages,metadata:body.metadata};
 }
-export async function sampleContact(turns:Turn[],now:number,view:ContinuityView,load:(n:string)=>string,request:Request) {
-  const ordinary=turns.flatMap(t=>[{role:"user" as const,messageId:"user-"+t.index,at:t.at,content:t.user},
+export function checkOpportunity(turns:Turn[],now:number,view:ContinuityView) {
+  // Match the desktop history projection: 16 individual messages and up to 500 source IDs.
+  const ordinary=turns.slice(-8).flatMap(t=>[{role:"user" as const,messageId:"user-"+t.index,at:t.at,content:t.user},
     {role:"model" as const,at:t.at+1000,content:t.assistant,replyComplete:true}]);
-  const h={conversationId:conversation,careAllowed:true,ordinary,proactive:[],visibleUserIds:turns.map(t=>"user-"+t.index)};
+  const h={conversationId:conversation,careAllowed:true,ordinary,proactive:[],visibleUserIds:turns.slice(-500).map(t=>"user-"+t.index)};
   const chosen=continuityOpportunity({history:h,now,timeZone:zone,scope:"owner",channel:"desktop",localHour:(new Date(now).getUTCHours()+8)%24,view});
+  return {chosen,ordinary};
+}
+export async function sampleContact(turns:Turn[],now:number,view:ContinuityView,load:(n:string)=>string,request:Request) {
+  const {chosen,ordinary}=checkOpportunity(turns,now,view);
   if(!chosen) return {now,candidate:false};
   const {context,opportunity}=chosen;
   const basePersona=composeModePrompt("chat",load);
