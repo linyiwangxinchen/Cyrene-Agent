@@ -14,7 +14,7 @@
 
 **Cyrene-Agent is a Windows Live2D AI desktop companion centered around Cyrene from _Honkai: Star Rail_.**
 
-[Download and install 2.0.3 on Windows, Ubuntu, or CentOS 7.9](./docs/releases/2026-12-21-v2.0.3.md) · [Model discovery, conversation learning, memory, and task skills](./docs/guides/cyrene-2.md) (Chinese). · [Cyrene’s personal time](./docs/guides/cyrene-personal-life.md) (Chinese).
+[Download and install 2.0.4 on Windows, Ubuntu, or CentOS 7.9](./docs/releases/2026-12-21-v2.0.4.md) · [Model discovery, conversation learning, memory, and task skills](./docs/guides/cyrene-2.md) (Chinese). · [Cyrene’s personal time](./docs/guides/cyrene-personal-life.md) (Chinese).
 
 This fork adds a headless Linux service and authenticated Web UI with responsive phone layouts, while retaining the Windows desktop application and sharing its Agent core. See the [Linux build/run/deployment guide](./docs/deployment/linux-operations.md), [change inventory](./docs/changes/linux-web-changes.md), and [upstream synchronization guide](./docs/changes/upstream-sync.md) (Chinese).
 

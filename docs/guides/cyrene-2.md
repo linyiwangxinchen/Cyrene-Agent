@@ -1,6 +1,6 @@
 # 昔涟 2.0 的设置与学习
 
-[下载安装与升级](../releases/2026-12-21-v2.0.3.md) · [昔涟的独处时间](cyrene-personal-life.md) · [私聊连续性和隐私](cyrene-continuity.md) · [上游同步](../changes/upstream-sync.md)
+[下载安装与升级](../releases/2026-12-21-v2.0.4.md) · [昔涟的独处时间](cyrene-personal-life.md) · [私聊连续性和隐私](cyrene-continuity.md) · [上游同步](../changes/upstream-sync.md)
 
 ## 初次使用
 
@@ -18,6 +18,16 @@
 地址和密钥稳定约 1.1 秒后开始读取。在本机使用允许匿名访问的服务，可按相应页面提示留空。选择结果才会编辑相应配置。目录为空或请求失败时，继续用原来的手动输入框即可。遇到 HTTP 401、403、429，先核对地址、账户权限或服务端要求，再手动刷新。切换域名时，请核对所用密钥，避免把另一个服务的密钥交给新地址。
 
 标准目录适配参考 [OpenAI 模型列表](https://platform.openai.com/docs/api-reference/models/list) 和 [Anthropic 模型列表](https://platform.claude.com/docs/en/api/models-list)。对只提供 Responses 的兼容服务，还识别 Codex 目录里的 `slug`、上下文长度与输入模态。目录使用当前档案的客户端设置，限定同一服务地址，不跟随重定向。服务不接受版本查询参数时会尝试普通目录。结果短时缓存在本机进程中，可立即刷新。最多取五页、两千个型号。服务公布一个名称不保证当前账号有调用额度，也不保证每个型号都适用于所选用途。
+
+### Codex Desktop 请求标识
+
+使用 Responses 的文字档案时，在「中转请求兼容」中选择「Codex 请求兼容」，然后将「兼容版本」留空并保存。自动模式只为已适配的中转站启用。选择「标准请求」可关闭文字档案的兼容标识。成图档案单独设置。
+
+兼容请求里的 `User-Agent` 包含两个版本。开头的核心版本与 `version` 请求头、模型目录的 `client_version` 参数一致。末尾的桌面版本取自正式发布信息中的 `releaseVersion`。系统和架构按实际发起请求的机器填写。这里只影响请求标识，模型 ID、推理选项和上下文长度都保持原设置。
+
+留空时，程序并行读取 [npm 的 Codex 最新稳定版](https://registry.npmjs.org/@openai%2fcodex/latest) 与 [OpenAI 的桌面发布信息](https://persistent.oaistatic.com/codex-app-prod/windows-store-update.json)。两项查询都不携带模型密钥和对话内容，也无需本机安装 Codex。自动更新不采用预发布版或低于当前值的版本。每项成功后缓存 5 分钟，失败后保留本次运行中已确认的值，首次离线则使用内置值，1 分钟后可按需重试。
+
+桌面设置页会显示两项版本及各自的来源，点刷新按钮可重新检查。已填写的版本会固定该档案的核心版本，发送请求时跳过在线查询，桌面版本使用进程中最近获取的值或内置值。清空后保存即可恢复自动跟随。
 
 ### GPT Image 的 Responses 兼容
 
