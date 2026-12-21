@@ -280,6 +280,22 @@ describe("ILinkBotAdapter inbound media", () => {
     expect(adapter.onMessage).toHaveBeenCalledWith(expect.objectContaining({ text: "微信识别的文字" }));
     expect((adapter as any).transcribeVoice).not.toHaveBeenCalled();
   });
+  it("treats an uncompressed picture sent as a WeChat file as a user image", async () => {
+    const adapter = new ILinkBotAdapter();
+    adapter.status = { enabled: true, phase: "running" };
+    adapter.onMessage = vi.fn(async () => null);
+    (adapter as any).client = { sendText: vi.fn() };
+    (adapter as any).downloadMedia = vi.fn(async () => ({ filePath: "C:/tmp/original.jpg", mime: "image/jpeg" }));
+    await (adapter as any).dispatchInbound({
+      msgId: "original", fromUserId: "sender", content: "", contextToken: "ctx",
+      items: [{ type: 4, file_item: { file_name: "picture.jpg",
+        media: { encrypt_query_param: "test", aes_key: "test", encrypt_type: 1 } } }],
+    });
+    expect(adapter.onMessage).toHaveBeenCalledWith(expect.objectContaining({
+      attachments: [expect.objectContaining({ kind: "image", filePath: "C:/tmp/original.jpg", mime: "image/jpeg" })],
+    }));
+  });
+
   it("downloads supported image media into incoming attachments", async () => {
     const adapter = new ILinkBotAdapter();
     adapter.status = { enabled: true, phase: "running" };

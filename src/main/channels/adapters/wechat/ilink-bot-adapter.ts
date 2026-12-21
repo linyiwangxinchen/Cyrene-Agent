@@ -601,7 +601,8 @@ export class ILinkBotAdapter implements ChannelAdapter {
       try {
         const downloaded = await this.downloadMedia(item, msg.msgId || String(Date.now()), this.pollAbort?.signal);
         attachments.push({
-          kind: item.kind === "image" ? "image" : "file",
+          // Sending an original as a WeChat file avoids photo compression.
+          kind: item.kind === "image" || downloaded.mime.startsWith("image/") ? "image" : "file",
           filePath: downloaded.filePath,
           mime: downloaded.mime,
           caption: item.fileName,
@@ -813,8 +814,10 @@ function delay(ms: number): Promise<void> {
 }
 
 function pickInboundExtension(item: InboundMediaDescriptor, data: Buffer): string {
+  if (item.kind === "image" || mimeFromExtension(item.extension).startsWith("image/")) {
+    return inferImageExtension(data) ?? (item.extension || ".jpg");
+  }
   if (item.extension) return item.extension;
-  if (item.kind === "image") return inferImageExtension(data) ?? ".jpg";
   return ".bin";
 }
 

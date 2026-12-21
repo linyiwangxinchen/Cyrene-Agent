@@ -547,7 +547,8 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
           console.warn("[CompanionState] context unavailable");
         }
       }
-      const xilianSelfieArtifact = isOwnerMemoryScope(scope) ? prepareXilianSelfieArtifact(latestUserText, options.settings) : undefined;
+      const xilianSelfieArtifact = isOwnerMemoryScope(scope) && options.settings?.imageGeneration?.userImages?.mode !== "edit"
+        ? prepareXilianSelfieArtifact(latestUserText, options.settings) : undefined;
       return {
         options: {
           ...options,

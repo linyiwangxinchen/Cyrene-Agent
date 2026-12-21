@@ -42,6 +42,8 @@ export interface TranscriptEnvelopeBase {
 export type TranscriptUserPayload = {
   text: string;
   attachments?: PendingChatAttachment[];
+  /** Opaque origin of a channel upload, for same-sender edits only. */
+  imageScope?: string;
 };
 
 export interface TranscriptHistorySources {
@@ -230,6 +232,10 @@ function isMusicCard(value: Record<string, unknown>): boolean {
 
 /** 仅保留压缩历史最近一次用户上传的原图引用，不保存图片编码数据。 */
 export interface TranscriptCompactionImageReference {
+  imageScope?: string;
+  /** Adjacent channel uploads may straddle a checkpoint. Preserve the original turn identities for revocation. */
+  batchTurnIds?: string[];
+  lastUploadAt?: number;
   sourceEntryId: string;
   sourceTurnId: string;
   sourceSeq: number;

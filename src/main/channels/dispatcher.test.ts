@@ -23,6 +23,8 @@ import { resolveChannelMemoryScope } from "./memory-scope";
 import { ConversationJournalService } from "../orchestrator/conversation-journal-service";
 import { ConversationTranscriptStore } from "../orchestrator/conversation-transcript-store";
 import { ConversationTranscriptCompactor } from "../orchestrator/conversation-transcript-compactor";
+import { planUserImages } from "../orchestrator/vendors/image-references";
+import { imageToolInput } from "../orchestrator/vendors/image-service";
 import { closeConversationDatabases } from "../storage/conversation-database-client";
 
 vi.mock("electron", () => ({
@@ -164,6 +166,97 @@ describe("channels/dispatcher", () => {
       await Promise.resolve();
     }
   }
+
+  it.each([false, true])("微信分条上传的原图只供同账号同发件人在同一会话改图，隔离投影=%s", async isolated => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "cyrene-channel-uploads-"));
+    const store = new ConversationTranscriptStore(root);
+    const journal = new ConversationJournalService(store);
+    const inputs: string[][] = [];
+    const opened: string[] = [];
+    const rejected: string[] = [];
+    const dispatcher = makeDispatcher({
+      journal, resolveBoundConversationId: () => "shared",
+      resolveTrustedRecipientScope: message => resolveChannelMemoryScope(message),
+      hasOtherBinding: () => isolated,
+      buildAndRunAgent: async (msg, { modelContext, transcriptSink }) => {
+        if (msg.text) {
+          const userImages = planUserImages(modelContext.messages, {
+            text: msg.text, scope: modelContext.channelImageScope, current: [],
+            readFile: file => { opened.push(path.basename(file)); return path.basename(file); },
+          });
+          const send = () => imageToolInput({ id: "edit", name: "image_generation",
+            arguments: JSON.stringify({ prompt: "只换背景" }) }, modelContext.messages,
+          { model: "test", enabled: true, userImages });
+          if (msg.senderId === "alice" && msg.accountId === "one" && !msg.threadId) inputs.push(send().references);
+          else {
+            try { send(); } catch (error) { rejected.push((error as Error).message); }
+          }
+        }
+        await transcriptSink!.appendAssistant({ message: { role: "assistant", content: "收到" } });
+        return { text: "收到", sticker: null };
+      },
+    });
+    let index = 0;
+    const receive = (changes: Partial<IncomingMessage>) => dispatcher.handleIncoming(makeIncoming({
+      channel: "wechat", senderId: "alice", chatId: "chat", accountId: "one",
+      messageId: "msg-" + (++index), at: new Date(1000 * index), text: "把刚才的两张图片合成一张", ...changes,
+    }));
+    try {
+      for (const name of ["first.png", "second.png"]) {
+        await receive({ text: "", attachments: [{ kind: "image", filePath: path.join(root, name) }] });
+      }
+      await receive({});
+      await receive({ senderId: "bob" });
+      await receive({ accountId: "two" });
+      await receive({ threadId: "other" });
+      expect(inputs).toEqual([["first.png", "second.png"]]);
+      expect(opened).toEqual(["first.png", "second.png"]);
+      expect(rejected).toEqual(Array(3).fill(expect.stringContaining("原图")));
+    } finally {
+      await closeConversationDatabases();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([true, false])("微信连续两张图在压缩归档和重启后仍按顺序可编辑，压缩点在两图之间=%s", async split => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "cyrene-channel-image-archive-"));
+    const id = "archive-images";
+    const store = new ConversationTranscriptStore(root);
+    const journal = new ConversationJournalService(store);
+    const imageScope = "a".repeat(64);
+    const add = async (name: string, at: number) => {
+      await journal.appendUser(id, { id: "channel:" + name, turnId: name, text: "", at, imageScope,
+        attachments: [{ kind: "image", name, filePath: path.join(root, name) }] });
+      if (split && name === "second.png") return; // compact on arrival, before this picture is acknowledged
+      await journal.createRunSink({ conversationId: id, runId: "run-" + name })
+        .appendAssistant({ message: { role: "assistant", content: "收到图片".repeat(120) } });
+    };
+    try {
+      await add("first.png", 1000);
+      await add("second.png", 2500);
+      const edit = async () => journal.appendUser(id, { id: "channel:edit", turnId: "edit",
+        text: "请用这两张图进行合成", at: 3000 });
+      if (!split) await edit();
+      const compactor = new ConversationTranscriptCompactor({ store, summarize: async () => "已收到前面的图片" });
+      await compactor.compact({ conversationId: id, trigger: "manual", retainTokens: 1 });
+      const entries = (await store.read(id)).entries;
+      expect(entries.some(entry => entry.id === "channel:first.png")).toBe(false);
+      expect(entries.some(entry => entry.id === "channel:second.png")).toBe(split);
+      if (split) await edit();
+      await closeConversationDatabases();
+      const reopened = new ConversationJournalService(new ConversationTranscriptStore(root));
+      const view = await reopened.buildModelContext(id);
+      const resolve = (scope: string) => planUserImages(view.messages, {
+        text: "请用这两张图进行合成", scope, current: [], readFile: file => path.basename(file),
+      });
+      const plan = resolve(imageScope);
+      expect([plan.read(0), plan.read(1)]).toEqual(["first.png", "second.png"]);
+      expect(resolve("b".repeat(64)).count).toBe(0);
+    } finally {
+      await closeConversationDatabases();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
   it.each(["concurrent bindings", "former binding in an archived checkpoint"])("restricts the actual channel model history with %s", async scenario => {
     const root = mkdtempSync(path.join(os.tmpdir(), "cyrene-channel-recipient-"));

@@ -282,8 +282,9 @@ async function runModel(input: ModelRunInput, streaming: boolean): Promise<ChatR
       // Resolve the local call once, after a valid text terminal event. It is an attachment, not a pending harness tool.
       controller.signal.throwIfAborted();
       generatingImage = true;
+      const request = imageToolInput(imageCall, input.request.messages, image);
       signalImageStart();
-      generatedImages = [await generateImage({ ...imageToolInput(imageCall, input.request.messages), image,
+      generatedImages = [await generateImage({ ...request, image,
         signal: controller.signal, onStreamActivity: input.onStreamActivity })];
       finalized.toolCalls = finalized.toolCalls.filter(call => call.name !== IMAGE_TOOL.name);
       if (finalized.toolCalls.length) finalized.assistantMessage.toolCalls = finalized.toolCalls;

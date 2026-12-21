@@ -29,6 +29,7 @@ import { recoverLegacyCompactionState } from "./compaction-recovery";
 import { isDesktopBrowserTool } from "../browser/browser-tool-policy";
 
 export interface JournalUserInput {
+  imageScope?: string;
   turnId: string;
   text: string;
   id?: string;
@@ -40,6 +41,7 @@ export interface JournalUserInput {
 
 export interface ChannelRecipientContext {
   currentUserEntryId: string;
+  imageScope?: string;
   recipientScope?: string;
   otherBinding: boolean;
 }
@@ -142,6 +144,7 @@ export class ConversationJournalService {
       ...(input.runId ? { runId: input.runId } : {}),
       payload: {
         text: input.text,
+        ...(input.imageScope ? { imageScope: input.imageScope } : {}),
         ...(input.attachments?.length ? { attachments: input.attachments } : {}),
       },
     });
@@ -372,13 +375,19 @@ export class ConversationJournalService {
     const current = entries.find(entry => entry.kind === "user" && entry.id === currentUserEntryId);
     if (current?.kind !== "user" || visible.get(current.id)?.role !== "user") throw new Error("CHANNEL_CURRENT_USER_NOT_ACTIVE");
     const messages: MaterializedTranscript["messages"] = [];
+    const uploads = new Map(entries.flatMap(entry => entry.kind === "user" && recipient.imageScope
+      && entry.payload.imageScope === recipient.imageScope && entry.payload.attachments?.length
+      ? [[entry.id, entry] as const] : []));
     for (const message of projection.messages) {
       if (message.id === currentUserEntryId) break;
-      if (!message.content.trim()) continue;
       if (isolateRecipient && (!recipientScope || message.channelSource?.recipientScope !== recipientScope)) continue;
+      const upload = message.role === "user" ? uploads.get(message.id) : undefined;
+      const images = upload?.payload.attachments?.filter(attachment => attachment.kind === "image");
+      if (!message.content.trim() && !images?.length) continue;
       // A single explicit binding still shares visible turns. Rebuild from the
       // audit to leave desktop observations and their checkpoint summary out.
-      messages.push({ role: message.role === "model" ? "assistant" : "user", content: message.content });
+      messages.push({ role: message.role === "model" ? "assistant" : "user", content: message.content,
+        ...(images?.length ? { userAttachments: images, userImageScope: recipient.imageScope, at: upload?.at } : {}) });
     }
     messages.push({ role: "user", content: current.payload.text, userAttachments: current.payload.attachments });
     return { messages, uncertainEffects: [], throughSeq: projection.throughSeq, recipientIsolated: true };

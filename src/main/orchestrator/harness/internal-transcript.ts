@@ -41,7 +41,8 @@ export function appendInternalTranscriptMessage(
 
 /** 删除本地存储/UI 元数据，得到唯一允许交给 Provider 的消息形状。 */
 export function toModelVisibleMessage(message: ChatMessage): ChatMessage {
-  const { visibility: _visibility, internal: _internal, ...visible } = message;
+  const { visibility: _visibility, internal: _internal, userImageScope: _userImageScope,
+    imageBatchContinuation: _imageBatchContinuation, ...visible } = message;
   return {
     ...visible,
     ...(message.toolCalls ? { toolCalls: message.toolCalls.map((call) => ({ ...call })) } : {}),

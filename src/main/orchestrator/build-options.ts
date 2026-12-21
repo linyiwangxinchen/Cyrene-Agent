@@ -35,7 +35,7 @@ import { modelMessageOrigin } from "./vendors/model-history";
 // 这些全部塞到 BuildOptionsDeps 里。dispatcher / agent-runtime 通过
 // buildBuildOptionsDeps()（agent-runtime.ts）注入同一份 deps，保证口径一致。
 import { existsSync } from "fs";
-import { basename, resolve } from "path";
+import { basename, isAbsolute, resolve } from "path";
 import { isDeepStrictEqual } from "node:util";
 import type { MemoryFactObserver, MemoryMentionFact, MemoryMentionPreparation } from "../memory/memory-mention-types";
 import { socialAtomDisplayText } from "../social-context/context";
@@ -48,6 +48,7 @@ import type { ToolDefinition, ToolModeOverrides } from "./tools/registry/tool-re
 import { buildConversationBridgePrompt } from "./tools/conversation-bridge-tools";
 import type { SkillModeOverrides } from "../skills/types";
 import type { ChatMessage, OpenAIContentBlock } from "./vendors/types";
+import { planUserImages } from "./vendors/image-references";
 import type { AguiRunInput } from "../agui-bridge";
 import type { CompanionFeedbackInput, RelationshipChannel, RelationshipTurnInput } from "../relationship/relationship-log";
 import { buildCompanionReplyContext } from "./companion-reply-context";
@@ -457,12 +458,33 @@ function resolveImageAttachments(input: AguiRunInput): NonNullable<AguiRunInput[
   });
 }
 
+// 直发、干净重试上下文和改图工具复用同一次读取，避免重复编码和中途文件被替换。
+function createUploadReader() {
+  type Upload = { url: string; error?: never } | { url?: never; error: string };
+  const cache = new Map<string, Upload>();
+  return (filePath: string): Upload => {
+    const cached = cache.get(filePath);
+    if (cached) return cached;
+    try {
+      const file = validateCaptionImagePath(filePath);
+      const result = file.ok ? { url: `data:${file.mime};base64,${file.buffer.toString("base64")}` } : { error: file.error };
+      cache.set(filePath, result);
+      return result;
+    } catch {
+      const missing = { error: "图片已失效或不可读取" };
+      cache.set(filePath, missing);
+      return missing;
+    }
+  };
+}
+
 /** 历史图片仍属于原来的用户消息，不能挪到本轮或仅保留文件名。 */
 async function withHistoricalImageAttachments(
   messages: ChatMessage[],
   input: AguiRunInput,
   deps: BuildOptionsDeps,
   route: { mode: "direct" } | { mode: "caption" } | { mode: "reject"; reason: string },
+  readUpload?: ReturnType<typeof createUploadReader>,
 ): Promise<ChatMessage[]> {
   const latestUserIndex = messages.map((message) => message.role).lastIndexOf("user");
   const next = messages.slice();
@@ -480,7 +502,7 @@ async function withHistoricalImageAttachments(
     };
     historyInput.imageAttachments = resolveImageAttachments(historyInput);
     const hydrated = route.mode === "direct"
-      ? withDirectImageAttachments([message], historyInput)
+      ? withDirectImageAttachments([message], historyInput, readUpload)
       : route.mode === "caption"
         ? await withCaptionedImageAttachments([message], historyInput, deps)
         : withImageRejectNotice([message], historyInput, route.reason);
@@ -489,7 +511,7 @@ async function withHistoricalImageAttachments(
   return next;
 }
 
-function withDirectImageAttachments(messages: ChatMessage[], input: AguiRunInput): ChatMessage[] {
+function withDirectImageAttachments(messages: ChatMessage[], input: AguiRunInput, readUpload = createUploadReader()): ChatMessage[] {
   const images = input.imageAttachments?.filter((image) =>
     typeof image?.filePath === "string" && typeof image?.name === "string",
   ) ?? [];
@@ -504,20 +526,16 @@ function withDirectImageAttachments(messages: ChatMessage[], input: AguiRunInput
   blocks.push({ type: "text", text });
 
   for (const image of images) {
-    const validated = validateCaptionImagePath(image.filePath);
-    if (!validated.ok) {
-      console.warn(`[image-send] 直发挂块失败 ${image.name}: 读取失败 ${validated.error}`);
+    const { url, error } = readUpload(image.filePath);
+    if (!url) {
+      console.warn(`[image-send] 直发挂块失败 ${image.name}: 读取失败 ${error}`);
       blocks.push({
         type: "text",
-        text: `图片 ${image.name} 无法读取：${validated.error}。请诚实说明暂时无法看清这张图，不要编造图片内容。`,
+        text: `图片 ${image.name} 无法读取：${error}。请诚实说明暂时无法看清这张图，不要编造图片内容。`,
       });
       continue;
     }
-    console.log(`[image-send] 直发挂块 ${image.name}: ok ${validated.mime} ${validated.buffer.length}B`);
-    blocks.push({
-      type: "image_url",
-      image_url: { url: `data:${validated.mime};base64,${validated.buffer.toString("base64")}` },
-    });
+    blocks.push({ type: "image_url", image_url: { url } });
   }
 
   const next = messages.slice();
@@ -1295,9 +1313,20 @@ export async function buildAgentRunOptions(
   }
 
   const image = imageGenerationReady(settings.imageGeneration) ? settings.imageGeneration : undefined;
-  const selfieRequested = isXilianSelfieRequest(latestUserText);
+  const imageInput = { ...input, imageAttachments: resolveImageAttachments({ ...input, modelContext: transcriptContext }) };
+  const readUpload = createUploadReader();
+  // Select from the original user turns before captioning, tool execution or runtime notes change the prompt.
+  const userImages = image ? planUserImages(transcriptMessages, {
+    text: stripTurnModelContextForSideEffects(input.currentUser?.visibleContent ?? input.currentUser?.text
+      ?? contentToText(transcriptMessages[latestUserIndex]?.content) ?? ""),
+    current: imageInput.imageAttachments,
+    scope: input.modelContext?.channelImageScope,
+    readFile: filePath => isAbsolute(filePath) ? readUpload(filePath).url : undefined,
+  }) : undefined;
+  const editing = userImages?.mode === "edit";
+  const selfieRequested = !editing && isXilianSelfieRequest(latestUserText);
   // 合适的时刻（想念、庆祝、打气、问在干嘛、早晚安）由本地规则决定这一轮“可以发”，发不发由模型决定。
-  const selfieOffer = !selfieRequested && image?.enabled && privateContext && companionChat
+  const selfieOffer = !editing && !userImages?.count && !selfieRequested && image?.enabled && privateContext && companionChat
     && input.currentUser && !input.transcriptRewind && deps.offerXilianSelfie
     ? await deps.offerXilianSelfie({ conversationId, userText: currentUserMoodText ?? latestUserText }).catch((error) => {
       console.warn("[XilianSelfie] 自拍时机判断失败，本轮不提议", error);
@@ -1305,10 +1334,15 @@ export async function buildAgentRunOptions(
     })
     : undefined;
   if (selfieRequested && privateContext && image?.enabled) deps.noteXilianSelfieRequested?.(conversationId);
-  const selfieTurn = privateContext && Boolean(selfieRequested || selfieOffer);
-  const imageGenerationPersonaContext = image?.enabled
-    ? [XILIAN_IMAGE_GENERATION_PROMPT, selfieTurn ? deps.buildXilianSelfieContext?.(latestUserText) : "", selfieOffer?.hint ?? ""].filter(Boolean).join("\n\n")
-    : "";
+  const selfieTurn = Boolean(image?.enabled && privateContext && (selfieRequested || selfieOffer));
+  const imageGenerationPersonaContext = [
+    selfieTurn ? XILIAN_IMAGE_GENERATION_PROMPT : "",
+    selfieTurn ? deps.buildXilianSelfieContext?.(latestUserText) : "",
+    selfieOffer?.hint,
+    userImages?.count
+      ? `[用户上传的原图] 可用 ${userImages.count} 张，按上传顺序从 1 编号。仅在用户要求改图或参考创作时调用 image_generation，并设 use_reference_images 为 true。保留未指定修改的部分，勿把用户原图改成角色自拍。`
+      : editing ? "[用户原图] 暂无可用原图。若本轮要修改或合成图片，请先让用户重发原图，不要凭描述重新生成。" : "",
+  ].filter(Boolean).join("\n\n");
   const memoryMentionCandidates: MemoryMentionFact[] = [...summaryMemoryContext?.mentionFacts ?? []];
   // These atoms already passed the host's source and identity-sharing filter. Never scan another scope here.
   for (const atom of retrievedSocialAtoms) {
@@ -1437,7 +1471,6 @@ export async function buildAgentRunOptions(
   const directVisionOk = imageRoute.mode === "direct";
   // [image-send] 链路日志①：直发判定。图片"传不过去"先看这条——
   // direct=false 时图片走 caption 降级/文本占位，根本不会以 image 块发给主模型。
-  const imageInput = { ...input, imageAttachments: resolveImageAttachments({ ...input, modelContext: transcriptContext }) };
   if (imageInput.imageAttachments?.length) {
     console.log("[image-send] 直发判定:", {
       provider: settings.provider,
@@ -1447,10 +1480,10 @@ export async function buildAgentRunOptions(
       结果: directVisionOk ? "直发 image 块" : imageRoute.mode === "caption" ? "降级（caption/文本占位）" : "拒绝（无可用视觉链路）",
     });
   }
-  const historicalMessages = await withHistoricalImageAttachments(llmMessages as unknown as ChatMessage[], imageInput, deps, imageRoute);
-  const historicalCleanMessages = await withHistoricalImageAttachments(cleanLlm as unknown as ChatMessage[], imageInput, deps, imageRoute);
+  const historicalMessages = await withHistoricalImageAttachments(llmMessages as unknown as ChatMessage[], imageInput, deps, imageRoute, readUpload);
+  const historicalCleanMessages = await withHistoricalImageAttachments(cleanLlm as unknown as ChatMessage[], imageInput, deps, imageRoute, readUpload);
   const directFcMessages: ChatMessage[] = directVisionOk
-    ? withDirectImageAttachments(historicalMessages, imageInput)
+    ? withDirectImageAttachments(historicalMessages, imageInput, readUpload)
     : imageRoute.mode === "caption"
       ? await withCaptionedImageAttachments(historicalMessages, imageInput, deps)
       : withImageRejectNotice(historicalMessages, imageInput, imageRoute.reason);
@@ -1458,7 +1491,7 @@ export async function buildAgentRunOptions(
   const referenceImages = image && selfieTurn ? readXilianReferenceImages(deps.listXilianReferenceImages?.() ?? []) : [];
   const fcMessages = directFcMessages;
   const cleanFcMessages: ChatMessage[] = directVisionOk
-    ? withDirectImageAttachments(historicalCleanMessages, imageInput)
+    ? withDirectImageAttachments(historicalCleanMessages, imageInput, readUpload)
     : imageRoute.mode === "caption"
       ? await withCaptionedImageAttachments(historicalCleanMessages, imageInput, deps)
       : withImageRejectNotice(historicalCleanMessages, imageInput, imageRoute.reason);
@@ -1520,7 +1553,8 @@ export async function buildAgentRunOptions(
         responsesClient: settings.responsesClient,
         multimodal: settings.multimodal,
         vision: configuredCaptionModel(settings),
-        imageGeneration: image && selfieTurn ? { ...image, quality: "medium" as const, referenceImages } : image,
+        imageGeneration: image && { ...image, userImages,
+          ...(selfieTurn ? { quality: "medium" as const, referenceImages } : {}) },
         reasoning: settings.reasoning,
         manualReasoning: settings.manualReasoning,
         contextWindowTokens,

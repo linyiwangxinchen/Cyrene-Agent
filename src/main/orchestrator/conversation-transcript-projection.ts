@@ -21,6 +21,7 @@ import type {
   TranscriptCompactionRecoveryState,
 } from "./conversation-transcript-types";
 import type { ChatMessage, ChatMessageContent, ToolCall } from "./vendors/types";
+import { isStandaloneUpload, sameUploadBatch } from "./vendors/image-references";
 
 export interface CompactionRecoveryFallback {
   checkpointId: string;
@@ -51,6 +52,8 @@ export interface MaterializedTranscript {
   throughSeq: number;
   /** A channel recipient can see this projection only. Never reload a shared checkpoint. */
   recipientIsolated?: true;
+  /** Bound to this request by the channel dispatcher. Never derived from prompt text. */
+  channelImageScope?: string;
 }
 
 /** Canonical messages plus the active transcript row that produced each one. */
@@ -273,9 +276,11 @@ function materializeNodes(
       const attachments = node.entry.kind === "user"
         ? node.entry.payload.attachments
         : node.entry.payload.replacementUser?.attachments;
+      const scope = node.entry.kind === "user" ? node.entry.payload.imageScope : undefined;
       messages.push({
         role: "user", content: node.text, at: node.entry.at,
         ...(attachments?.length ? { userAttachments: structuredClone(attachments) } : {}),
+        ...(attachments?.length && (scope || node.entry.id.startsWith("channel:")) ? { userImageScope: scope ?? "legacy-channel" } : {}),
       });
       sourceSeqs.push(node.entry.seq);
       continue;
@@ -1272,20 +1277,31 @@ export function selectCompactionImageReference(
 ): TranscriptCompactionImageReference | undefined {
   const active = reduceActiveTranscript(entries);
   const checkpoint = latestValidCompaction(entries, active);
-  let reference = checkpoint?.payload.recentUserImages;
+  let reference = checkpoint?.payload.recentUserImages && structuredClone(checkpoint.payload.recentUserImages);
+  const originalTurns = new Set([reference?.sourceTurnId, ...reference?.batchTurnIds ?? []]);
   if (reference && (reference.sourceSeq > sourceThroughSeq || entries.some(entry => entry.seq > checkpoint!.seq && (
-    (entry.kind === "turn_tombstone" && entry.payload.targetUserTurnId === reference!.sourceTurnId)
-    || (entry.kind === "turn_rewind" && entry.payload.anchorUserTurnId === reference!.sourceTurnId)
+    (entry.kind === "turn_tombstone" && originalTurns.has(entry.payload.targetUserTurnId))
+    || (entry.kind === "turn_rewind" && originalTurns.has(entry.payload.anchorUserTurnId))
   )))) reference = undefined;
   for (const node of active.nodes) {
     if (node.kind !== "user" || node.entry.seq > sourceThroughSeq) continue;
+    if (reference && node.entry.seq <= reference.sourceSeq) continue;
     const attachments = (node.entry.kind === "user" ? node.entry.payload.attachments
       : node.entry.payload.replacementUser?.attachments)?.filter(attachment => attachment.kind === "image" && attachment.filePath);
-    if (attachments?.length && node.entry.turnId && (!reference || node.entry.seq >= reference.sourceSeq)) {
+    if (attachments?.length && node.entry.turnId) {
+      const scope = node.entry.kind === "user" ? node.entry.payload.imageScope : undefined;
+      const standalone = scope && isStandaloneUpload(node.text);
+      const previous = standalone && reference?.imageScope === scope && sameUploadBatch(reference.lastUploadAt, node.entry.at)
+        ? reference : undefined;
       reference = { sourceEntryId: node.entry.id, sourceTurnId: node.entry.turnId, sourceSeq: node.entry.seq,
-        attachments: attachments.map(attachment => ({ kind: "image", name: attachment.name, filePath: attachment.filePath,
-          ...(attachment.mime ? { mime: attachment.mime } : {}), ...(attachment.hasAnnotations ? { hasAnnotations: true } : {}) })) };
-    }
+        ...(scope ? { imageScope: scope } : {}),
+        ...(standalone ? { lastUploadAt: node.entry.at } : {}),
+        ...(previous ? { batchTurnIds: [...previous.batchTurnIds ?? [], previous.sourceTurnId].slice(-16) } : {}),
+        // Preserve one overflow item so a long batch is rejected rather than silently truncated.
+        attachments: [...previous?.attachments ?? [], ...attachments.map(attachment => ({ kind: "image" as const, name: attachment.name,
+          filePath: attachment.filePath, ...(attachment.mime ? { mime: attachment.mime } : {}),
+          ...(attachment.hasAnnotations ? { hasAnnotations: true } : {}) }))].slice(-17) };
+    } else if (reference) delete reference.lastUploadAt;
   }
   return reference ? structuredClone(reference) : undefined;
 }
@@ -1295,15 +1311,24 @@ function materializeCompactionImageReference(
   checkpoint: CompactionEntry,
   suffix: ActiveNode[],
 ): { messages: ChatMessage[]; sourceSeqs: number[] } {
-  // 后缀已有新照片时只使用新照片，避免旧人像混入本轮改图。
-  if (suffix.some(node => node.kind === "user" && (node.entry.kind === "user" ? node.entry.payload.attachments
+  const reference = selectCompactionImageReference(entries, checkpoint.payload.sourceThroughSeq);
+  if (!reference) return { messages: [], sourceSeqs: [] };
+  // A newer upload replaces the archived group, except when the boundary
+  // splits consecutive image messages from the same sender.
+  const first = suffix.find(node => node.kind === "user");
+  const continues = first?.kind === "user" && first.entry.kind === "user" && reference.imageScope
+    && first.entry.payload.imageScope === reference.imageScope && isStandaloneUpload(first.text)
+    && first.entry.payload.attachments?.some(file => file.kind === "image" && file.filePath)
+    && sameUploadBatch(reference.lastUploadAt, first.entry.at);
+  if (!continues && suffix.some(node => node.kind === "user" && (node.entry.kind === "user" ? node.entry.payload.attachments
     : node.entry.payload.replacementUser?.attachments)?.some(attachment => attachment.kind === "image" && attachment.filePath))) {
     return { messages: [], sourceSeqs: [] };
   }
-  const reference = selectCompactionImageReference(entries, checkpoint.payload.sourceThroughSeq);
-  if (!reference) return { messages: [], sourceSeqs: [] };
   return {
     messages: [{ role: "user", content: `【压缩前用户原图引用】这是历史用户轮次 ${reference.sourceTurnId} 上传的原图，仅供后续继续查看或编辑；不是本轮新上传的图片。`,
+      ...(continues ? { at: reference.lastUploadAt, imageBatchContinuation: true } : {}),
+      ...(reference.imageScope || reference.sourceEntryId.startsWith("channel:")
+        ? { userImageScope: reference.imageScope ?? "legacy-channel" } : {}),
       userAttachments: reference.attachments }],
     sourceSeqs: [reference.sourceSeq],
   };

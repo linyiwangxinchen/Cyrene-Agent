@@ -25,10 +25,15 @@ import { includesExternalConversation } from "../chats/conversation-reference"
 import { getMemoryModeVersion, setMemoryMode } from "../memory/memory-mode"
 import { TASK_EXPRESSION } from "./expression-context-core"
 import { buildHarnessPromptLayers } from "./harness/adapter/prompt-builder"
+import { callLLM } from "./harness/harness-llm"
+import { DEFAULT_HARNESS_CONFIG } from "./harness/types"
+import { runChatLoop } from "./chat-loop"
+import { createGeneratedImageStore } from "../chats/generated-image-store"
 import { createConversationBridgeTools, CONVERSATION_BRIDGE_TOOL_IDS } from "./tools/conversation-bridge-tools"
 import { enforceChannelAgentPolicy, resolveChannelAgentPolicy } from "../channels/agent-policy"
 
 vi.mock("../chats/conversation-reference", () => ({ includesExternalConversation: vi.fn(() => false) }))
+vi.mock("../token-usage-store", () => ({ recordRequest: vi.fn(), recordUsage: vi.fn() }))
 
 function createBuildDeps(): BuildOptionsDeps {
   return {
@@ -702,6 +707,19 @@ describe("build-options", () => {
     expect(result.options.soulSystemBaseContent).toContain(`[MODE:${mode}]`);
   });
 
+  it("没有成图服务时不读取角色原图，也不提示可用的自拍工具", async () => {
+    const deps = createBuildDeps();
+    deps.listXilianReferenceImages = vi.fn(() => []);
+    deps.buildXilianSelfieContext = vi.fn(() => "自拍的私有场景");
+    const result = await buildAgentRunOptions({
+      sessionId: "selfie-unavailable", mode: "chat", executionMode: "chat",
+      messages: [{ role: "user", content: "给我一张自拍" }],
+    }, deps);
+    expect(result.options.soulRuntimeContext).not.toContain("[昔涟图片生成约束]");
+    expect(deps.listXilianReferenceImages).not.toHaveBeenCalled();
+    expect(deps.buildXilianSelfieContext).not.toHaveBeenCalled();
+  });
+
   it("启用图片生成时注入昔涟稳定视觉锚点", async () => {
     const deps = createBuildDeps();
     deps.buildXilianSelfieContext = () => "地点：星炉台；正在做：维护一盏小灯；拍摄原因：想留下完成感";
@@ -742,6 +760,11 @@ describe("build-options", () => {
 
       const ordinary = await run("今天吃什么");
       expect(ordinary.options.messages.at(-1)!.content).toBe("今天吃什么");
+      const edit = await run("帮我改这张自拍");
+      expect(edit.options.soulRuntimeContext).not.toContain("[昔涟图片生成约束]");
+      expect(edit.options.settings.imageGeneration?.referenceImages).toBeUndefined();
+      expect(edit.options.settings.imageGeneration?.userImages?.mode).toBe("edit");
+      expect(deps.listXilianReferenceImages).toHaveBeenCalledTimes(1);
     } finally {
       fs.rmSync(reference, { force: true });
     }
@@ -2050,6 +2073,78 @@ describe("本轮图片附件回归", () => {
   function imageBlocks(content: unknown) {
     return Array.isArray(content) ? content.filter((block) => block.type === "image_url") : []
   }
+
+  it.each([
+    { mode: "work", phase: "微信分条" }, { mode: "chat", phase: "微信分条" },
+    { mode: "chat", phase: "历史多图" }, { mode: "chat", phase: "本轮" },
+    { mode: "work", phase: "本轮" }, { mode: "work", phase: "仅视觉转述" }, { mode: "work", phase: "历史多图" },
+    { mode: "code", phase: "历史多图" }, { mode: "learn", phase: "本轮" },
+  ] as const)("$mode $phase 改图时独立成图请求收到原件", async ({ mode, phase }) => {
+    const { image } = createImageInput()
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jf1sAAAAASUVORK5CYII="
+    const other = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    const files = phase.endsWith("多图") ? [png, other] : [png]
+    const attachments = files.map((data, i) => {
+      const filePath = path.join(path.dirname(image.filePath), `input-${i}.png`)
+      fs.writeFileSync(filePath, Buffer.from(data, "base64"))
+      return { kind: "image" as const, name: path.basename(filePath), filePath, mime: "image/png" }
+    })
+    const followup = phase === "微信分条" || files.length > 1
+    const text = files.length > 1 ? "用这两张图合成一张，保留第一张的主体" : "用通用图像生成修改刚才的图片，只把背景换成蓝色"
+    const history: ChatMessage[] = followup
+      ? [{ role: "user", content: "", userAttachments: attachments }, { role: "assistant", content: "收到了" }, { role: "user", content: text }]
+      : [{ role: "user", content: text, userAttachments: attachments }]
+    const deps = createBuildDeps()
+    deps.loadModelSettings = () => ({
+      provider: "ChatGPT", baseUrl: "https://text.test/v1", apiKey: "text-only-secret", model: "gpt-test",
+      explicitTransport: "responses", multimodal: phase !== "仅视觉转述",
+      imageGeneration: { enabled: true, model: "gpt-image-2", baseUrl: "https://image.test/v1/responses",
+        responsesClient: { mode: "codex", version: "0.179.0" }, responsesModel: "host", apiKey: "image-only" },
+    })
+    deps.captionImageForFallback = async () => ({ ok: true, caption: "测试图像" })
+    const { options } = await buildAgentRunOptions({
+      sessionId: "image-edit", executionMode: mode === "chat" ? "chat" : "work", mode,
+      ...(phase === "微信分条" ? { channel: "wechat" } : {}),
+      currentUser: { turnId: "turn-edit", text },
+      modelContext: { messages: history, uncertainEffects: [], throughSeq: history.length },
+    }, deps)
+    const sent: any[] = []
+    vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+      const req = new Request(url, init)
+      sent.push(await req.json())
+      if (req.url === "https://image.test/v1/responses") {
+        return jsonResponse({ output: [{ type: "image_generation_call", status: "completed", result: png }] })
+      }
+      // A replacement after direct vision must not change the bytes sent to the edit service.
+      if (phase === "本轮") fs.writeFileSync(attachments[0].filePath, Buffer.from(other, "base64"))
+      const toolInput = { prompt: "保留原画面，仅将背景换成蓝色", ...(phase === "微信分条" ? { use_reference_images: true } : {}) }
+      return sseResponse(JSON.parse(JSON.stringify(streamEvents("responses", { tool: true, toolInput })).replaceAll("weather", "image_generation")))
+    }))
+    options.conversationMode = mode // agui-bridge binds the session mode after building run options.
+    expect(options.executionMode).toBe(mode === "chat" ? "chat" : "work")
+    const runtimeContext = options.soulRuntimeContext + "\nprivate runtime"
+    if (mode === "chat") {
+      const images: unknown[] = []
+      await runChatLoop({
+        ...options, mode, settings: options.settings, timeoutMs: 5000, fallbackRevealIntervalMs: 0,
+        adapter: getAdapterForConfig(options.settings), runtimeContext,
+        generatedImageStore: createGeneratedImageStore({ rootDirectory: path.join(path.dirname(image.filePath), "generated") }),
+        onEvent: event => { if (event.type === "image_attachments") images.push(...event.attachments) },
+      })
+      expect(images).toMatchObject([{ kind: "image", status: "done" }])
+    } else {
+      const layers = buildHarnessPromptLayers({ ...options, soulRuntimeContext: runtimeContext }, () => "")
+      const reply = await callLLM(options.settings, layers, options.messages, [], { ...DEFAULT_HARNESS_CONFIG, modelRequestMaxRetries: 0 })
+      expect(reply.generatedImages).toHaveLength(1)
+    }
+    expect(sent).toHaveLength(2)
+    expect(JSON.stringify(sent[0])).toContain("private runtime")
+    if (phase === "仅视觉转述") expect(JSON.stringify(sent[0])).not.toContain(png)
+    expect(sent[1].input[0].content.filter((part: any) => part.type === "input_image").map((part: any) => part.image_url))
+      .toEqual(files.map(data => "data:image/png;base64," + data))
+    expect(sent[1].tools[0].action).toBe("edit")
+    expect(JSON.stringify(sent[1])).not.toMatch(/private runtime|text-only-secret|input-0.png/)
+  })
 
   it.each([false, true])("真实压缩归档并重启后改图的 Responses 请求仍携带最近一组原照片，stream=%s", async (stream) => {
     const { image } = createImageInput()

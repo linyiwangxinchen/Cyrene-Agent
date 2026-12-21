@@ -55,6 +55,7 @@ function isValidTranscriptPayload(entry: Partial<TranscriptEntry>): boolean {
       return typeof entry.turnId === "string" && entry.turnId.length > 0 &&
         Number.isInteger(entry.revision) && (entry.revision ?? 0) >= 1 &&
         typeof entry.payload.text === "string" &&
+        (entry.payload.imageScope === undefined || (typeof entry.payload.imageScope === "string" && /^[a-f0-9]{64}$/.test(entry.payload.imageScope))) &&
         (entry.payload.attachments === undefined || Array.isArray(entry.payload.attachments));
     case "assistant":
       return isValidCanonicalChatMessage(entry.payload, "assistant") &&
@@ -141,6 +142,10 @@ function isValidCompactionRecoveryState(value: unknown): boolean {
 }
 function isValidCompactionImageReference(value: unknown, throughSeq: number): boolean {
   if (!isRecord(value)) return false;
+  if (value.imageScope !== undefined && (typeof value.imageScope !== "string" || !/^[a-f0-9]{64}$/.test(value.imageScope))) return false;
+  if (value.lastUploadAt !== undefined && (!value.imageScope || !Number.isFinite(value.lastUploadAt))) return false;
+  if (value.batchTurnIds !== undefined && (!Array.isArray(value.batchTurnIds) || value.batchTurnIds.length > 16
+    || !value.batchTurnIds.every(id => typeof id === "string" && id.length > 0))) return false;
   return typeof value.sourceEntryId === "string" && value.sourceEntryId.length > 0
     && typeof value.sourceTurnId === "string" && value.sourceTurnId.length > 0
     && Number.isSafeInteger(value.sourceSeq) && Number(value.sourceSeq) > 0 && Number(value.sourceSeq) <= throughSeq

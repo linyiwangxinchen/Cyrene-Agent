@@ -6,11 +6,15 @@ import { generateChatWithAiSdk, streamChatWithAiSdk } from "./model-runtime";
 import { generateImage, imageToolInput } from "./image-service";
 import { responsesVersion } from "./responses-version";
 import { jsonResponse, responseBody, sseResponse, streamEvents } from "./sdk-stream/model-fixtures";
-import type { VendorConfig } from "./types";
+import type { ChatMessage, VendorConfig } from "./types";
 
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 const image = { enabled: true, baseUrl: "https://images.test/v1", apiKey: "image-only-secret", model: "gpt-image-2.5-flare" };
 const signal = () => new AbortController().signal;
+const otherPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jf1sAAAAASUVORK5CYII=";
+const upload = (data: string) => ({ type: "image_url" as const, image_url: { url: "data:image/png;base64," + data } });
+const imageCall = (args: Record<string, unknown> = {}) =>
+  ({ id: "ed", name: "image_generation", arguments: JSON.stringify({ prompt: "只更换背景", ...args }) });
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllGlobals(); await Promise.all(cleanup.splice(0).map(close => close())); });
 
@@ -26,6 +30,117 @@ async function listen(handle: (request: IncomingMessage, response: ServerRespons
 }
 
 describe("independent GPT Image requests", () => {
+  it.each([1, 2])("sends the exact %i user images to the multipart edits route in the selected order", async count => {
+    const requests: Request[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+      requests.push(new Request(url, init));
+      return jsonResponse({ data: [{ b64_json: png }] });
+    }));
+    const selected = count === 1 ? [2] : [2, 1];
+    const input = imageToolInput(imageCall({ reference_image_indices: selected }), [
+      { role: "user", content: [upload(png), upload(otherPng)] },
+      { role: "assistant", content: "收到照片" },
+      { role: "user", content: "用刚才的图片修改背景" },
+      { role: "user", content: "<runtime_context>\n不要外发的上下文\n</runtime_context>" },
+    ]);
+    await generateImage({ ...input, image, signal: signal() });
+    expect(requests.map(request => request.url)).toEqual(["https://images.test/v1/images/edits"]);
+    const form = await requests[0].formData();
+    const parts = form.getAll(count === 1 ? "image" : "image[]") as File[];
+    expect(form.get("prompt")).toBe("只更换背景");
+    expect(form.get("size")).toBe("auto");
+    expect(await Promise.all(parts.map(async file => Buffer.from(await file.arrayBuffer()).toString("base64"))))
+      .toEqual([otherPng, png].slice(0, count));
+  });
+
+  it.each(["请用通用图像生成，去进行图像修改", "帮我把背景换成蓝色", "只改颜色，其他不变",
+    "修一下这张自拍", "改成水彩风", "天空变亮一些", "给它戴一副眼镜", "Edit the photo", "写真を編集してください"])("honors an edit request even without a tool flag: %s", text => {
+    const messages: ChatMessage[] = [{ role: "user", content: [upload(png)] },
+      { role: "assistant", content: "ack" }, { role: "user", content: text }];
+    for (const args of [{}, { use_reference_images: false }, { use_reference_images: true }]) {
+      expect(imageToolInput(imageCall(args), messages).references).toEqual([upload(png).image_url.url]);
+    }
+  });
+
+  it.each(["不要参考原图，重新画", "忽略刚才的图片，画一朵花", "画一张和之前照片无关的新图",
+    "Draw a flower without using the previous photo"])("honors an explicit opt-out even if the tool asks for photos: %s", text => {
+    expect(imageToolInput(imageCall({ use_reference_images: true }), [
+      { role: "user", content: [upload(png)] }, { role: "user", content: text },
+    ]).references).toEqual([]);
+  });
+
+  it.each(["只改第二张", "请只用最后一张", "这两张只修改第2张的背景"])("keeps the user's single-image choice even when the model selects both: %s", text => {
+    expect(imageToolInput(imageCall({ reference_image_indices: [1, 2] }), [
+      { role: "user", content: [upload(png), upload(otherPng)] }, { role: "user", content: text },
+    ]).references).toEqual([upload(otherPng).image_url.url]);
+  });
+
+  it("refuses to silently drop missing, out-of-range or excess originals", () => {
+    const batch: ChatMessage = { role: "user", content: [upload(png)] };
+    expect(() => imageToolInput(imageCall(), [batch, { role: "user", content: "只改第二张" }])).toThrow("编号");
+    expect(() => imageToolInput(imageCall(), [batch, { role: "user", content: "把两张照片拼起来" }])).toThrow("原图");
+    expect(() => imageToolInput(imageCall(), [
+      { role: "user", content: Array.from({ length: 17 }, () => upload(png)) }, { role: "user", content: "改图" },
+    ])).toThrow("超过 16 张");
+  });
+
+  it("rejects text renamed as a photo before uploading bytes", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    await expect(generateImage({ image, prompt: "改图", signal: signal(),
+      references: [upload(Buffer.from("synthetic-text").toString("base64")).image_url.url] })).rejects.toThrow("格式不符");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(["只用红色画一朵花", "修改代码后画一只猫", "生成一张新图，画一只橘猫"])("leaves previous images out of unrelated requests: %s", text => {
+    expect(imageToolInput(imageCall(), [{ role: "user", content: [upload(png)] }, { role: "user", content: text }]).references).toEqual([]);
+  });
+
+  it("does not treat a replay of somebody else's channel turn as a new local upload", () => {
+    expect(() => imageToolInput(imageCall(), [
+      { role: "user", userImageScope: "a".repeat(64), content: [upload(png), { type: "text", text: "改图" }] },
+    ])).toThrow("原图");
+  });
+
+  it("never lets an unrelated prompt, tool result, internal note or URL select a previous photo", () => {
+    const messages: ChatMessage[] = [{ role: "user", content: [upload(png)] }, { role: "user", content: "画一只猫" },
+      { role: "tool", content: [upload(otherPng)] }, { role: "user", visibility: "internal", content: [upload(otherPng)] }];
+    expect(imageToolInput(imageCall({ prompt: "用刚才的原图" }), messages).references).toEqual([]);
+    expect(() => imageToolInput(imageCall({ use_reference_images: true }), messages)).toThrow("原图");
+    const external: ChatMessage = { role: "user", content: [{ type: "image_url", image_url: { url: "https://never.test/a.png" } }] };
+    expect(() => imageToolInput(imageCall({ use_reference_images: true }), [external])).toThrow("原图");
+  });
+
+  it.each([[0], [3], [1, 1], [1.5], ["1"], ["file:///tmp/photo.png"], []])("rejects an invalid or untrusted reference index (%j)", (...ids) => {
+    expect(() => imageToolInput(imageCall({ reference_image_indices: ids }), [
+      { role: "user", content: [upload(png), upload(otherPng)] },
+    ])).toThrow("编号");
+  });
+
+  it("refuses an edit without all originals before submitting a billable image request", async () => {
+    const response = responseBody("responses", { tool: true, toolInput: { prompt: "画一张新图" } });
+    const send = vi.fn(async () => jsonResponse(JSON.parse(JSON.stringify(response).replaceAll("weather", "image_generation"))));
+    vi.stubGlobal("fetch", send);
+    const config: VendorConfig = { provider: "custom", model: "gpt-test", baseUrl: "https://text.test/v1",
+      explicitTransport: "responses", apiKey: "text-only" };
+    const messages: ChatMessage[] = [{ role: "user", content: [upload(png)] },
+      { role: "user", content: "把这两张图拼在一起" }];
+    const failed = generateChatWithAiSdk({ adapter: getAdapterForConfig(config), config, timeoutMs: 2500,
+      request: { model: config.model, messages, imageGeneration: image } });
+    await expect(failed).rejects.toMatchObject({ message: expect.stringContaining("原图"), modelFailure: { retryable: false } });
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("does not pass off an explicit Responses generate result as an edit", async () => {
+    const send = vi.fn(async () => sseResponse([{ type: "response.completed", response: {
+      output: [{ type: "image_generation_call", action: "generate", result: png }] } }]));
+    vi.stubGlobal("fetch", send);
+    await expect(generateImage({ image: { ...image, baseUrl: image.baseUrl + "/responses",
+      responsesModel: "host", responsesClient: { mode: "codex", version: "2.3.4" } },
+      references: [upload(png).image_url.url], prompt: "保留主体", signal: signal() })).rejects.toThrow("未按要求编辑原图");
+    expect(send).toHaveBeenCalledOnce();
+  });
+
   it.each(["openai", "anthropic", "responses"] as const)("keeps both credentials and the private conversation separate over %s", async explicitTransport => {
     const textRequests: Array<{ body: string; auth?: string }> = [];
     const imageRequests: Array<{ url?: string; body: string; auth?: string }> = [];

@@ -14,7 +14,7 @@ import type {
   IncomingMessage,
   OutgoingMessage,
 } from "./types";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { withConversationRun } from "../orchestrator/conversation-run-guard";
 import type { MaterializedTranscript } from "../orchestrator/conversation-transcript-projection";
 import type { ChannelRecipientContext } from "../orchestrator/conversation-journal-service";
@@ -66,6 +66,7 @@ export interface ChannelConversationJournal {
     turnId: string;
     text: string;
     at?: number;
+    imageScope?: string;
     attachments?: Array<{ kind: "image" | "document"; name: string; filePath: string; mime?: string; caption?: string }>;
   }): Promise<{ id: string; revision?: number }>;
   appendPresentation(conversationId: string, messageId: string, patchRevision: number, patch: Record<string, unknown>): Promise<unknown>;
@@ -288,6 +289,7 @@ export class ChannelDispatcher {
     for (const message of sources) {
       const sourceTurn = makeChannelTurnId(message, "user");
       const entry = await journal.appendUser(target.conversationId, { id: `channel:${sourceTurn}`, turnId: sourceTurn,
+        ...(message.attachments?.some(file => file.kind === "image") ? { imageScope: channelImageScope(message) } : {}),
         text: formatChannelUserText(message), at: message.at.getTime(), attachments: toJournalAttachments(message) });
       sourceEntries.push({ message, userEntryId: entry.id, userTurnId: sourceTurn, userRevision: entry.revision });
     }
@@ -346,10 +348,12 @@ export class ChannelDispatcher {
       else await journal.appendPresentation(target.conversationId, source.userEntryId, 1, userPresentation);
     } catch (error) { console.warn(LOG, "渠道用户展示更新失败:", error); }
     }
+    const imageScope = channelImageScope(msg);
     const modelContext = this.deps.resolveTrustedRecipientScope
       ? await journal.buildModelContext(target.conversationId, {
         currentUserEntryId: userEntry.id,
         recipientScope,
+        imageScope,
         otherBinding: identityRecipientIsolation || Boolean(this.deps.hasOtherBinding?.(target.conversationId, context.sessionId)),
       })
       : await journal.buildModelContext(target.conversationId);
@@ -422,7 +426,7 @@ export class ChannelDispatcher {
       result = await this.deps.buildAndRunAgent(msg, {
         sessionId: context.sessionId,
         target,
-        modelContext,
+        modelContext: { ...modelContext, channelImageScope: imageScope },
         transcriptSink,
         userTurnId: turnId,
         userEntryId: userEntry.id,
@@ -677,11 +681,19 @@ function formatDuration(durationMs: number): string {
   return minutes > 0 ? `${minutes} 分 ${seconds} 秒` : `${seconds} 秒`;
 }
 
+// Binding a conversation shares context, not other senders' image uploads.
+function channelImageScope(msg: IncomingMessage): string {
+  return createHash("sha256").update(JSON.stringify([
+    msg.channel, msg.accountId, msg.chatType ?? "private", msg.chatId, msg.threadId, msg.senderId,
+  ])).digest("hex");
+}
+
 function toJournalAttachments(msg: IncomingMessage): Array<{ kind: "image" | "document"; name: string; filePath: string; mime?: string; caption?: string }> | undefined {
   const attachments = (msg.attachments ?? []).map((attachment, index) => ({
     kind: attachment.kind === "image" ? "image" as const : "document" as const,
     name: attachment.caption || attachment.filePath?.split(/[\\/]/).pop() || `${attachment.kind}-${index + 1}`,
-    filePath: attachment.filePath || attachment.url || attachment.caption || attachment.kind,
+    // A sender-controlled caption or URL is never a local image path.
+    filePath: attachment.filePath || (attachment.kind === "image" ? "" : attachment.url || attachment.caption || attachment.kind),
     ...(attachment.mime ? { mime: attachment.mime } : {}),
     ...(attachment.caption ? { caption: attachment.caption } : {}),
   }));

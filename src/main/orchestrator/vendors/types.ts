@@ -117,6 +117,9 @@ export interface ChatMessage {
   attachments?: GeneratedImageAttachment[];
   /** canonical 用户附件引用；请求装配按视觉路由读取，Adapter 不直接序列化本字段。 */
   userAttachments?: PendingChatAttachment[];
+  /** Host-only provenance for a channel attachment, never inferred from visible text. */
+  userImageScope?: string;
+  imageBatchContinuation?: true;
   /** 仅供本地 transcript / UI 使用；Adapter 序列化时不得发送。 */
   visibility?: "user" | "internal";
   /** 仅供本地持久化和去重使用；Adapter 序列化时不得发送。 */
@@ -189,6 +192,8 @@ export interface ChatRequest {
 export interface ImageGenerationRequestConfig extends ImageGenerationSettings {
   /** Host-only inline character references for this turn. Never written to a profile. */
   referenceImages?: readonly string[];
+  /** Run-local user uploads, independent of image visibility in the text model. */
+  userImages?: import("./image-references").UserImageReferences;
   /** 缺省 low；昔涟自拍用 medium，细节（耳朵、角饰）更清楚。 */
   quality?: "low" | "medium" | "high";
 }
