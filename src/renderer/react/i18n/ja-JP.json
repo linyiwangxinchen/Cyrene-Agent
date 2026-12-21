@@ -2032,16 +2032,21 @@
       "endpointPreview": "リクエスト URL のプレビュー",
       "transport": "API プロトコル",
       "responsesClient": "中継リクエスト互換",
-      "responsesClientHint": "自動では対応済みの中継先にのみ互換情報を付加します。空欄ならローカル環境を調べずに Codex の安定版に追従し、入力するとその版に固定します。",
+      "responsesClientHint": "自動では対応済みの中継先にのみ Codex Desktop の識別情報を送信します。空欄ならインストール不要でコアとデスクトップの最新安定版に追従します。入力するとコアのバージョンを固定できます。",
       "followVersion": "自動更新",
       "refreshVersion": "Codex 安定版を更新",
+      "desktopVersionSource": {
+        "registry": "デスクトップ安定版 {{version}}",
+        "cache": "デスクトップ前回取得 {{version}}",
+        "bundled": "デスクトップ内蔵版 {{version}}"
+      },
       "responsesVersionSource": {
         "registry": "自動 · 最新安定版 {{version}}",
         "cache": "自動 · 前回取得 {{version}}",
         "bundled": "自動 · 内蔵版 {{version}}"
       },
       "responsesClientVersion": "互換バージョン",
-      "responsesClientVersionInvalid": "0.177.4 などのバージョンを入力するか、空欄で自動更新を選択してください。",
+      "responsesClientVersionInvalid": "0.179.0 などのバージョンを入力するか、空欄で自動更新を選択してください。",
       "responsesClientModes": {
         "auto": "自動",
         "standard": "標準リクエスト",
@@ -2115,7 +2120,7 @@
       "imageGenerationKeyClear": "保存した画像生成キーを消去",
       "imageGenerationModel": "画像モデル ID",
       "imageGenerationResponsesModel": "画像サービスの Responses モデル ID",
-      "imageGenerationCodexHint": "画像生成の /responses では接続先にかかわらず Codex 互換モードが有効です。空欄なら安定版に追従し、入力すると画像生成用のバージョンだけを固定できます。",
+      "imageGenerationCodexHint": "すべての /responses 画像生成先に Codex Desktop の識別情報を送信します。空欄なら最新安定版に追従し、入力すると画像生成用のコアのバージョンだけを固定できます。",
       "imageGenerationCodexVersion": "画像生成の互換版",
       "imageGenerationUrlRequired": "有効な HTTP または HTTPS の画像生成 URL を入力してください。",
       "imageGenerationKeyRequired": "画像生成用の API キーを入力してください。",

@@ -573,6 +573,20 @@ test("saved-profile model selection preserves model-specific wire controls and r
 
 test("endpoint/client/env overrides use only loopback Responses wire auth and never persist the token", { timeout: 20000 }, async t => {
   const f = await fixture(t, replayFixtureReply);
+  const loopback = globalThis.fetch;
+  const releases = new Map([
+    ["https://registry.npmjs.org/@openai%2fcodex/latest", { name: "@openai/codex", version: "1.2.3" }],
+    ["https://persistent.oaistatic.com/codex-app-prod/windows-store-update.json", { schemaVersion: 1,
+      packageIdentity: "OpenAI.Codex", storeProductId: "9PLM9XGG6VKS", releaseVersion: "27.105.12345" }],
+  ]);
+  globalThis.fetch = (input, init) => {
+    const release = releases.get(input);
+    if (!release) return loopback(input, init);
+    assert.deepEqual(init.headers, { accept: "application/json" });
+    assert.equal(init.credentials, "omit");
+    assert.equal(init.body, undefined);
+    return Promise.resolve(Response.json(release));
+  };
   const endpoint = json(f.settingsPath).baseUrl;
   const envName = "CYRENE_CANON_TEST_ENDPOINT_KEY";
   const envToken = "local-env-fixture-token-not-a-real-credential";
@@ -596,9 +610,9 @@ test("endpoint/client/env overrides use only loopback Responses wire auth and ne
       assert.equal(request.headers.authorization, `Bearer ${envToken}`);
       assert.equal(JSON.stringify(request.body).includes(envToken), false);
       if (mode === "codex") {
-        assert.match(request.headers.originator, /codex/);
-        assert.match(request.headers["user-agent"], /codex/);
-        assert.ok(request.headers.version);
+        assert.equal(request.headers.originator, "Codex Desktop");
+        assert.match(request.headers["user-agent"], /^Codex Desktop\/1\.2\.3 \(.+\) unknown \(Codex Desktop; 27\.105\.12345\)$/);
+        assert.equal(request.headers.version, "1.2.3");
       } else assert.equal(request.headers.originator, undefined);
     }
     const report = json(output);

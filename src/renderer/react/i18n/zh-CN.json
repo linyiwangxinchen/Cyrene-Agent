@@ -2032,16 +2032,21 @@
       "endpointPreview": "请求地址预览",
       "transport": "接口协议",
       "responsesClient": "中转请求兼容",
-      "responsesClientHint": "自动模式仅对已适配的中转站启用兼容标识。版本留空时跟随 Codex 稳定版，不读取本机安装；填写版本号可固定。",
+      "responsesClientHint": "自动模式仅对已适配的中转站发送 Codex Desktop 请求标识。留空时，核心和桌面端分别跟随最新稳定版，无需安装 Codex。填写版本号可固定核心版本。",
       "followVersion": "自动更新",
       "refreshVersion": "刷新 Codex 稳定版",
+      "desktopVersionSource": {
+        "registry": "桌面端稳定版 {{version}}",
+        "cache": "桌面端上次获取 {{version}}",
+        "bundled": "桌面端内置备用 {{version}}"
+      },
       "responsesVersionSource": {
         "registry": "自动 · 最新稳定版 {{version}}",
         "cache": "自动 · 上次获取 {{version}}",
         "bundled": "自动 · 内置备用 {{version}}"
       },
       "responsesClientVersion": "兼容版本",
-      "responsesClientVersionInvalid": "请填写类似 0.177.4 的版本号，或留空自动更新。",
+      "responsesClientVersionInvalid": "请填写类似 0.179.0 的版本号，或留空自动更新。",
       "responsesClientModes": {
         "auto": "自动",
         "standard": "标准请求",
@@ -2115,7 +2120,7 @@
       "imageGenerationKeyClear": "清除已保存的成图密钥",
       "imageGenerationModel": "图片模型 ID",
       "imageGenerationResponsesModel": "成图服务的 Responses 模型 ID",
-      "imageGenerationCodexHint": "所有 /responses 成图地址均启用 Codex 兼容。留空跟随稳定版，也可填写版本号单独固定成图版本。",
+      "imageGenerationCodexHint": "所有 /responses 成图地址均发送 Codex Desktop 请求标识。留空跟随最新稳定版，也可单独固定成图的核心版本。",
       "imageGenerationCodexVersion": "成图兼容版本",
       "imageGenerationUrlRequired": "请填写有效的 HTTP 或 HTTPS 成图地址。",
       "imageGenerationKeyRequired": "请填写独立的成图 API Key。",

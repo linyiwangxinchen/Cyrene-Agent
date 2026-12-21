@@ -2032,16 +2032,21 @@
       "endpointPreview": "Request URL preview",
       "transport": "API protocol",
       "responsesClient": "Relay request compatibility",
-      "responsesClientHint": "Auto adds compatibility metadata only for supported relays. Leave the version blank to follow stable Codex releases without checking local installations, or enter a version to pin it.",
+      "responsesClientHint": "Auto sends the Codex Desktop user agent only to supported relays. Leave blank to follow the latest stable core and desktop releases without a local installation, or pin the core version.",
       "followVersion": "Automatic",
       "refreshVersion": "Refresh stable Codex version",
+      "desktopVersionSource": {
+        "registry": "Desktop stable {{version}}",
+        "cache": "Desktop last known {{version}}",
+        "bundled": "Desktop bundled fallback {{version}}"
+      },
       "responsesVersionSource": {
         "registry": "Auto · Latest stable {{version}}",
         "cache": "Auto · Last known {{version}}",
         "bundled": "Auto · Bundled fallback {{version}}"
       },
       "responsesClientVersion": "Compatibility version",
-      "responsesClientVersionInvalid": "Enter a version like 0.177.4, or leave blank for automatic updates.",
+      "responsesClientVersionInvalid": "Enter a version like 0.179.0, or leave blank for automatic updates.",
       "responsesClientModes": {
         "auto": "Auto",
         "standard": "Standard requests",
@@ -2115,7 +2120,7 @@
       "imageGenerationKeyClear": "Clear saved image key",
       "imageGenerationModel": "Image model ID",
       "imageGenerationResponsesModel": "Image service Responses model ID",
-      "imageGenerationCodexHint": "Every /responses image endpoint uses Codex compatibility. Leave this blank to follow stable releases or pin a version for images only.",
+      "imageGenerationCodexHint": "All /responses image endpoints use the Codex Desktop user agent. Leave blank for the latest stable releases or pin the core version for images only.",
       "imageGenerationCodexVersion": "Image Codex version",
       "imageGenerationUrlRequired": "Enter a valid HTTP or HTTPS image URL.",
       "imageGenerationKeyRequired": "Enter the image service API key.",

@@ -54,7 +54,10 @@ import type { TimeoutSettings } from "../../../../shared/timeout-types";
 import { DEFAULT_TIMEOUT_SETTINGS } from "../../../../shared/timeout-types";
 import { CUSTOM_ENDPOINT_PROVIDERS, getCustomEndpointMode, type CustomEndpointMode } from "../../../settings/custom-endpoint-state";
 import { usesNativeOpenAIResponses } from "../../../../shared/openai-responses";
-import { DEFAULT_RESPONSES_CLIENT_VERSION, normalizeResponsesClient, usesCodexResponsesClient, type ResponsesVersionInfo, type ResponsesClientConfig } from "../../../../shared/responses-client";
+import {
+  DEFAULT_CODEX_DESKTOP_VERSION, DEFAULT_RESPONSES_CLIENT_VERSION, normalizeResponsesClient,
+  usesCodexResponsesClient, type ResponsesClientVersions, type ResponsesClientConfig,
+} from "../../../../shared/responses-client";
 import { MODEL_PRESETS, presetTransportUrl } from "../../../settings/api/presets";
 import type { ModelPreset } from "../../../settings/shared/types";
 import { useTranslation } from "../../i18n";
@@ -282,7 +285,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
     && usesCodexResponsesClient(baseUrl, responsesClient);
   const followImageVersion = image.enabled && !!imageClient && !image.responsesClient?.version?.trim();
   const followVersion = followTextVersion || followImageVersion;
-  const [release, setRelease] = useState<ResponsesVersionInfo>();
+  const [release, setRelease] = useState<ResponsesClientVersions>();
   const [refresh, setRefresh] = useState(0);
   const lastRefresh = useRef(0);
   const [checkingVersion, setCheckingVersion] = useState(false);
@@ -313,6 +316,8 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
   }, [followVersion, refresh]);
   const versionHint = t(`settingsPage.modelSettings.responsesVersionSource.${release?.source ?? "bundled"}`,
     { version: release?.version ?? DEFAULT_RESPONSES_CLIENT_VERSION });
+  const desktopHint = t(`settingsPage.modelSettings.desktopVersionSource.${release?.desktop?.source ?? "bundled"}`,
+    { version: release?.desktop?.version ?? DEFAULT_CODEX_DESKTOP_VERSION });
   const refreshVersion = t("settingsPage.modelSettings.refreshVersion");
   function versionInput(label: string, client: ResponsesClientConfig | undefined, follow: boolean,
     onEdit: (version: string) => void, disabled = false) {
@@ -323,7 +328,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
           aria-label={refreshVersion} title={refreshVersion} onClick={() => setRefresh(n => n + 1)}><RefreshCw size={13} /></Button> : undefined}
         onChange={(event) => onEdit(event.target.value)} />
       {follow && <small className="cy-responses-version" role="status" aria-busy={checkingVersion}>
-        {versionHint}
+        {versionHint} · {desktopHint}
       </small>}
     </>;
   }

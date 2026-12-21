@@ -346,7 +346,8 @@ describe("Responses 兼容版本", () => {
   it("自动版本号单独显示，刷新不会把它变成手动固定值", async () => {
     const profile = { ...MULTI_PROFILE, explicitTransport: "responses", responsesClient: { mode: "codex" } };
     const settings = installSettings([profile], profile.id);
-    const lookup = vi.fn(async (force: boolean) => ({ version: force ? "0.182.0" : "0.181.1", source: "registry" }));
+    const lookup = vi.fn(async (force: boolean) => ({ version: force ? "0.182.0" : "0.181.1", source: "registry",
+      desktop: { version: force ? "27.102.123" : "27.101.456", source: force ? "registry" : "cache" } }));
     Object.assign(settings, { getResponsesVersion: lookup });
     const host = await renderPanel();
     const version = host.querySelector<HTMLInputElement>('[aria-label="兼容版本"]')!;
@@ -354,9 +355,11 @@ describe("Responses 兼容版本", () => {
     expect(version.value).toBe("");
     expect(version.placeholder).toBe("自动更新");
     expect(source()).toContain("最新稳定版 0.181.1");
+    expect(source()).toContain("桌面端上次获取 27.101.456");
     await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="刷新 Codex 稳定版"]')!.click(); });
     expect(lookup).toHaveBeenLastCalledWith(true);
     expect(source()).toContain("最新稳定版 0.182.0");
+    expect(source()).toContain("桌面端稳定版 27.102.123");
     expect(version.value).toBe("");
     expect((await saveAndGetPayload(settings)).responsesClient).toEqual({ mode: "codex" });
   });

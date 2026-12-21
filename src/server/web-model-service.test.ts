@@ -431,8 +431,8 @@ describe("headless model service", () => {
     expect(f.requests).toHaveLength(2);
     expect(f.requests[1].url).toBe("/v1/pictures/responses");
     expect(f.requests[0].headers).not.toHaveProperty("x-codex-window-id");
-    expect(f.requests[1].headers).toMatchObject({originator:"cyrene",version:"2.3.4",authorization:"Bearer image-only",
-      "user-agent":expect.stringContaining("Codex compatibility/2.3.4"),"x-codex-window-id":expect.any(String)});
+    expect(f.requests[1].headers).toMatchObject({originator:"Codex Desktop",version:"2.3.4",authorization:"Bearer image-only",
+      "user-agent":expect.stringContaining("Codex Desktop/2.3.4"),"x-codex-window-id":expect.any(String)});
     expect(f.requests[1].body).toMatchObject({ model: "image-relay", tools: [{ type: "image_generation", model: "gpt-image-2.5-flare" }] });
     expect(JSON.stringify(f.requests[1].body)).not.toContain("你好");
     expect(result.generatedAttachments).toHaveLength(1);

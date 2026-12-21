@@ -110,8 +110,8 @@ describe("independent GPT Image requests", () => {
     expect(url).toBe("https://images.test/v1/responses");
     expect(release).toHaveBeenCalledOnce();
     expect(send).toHaveBeenCalledOnce();
-    expect(init.headers).toMatchObject({ Authorization: "Bearer image-only-secret", Originator: "cyrene",
-      "User-Agent": expect.stringContaining("Codex compatibility/" + responsesVersion.peek().version),
+    expect(init.headers).toMatchObject({ Authorization: "Bearer image-only-secret", Originator: "Codex Desktop",
+      "User-Agent": expect.stringContaining("Codex Desktop/" + responsesVersion.peek().version),
       version: responsesVersion.peek().version, "x-codex-window-id": expect.any(String) });
     const body = JSON.parse(String(init.body));
     expect(init.headers).toMatchObject({ Accept: "text/event-stream", "Content-Type": "application/json" });
@@ -135,7 +135,7 @@ describe("independent GPT Image requests", () => {
       await generateImage({image:{...image,baseUrl,responsesModel:"private-host",responsesClient}, prompt:"画花", references:[ref], signal:signal()});
       const [url,init] = send.mock.calls.at(-1)!;
       expect(url).toBe(baseUrl.replace(/\/$/,""));
-      expect(init.headers).toMatchObject({version:"2.3.4",Originator:"cyrene","User-Agent":expect.stringContaining("Codex compatibility/2.3.4")});
+      expect(init.headers).toMatchObject({version:"2.3.4",Originator:"Codex Desktop","User-Agent":expect.stringContaining("Codex Desktop/2.3.4")});
       expect(JSON.parse(String(init.body)).input[0].content[1]).toMatchObject({type:"input_image",image_url:ref});
     }
     expect(release).not.toHaveBeenCalled();
@@ -164,7 +164,8 @@ describe("independent GPT Image requests", () => {
     expect(requests[0]).toMatchObject({
       path: "/v1/proxy/responses",
       headers: { accept: "text/event-stream", "content-type": "application/json",
-        authorization: "Bearer image-only-secret", version: "2.3.4", originator: "cyrene" },
+        authorization: "Bearer image-only-secret", version: "2.3.4", originator: "Codex Desktop",
+        "user-agent": expect.stringMatching(/^Codex Desktop\/2\.3\.4 \(.+; [\w-]+\) unknown \(Codex Desktop; \d+\.\d+\.\d+\)$/) },
       body: {
         model: "gateway-model", instructions: expect.stringContaining("image_generation"),
         store: false, stream: true, tool_choice: "auto", parallel_tool_calls: false,
