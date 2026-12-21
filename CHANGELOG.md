@@ -5,6 +5,12 @@ Cyrene-Agent 的版本变更记录。格式参考 [Keep a Changelog](https://kee
 
 > 本文件由 `pnpm run release` 生成，请勿手工编辑；需要调整措辞请改写对应的提交信息。
 
+## [2.0.4](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v2.0.3...v2.0.4) (2026-12-21)
+
+### 修复
+
+* **请求头:** 让 Codex Desktop 请求标识跟随核心与桌面端最新稳定版 ([9f39ee6](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/9f39ee6baf27afae23b3c3165f9c81ec603f92f3))
+
 ## [2.0.3](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v2.0.2...v2.0.3) (2026-12-21)
 
 ### 新增
