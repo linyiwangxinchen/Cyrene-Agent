@@ -6,7 +6,7 @@ export interface ResponsesClientConfig {
 
 /** Offline baseline. A blank profile version always follows the stable channel. */
 export const DEFAULT_RESPONSES_CLIENT_VERSION = "0.179.0";
-export const DEFAULT_CODEX_DESKTOP_VERSION = "26.1215.41732";
+export const DEFAULT_CODEX_DESKTOP_VERSION = "26.1215.61830";
 
 export interface ResponsesVersionInfo {
   version: string;
