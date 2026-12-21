@@ -1,5 +1,9 @@
 import * as path from "node:path";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { describe, expect, it, vi } from "vitest";
+import { createChannelDeliveryService } from "./delivery-service";
+import { ChannelRecoveryStore } from "./recovery-store";
 import {
   buildTextOutgoingParts,
   createOutgoingComposer,
@@ -49,6 +53,37 @@ function makeIncoming(
 }
 
 describe("channels/outgoing-composer", () => {
+  it.each(["off", "on", "natural"] as const)("纯图片回复不会被空文本挡在微信发送队列中，分段模式 %s", async mode => {
+    const dir = mkdtempSync(path.join(tmpdir(), "cyrene-image-outbox-"));
+    try {
+      const store = new ChannelRecoveryStore(dir);
+      const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+      const send = vi.fn(async (message: OutgoingMessage) => {
+        const [part] = message.parts;
+        if (part?.kind !== "image" || !part.filePath) return { ok: false, error: "没有可发送的微信消息" };
+        return { ok: readFileSync(part.filePath).equals(bytes) };
+      });
+      const service = createChannelDeliveryService({ getAdapter: () => ({
+        getStatus: () => ({ enabled: true, phase: "running" }), send,
+      }) as never }, store);
+      const filePath = path.join(dir, "original-edit.png");
+      writeFileSync(filePath, bytes);
+      const prepared = await createOutgoingComposer().compose({
+        incoming: makeIncoming({ channel: "wechat" }), replyText: mode === "off" ? "" : "  \n ", sticker: null,
+        mobileMessageSegmentation: mode, settings: { ttsEnabled: false, stickerEnabled: false },
+        attachments: [{ id: "photo", name: "original-edit.png", source: "model", status: "done",
+          kind: "image", mime: "image/png", filePath, byteLength: bytes.length }],
+      });
+      const options = { operationId: "edit-once" };
+      await expect(service.send(prepared.message, options)).resolves.toMatchObject({ ok: true, deliveredParts: 1, totalParts: 1 });
+      await expect(service.send(prepared.message, options)).resolves.toMatchObject({ ok: true, deliveredParts: 1 });
+      expect(send).toHaveBeenCalledOnce();
+      expect(send.mock.calls[0][0].parts).toMatchObject([{ kind: "image" }]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("将生成图和表情分别发送，清理临时文件时保留会话图片", async () => {
     const removeFile = vi.fn(async () => undefined);
     const composer = createOutgoingComposer({ removeFile, resolveStickerImagePath: () => "/stickers/ok.png" });

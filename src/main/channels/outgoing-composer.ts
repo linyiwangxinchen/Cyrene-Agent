@@ -185,18 +185,17 @@ export function createOutgoingComposer(
   return {
     async compose(input): Promise<PreparedOutgoing> {
       const transientFiles: string[] = [];
-      const parts = buildTextOutgoingParts(
-        input.replyText,
-        input.mobileMessageSegmentation,
-      );
       const imagePaths = new Set<string>();
       for (const attachment of input.attachments ?? []) {
-        if (attachment.status !== "done" || !attachment.filePath || imagePaths.has(attachment.filePath)) continue;
-        imagePaths.add(attachment.filePath);
-        parts.push({ kind: "image", filePath: attachment.filePath });
+        if (attachment.status === "done" && attachment.filePath) imagePaths.add(attachment.filePath);
       }
+      // 发件箱逐段确认。纯图片前若有空文本，微信拒收首段后就不会再投递图片。
+      const hasText = input.replyText.trim().length > 0;
+      const parts: OutgoingPart[] = !hasText && imagePaths.size > 0
+        ? [] : buildTextOutgoingParts(input.replyText, input.mobileMessageSegmentation);
+      for (const filePath of imagePaths) parts.push({ kind: "image", filePath });
 
-      if (shouldAppendChannelTtsAudio(
+      if (hasText && shouldAppendChannelTtsAudio(
         input.incoming.channel,
         input.settings.ttsEnabled,
         Boolean(options.synthesizeTts),
