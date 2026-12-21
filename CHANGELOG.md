@@ -5,6 +5,12 @@ Cyrene-Agent 的版本变更记录。格式参考 [Keep a Changelog](https://kee
 
 > 本文件由 `pnpm run release` 生成，请勿手工编辑；需要调整措辞请改写对应的提交信息。
 
+## [2.0.5](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v2.0.4...v2.0.5) (2026-12-21)
+
+### 修复
+
+* **改图:** 修复微信分条发图和各对话模式编辑时丢失原图的问题 ([aa678ed](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/aa678ed3341f6f1b6e5f8154a9488137a2559223))
+
 ## [2.0.4](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v2.0.3...v2.0.4) (2026-12-21)
 
 ### 修复
