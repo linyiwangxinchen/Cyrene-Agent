@@ -9,6 +9,7 @@ Cyrene-Agent 的版本变更记录。格式参考 [Keep a Changelog](https://kee
 
 ### 修复
 
+* **本地推理:** 修复 Linux 卸载模型后无法重新启用的问题 ([2ece53e](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/2ece53ecae7b67e7ddb7b9ccb958a98f5ab62af2))
 * **改图:** 修复微信分条发图和各对话模式编辑时丢失原图的问题 ([aa678ed](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/aa678ed3341f6f1b6e5f8154a9488137a2559223))
 * **请求头:** 更新 Codex 桌面端的离线稳定版本 ([5b9860f](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/5b9860fcddbe6a9c7d96ef86cac7f28b8e90551d))
 * **渠道:** 避免空文本阻断微信纯图片回复 ([1c89964](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/1c899648de8094b7b0f4a5015c8e72cb4a17e2f8))
