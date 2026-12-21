@@ -5,7 +5,8 @@
  * 也不读 HTTP(S)_PROXY 环境变量（需要 NODE_USE_ENV_PROXY=1 才读）；Electron 的
  * net.fetch 则跟随系统代理。用户开着全局代理时，Gemini 等境外接口会因此连不上。
  *
- * 启动时按以下顺序决定：
+ * 无头服务读取显式代理，桌面端的运行时切换见 desktop-request-proxy.ts。
+ * 单次配置时按以下顺序决定：
  * 1. 已设置 HTTP(S)_PROXY 环境变量 → 直接使用（等同用户手动设置 NODE_USE_ENV_PROXY=1）；
  * 2. 否则向 Chromium 查询系统代理（含 PAC），取第一个 HTTP / HTTPS 代理；
  * 3. 系统代理只有 SOCKS 或为直连时不改动。
@@ -90,7 +91,7 @@ export async function applyNodeRequestProxy(deps: {
   if (parsed === "unsupported") return { source: "unsupported", rules };
   if (!parsed) return { source: "none", rules };
   deps.setGlobalProxyFromEnv(parsed.env);
-  return { source: "system", proxy: parsed.proxy, rules };
+  return { source: "system", proxy: new URL(parsed.proxy).origin, rules };
 }
 
 export interface NodeRequestProxyLogger {
@@ -111,7 +112,7 @@ export async function configureNodeRequestProxy(deps: Parameters<typeof applyNod
     if (result.source === "env" || result.source === "system") {
       deps.log.info(`network proxy (${result.source}): ${result.proxy}`);
     } else if (result.source === "unsupported") {
-      deps.log.warn(`system proxy not applied to Node requests (only HTTP/HTTPS proxies are supported): ${result.rules}`);
+      deps.log.warn("system proxy not applied to Node requests (only HTTP/HTTPS proxies are supported)");
     }
   } catch (error) {
     deps.log.warn(`failed to configure network proxy (${errorCode(error)}); check HTTP(S)_PROXY or the system proxy settings`);
@@ -126,12 +127,7 @@ function errorCode(error: unknown): string {
 /** 日志里不输出代理凭据。 */
 function redact(proxy: string): string {
   try {
-    const url = new URL(proxy);
-    if (url.username || url.password) {
-      url.username = "***";
-      url.password = "";
-    }
-    return url.toString();
+    return new URL(proxy).origin + "/";
   } catch {
     return "(invalid)";
   }

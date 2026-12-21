@@ -14,9 +14,8 @@ import { disposeAllShellJobs } from "../orchestrator/tools/builtin-tools/shell-j
  * 本文件内的闭包只做构造与委托；任何长期任务都必须由对应启动阶段显式启动。
  */
 
-import { app, BrowserWindow, powerSaveBlocker, screen, session } from "electron";
+import { app, BrowserWindow, powerMonitor, powerSaveBlocker, screen, session } from "electron";
 import { createWorkspaceTaskLifetime } from "./workspace-task-lifetime";
-import http from "node:http";
 import * as fs from "fs";
 import * as path from "path";
 import { autoUpdater } from "electron-updater";
@@ -142,7 +141,7 @@ import { GmailService } from "../email/gmail-service";
 import { registerGmailIpc } from "../email/gmail-ipc";
 import { MailAttachmentStore } from "../email/mail-attachment-store";
 
-import { configureNodeRequestProxy } from "../network/node-request-proxy";
+import { createDesktopRequestProxy } from "../network/desktop-request-proxy";
 import { startCore } from "./core-bootstrap";
 import { createSharedStartupTasks, startBackground } from "./background";
 import { normalizePluginObservation } from "../proactive/plugin-observation";
@@ -158,19 +157,6 @@ function broadcastToAuxWindows(channel: string, payload: unknown): void {
   if (win && !win.isDestroyed()) {
     win.webContents.send(channel, payload);
   }
-}
-
-/** 让 Node 自带的 fetch / http(s) 也走代理（见 network/node-request-proxy.ts）；失败只记日志，不阻断启动。 */
-function configureProxyForNodeRequests(): Promise<void> {
-  return configureNodeRequestProxy({
-    env: process.env,
-    resolveProxy: (url) => session.defaultSession.resolveProxy(url),
-    setGlobalProxyFromEnv: (env) => http.setGlobalProxyFromEnv(env),
-    log: {
-      info: (message) => logger.info(LogTag.Runtime, message),
-      warn: (message) => logger.warn(LogTag.Runtime, message),
-    },
-  });
 }
 
 async function reconcileUserMemoryIndex(signal?: AbortSignal) {
@@ -283,6 +269,27 @@ export async function createRuntimeDependencies(
   });
   shutdown.register({ id: "shell-completion-dispatch", phase: "quiesce", dispose: disposeShellCompletionDispatch });
   shutdown.register({ id: "shell-jobs", phase: "stopLocalResources", dispose: disposeAllShellJobs });
+
+  const proxy = createDesktopRequestProxy({
+    env: process.env,
+    resolveProxy: (url) => session.defaultSession.resolveProxy(url),
+    reload: () => session.defaultSession.forceReloadProxyConfig(),
+    log: {
+      info: (message) => logger.info(LogTag.Runtime, message),
+      warn: (message) => logger.warn(LogTag.Runtime, message),
+    },
+  });
+  const refreshProxy = () => { void proxy.refresh(); };
+  app.on("browser-window-focus", refreshProxy);
+  powerMonitor.on("resume", refreshProxy);
+  shutdown.register({
+    id: "desktop-proxy", phase: "stopLocalResources",
+    dispose: () => {
+      app.off("browser-window-focus", refreshProxy);
+      powerMonitor.off("resume", refreshProxy);
+      proxy.dispose();
+    },
+  });
 
   setMemoryMode(loadModelSettings().memoryMode);
   const startupTask = createSharedStartupTasks(shutdown, readiness);
@@ -420,7 +427,7 @@ export async function createRuntimeDependencies(
 
   return {
     // 代理需要已就绪的 Electron session 才能查询，且必须早于 core 中的第一个模型 / 嵌入请求
-    startCore: (shell) => configureProxyForNodeRequests().then(() => startCore({
+    startCore: (shell) => proxy.start().then(() => startCore({
       shell,
       readiness,
       activation,
