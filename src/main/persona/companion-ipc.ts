@@ -15,6 +15,8 @@ import { readLocalStoryPage } from "../amphoreus-world/story-source";
 import type { CompanionStateService } from "../companion/companion-state-service";
 import { allowsCompanionHistory } from "../companion/companion-state-privacy";
 import { isPersonalMemoryEnabled } from "../memory/memory-mode";
+import { isCompanionReferenceList } from "../../shared/companion-references";
+import { resolveSharedPage } from "../personal-life/sharing";
 
 async function requirePrivateChat(conversationId: unknown): Promise<string> {
   if (typeof conversationId !== "string" || !conversationId.trim() || conversationId.length > 200) throw new Error("无效的会话标识");
@@ -34,7 +36,7 @@ function suggestionView({ id, title, status, startsAt, endsAt, outcome, reason }
 export function registerCompanionIpc(
   ipc: IpcScope,
   store: RelationshipLogStore = getRelationshipStore(),
-  world?: Pick<ProactiveLifecycle, "getDailyRecaps" | "getWorldSnapshot" | "queryWorldTimeline" | "getWorldView" | "setWorldNarrativeEnabled" | "retryWorldNarrative">,
+  world?: Pick<ProactiveLifecycle, "personalLife" | "getDailyRecaps" | "getWorldSnapshot" | "queryWorldTimeline" | "getWorldView" | "setWorldNarrativeEnabled" | "retryWorldNarrative">,
   companionState?: CompanionStateService,
 ): void {
   ipc.handle(IPC.COMPANION_GET, async () => {
@@ -46,6 +48,29 @@ export function registerCompanionIpc(
       ? unifiedState : { revision: unifiedState.revision } };
   });
   ipc.handle(IPC.COMPANION_DAILY_RECAPS, () => world?.getDailyRecaps() ?? []);
+  ipc.handle(IPC.COMPANION_LIFE_GET, (_event,open:unknown) => world?.personalLife?.view(open===true) ?? null);
+  ipc.handle(IPC.COMPANION_LIFE_SHARED, async (_event,ref:import("../../shared/personal-life").LifePageReference) => {
+    const desk=world?.personalLife;
+    if(!desk || !isPersonalMemoryEnabled() || ref?.kind!=="life-page" || !isCompanionReferenceList([ref]))return null;
+    const {conversationId}=ref;
+    try {
+      const permitted=async()=>{
+        const status=await desk.view();
+        return status.policy.enabled && !["locked","privacy","memory"].includes(status.manualBlocked??"");
+      };
+      if(!await permitted() || isGroupBoundConversation(conversationId))return null;
+      const session=await getSession(conversationId);
+      if(!session || session.mode!=="chat" || session.purpose || session.messages.some(m=>m.channelSource) ||
+        !session.messages.some(m=>m.role==="model" && m.companionReferences?.some(p=>p.kind==="life-page" &&
+          p.conversationId===conversationId && p.pageId===ref.pageId)))return null;
+      const view=await store.getContinuity({conversationId,channel:"desktop",scope:"owner",now:Date.now(),memory:true});
+      return await permitted() && !isGroupBoundConversation(conversationId) ? resolveSharedPage(ref,view) : null;
+    } catch { return null; }
+  });
+  ipc.handle(IPC.COMPANION_LIFE_CHANGE, (_event,command:import("../../shared/personal-life").LifeDeskCommand) => {
+    if(!world?.personalLife)throw new Error("PERSONAL_LIFE_UNAVAILABLE");
+    return world.personalLife.command(command);
+  });
   const readWorld = () => {
     if (world) return world.getWorldView({ limit: 80 });
     const store = getSharedXilianWorldStore(path.join(app.getPath("userData"), "xilian-world.json"));

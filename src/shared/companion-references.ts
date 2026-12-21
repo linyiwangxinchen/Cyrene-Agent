@@ -22,6 +22,7 @@ export type HistorySourceObserver = (
 export const MAX_HISTORY_SOURCE_POINTERS = 64;
 
 export type CompanionReference =
+  | import("./personal-life").LifePageReference
   | (ReferenceSource & CompanionPreferenceChoice & { kind: "preference"; topic: CompanionLearningTopic; userEntryId?: string; userRevision?: number; sources?: CompanionSourceRef[] })
   | (ReferenceSource & { kind: "expression"; quote: string; appeared?: boolean })
   | (ReferenceSource & { kind: "conversation"; title: string })
@@ -66,6 +67,11 @@ function isReference(value: unknown): value is CompanionReference {
         && (source.userRevision === undefined || Number.isSafeInteger(source.userRevision) && source.userRevision >= 1)
         && Object.keys(source).every(key => ["conversationId", "userTurnId", "userEntryId", "userRevision"].includes(key))))
       && fields.every(key => ["kind", "topic", "conversationId", "userTurnId", "userEntryId", "userRevision", "sources", "direction", "intensity", "context", "situation"].includes(key));
+  }
+  if (row.kind === "life-page") {
+    return isReferenceId(row.conversationId) && typeof row.pageId==="string" &&
+      /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(row.pageId)
+      && fields.every(key=>key==="kind" || key==="conversationId" || key==="pageId");
   }
   if (row.kind === "conversation") {
     return typeof row.title === "string" && row.title.length > 0 && row.title.length <= 180

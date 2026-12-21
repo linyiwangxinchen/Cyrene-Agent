@@ -32,6 +32,14 @@ export function createCompanionSourceAuthority(root: string): CompanionSourceAut
   const withdrawn = withdrawnSources(root);
   return {
     checkMany: sources => getConversationDatabase(root).call<CompanionSourceState[]>("memory.companionSources", sources),
+    checkLifeSources: async sources => {
+      if(!sources.length)return [];
+      const current=await getConversationDatabase(root).call<boolean[]>("memory.lifeSources",sources);
+      if(current.length!==sources.length)return [];
+      const revoked=await withdrawn();
+      return sources.map(({conversationId,userEntryId,assistantEntryId},i)=>current[i]===true &&
+        ![userEntryId,assistantEntryId].some(messageId=>revoked.has(memorySourceKey({conversationId,messageId}))));
+    },
     checkPairs: async (sources, web) => {
       if (!sources.length) return [];
       // Standalone web has mutable session messages, no CTA. Never substitute one source for another.

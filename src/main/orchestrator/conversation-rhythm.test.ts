@@ -2,6 +2,26 @@ import { it,expect } from "vitest";
 import { conversationRhythm } from "./conversation-rhythm";
 import { privateConversationAttention } from "./conversation-attention";
 const first={user:"终于下班了。",assistant:"把包放下，我陪你说一会儿。"};
+const waitForIt=[
+  {user:"先把这张草稿摊好，等颜料到了再画。今天让它晒着吧。",assistant:"好，等颜料到了再画，今天就让草稿晒晒太阳。"},
+  {user:"嗯，那先让草稿晒着。颜料到了我们再画，纸边先别动。",assistant:"就等颜料到了再动笔，先让它晒着，纸边也不动。"},
+  {user:"好呀，颜料到了再画，纸边先不动。",assistant:"嗯，纸边就先不动，等颜料到了再画。"},
+];
+function closeCue(text:string,history=waitForIt){
+  const previous=history.flatMap(t=>[{role:"user",content:t.user},{role:"assistant",content:t.assistant}]);
+  return privateConversationAttention({text,messages:[...previous,{role:"user",content:text}],replyMode:"light"},{memory:false});
+}
+it("lets a repeatedly agreed pause end without another promise or an unrelated diversion",()=>{
+  for(const txt of ["嗯，就等颜料到了再画，纸边先不动。","好，颜料到了再画。晚安呀。","先让草稿安静晒着，等颜料到了再画。"])
+    expect(closeCue(txt)).toContain("已经说定");
+  expect(closeCue("先等颜料到了再画。",waitForIt.slice(0,1))).not.toContain("已经说定");
+});
+it.each(["颜料到了，我们开始画。","好呀，等颜料到了再画，今天能先试试铅笔吗？","颜料到了再画，纸边先不动。可是我今天有点难受。",
+  "好，等你把颜料拿来再画，纸边先不动。","等你准备好就画，纸边先不动。",
+  "等颜料到了再画，纸边先不动。我被录取了！","嗯，等颜料到了再画。给我讲讲你的新发现。","别再提颜料到了再画这件事。","我不想再等颜料到了再画。","好，等颜料到了再画。再说一遍嘛。"
+])("leaves room for a change of mind or a new request %s",line=>{
+  expect(closeCue(line)).not.toContain("已经说定");
+});
 it("keeps a playful echo from transferring ownership of a physical object",()=>{
   const recent=[{user:"我刚叫了一碗面。",assistant:"先等汤凉一点再喝，看你急的。"}];
   expect(conversationRhythm(recent,"吃完记得把汤也喝几口。",false)).toContain("在他那边");

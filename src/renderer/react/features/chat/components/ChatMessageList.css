@@ -1799,6 +1799,20 @@
   gap: 8px;
 }
 
+.cy-page-open {
+  display: block;
+  width: fit-content;
+  margin-block: 5px 3px;
+  padding: 3px 0;
+  background: transparent;
+  border: 0;
+  color: var(--rb-accent, #b44164);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.cy-page-open:hover, .cy-page-open:focus-visible { text-decoration: underline; text-underline-offset: 4px; }
+
 .cy-companion-references {
   font-size: 12px;
   margin-block-start: 8px;

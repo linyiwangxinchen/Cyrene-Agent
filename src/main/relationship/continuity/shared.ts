@@ -15,6 +15,7 @@ export interface SharedTurn {
 }
 export const HOUR = 3_600_000;
 export const DAY = 24 * HOUR;
+export const CONVERSATION_RECALL_WINDOW = 90 * DAY;
 
 /** A pronoun or an omitted subject may carry over one verified, local step. */
 export function adjacent(earlier:SharedTurn, later:SharedTurn, maxGap:number):boolean {
@@ -71,6 +72,18 @@ export function recentExchanges(turns: readonly SharedTurn[], now: number): Shar
 // Constructing an ICU formatter per turn dominates a long conversation.
 // Retain only the last timezone, never a timestamp or any conversation data.
 let calendar: { zone:string; format?:Intl.DateTimeFormat } | undefined;
+let hourClock: { zone:string; format?:Intl.DateTimeFormat } | undefined;
+export function hourHere(now:number,zone?:string) {
+  if(zone) try {
+    if(hourClock?.zone!==zone){
+      hourClock={zone};
+      hourClock.format=new Intl.DateTimeFormat("en-GB",{timeZone:zone,hour:"2-digit",hourCycle:"h23"});
+    }
+    if(hourClock.format)return Number(hourClock.format.format(now));
+  } catch { /* Fall back to local time like dayNumber. */ }
+  return new Date(now).getHours();
+}
+
 export function dayNumber(timestamp: number, timeZone?: string): number {
   const d = new Date(timestamp);
   if (timeZone) {

@@ -243,7 +243,7 @@ export function AssistantMessageFooter({ content, messageId, streaming, at, conv
   const canRegenerate = Boolean(messageId && messageId === lastTurnIds.assistantMessageId);
   if (streaming || (!cleanText && !canRegenerate)) return null;
   return <>
-    {cleanText && <AssistantCompanionReferences references={companionReferences} />}
+    {cleanText && <AssistantCompanionReferences references={companionReferences} lifeConversation={mode==="chat"?conversationId:undefined} />}
     <div className="cy-message-actions">
       {cleanText && messageId && conversationId && (
         <TtsButton

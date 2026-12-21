@@ -6,6 +6,26 @@ import { AssistantCompanionReferences } from "./AssistantCompanionReferences";
 import { setUiLocale } from "../../../i18n";
 import { isCompanionReferenceList } from "../../../../../shared/companion-references";
 
+it("never fetches an item just by opening a past chat or seeing another chat's link",async()=>{
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
+  const getSharedLifePage=vi.fn();
+  vi.stubGlobal("companion",{getSharedLifePage});
+  const ref={kind:"life-page",conversationId:"same",pageId:crypto.randomUUID()} as const;
+  const host=document.createElement("div");
+  const root=createRoot(host);
+  try{
+    for(const other of [undefined,"other"]){
+      await act(async()=>root.render(<AssistantCompanionReferences references={[ref]} lifeConversation={other}/>));
+      expect(host.textContent).toBe("");
+    }
+    await act(async()=>root.render(<AssistantCompanionReferences references={[ref,{kind:"expression",quote:"小路",conversationId:"same"}]} lifeConversation="same"/>));
+    expect(host.querySelector(".cy-page-open")?.textContent).toBe("看看这一版");
+    expect(host.querySelectorAll("li")).toHaveLength(1);
+    expect(host.textContent).not.toContain(ref.pageId);
+    expect(getSharedLifePage).not.toHaveBeenCalled();
+  }finally{await act(async()=>root.unmount());vi.unstubAllGlobals();}
+});
+
 it("keeps the card collapsed and navigates using the source saved with the reply", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const navigate = vi.fn().mockResolvedValue(true);

@@ -1,0 +1,189 @@
+import { randomUUID } from "node:crypto";
+import type { LifeDeskCommand, LifeDeskResult, LifeDeskView, LifeInvitation, LifeOutcome } from "../../shared/personal-life";
+import type { ChatMessage } from "../orchestrator/vendors/types";
+import { applyDecision, parseDecision, prepareActivity, prepareInvitation, type LifeEvidence } from "./activity";
+import { editDesk } from "./commands";
+import { denied, forOwner, inspect, localClock, stillAllowed, trustedWork, type LifeRuntime } from "./policy";
+import { LifeCapacityError, LifeStore, MAX_WORKS, MINUTE, type DeskData } from "./store";
+
+export interface LifeHost {
+  /** Optional cheap foreground gate. Keep the database off a busy renderer's critical path. */
+  quietEnough?(): boolean;
+  runtime(): LifeRuntime;
+  evidence(data: DeskData, now: number): Promise<LifeEvidence>;
+  soul(): string;
+  generate(messages: ChatMessage[], signal: AbortSignal, epoch:string): Promise<string>;
+  /** This projection carries no draft, topic, quote, conversation or recipient. */
+  changed?(event:{ at:number; revision:number; outcome:LifeOutcome }):void;
+}
+
+/** Local only. There is deliberately no delivery function here. */
+export class PersonalLife {
+  private timer?: ReturnType<typeof setInterval>;
+  private starting=false;
+  private generation=0;
+  constructor(readonly store:LifeStore, private readonly host:LifeHost) {}
+
+  start() {
+    if (this.timer) return;
+    this.timer=setInterval(()=>{ void this.tick().catch(()=>{}); },MINUTE);
+    this.timer.unref?.();
+  }
+  stop() {
+    clearInterval(this.timer);
+    this.timer=undefined;
+    this.interrupt();
+    this.store.forgetProjection();
+  }
+  interrupt() { this.generation++; this.store.cancel(); }
+
+  private async access(data:DeskData, now:number):Promise<LifeEvidence> {
+    if(!data.policy.includeConversations)return {valid:new Set(),current:()=>true};
+    return this.host.evidence(data,now);
+  }
+
+  async view(open=false):Promise<LifeDeskView> {
+    const runtime=this.host.runtime();
+    if(!open || denied(runtime))return inspect(this.store.status()??this.store.read(),runtime,false);
+    let data=this.store.read();
+    const authority=await this.access(data,runtime.now);
+    if (!authority.current() || denied(this.host.runtime()) || data.revision && !this.store.isCurrent(data.revision))
+      return inspect(this.store.read(),this.host.runtime(),false);
+    if(!authority.unknown && data.works.some(w=>!trustedWork(w,authority.valid))) {
+      data=this.store.update(v=>{
+        if (v.revision!==data.revision) return false;
+        v.works=v.works.filter(w=>trustedWork(w,authority.valid));
+        delete v.inFlight;
+        return true;
+      }) ?? this.store.read();
+    }
+    return {...inspect(data,runtime,false), readings:data.readings,
+      works:data.works.filter(w=>(!w.room || !authority.unknown) && trustedWork(w,authority.valid)).sort((a,b)=>b.changedAt-a.changedAt).map(forOwner)};
+  }
+
+  async command(command:LifeDeskCommand):Promise<LifeDeskResult> {
+    const data=this.store.read();
+    const runtime=this.host.runtime();
+    const reject=(error:LifeDeskResult["error"])=>({error,view:inspect(data,runtime,false)});
+    if(!command || typeof command!=="object" || !Number.isSafeInteger(command.revision))return reject("invalid");
+    if(command.revision!==data.revision)return reject("stale");
+    if(command.type==="step") return this.run(data,runtime,true,command.invitation);
+    if ((command.type==="reply" || command.type==="add_reading") && (denied(runtime)||!data.policy.enabled))
+      return reject(denied(runtime)??"disabled");
+    if(command.type==="reply"){
+      const evidence=await this.access(data,runtime.now);
+      const target=data.works.find(w=>w.id===command.workId);
+      if(!target || target.room && evidence.unknown || !evidence.current() || !trustedWork(target,evidence.valid) || denied(this.host.runtime()))
+        return reject("missing");
+    }
+    let error:LifeDeskResult["error"];
+    let updated:DeskData|undefined;
+    try{
+      updated=this.store.update(row=>{
+        if(row.revision!==command.revision)return false;
+        error=editDesk(row,command,runtime.now);
+        return !error;
+      });
+    }catch(cause){
+      if(cause instanceof LifeCapacityError)return reject("capacity");
+      throw cause;
+    }
+    if(!updated)return {error:error??"stale",view:await this.view()};
+    this.interrupt();
+    return {view:inspect(updated,runtime,false)};
+  }
+
+  /** One possible visit per tick. No elapsed-time loop or catch-up work on wake. */
+  async tick():Promise<LifeDeskResult|undefined> {
+    if(this.starting || this.host.quietEnough?.()===false)return;
+    const state=this.store.status();
+    if(!state?.policy.enabled || !state.policy.automatic)return;
+    const runtime=this.host.runtime(),view=inspect(state,runtime,false);
+    if(view.blocked)return {view,error:view.blocked};
+    const data=this.store.read();
+    if(!data.policy.enabled || !data.policy.automatic)return;
+    return this.run(data,runtime,false);
+  }
+
+  private async run(initial:DeskData, runtime:LifeRuntime, manual:boolean, invitation?:LifeInvitation):Promise<LifeDeskResult> {
+    const before=inspect(initial,runtime,manual);
+    if(before.blocked || this.starting)return {view:before,error:before.blocked??"busy"};
+    const generation=this.generation, id=randomUUID(), ctl=new AbortController();
+    this.starting=true;
+    this.store.watch(ctl);
+    const cancelled=()=>ctl.signal.aborted || generation!==this.generation;
+    const timeout=setTimeout(()=>ctl.abort(),100_000);
+    timeout.unref?.();
+    let lease:number|undefined;
+    let outcome:LifeOutcome="interrupted";
+    try {
+      const access=await this.access(initial,runtime.now);
+      const fresh=this.host.runtime();
+      if(cancelled() || !access.current() || !stillAllowed(fresh,runtime,initial.policy,manual)) {
+        return {error:"stale",view:await this.view()};
+      }
+      const options={...runtime,at:runtime.now,soul:this.host.soul()};
+      const plan=invitation===undefined?prepareActivity(initial,access,options):prepareInvitation(initial,access,options,invitation);
+      if(!plan)return {error:"missing",view:await this.view()};
+      // A new book or a reply to a shared original always needs a new slot. Never
+      // pay to obtain an edit that cannot be saved, or recycle somebody else's page.
+      if(initial.works.length>=MAX_WORKS && (!plan.works.length || plan.echo))
+        return {error:"capacity",view:await this.view()};
+      const reserved=this.store.update(row=>{
+        if (row.revision!==initial.revision || inspect(row,fresh,manual).blocked)return false;
+        const {day}=localClock(fresh);
+        row.attempts=row.attempts.filter(t=>t.day===day || fresh.now-t.at<2*86_400_000).slice(-95);
+        row.attempts.push({at:fresh.now,day});
+        row.inFlight={at:fresh.now,id};
+        row.steps++;
+        if(!access.unknown) row.works=row.works.filter(w=>trustedWork(w,access.valid));
+        return true;
+      });
+      if (!reserved)return {error:"stale",view:await this.view()};
+      lease=reserved.revision;
+      // Reserve one call before dispatch. Cancellation or process death never refunds a possibly billed request.
+      const response=await Promise.race([
+        this.host.generate(plan.messages,ctl.signal,runtime.epoch),
+        new Promise<never>((_,reject)=>ctl.signal.addEventListener("abort",()=>reject(new Error("CANCELLED")),{once:true})),
+      ]);
+      if(cancelled())throw new Error("CANCELLED");
+      const decision=parseDecision(response,plan);
+      const check=plan.room?await this.access(reserved,this.host.runtime().now):access;
+      const now=this.host.runtime();
+      const permitted=!cancelled() && stillAllowed(now,runtime,reserved.policy,manual) && access.current() && check.current()
+        && (!plan.room || !check.unknown && plan.sources.every(ref=>ref.startsWith("note:") || check.valid.has(ref))
+          && plan.works.every(w=>trustedWork(w,check.valid)));
+      const saved=this.store.update(row=>{
+        if(row.revision!==lease || row.inFlight?.id!==id)return false;
+        if(permitted)outcome=decision?applyDecision(row,plan,decision,now.now):"invalid";
+        if(plan.room && !check.unknown && check.current())row.works=row.works.filter(w=>trustedWork(w,check.valid));
+        row.last={at:now.now,outcome};
+        delete row.inFlight;
+        return true;
+      });
+      if(!saved)outcome="interrupted";
+      else if(saved.last && (saved.last.outcome==="saved" || saved.last.outcome==="rest" || saved.last.outcome==="look")){
+        try { this.host.changed?.({...saved.last,revision:saved.revision}); } catch { /* the desk is authoritative */ }
+      }
+    } catch (cause) {
+      outcome=cause instanceof LifeCapacityError?"capacity":cancelled()?"interrupted":"failed";
+      if(lease!==undefined){
+        try {
+          this.store.update(row=>{
+            if(row.inFlight?.id!==id || row.revision!==lease)return false;
+            delete row.inFlight;
+            if(outcome==="capacity")row.policy.automatic=false;
+            row.last={at:this.host.runtime().now,outcome};
+            return true;
+          });
+        } catch { /* A failed write leaves a bounded lease, never a phantom edition. */ }
+      }
+    } finally {
+      clearTimeout(timeout);
+      ctl.abort();
+      this.store.release(ctl);
+      this.starting=false;
+    }
+    return {view:await this.view(),outcome,...(outcome==="capacity"?{error:"capacity" as const}:{})};
+  }
+}

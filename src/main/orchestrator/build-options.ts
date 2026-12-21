@@ -53,6 +53,7 @@ import type { CompanionFeedbackInput, RelationshipChannel, RelationshipTurnInput
 import { buildCompanionReplyContext } from "./companion-reply-context";
 import { classifyCompanionPragmatics } from "../relationship/companion-learning";
 import type { CompanionReference } from "../../shared/companion-references";
+import { pageInReply, type ResolveLifePage } from "../personal-life/sharing";
 import type { ChannelId } from "../channels/types";
 import { validateCaptionImagePath } from "../chat/image-caption";
 import { configuredCaptionModel, resolveImageRoute } from "./image-router";
@@ -694,7 +695,7 @@ function requireBuildModelContext(
 export async function buildAgentRunOptions(
   input: BuildOptionsInput,
   deps: BuildOptionsDeps,
-): Promise<{ options: CyreneRunOptions; latestUserText: string; companionReferences?: CompanionReference[] }> {
+): Promise<{ options: CyreneRunOptions; latestUserText: string; companionReferences?: CompanionReference[]; lifePage?: ResolveLifePage }> {
   const executionMode = resolveExecutionMode(
     input.executionMode ?? ((input.style || "").startsWith("talk") ? "chat" : "work"),
   );
@@ -1361,7 +1362,9 @@ export async function buildAgentRunOptions(
       })) ?? null;
     } catch { return null; }
   };
+  let lifePage:ResolveLifePage|undefined;
   function assemblePrompts(memoryIsCurrent: boolean, continuity: ContinuityView | null | undefined) {
+    lifePage=undefined;
     const finalTools = memoryIsCurrent ? capabilities.tools : capabilities.tools.filter(tool =>
       !OWNER_MEMORY_TOOL_IDS.has(tool.id) && !PERSON_MEMORY_TOOL_IDS.has(tool.id));
     const finalCapabilities = finalTools.length === capabilities.tools.length ? capabilities
@@ -1413,6 +1416,10 @@ export async function buildAgentRunOptions(
       proactiveContext,
       companionSpeakingContext,
       allowAttention && continuity !== null ? attention({ view:continuity, life, conversationId, timeZone:resolveChatContextTimezone(profile.timezone),
+        onPage:ownerContext && (input.channel??"desktop")==="desktop" && continuity?.desk ? page=>{
+          lifePage=pageInReply(page,conversationId,()=>memoryStillAvailable() &&
+            continuity.current?.()===true && continuity.desk?.current()===true);
+        }:undefined,
         now:Date.now(), memory:memoryIsCurrent && !!memoryScope }) : "",
       imageGenerationPersonaContext,
       attachmentContext,
@@ -1475,10 +1482,11 @@ export async function buildAgentRunOptions(
           // A rewind or a forget marker does not have to change the relationship
           // revision. Re-verify the original sources after the caption request.
           let retry = continuity;
-          if (continuity?.turns.length && memoryIsCurrent && memoryStillAvailable()) {
+          if ((continuity?.turns.length || continuity?.desk) && memoryIsCurrent && memoryStillAvailable()) {
             const refreshed = await readContinuity();
             const original = new Set(continuity.turns.map(t => t.id));
             retry = refreshed ? { ...refreshed, turns:refreshed.turns.filter(t => original.has(t.id)) } : null;
+            if (retry && (!continuity.desk || !continuity.desk.current())) retry.desk = undefined;
           }
           if (continuity?.current?.() === false) retry = null;
           assertIdentitySharingCurrent();
@@ -1620,6 +1628,7 @@ export async function buildAgentRunOptions(
     },
     latestUserText,
     ...(relationshipContext && companionReferences.length ? { companionReferences: companionReferences.slice(0, 6) } : {}),
+    ...(lifePage ? {lifePage:(reply:string)=>lifePage?.(reply)} : {}),
   };
 }
 

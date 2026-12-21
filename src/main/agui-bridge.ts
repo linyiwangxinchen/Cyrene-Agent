@@ -238,6 +238,7 @@ export type BuildOptionsFn = (input: import("./orchestrator/build-options").Buil
   /** 跑完后副作用需要的信息。 */
   latestUserText: string;
   companionReferences?: CompanionReference[];
+  lifePage?: import("./personal-life/sharing").ResolveLifePage;
 }>;
 
 /** 调用方注入：agent 跑完后的副作用（记忆/sticker/表情/广播）。 */
@@ -1525,6 +1526,14 @@ export function registerAgUiIpc(
                   ...(companionReferences ?? []).filter(item => item.kind !== "conversation"),
                 ].slice(0, 6);
               } catch (error) { console.warn("[AgUiBridge] 核对历史引用失败:", error); }
+            }
+            if (speechScope === "owner" && assistantEntryId && securityContext?.kind!=="web-owner" && built.lifePage &&
+              !session.messages?.some(message=>message.channelSource) && (companionReferences?.length??0)<6) {
+              try {
+                const page=built.lifePage(lastResult.reply);
+                if(page?.conversationId===sessionId && isCompanionReferenceList([page]))
+                  companionReferences=[...(companionReferences??[]),page];
+              } catch { /* A missing page never prevents the reply or other references from settling. */ }
             }
             if (speechScope === "owner" && assistantEntryId && lastResult.reply.trim() && companionReferences?.length
               && isCompanionReferenceList(companionReferences)) {

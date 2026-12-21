@@ -65,7 +65,8 @@ describe("共享设置搜索的 Web 与插件适配", () => {
   });
 
   it("原著经历与相处记忆可以分别找到，主动聊天关闭时也可用", () => {
-    for (const [query, id] of [["原著", "companionContinuity.story"], ["共同记忆", "companionContinuity.scope"]]) {
+    for (const [query, id] of [["原著", "companionContinuity.story"], ["共同记忆", "companionContinuity.scope"],
+      ["虚拟生活", "companionContinuity.life"], ["手记", "companionContinuity.life"], ["独处", "companionContinuity.life"]]) {
       const result = searchSettings(query, t).find(item => item.id === id);
       expect(result?.section).toBe("cyrene");
       expect(isSettingsSearchAvailable(id, { proactiveEnabled: false })).toBe(true);

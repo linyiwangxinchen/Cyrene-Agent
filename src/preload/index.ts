@@ -1117,6 +1117,9 @@ exposeMusicApi();
 const companionApi: import("../shared/companion").CompanionApi = {
   get: () => ipcRenderer.invoke(IPC.COMPANION_GET),
   getDailyRecaps: () => ipcRenderer.invoke(IPC.COMPANION_DAILY_RECAPS),
+  getPersonalLife: (open) => ipcRenderer.invoke(IPC.COMPANION_LIFE_GET, open === true),
+  getSharedLifePage: (reference) => ipcRenderer.invoke(IPC.COMPANION_LIFE_SHARED, reference),
+  changePersonalLife: (command) => ipcRenderer.invoke(IPC.COMPANION_LIFE_CHANGE, command),
   getWorld: () => ipcRenderer.invoke(IPC.COMPANION_WORLD_GET),
   configureWorld: (options) => ipcRenderer.invoke(IPC.COMPANION_WORLD_CONFIGURE, options),
   getWorldHistory: (query) => ipcRenderer.invoke(IPC.COMPANION_WORLD_HISTORY, query),

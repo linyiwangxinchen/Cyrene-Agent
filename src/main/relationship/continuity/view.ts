@@ -1,8 +1,9 @@
 import type { RelationshipState } from "../../../shared/companion";
+import type { OpenDesk } from "../../personal-life/chat";
 import type { CompanionPairRef, CompanionSourceAuthority, WebPairCheck } from "../../../shared/companion-sources";
 import { resolvePersonalMemoryScope } from "../../memory/memory-scope";
 import type { RelationshipChannel, RelationshipLogEntry } from "../relationship-log-core";
-import { DAY, commonSubject, recentExchanges, type SharedTurn } from "./shared";
+import { CONVERSATION_RECALL_WINDOW, commonSubject, recentExchanges, type SharedTurn } from "./shared";
 import { projectThreads, threadPrompt } from "./threads";
 import { asksForTasteHistory, followsTasteOrder, likelyProgressQuestion, projectSelf, selfHistoryPrompt } from "./self";
 import { rememberedExchange } from "./remember";
@@ -38,6 +39,7 @@ export interface ContinuityRequest {
   webPair?: WebPairCheck;
 }
 export interface ContinuityView {
+  desk?: OpenDesk;
   storyRecall: boolean;
   enabled: boolean;
   spontaneous: boolean;
@@ -74,7 +76,7 @@ export async function collectContinuity(request: ContinuityRequest, rel: Relatio
     if (e.privateContext !== true || !e.conversationId || e.speechScope !== request.scope || e.channel !== request.channel
       || !e.sourceEventId || e.continuity === "off"
       || !e.userText?.trim() || e.userText.length > 500 || !e.assistantText?.trim() || e.assistantText.length > 500 || !Number.isSafeInteger(e.createdAt)
-      || e.createdAt > request.now || e.createdAt < request.now - 90 * DAY) continue;
+      || e.createdAt > request.now || e.createdAt < request.now - CONVERSATION_RECALL_WINDOW) continue;
     if (request.localOnly && (!e.continuity || !e.continuityContact)) continue;
     if (e.mode !== "chat" && !(e.mode === "work" && ["wechat","qq","qqbot"].includes(e.channel))) continue;
     // Even an explicit opt-in does not widen the audience of older, conversation-only records.

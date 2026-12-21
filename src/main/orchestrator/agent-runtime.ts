@@ -56,7 +56,6 @@ import type { CitaService } from "../cita";
 import type { SocialAtom, SocialExtractionInput } from "../social-context/types";
 import type { ToolDefinition, ToolModeOverrides } from "./tools/registry/tool-registry";
 import type { ConversationMode } from "../../shared/chat-types";
-import type { CompanionReference } from "../../shared/companion-references";
 import type { XilianTimelineEvent } from "../../shared/xilian-world";
 import {
   buildAgentRunOptions,
@@ -177,7 +176,7 @@ export interface AgentRunFinishedContext {
 }
 
 export interface AgentRuntime {
-  buildOptions(input: BuildOptionsInput & { signal?: AbortSignal }, toolIds?: readonly string[]): Promise<{ options: CyreneRunOptions; latestUserText: string; companionReferences?: CompanionReference[] }>;
+  buildOptions(input: BuildOptionsInput & { signal?: AbortSignal }, toolIds?: readonly string[]): Promise<Awaited<ReturnType<typeof buildAgentRunOptions>>>;
   onRunFinished(result: CyreneRunResult, latestUserText: string, context: AgentRunFinishedContext): Promise<{ sticker: string | null }>;
   buildSchedulerOptions(task: ScheduledTask): Promise<SchedulerRunOptions>;
 }
@@ -525,7 +524,7 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
     buildOptions: async (input, toolIds) => {
       const scope = resolvePersonalMemoryScope(input);
       const buildOptionsDeps = buildBuildOptionsDeps(input, scope, toolIds);
-      const { options, latestUserText, companionReferences } = await buildAgentRunOptions(input, buildOptionsDeps);
+      const { options, latestUserText, companionReferences, lifePage } = await buildAgentRunOptions(input, buildOptionsDeps);
       let companionStateForRun: CyreneRunOptions["companionStateForRun"];
       let companionStateContext: string | undefined;
       if (companionStateService && input.sessionId && input.currentUser && !input.channel
@@ -563,6 +562,7 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
         },
         latestUserText,
         companionReferences,
+        lifePage,
       };
     },
 

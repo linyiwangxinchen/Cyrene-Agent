@@ -10,9 +10,11 @@ import { asksOrigin } from "../relationship/continuity/changes";
 import { DAY, casualOpening, dayNumber, deferral, hardStop, ordinaryLine, problemSolving, quiet, recentExchanges, shortPause } from "../relationship/continuity/shared";
 import { recentSpeakingTurns, type SpeakingMessage, type SpeakingTurn } from "./conversation-evidence-core";
 import { conversationLifeIdea, type ConversationLife } from "../xilian-world/life-idea";
-import { conversationRhythm, offersListening } from "./conversation-rhythm";
+import { conversationRhythm, letsHerWait, offersListening, settledPause } from "./conversation-rhythm";
+import { DESK_CUE, afterTimeApart, deskPrompt, deskRequest, presentReading } from "../personal-life/chat";
 
 export interface ConversationAttention {
+  onPage?:(page:import("../personal-life/chat").LifeCue)=>void;
   view?: ContinuityView;
   life?: ConversationLife;
   conversationId?: string;
@@ -165,7 +167,7 @@ function freelyChosenTime(turns: readonly SpeakingTurn[], text:string) {
       || /你自己|你想.{0,12}也行|按你喜欢|随你|怎么都行|你喜欢的事|不必陪|不用.{0,5}陪我/u.test(text));
 }
 
-export function conversationalMomentum(turns: readonly SpeakingTurn[], text: string, hasIdea: boolean, day = 0, earlier:readonly string[] = []) {
+export function conversationalMomentum(turns: readonly SpeakingTurn[], text: string, hasIdea: boolean, day = 0, earlier:readonly string[] = [], ownDesk=false) {
   if (requestsCloseness.test(text) || shortPause.test(text) || hardStop.test(text) || quiet.test(text)) return "";
   if (!deferral.test(text) && !problemSolving.test(text) && freelyChosenTime(turns,text)) {
     return "他的心意我已经听见了，留在一起也可以是我的选择。现在他问我想怎样过这段时间。照自己的兴致说一件想做的事，哪怕只是一会儿的小打算。让刚才的亲近留在那儿，不用再让他表一次态。";
@@ -182,7 +184,7 @@ export function conversationalMomentum(turns: readonly SpeakingTurn[], text: str
   const unaccepted = asksForAffection.test(last) && !reachesBack.test(text);
   const invitationNow = takeLead || invitation.test(text) || /无聊|睡不着|没什么原因|聊|说话|说点什么|在想什么/u.test(text);
   if (!invitationNow && !willing && !unaccepted && !hasIdea) return "";
-  const interest = !hasIdea && (invitationNow || unaccepted) ? idleInterest(turns, day, earlier) : "";
+  const interest = !ownDesk && !hasIdea && (invitationNow || unaccepted) ? idleInterest(turns, day, earlier) : "";
   return [
     takeLead ? "他把话头交给我了。我可以单纯喜欢一件事，挑一个自己想聊的细节，先把我的想法说给他听。这回不用绕回来讨一句情话、考他或要他表态。" : "",
     willing ? "前面我已经说过想陪他或想聊天。换种说法再表一次态，话还是没往下走。" : "",
@@ -210,6 +212,9 @@ export function privateConversationAttention(input: {
   if (!raw || raw.length > 1500 || strict.test(raw)) return "";
   const recent = recentSpeakingTurns(input.messages);
   const u = ordinaryLine(raw, 300);
+  const reunion=(withPage=false)=>options.memory && options.now && view?.spontaneous && view.desk &&
+    view.desk.conversation===options.conversationId && (!input.replyMode || input.replyMode==="light") &&
+    view.desk.current() ? afterTimeApart(raw,withPage) : "";
   // Requests for an exact line normally bypass topic selection. A line
   // from a persona example must never stand in for someone's missing draft.
   if(!u && raw.length<=74 && /那[一句段版]|初稿|第一版|最初|最开始|最早|你当时|你写|我写|我们写|那时/u.test(raw) &&
@@ -229,7 +234,7 @@ export function privateConversationAttention(input: {
       && (!input.replyMode || input.replyMode==="light")) {
     // A quote may refer to a draft or named joint work, never ordinary facts.
     return sharedDraft(view.turns,raw,options.conversationId,options.now) ||
-      quotedActivity(view,raw,options.conversationId,options.now,options.timeZone);
+      quotedActivity(view,raw,options.conversationId,options.now,options.timeZone) || reunion();
   }
   if(u && /(?:你.{0,5}(?:出门|回家|下班|路过|到家|回来|上楼|进门)|(?:出门|到家|下班)(?:之前|前|以后|后)).{0,10}(?:顺手|顺便|帮我|替我)/u.test(u) &&
     /晾|带回|接我|捎|拿|收|修|装|锁|洗|擦|买|开门|关灯|关窗|取快递|浇|扫|递|扔|抽屉|厨房|阳台|门口|冰箱|卧室|客厅|家里/u.test(u) &&
@@ -249,6 +254,10 @@ export function privateConversationAttention(input: {
       ? {turns:view.turns,conversation:options.conversationId,now:options.now} : undefined;
     const space=respectWhatIsUnsaid(u,recent,personal);
     if(space) return space;
+    if(view?.spontaneous!==false && (!input.replyMode || input.replyMode==="light")){
+      const closing=settledPause(recent,u);
+      if(closing)return closing;
+    }
   }
   if (options.storyRecall !== false && view?.storyRecall !== false) {
     const {conversationId,now}=options;
@@ -263,7 +272,10 @@ export function privateConversationAttention(input: {
       if (context) return context;
     }
     if (episodes.length && !noStorySpoilers.test(raw)) {
-      return renderStoryRecall(episodes, raw, recent.map(t=>t.assistant));
+      const recall=renderStoryRecall(episodes, raw, recent.map(t=>t.assistant));
+      const reading=recall && view?.storyRecall && view.spontaneous && view.desk && conversationId && now && options.memory
+        ? presentReading(view.desk,episodes[0].id,raw,conversationId,now,view.turns) : "";
+      return reading ? recall+"\n"+reading : recall;
     }
   }
   if (u && !quiet.test(u) && !problemSolving.test(u) && (!input.replyMode || input.replyMode==="light")
@@ -282,7 +294,7 @@ export function privateConversationAttention(input: {
       && recent.slice(-3).some(t=>memoryQuestion.test(t.user))) {
     return "【谜底揭晓了】刚才那件事是对方逗我的。接这个玩笑本身就好，露馅了、识破了或想逗回来都可以。别把玩笑变成真想索取的东西，也不让对方补偿。";
   }
-  if (!u || problemSolving.test(u) || shortPause.test(u) || hardStop.test(u)
+  if (!u || problemSolving.test(u) || shortPause.test(u) || hardStop.test(u) || letsHerWait(u)
       || input.replyMode === "listen" || input.replyMode === "help" || input.replyMode === "reflect") return "";
   const spontaneous = view?.spontaneous !== false && !quiet.test(u);
   const shared = options.memory && view && options.conversationId && options.now
@@ -297,17 +309,24 @@ export function privateConversationAttention(input: {
     ? conversationLifeIdea(options.life, u, recent.map(t=>t.assistant), {
       hasShared:!!shared, idle:spontaneous, memory:!!options.memory, earlier, previousUser:recent.at(-1)?.user,
     }) : "";
-  const idea = life || shared;
+  const deskLine = view?.desk && !spontaneous && view.spontaneous!==false ? deskRequest(u) : u;
+  const desk = (spontaneous || deskLine!==u) && options.memory && view?.desk && options.conversationId && timestamp
+    ? deskPrompt({desk:view.desk,conversation:options.conversationId,text:deskLine,now:timestamp,timeZone:options.timeZone,
+        closeness:requestsCloseness.test(u),onPage:options.onPage,
+        invited:wantsHerTopic.test(u) || invitation.test(u) && !/然后呢|聊点别的/u.test(u),
+        replies:recent.map(t=>t.assistant),turns:view.turns,otherCue:!!(shared || life)}) : "";
+  const idea = desk || life || shared;
   if (!idea) {
     const frame = memoryQuestionFrame(recent, u);
     if (frame) return frame;
   }
   const day = options.now && (casualOpening.test(u) || invitation.test(u) || wantsHerTopic.test(u)) ? dayNumber(options.now,options.timeZone) : 0;
   if (move && !idea) return move;
-  const momentum = spontaneous ? conversationRhythm(recent,u,!!idea) ||
-    conversationalMomentum(recent, u, !!idea, day, earlier) : "";
+  const momentum = spontaneous && (!desk || desk.startsWith(DESK_CUE)) ? conversationRhythm(recent,u,!!idea) ||
+    conversationalMomentum(recent, u, !!idea, day, earlier, !!view?.desk) : "";
   // A way of looking at things can transfer to a new setting. No period, plot or character names travel with it.
   const habit = !idea && !momentum && spontaneous && (!deferral.test(u) || /(?:先不|暂时(?:还)?不能)(?:说|告诉你|给你看)/u.test(u)) && !requestsCloseness.test(u)
     ? dispositionPrompt(u) : "";
-  return [idea || habit, momentum ? "【话说到这里】" + momentum : ""].filter(Boolean).join("\n");
+  return [idea || habit, momentum ? "【话说到这里】" + momentum : "",
+    spontaneous ? reunion(desk.startsWith(DESK_CUE)) : ""].filter(Boolean).join("\n");
 }

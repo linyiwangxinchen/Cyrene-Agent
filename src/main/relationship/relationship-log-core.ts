@@ -49,7 +49,9 @@ import { checkpointDesire, configureDesire, createDesireState, desireStateSnapsh
 import type { DesireSample } from "../../shared/companion";
 import type { CompanionReference } from "../../shared/companion-references";
 import { companionSourceKey, type CompanionSourceAuthority, type CompanionSourceRef, type CompanionSourceState } from "../../shared/companion-sources";
-import { collectContinuity, type ContinuityRequest, type ContinuityView } from "./continuity/view";
+import { collectContinuity, continuityAllowed, type ContinuityRequest, type ContinuityView } from "./continuity/view";
+import { authorizedDesk, deskEvidence, entryProof } from "../personal-life/evidence";
+import { LifeStore, type DeskData } from "../personal-life/store";
 
 export interface RelationshipTurnInput {
   mode?: "chat" | "work" | "code" | "learn";
@@ -75,6 +77,7 @@ export interface RelationshipLogEntry extends Omit<RelationshipTurnInput, "compa
   webUserId?: string;
   continuity?: RelationshipState["conversationContinuity"];
   continuityContact?: true;
+  lifeAccepted?: true;
   continuityStyle?: RelationshipState["conversationContinuity"];
   userEntryId?: string;
   userRevision?: number;
@@ -748,9 +751,27 @@ function applyCompanionEventToData(
 }
 
 export class RelationshipLogStore {
+  readonly lifeStore: LifeStore;
   private readonly repository: RelationshipRepository<RelationshipLogData>;
   constructor(filePath: string, private readonly options: { sourceAuthority?: CompanionSourceAuthority } = {}) {
     this.repository = new RelationshipRepository(filePath, normalizeData);
+    this.lifeStore = new LifeStore(filePath.replace(/\.json$/i, "") + ".life.sqlite");
+  }
+  private allowsLife(data: RelationshipLogData): boolean {
+    const r=data.relationshipState;
+    return !!r.innerLifeEnabled && r.recordHistory && !r.paused && !data.permissions.paused &&
+      r.conversationContinuity !== "off" && r.relationshipMode !== "assistant";
+  }
+  lifeAllowed(): boolean { return this.allowsLife(this.readData()); }
+  lifePresence() {
+    const data=this.readData(), mode=data.relationshipState.relationshipMode;
+    return {privacy:this.allowsLife(data),storyRecall:data.relationshipState.storyRecall!==false,
+      company:mode==="partner"?"伴侣":mode==="friend"?"朋友":"日常陪伴"};
+  }
+  lifeEvidence(desk:DeskData, now:number) {
+    const data=this.readData();
+    return deskEvidence(desk,now,data.relationshipState,data.entries,this.options.sourceAuthority,
+      ()=>this.allowsLife(data) && this.repository.hasRevision(data.revision));
   }
   private readData(): RelationshipLogData & { desireModel: PersistedDesireState } {
     const data = this.repository.read();
@@ -810,6 +831,11 @@ export class RelationshipLogStore {
     const view = await collectContinuity(request, relationshipState, entries, this.options.sourceAuthority);
     const current = () => this.repository.hasRevision(revision);
     if (!current()) return { enabled:false, storyRecall:false, spontaneous:false, habits:false, tastes:[], turns:[] };
+    if (this.allowsLife(data) && continuityAllowed(request, relationshipState) && this.options.sourceAuthority?.checkPairs) {
+      try { view.desk=await authorizedDesk(this.lifeStore,request,view.turns,this.options.sourceAuthority,entries,view.storyRecall,view.allowContact); }
+      catch { /* An unavailable desk never disables ordinary chat. */ }
+      if(!current())return { enabled:false, storyRecall:false, spontaneous:false, habits:false, tastes:[], turns:[] };
+    }
     const blocked = view.habits && view.turns.length
       ? this.blockedExpressionsFrom(data, request.conversationId, "", request.scope) : [];
     return { ...view, current, phraseAllowed: word => !blocked.some(s=>s.includes(word) || word.includes(s)) };
@@ -940,6 +966,7 @@ export class RelationshipLogStore {
   }
   async forgetConversation(conversationId: string): Promise<void> {
     const data = this.readData();
+    this.lifeStore.retract({ conversation:conversationId });
     data.dailyRecaps = data.dailyRecaps?.filter(r => !r.turns.some(t => t.conversationId === conversationId));
     data.speech = data.speech.filter(item => item.conversationId !== conversationId);
     data.entries = data.entries.filter(item => item.conversationId !== conversationId);
@@ -960,6 +987,9 @@ export class RelationshipLogStore {
   }
   retainCompanionFeedbackTurns(conversationId: string, retainedUserTurnIds: ReadonlySet<string>): void {
     const data = this.readData();
+    const removed=data.entries.filter(e=>e.conversationId===conversationId && e.companionTurnId && !retainedUserTurnIds.has(e.companionTurnId))
+      .flatMap(e=>entryProof(e)??[]);
+    if(removed.length || this.lifeStore.exists())this.lifeStore.retract({turns:removed,retained:retainedUserTurnIds,roomId:conversationId});
     data.dailyRecaps = data.dailyRecaps?.filter(r => !r.turns.some(t => t.conversationId === conversationId && !retainedUserTurnIds.has(t.turnId)));
     data.speech = data.speech.filter(item => item.conversationId !== conversationId || retainedUserTurnIds.has(item.turnId));
     data.entries = data.entries.filter(item => item.conversationId !== conversationId || !item.companionTurnId || retainedUserTurnIds.has(item.companionTurnId));
@@ -1091,6 +1121,11 @@ export class RelationshipLogStore {
       const learningAvailabilityChanged = beforePreferences.paused !== data.relationshipState.paused
         || beforePreferences.recordHistory !== data.relationshipState.recordHistory;
       if (learningAvailabilityChanged || beforePreferences.innerLifeEnabled !== data.relationshipState.innerLifeEnabled
+        || beforePreferences.relationshipMode !== data.relationshipState.relationshipMode
+        || beforePreferences.conversationContinuity !== data.relationshipState.conversationContinuity) {
+        this.lifeStore.retract("interrupt");
+      }
+      if (learningAvailabilityChanged || beforePreferences.innerLifeEnabled !== data.relationshipState.innerLifeEnabled
         || beforePreferences.conversationContinuity !== data.relationshipState.conversationContinuity
         || beforePreferences.storyRecall !== data.relationshipState.storyRecall
         || beforePreferences.learnPrivateExpressions !== data.relationshipState.learnPrivateExpressions || beforePreferences.learnConversationStyle !== data.relationshipState.learnConversationStyle) {
@@ -1146,7 +1181,10 @@ export class RelationshipLogStore {
       if (!command.patch || typeof command.patch !== "object" || Array.isArray(command.patch)) throw new Error("无效能力设置");
       for (const [key, value] of Object.entries(command.patch)) {
         if (key === "preset" && ["inherit", "companion", "basic", "shared_life", "full"].includes(String(value))) data.permissions.preset = value as CompanionPermissions["preset"];
-        else if (key === "paused" && typeof value === "boolean") data.permissions.paused = value;
+        else if (key === "paused" && typeof value === "boolean") {
+          if(data.permissions.paused!==value)this.lifeStore.retract("interrupt");
+          data.permissions.paused = value;
+        }
         else if ((key === "deniedTools" || key === "confirmTools") && Array.isArray(value) && value.length <= 300 && value.every(id => typeof id === "string" && /^[a-zA-Z0-9_.:/-]{1,160}$/.test(id))) data.permissions[key] = [...new Set(value)];
         else throw new Error(`无效能力设置：${key}`);
       }
@@ -1252,6 +1290,8 @@ export class RelationshipLogStore {
       if (typeof command.id !== "string") throw new Error("记录编号无效");
       data.speech = data.speech.filter(item => item.id !== command.id);
       const removed = data.entries.find(item => item.id === command.id);
+      const removedProof=removed && entryProof(removed);
+      if(removedProof)this.lifeStore.retract({turns:[removedProof]});
       if (removed?.companionTurnId) {
         data.taskObservations = data.taskObservations.filter(item => item.conversationId !== removed.conversationId || item.userTurnId !== removed.companionTurnId);
         data.taskLearningRevision++;
@@ -1272,6 +1312,7 @@ export class RelationshipLogStore {
       data.seenCompanionEventIds = [];
       data.records.push({ id: randomUUID(), kind: "bond", at: now, text: "用户重置了羁绊进度" });
     } else if (command.type === "clear_history" || command.type === "reset_relationship") {
+      this.lifeStore.retract("all",command.type==="reset_relationship");
       data.dailyRecaps = [];
       data.speech = [];
       data.desireHistory = [];
@@ -1355,6 +1396,9 @@ export class RelationshipLogStore {
         continuity === "off" || data.relationshipState.learnConversationStyle === false ? "off" as const
           : data.relationshipState.learnPrivateExpressions ? continuity : "conversation" as const }),
       ...(input.companionTurnId && continuity !== "off" && data.relationshipState.proactiveLifeEnabled && {continuityContact:true}),
+      lifeAccepted: input.companionTurnId && continuity !== "off" && ownerContext && input.privateContext===true &&
+        input.mode==="chat" && (input.channel==="desktop" || input.channel==="web") && this.allowsLife(data) &&
+        this.lifeStore.acceptsConversation() ? true : undefined,
       ...(checkedSource?.userEntryId ? { userEntryId: checkedSource.userEntryId, userRevision: checkedSource.userRevision } : companionFeedback?.source ?? {}),
       ...(input.companionTurnId && data.relationshipState.learnPrivateExpressions && { learnedExpressions: true }),
       userText: compact(userText, 500),
@@ -1541,7 +1585,7 @@ export class RelationshipLogStore {
     if (repairs.length) lines.push("【对方纠正过的地方】", "对方专门指出过这些说法或做法不对。以后照着改，别再犯，也不用再提起或道歉：", ...repairs.map(item => `- ${item.note}`));
     const commitments = ownerContext && includeTaskLedger ? data.commitments.filter(item => item.status === "open" || item.status === "overdue").filter(item => conversationId ? !item.conversationId || item.conversationId === conversationId : !item.conversationId).slice(-8) : [];
     if (commitments.length) lines.push("【助手承诺账本】", "以下承诺必须保持可追踪，完成后更新状态，不要声称已完成而没有证据：", JSON.stringify(commitments.map(item => ({ id: item.id, promise: item.promise, status: item.status, dueAt: item.dueAt, evidence: item.evidence }))));
-    if (ownerContext && rel.innerLifeEnabled) {
+    if (ownerContext && rel.innerLifeEnabled && !this.lifeStore.controls()?.enabled) {
       // Existing fictional diaries stay in the settings history. World sharing
       // uses grounded events from the conversation's own world context.
       const today = new Date().toISOString().slice(0, 10);

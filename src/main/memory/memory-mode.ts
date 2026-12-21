@@ -2,6 +2,12 @@ export type MemoryMode = "vector" | "summary" | "wiki" | "off";
 
 let activeMemoryMode: MemoryMode = "vector";
 let memoryModeVersion = 0;
+const onModeChange=new Set<()=>void>();
+
+export function onMemoryModeChange(callback:()=>void){
+  onModeChange.add(callback);
+  return ()=>{onModeChange.delete(callback);};
+}
 
 export function normalizeMemoryMode(value: unknown): MemoryMode {
   return value === "summary" || value === "wiki" || value === "off" ? value : "vector";
@@ -33,6 +39,10 @@ export function isMemoryEnabled(): boolean {
 }
 
 export function setMemoryMode(mode: MemoryMode): void {
-  if (activeMemoryMode !== mode) memoryModeVersion++;
+  if (activeMemoryMode === mode)return;
+  memoryModeVersion++;
   activeMemoryMode = mode;
+  for(const notify of onModeChange){
+    try{notify();}catch{ /* a background reader cannot prevent a privacy change */ }
+  }
 }

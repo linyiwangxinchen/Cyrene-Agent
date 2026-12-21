@@ -3,6 +3,16 @@ import { deferral, hardStop, problemSolving, quiet, shortPause } from "../relati
 import { asksAboutHerDay } from "../relationship/continuity/pursuits";
 import { common, marks } from "../relationship/continuity/personal-material";
 
+/** Space to speak later does not ask for a topic now or permanently reject it. */
+export function letsHerWait(text:string){
+  const later=/(等(?:到)?)?你(?:哪天|什么时候|自己|真的|又)?(?:想|愿意|肯)(?:说话|开口|说|讲|聊)(了|时|的时候|再(?=说|讲|聊|开口))/u.exec(text);
+  if(!later || /(?:别|不想|不必|不用|无需)(?:再)?$/u.test(text.slice(0,later.index)))return false;
+  const rest=text.slice(later.index+later[0].length);
+  if(!later[1] && later[2]!=="再" && !/^[，,\s]*(?:我|就|你)?再/u.test(rest))return false;
+  // Another, immediate request can follow a deferral of the first subject.
+  return !/(?:现在|这会儿|那先|不如|换个|要不|眼下).{0,16}(?:说|讲|聊|听|什么|过得|怎么样|在忙)|(?:你最近|你今天|你自己|你呢|那你).{0,12}[？?]/u.test(rest);
+}
+
 // The speaker offering to listen is *not* asking the other person to listen.
 export function offersListening(t:string) {
   return /听(?:一?会儿?|听|一下|点)?你(?:再|慢慢|自己)?(?:说话|聊聊|讲讲|说说|说几句)|我(?:今天|今晚|来|想|就)?负责听|这次我听你|我听你说|我听着.{0,5}你(?:说|讲)|你(?:来|再|慢慢)说(?:一会儿?|点什么)|你(?:讲|说)[，,]我听|(?:讲|说|聊|听|捡)(?:我|你|给我|点|些|几句|有趣的|有意思的|没用的|无聊的|好玩的){1,5}(?:闲话|小事|给我听)/u.test(t)
@@ -15,6 +25,35 @@ function echo(a:string,b:string) {
   const hits=common(marks(a.slice(0,270)),marks(b.slice(0,270)));
   const chars=new Set(hits.join(""));
   return chars.size>=2;
+}
+
+const pending=/等.{0,14}(?:了|来|后|时|就|再)|(?:到|来|好|完|醒|齐|忙|空)了?.{0,4}(?:再|才)|回头.{0,4}(?:再|就)|先.{0,8}(?:放|歇|搁|不动|不碰|不急|别动|睡|到这|留着)|暂时.{0,3}(?:不|先|别)|到时|先这样/u;
+const handshake=/^(?:好|嗯|行|那就|就按|说定|成交|晚安|早呀|早安|先让|那先|就先|对呀|没错|收到|就这样)/u;
+const handoff=/等你.{0,15}(?:传|交|发|给|准备|递|带|拿|寄|做|写|找|说)|(?:你|麻烦).{0,14}(?:传来|发来|发出|发过来|传过来|开始|带来|拿来)|轮到|现在就|开工|动手|说好的|我来啦|你来吧/u;
+const keyChange=/[?？]|怎么办|想问|请|你能|给我|帮|告诉|听我|叫我|抱|不想|不等|想改|不行|别再|我不|不要|再说一遍|再来|重复|不过|可是|其实|换个|等等|怎么|为什么|然后呢|刚才|已经|终于|真的来了|可以了|发给|上传|到了[呀啦哦]|难过|难受|累了|担心|害怕|失落|烦|没心情|不舒服|生气|哭/u;
+function sharedPairs(text:string,history:string){
+  const line=text.replace(/[^\p{L}\p{N}]/gu,"").slice(0,130);
+  const pairs=new Set<string>();
+  for(let i=1;i<line.length;i++){
+    const pair=line.slice(i-1,i+1);
+    if(history.includes(pair))pairs.add(pair);
+  }
+  return pairs.size;
+}
+
+/** Both speakers have already agreed to wait. Leave ordinary farewells and new information alone. */
+export function settledPause(turns:readonly SpeakingTurn[],u:string){
+  if(turns.length<2 || u.length<9 || u.length>110 || !pending.test(u) || !handshake.test(u) ||
+    keyChange.test(u) || handoff.test(u) || hardStop.test(u) || problemSolving.test(u))return "";
+  const recent=turns.slice(-3);
+  if(recent.some(t=>t.user.length>190 || t.assistant.length>270))return "";
+  const before=recent.map(t=>t.user+"\n"+t.assistant).join("\n");
+  if(recent.filter(t=>(pending.test(t.user) || pending.test(t.assistant)) && sharedPairs(u,t.user)>=2 &&
+    sharedPairs(u,t.assistant)>=2).length<2 || sharedPairs(u,before)<5)return "";
+  for(const part of u.split(/[\p{P}\n]+/u).map(v=>v.trim())){
+    if(part.length>=5 && !pending.test(part) && sharedPairs(part,before)<2)return "";
+  }
+  return "【话说到这里】这件事两边已经说定，眼下在收尾。只留一句很短的回应，接住此刻的心情就停。省掉计划、条件、约定和比喻，不再重复要等什么、到时做什么，也不用找新话题或问问题。";
 }
 
 /** Advice on the *next contribution*, without carrying any data to another conversation. */

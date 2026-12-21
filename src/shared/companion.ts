@@ -295,7 +295,8 @@ export interface DailyRecap {
   sources: { kind: "chat" | "expression" | "world"; text: string }[];
 }
 
-export interface CompanionApi {
+import type { PersonalLifeApi } from "./personal-life";
+export interface CompanionApi extends PersonalLifeApi {
   getDailyRecaps(): Promise<DailyRecap[]>;
   get(): Promise<CompanionSnapshot>;
   getWorld(): Promise<XilianWorldView>;

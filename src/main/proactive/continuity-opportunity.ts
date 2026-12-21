@@ -11,6 +11,7 @@ import { personalContext, textOf } from "../relationship/continuity/personal-mat
 import { projectPursuits, pursuitContext, stillCurious } from "../relationship/continuity/pursuits";
 import { introducesCall } from "../relationship/continuity/familiar-reply";
 import { pickActivity } from "../relationship/continuity/shared-activity";
+import { describePage, overlapsPage, suppressed } from "../personal-life/chat";
 
 export const CONTINUITY_SOURCE = "shared_conversation";
 export interface ContinuityHistory {
@@ -123,4 +124,25 @@ export function continuityOpportunity(input: {
       replyBurden:"none",sceneId:CONTINUITY_SOURCE,score:73,sceneCooldownMs:24*HOUR,
     },context:context+"\n这次只在能添出新内容时分享一点，不问进度，不用对方接话。没有新意就放下。"};
   }
+
+  // Only an explicit, independently made offer can enter the normal local delivery process.
+  // Never widen a page derived from someone else's writing or conversation.
+  const desk=view.desk, last=turns.at(-1);
+  if(scope!=="owner" || channel!=="desktop" || !desk || desk.conversation!==conversationId || !desk.current() ||
+    !last || last.userEntryId!==history.visibleUserIds.at(-1) ||
+    history.visibleUserIds.some(id=>!verified.has(id) && !desk.verifiedEarlierContact?.(id)) ||
+    sensitive.test(last.user+last.assistant) || turns.slice(-3).some(t=>REQUESTS_SPACE.test(t.user) || hardStop.test(t.user) ||
+      unsuitable.test(t.user) || quiet.test(t.user) || deferral.test(t.user)))return;
+  const page=desk.items.find(c=>c.self && c.offer && c.at>=last.at && now-c.at>=HOUR && now-c.at<2*24*HOUR &&
+    !suppressed(c,turns) && !sensitive.test(JSON.stringify(c)) && !unsuitable.test(c.note) &&
+    !turns.slice(-8).some(t=>overlapsPage(c,t.assistant)) &&
+    !history.proactive.some(t=>t.role==="model" && !(replayIntentId && t.runId===replayIntentId) && overlapsPage(c,t.content)));
+  if(!page)return;
+  const sourceEventId=createHash("sha256").update(JSON.stringify([scope,channel,conversationId,"desk",page.id])).digest("hex");
+  return {opportunity:{
+    id:CONTINUITY_SOURCE+":"+sourceEventId,source:CONTINUITY_SOURCE,sourceEventId,evidenceVersion:1,
+    conversationId,motive:"interesting",summary:"有一件我愿意分享的小事。再看一眼它还适不适合开口。",
+    occurredAt:now,expiresAt:page.at+48*HOUR,strengthPerHour:1,decayPerHour:0.04,
+    replyBurden:"none",sceneId:CONTINUITY_SOURCE,score:68,sceneCooldownMs:24*HOUR,
+  },context:describePage(page,now,timeZone)+"\n不追问，不催对方回应，不合适就不发。"};
 }

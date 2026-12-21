@@ -1,4 +1,4 @@
-import { adjacent, DAY, dayNumber, deferral, hardStop, HOUR, ordinaryLine, problemSolving, quiet,
+import { adjacent, DAY, dayNumber, deferral, hardStop, HOUR, hourHere, ordinaryLine, problemSolving, quiet,
   shortPause, subjectWords, type SharedTurn } from "./shared";
 import { conversationalFillers, incompatibleDetails, leavesChoiceToHer, volunteeredIdea } from "./revisit";
 import { imaginedScenes } from "./scene";
@@ -57,12 +57,6 @@ function dayOfWeek(text:string) {
 
 type Selection={first:number; anchor?:number; last?:number; kind:"arrival"|"collection"|"day"|"imagined"|"question"|"update"|"play"; why:string};
 
-function hourHere(now:number,zone?:string) {
-  if(zone) try {
-    return Number(new Intl.DateTimeFormat("en-GB",{timeZone:zone,hour:"2-digit",hourCycle:"h23"}).format(now));
-  } catch { /* Fall back to local time like dayNumber. */ }
-  return new Date(now).getHours();
-}
 
 function closeBy(u:string,rows:Line[],days:number,now:number,zone?:string):Selection|undefined {
   // An invitation to talk is different from a request to set an alarm.

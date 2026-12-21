@@ -5,6 +5,7 @@ import "./companion-settings.css";
 import { useTranslation } from "../../i18n";
 import { useCompanionSettings } from "./use-companion-settings";
 import { CompanionDesireControls } from "./CompanionDesireControls";
+import { PersonalLifePanel } from "./PersonalLifePanel";
 
 import type { DesireSample } from "../../../../shared/companion";
 
@@ -57,9 +58,9 @@ const taskMethodLabels: Record<CompanionTaskLesson["method"], string> = {
 const localTime = (at: number) => new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 type Command = CompanionCommand extends infer T ? T extends CompanionCommand ? Omit<T, "expectedRevision"> : never : never;
 const confirmationCopy = {
-  reset_relationship: { title: "重置关系设置与记录", detail: "称呼、目标、边界、修复记录和模拟情绪将恢复默认，手动性欲值与锁定状态也会重置。工具授权不变。" },
+  reset_relationship: { title: "重置关系设置与记录", detail: "称呼、目标、边界、修复记录和模拟情绪将恢复默认，手动性欲值与锁定状态也会重置。独处手记和材料会清空，独处功能会关闭。工具授权不变。" },
   reset_bond_progress: { title: "重置羁绊进度", detail: "羁绊章节、进度和奖励记录会恢复到序章；关系偏好、工具授权和聊天记录不变。" },
-  clear_history: { title: "删除关系记录", detail: "删除所选关系记录及其派生线索，保留手动性欲值与锁定状态。原始聊天与其他记忆仍保留。" },
+  clear_history: { title: "删除关系记录", detail: "删除所有关系记录、独处手记和材料，停止自动独处。保留手动性欲值与锁定状态、原始聊天与其他记忆。" },
   delete_record: { title: "删除关系记录", detail: "删除所选关系记录及其派生线索。原始聊天与其他记忆仍保留。" },
   forget_learned_preference: { title: "忘记聊天偏好", detail: "昔涟会移除这项已记住的聊天偏好。" },
   forget_task_method: { title: "忘记做事经验", detail: "昔涟会清除这项方法在对应工作区积累的经验。" },
@@ -207,7 +208,7 @@ export function CompanionSettingsPanel({ searchTarget }: { searchTarget?: { id: 
             </label>
             <label className="cy-companion__wide" data-settings-search-id="settingsFind.interests">昔涟的兴趣与品味<Input.TextArea aria-label="昔涟的兴趣与品味" autoSize={{ minRows: 2, maxRows: 6 }} value={draft.tasteNotes.join("\n")} onChange={e => field("tasteNotes", e.target.value.split("\n"))} placeholder="每行一项，最多 30 项，每项 120 字；例如：喜欢雨天、蓝色和把复杂问题讲清楚" /></label>
             <label data-settings-search-id="settingsFind.journal" className="cy-companion__switch cy-companion__wide">虚构角色小记<Switch aria-label="虚构角色小记" checked={draft.innerLifeEnabled} onChange={value => field("innerLifeEnabled", value)} /></label>
-            <p className="cy-companion__wide">角色小记每天最多一条，明确标记虚构，不会单独发送消息。</p>
+            <p className="cy-companion__wide">保存后，可在下方单独开启「昔涟的独处时间」。开启独处后，原来每天最多一条的虚构小记会停写，旧记录保留。</p>
           </section>
           <details className="cy-companion__block">
             <summary data-settings-search-id="settingsFind.intimacy">{t("settingsFind.intimacy")}</summary>
@@ -224,6 +225,7 @@ export function CompanionSettingsPanel({ searchTarget }: { searchTarget?: { id: 
             </div>
           </details>
           <div className="cy-companion__actions cy-companion__save-holder"><Button type="primary" loading={busy} onClick={() => void command({ type: "preferences", patch: { ...draft, sharedGoals: lines(draft.sharedGoals.join("\n")), milestones: lines(draft.milestones.join("\n")), boundaries: lines(draft.boundaries.join("\n")), tasteNotes: lines(draft.tasteNotes.join("\n")) } })}>保存相处偏好</Button><Button danger disabled={busy} onClick={() => setConfirm({ type: "reset_relationship" })}>重置关系</Button></div>
+          {activeTab==="relationship" && <PersonalLifePanel revision={snapshot.revision}/>}
           <section className="cy-companion__block" aria-labelledby="cy-companion-learned-preferences">
             <h3 data-settings-search-id="settingsFind.learned" id="cy-companion-learned-preferences">已记住的聊天偏好</h3>
             <p>{t("companionLearning.scopeHelp")}</p>

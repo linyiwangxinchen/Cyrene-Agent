@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import type { CompanionReference } from "../../../../../shared/companion-references";
 import { useTranslation } from "../../../i18n";
 
@@ -44,10 +44,25 @@ const copy = {
   },
 };
 
-export function AssistantCompanionReferences({ references }: { references?: readonly CompanionReference[] }) {
+const SharedLifePageDialog=lazy(()=>import("./SharedLifePageDialog"));
+export function AssistantCompanionReferences({ references,lifeConversation }: {
+  references?: readonly CompanionReference[];lifeConversation?:string;
+}) {
   const { locale } = useTranslation();
   const [error, setError] = useState(false);
+  const [showing,setShowing]=useState<string>();
   if (!references?.length) return null;
+  const page=references.find(ref=>ref.kind==="life-page" && ref.conversationId===lifeConversation);
+  const rest=references.filter(ref=>ref.kind!=="life-page");
+  const preview=page?.kind==="life-page" && typeof window.companion?.getSharedLifePage==="function" && <>
+    <button type="button" className="cy-page-open" onClick={()=>setShowing(page.pageId)}>
+      {locale==="en"?"See this version":locale==="ja-JP"?"この版を見る":"看看这一版"}
+    </button>
+    {showing===page.pageId && <Suspense fallback={null}>
+      <SharedLifePageDialog key={page.pageId} reference={page} close={()=>setShowing(undefined)} />
+    </Suspense>}
+  </>;
+  if(!rest.length)return preview || null;
   const labels = copy[locale === "en" || locale === "ja-JP" ? locale : "zh-CN"];
   const store = (window as typeof window & {
     chatStore?: {
@@ -62,10 +77,10 @@ export function AssistantCompanionReferences({ references }: { references?: read
       if (await store?.openInReactChatWindow?.(conversationId) === false) setError(true);
     } catch { setError(true); }
   };
-  return <details className="cy-companion-references">
+  return <>{preview}<details className="cy-companion-references">
     <summary>{labels.title}</summary>
     <p>{labels.provided}</p>
-    <ul>{references.map(item => {
+    <ul>{rest.map(item => {
       const label = item.kind === "preference" ? (item.direction === "more" ? labels.moreTopics : labels.topics)[item.topic]
         : item.kind === "conversation" ? item.title : item.kind === "chat-history" ? labels.history : item.quote;
       return <li key={JSON.stringify([item.kind, item.conversationId, item.userTurnId, label, item.kind === "preference" ? [item.context, item.situation] : null])}>
@@ -76,5 +91,5 @@ export function AssistantCompanionReferences({ references }: { references?: read
       </li>;
     })}</ul>
     {error && <p role="alert">{labels.unavailable}</p>}
-  </details>;
+  </details></>;
 }

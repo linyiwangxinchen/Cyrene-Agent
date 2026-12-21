@@ -175,8 +175,8 @@ async function execute(method: string, args: any[]): Promise<unknown> {
     return database.transaction(() => runMemoryMentionCommand(database, method, args));
   }
   if (method.startsWith('memory.')) {
-    if ((method === 'memory.companionSources' || method === 'memory.companionPairs') && Array.isArray(args[0])
-      && args[0].length <= (method === 'memory.companionPairs' ? 500 : 20000)) {
+    if ((method === 'memory.companionSources' || method === 'memory.companionPairs' || method === 'memory.lifeSources') && Array.isArray(args[0])
+      && args[0].length <= (method === 'memory.companionSources' ? 20000 : 500)) {
       for (const id of new Set(args[0].map((source: any) => source?.conversationId))) {
         if (typeof id === 'string' && id.length <= 256 && database.record(id)
           && !database.db.prepare('SELECT deleted FROM conversations WHERE id=?').get(id)?.deleted) await importTranscript(id);

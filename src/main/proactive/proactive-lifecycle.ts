@@ -22,7 +22,8 @@ import {
 } from "../channels/proactive-delivery";
 import { resolveChatContextTimezone } from "../chat-time-context";
 import { buildAlwaysOnContext, buildMemoryInjection } from "../orchestrator";
-import { getMemoryModeVersion, isPersonalMemoryEnabled, normalizeMemoryMode } from "../memory/memory-mode";
+import { getMemoryModeVersion, isPersonalMemoryEnabled, normalizeMemoryMode, onMemoryModeChange } from "../memory/memory-mode";
+import { textVendorConfig } from "../orchestrator/vendors/text-config";
 import { filterActiveSocialAtoms } from "../memory/memory-owner-recall";
 import { prepareMemoryMentions, stageMemoryMentions, confirmDesktopMemoryMentions, type MemoryMentionFact } from "../memory/memory-mention-policy";
 import type { ProactiveDeliveryTarget } from "../../shared/preferences";
@@ -72,6 +73,10 @@ import { bindCompanionRun } from "../companion/companion-run";
 import { initiativePreference, projectOpportunity, reconcileInitiatives } from "./companion-initiative";
 import type { CompanionStateSnapshot } from "../companion/companion-state-types";
 import type { CompanionStateService } from "../companion/companion-state-service";
+import { PersonalLife } from "../personal-life/service";
+import { digest } from "../personal-life/store";
+import { runLifeModel } from "../personal-life/model";
+import { recordRequest, recordUsage } from "../token-usage-store";
 
 export interface ProactiveLifecycleOptions {
   loadGeneralSettings: () => GeneralSettings;
@@ -82,6 +87,7 @@ export interface ProactiveLifecycleOptions {
 }
 
 export interface ProactiveLifecycle {
+  readonly personalLife?: PersonalLife;
   initializeProactiveChatService: () => void;
   initializeProactiveTrigger: () => void;
   stopProactiveTrigger: () => void;
@@ -167,6 +173,53 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
   let normalConversationBusyCount = 0;
   let proactiveScreenLocked = false;
   let lastMessageActivityAt: number | null = null;
+  let lastDeskInterruption = Date.now();
+  let desk: PersonalLife | undefined;
+  let endMemoryWatch:(()=>void)|undefined;
+  const interruptDesk = () => { lastDeskInterruption=Date.now(); desk?.interrupt(); };
+  const deskEpoch = (m:ReturnType<typeof recapSettings>) => digest(getMemoryModeVersion(),m.memoryMode,m.provider,m.baseUrl,
+    m.model,m.apiKey,m.responsesClient,m.explicitTransport,m.responsesNative,m.contextWindowTokens,m.reasoning,m.manualReasoning);
+  function personalLife() {
+    if (desk) return desk;
+    const owner=getRelationshipStore();
+    if (!owner?.lifeStore) return;
+    desk=new PersonalLife(owner.lifeStore,{
+      quietEnough:()=>normalConversationBusyCount===0 && !proactiveScreenLocked &&
+        Date.now()-lastDeskInterruption>=300_000 && !proactiveChatService?.isGenerating?.(),
+      runtime:()=>{
+        const now=Date.now(), settings=recapSettings();
+        const timeZone=resolveChatContextTimezone(loadUserProfile().timezone);
+        const idle=powerMonitor.getSystemIdleTime?.();
+        const idleMs=Math.max(0,Math.min(now-lastDeskInterruption,Number.isFinite(idle)?1000*idle:Infinity));
+        const presence=lifeStore.peekState(now,lifeDateKey(now));
+        return {now,timeZone,...owner.lifePresence(),memory:isPersonalMemoryEnabled() && normalizeMemoryMode(settings.memoryMode)!=="off",
+          idleMs,locked:proactiveScreenLocked || powerMonitor.getSystemIdleState?.(300)==="locked",
+          battery:powerMonitor.isOnBatteryPower?.()===true,
+          busy:normalConversationBusyCount>0 || !!proactiveChatService?.isGenerating?.(),
+          model:settings.apiKey?.trim()?settings.model?.trim():undefined,epoch:deskEpoch(settings),
+          energy:presence.energy,curiosity:presence.curiosity};
+      },
+      evidence:(data,now)=>owner.lifeEvidence(data,now),
+      soul:()=>loadPromptFile("soul.md"),
+      generate:(messages,signal,epoch)=>{
+        const settings=recapSettings();
+        if (deskEpoch(settings)!==epoch) throw new Error("LIFE_PROFILE_CHANGED");
+        return runLifeModel(textVendorConfig({...settings,imageGeneration:undefined}),messages,signal,(model,usage)=>{
+          recordRequest(model);
+          if(usage)recordUsage(usage.input,usage.output,1,usage.cachedInput,model,usage.cacheCreation);
+        });
+      },
+      changed:({at,revision})=>{
+        const id="personal-life:"+revision;
+        bestEffortCompanionState("personal life",async service=>{
+          if(!owner.lifeStore.isCurrent(revision) || !owner.lifeAllowed())return;
+          await service.recordEpisode({id,kind:"world",status:"observed",salience:0.12,summary:"独处片刻",
+            source:"personal-life",occurredAt:at,correlationId:id});
+        });
+      },
+    });
+    return desk;
+  }
   let generationRelationshipRevision: number | undefined;
   let generationRecipient: RecentProactiveChannelRecipient | undefined;
   let generationDeliveryContext: ProactiveDeliveryContext | undefined;
@@ -655,6 +708,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
 
   const proactiveConversationLifecycle = {
     onUserMessage: () => {
+      interruptDesk();
       const now = Date.now();
       lastMessageActivityAt = now;
       bestEffortConversationStateUpdate("initiative_user_activity", () => initiativeStore.suspend(now));
@@ -662,11 +716,13 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
       bestEffortConversationStateUpdate("user_message", () => proactiveChatService?.invalidateForUserMessage());
     },
     onConversationStarted: () => {
+      interruptDesk();
       updateNormalConversationBusy(1);
       bestEffortConversationStateUpdate("initiative_conversation_busy", () => initiativeStore.suspend(Date.now()));
       bestEffortConversationStateUpdate("conversation_started", () => proactiveChatService?.normalConversationStarted());
     },
     onConversationEnded: () => {
+      lastDeskInterruption=Date.now();
       updateNormalConversationBusy(-1);
       if (normalConversationBusyCount === 0) {
         bestEffortConversationStateUpdate("initiative_user_returned", () => initiativeStore.resume("user_message", Date.now()));
@@ -943,7 +999,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
           projectDecision(candidate);
         }
       },
-      buildMessages: async (candidate) => buildProactiveAgentMessages(candidate),
+      buildMessages: async (candidate) => { interruptDesk(); return buildProactiveAgentMessages(candidate); },
       runModel: async (messages, deliveryTarget) => {
         if (generationShares.careStale) return { kind: "drop", reason: "source_no_longer_current" };
         const pendingVideo = generationShares.compose?.bilibiliVideo;
@@ -957,7 +1013,8 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
         const changedContextReason = async () => {
           const candidate = generationShares.compose?.candidate;
           const association = candidate?.sceneId.startsWith("connection:");
-          if (candidate && association && !await hasCurrentReplyFollowupSource(candidate, target)) return "source_no_longer_current" as const;
+          if (candidate && (association || generationShares.continuityCandidate) &&
+            !await hasCurrentReplyFollowupSource(candidate, target)) return "source_no_longer_current" as const;
           if (deliveryContextChanged(generationDeliveryContext, target)) return "delivery_context_changed" as const;
           if (memorySettingsChanged()) return "memory_settings_changed" as const;
           const selected = generationShares.worldOpportunity;
@@ -1033,8 +1090,6 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
             || !await hasCurrentMemoryInitiativeSource(compose.candidate, target)
             || !await hasCurrentReplyFollowupSource(compose.candidate, target)))
             return { kind: "drop", reason: "source_no_longer_current" };
-          if (generationShares.continuityCandidate && !attempt && !await hasCurrentReplyFollowupSource(generationShares.continuityCandidate, target))
-            return { kind: "drop", reason: "source_no_longer_current" };
           if (!await frozenExpressionIsCurrent(generationDeliveryContext, target)) return { kind: "drop", reason: "expression_source_changed" };
           const composingContextChange = await changedContextReason();
           if (composingContextChange) return { kind: "drop", reason: composingContextChange };
@@ -1103,17 +1158,20 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
     setChannelsConversationLifecycle(proactiveConversationLifecycle);
 
     powerMonitor.on("lock-screen", () => {
+      interruptDesk();
       proactiveScreenLocked = true;
       bestEffortConversationStateUpdate("initiative_lock", () => initiativeStore.suspend(Date.now()));
       proactiveChatService?.invalidate();
     });
-    powerMonitor.on("unlock-screen", () => { proactiveScreenLocked = false; });
+    powerMonitor.on("unlock-screen", () => { interruptDesk(); proactiveScreenLocked = false; });
+    powerMonitor.on("on-battery",interruptDesk);
     powerMonitor.on("suspend", () => {
+      interruptDesk();
       proactiveScreenLocked = true;
       bestEffortConversationStateUpdate("initiative_suspend", () => initiativeStore.suspend(Date.now()));
       proactiveChatService?.invalidate();
     });
-    powerMonitor.on("resume", () => { proactiveScreenLocked = false; });
+    powerMonitor.on("resume", () => { interruptDesk(); proactiveScreenLocked = false; });
   }
 
   function initializeProactiveTrigger(): void {
@@ -1319,8 +1377,16 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
     setWorldNarrativeEnabled: (enabled) => amphoreus.setNarrativeEnabled(enabled),
     retryWorldNarrative: () => amphoreus.retryNarrative(),
     getDailyRecaps: recaps.list,
-    startWorld: () => { amphoreus.start(); recaps.start(); },
-    stopWorld: () => { recaps.stop(); amphoreus.stop(); },
+    get personalLife() { return personalLife(); },
+    startWorld: () => {
+      amphoreus.start(); recaps.start();
+      endMemoryWatch??=onMemoryModeChange(()=>{interruptDesk();desk?.store.forgetProjection();});
+      personalLife()?.start();
+    },
+    stopWorld: () => {
+      desk?.stop(); endMemoryWatch?.(); endMemoryWatch=undefined;
+      recaps.stop(); amphoreus.stop();
+    },
     initializeProactiveChatService,
     initializeProactiveTrigger,
     stopProactiveTrigger,

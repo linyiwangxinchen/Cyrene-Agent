@@ -5,7 +5,8 @@ import type { MemorySourceLocator } from "../../shared/memory-governance";
 import type { SocialExtractionInput } from "../social-context/types";
 import type { SummaryMemoryTurnLookup } from "../memory/summary-memory-sources";
 import { historyDependentMemoryEntries } from "../memory/memory-source-policy";
-import { sameCompanionLine, type CompanionPairRef, type CompanionSourceRef, type CompanionSourceState } from "../../shared/companion-sources";
+import { sameCompanionLine, type CompanionPairRef, type CompanionSourceRef, type CompanionSourceState, type LifeSourceRef } from "../../shared/companion-sources";
+import { sameLifePair } from "../personal-life/source";
 
 type ActiveSource = {
   userTurnId: string; userEntryId: string; assistantEntryId: string; historyDependent: boolean;
@@ -105,8 +106,8 @@ function current(database: ConversationDatabase, turns: PendingMemoryTurn[]): bo
 }
 
 export function runMemoryCommand(database: ConversationDatabase, method: string, args: any[]): unknown {
-  if (method === 'memory.companionPairs') {
-    const refs = args[0] as CompanionPairRef[];
+  if (method === 'memory.companionPairs' || method === 'memory.lifeSources') {
+    const refs = args[0] as (CompanionPairRef | LifeSourceRef)[];
     if (!Array.isArray(refs) || refs.length > 500 || refs.some(ref => !ref || !Number.isSafeInteger(ref.userRevision)
       || ref.userRevision < 1 || [ref.conversationId, ref.userTurnId, ref.userEntryId, ref.assistantEntryId].some(
         id => typeof id !== "string" || !id || id.length > 256))) throw new Error("COMPANION_PAIR_LOOKUP_INVALID");
@@ -114,10 +115,14 @@ export function runMemoryCommand(database: ConversationDatabase, method: string,
     return refs.map(ref => {
       if (!views.has(ref.conversationId)) views.set(ref.conversationId, activeSources(database, ref.conversationId, "companion-pair"));
       const pair = views.get(ref.conversationId)?.get(ref.userTurnId);
-      return pair?.userEntryId === ref.userEntryId && pair.userRevision === ref.userRevision && pair.position !== undefined
-        && pair.assistantEntryId === ref.assistantEntryId && !ref.webRunId
-        && sameCompanionLine(pair.userText, ref.userText) && sameCompanionLine(pair.assistantText, ref.assistantText)
-        && { position: pair.position };
+      if(!pair || pair.userEntryId !== ref.userEntryId || pair.userRevision !== ref.userRevision ||
+        pair.position === undefined || pair.assistantEntryId !== ref.assistantEntryId)return false;
+      if(method==="memory.lifeSources"){
+        return "key" in ref && Number.isSafeInteger(ref.at) && /^[a-f0-9]{64}$/u.test(ref.key) &&
+          (ref.channel==="desktop" || ref.channel==="web") && sameLifePair(ref,pair.userText,pair.assistantText);
+      }
+      return "userText" in ref && !ref.webRunId && sameCompanionLine(pair.userText, ref.userText) &&
+        sameCompanionLine(pair.assistantText, ref.assistantText) && { position: pair.position };
     });
   }
   if (method === 'memory.companionSources') {

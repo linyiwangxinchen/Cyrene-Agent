@@ -239,6 +239,11 @@ export class CompanionLifeStore {
     return this.refreshState(input);
   }
 
+  /** Reading settings or a possible idle activity must not write to the contact queue. */
+  peekState(now:number, dateKey:string):CompanionLifeState {
+    return this.advanceState(this.read(),now,dateKey);
+  }
+
   observeInteraction(input: {
     kind: CompanionLifeObservationKind;
     now?: number;
