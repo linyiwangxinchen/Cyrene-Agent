@@ -3,7 +3,7 @@ import type { Extension as FromMarkdownExtension } from "mdast-util-from-markdow
 import type { InlineMath } from "mdast-util-math";
 import type { Extension, State, Tokenizer } from "micromark-util-types";
 import remarkParse from "remark-parse";
-import { defaultRemarkPlugins } from "streamdown";
+import { defaultRemarkPlugins, parseMarkdownIntoBlocks } from "streamdown";
 import { unified, type Processor } from "unified";
 
 const dollarMathPlugin = createMathPlugin({ singleDollarTextMath: true });
@@ -15,7 +15,53 @@ interface MarkdownNode {
   position?: { start: { offset?: number }; end: { offset?: number } };
 }
 
-interface MathRange { end: number; inHeading?: boolean }
+interface MathRange { end: number; inHeading?: boolean; pending?: boolean }
+
+/**
+ * 分块器与 CommonMark 都会把单独一行的 = / - 当成 Setext 标题下划线。
+ * 先给它们一份等长的文本视图。这里只找候选，是否属于数学式仍由原生 AST 决定。
+ */
+function maskMathUnderlines(input: string, allowed?: Map<number, MathRange>): string {
+  if ((!input.includes("\\[") && !input.includes("\\(")) || !/^[\t >]*(?:=+|-+)[\t ]*$/m.test(input)) return input;
+  let open = -1;
+  return input.replace(/\\[()[\]]|^[\t >]*(?:=+|-+)[\t ]*$|^[\t ]*$/gm, (token, index: number) => {
+    // 多行正则也会把 CR 和 LF 之间的位置识别成空行。
+    if (!token && input[index - 1] === "\r" && input[index] === "\n") return token;
+    if (token.startsWith("\\")) {
+      if (!escaped(input, index)) open = token === "\\[" || token === "\\(" ? index : -1;
+    } else if (!token.trim()) {
+      open = -1;
+    } else if (open >= 0 && (!allowed || (allowed.get(open)?.end ?? 0) > index)) {
+      return token.replace(/[=-]/, "x");
+    }
+    return token;
+  });
+}
+
+/** 只改变 Streamdown 的分块位置。每个块传给 remark 的仍是原始 Markdown。 */
+export function parseMessageBlocks(input: string): string[] {
+  if (!input.includes("\\[") && !input.includes("\\(")) return parseMarkdownIntoBlocks(input);
+  const text = input.includes("\r") ? input.replace(/\r\n?/g, "\n") : input;
+  const view = maskMathUnderlines(text);
+  const blocks = parseMarkdownIntoBlocks(view);
+  if (view === text) return blocks;
+  if (blocks.join("") !== view) return [text];
+  let offset = 0;
+  return blocks.map((block) => {
+    const start = offset;
+    offset += block.length;
+    return text.slice(start, offset);
+  });
+}
+
+/** sliceSerialize 已剥掉列表和引用前缀，按原文的相同行号放回运算符。 */
+function restoreMathUnderlines(raw: string, original: string): string {
+  const lines = original.split(/\r\n?|\n/);
+  return raw.split("\n").map((line, index) => {
+    const marker = /^[\t >]*([=-])[=-]*[\t ]*$/.exec(lines[index])?.[1];
+    return marker ? line.replace("x", marker) : line;
+  }).join("\n");
+}
 
 const protectedTypes = new Set([
   "code", "inlineCode", "html", "link", "linkReference", "image", "imageReference",
@@ -93,7 +139,7 @@ export function findBackslashMath(input: string, tree: MarkdownNode, includeUncl
       }
       // 未闭合流式片段保持原文，同类开符不再重复扫描。
       if (close >= end - 1) {
-        if (includeUnclosed) ranges.set(cursor, { end });
+        if (includeUnclosed) ranges.set(cursor, { end, pending: true });
         unclosed.add(opener);
         continue;
       }
@@ -112,17 +158,17 @@ export function findBackslashMath(input: string, tree: MarkdownNode, includeUncl
 
 export function containsBackslashMath(input: string): boolean {
   return (input.includes("\\(") || input.includes("\\[")) &&
-    findBackslashMath(input, protectionParser.parse(input)).size > 0;
+    findBackslashMath(input, protectionParser.parse(maskMathUnderlines(input))).size > 0;
 }
 
-export interface StreamingMathRange { start: number; end: number; nativeDollar?: boolean }
+export interface StreamingMathRange { start: number; end: number; nativeDollar?: boolean; pending?: boolean }
 
 /** 只供补全阶段分析当前变化的块；冻结块的范围由调用方缓存。 */
 export function getStreamingMathRanges(input: string): { ranges: StreamingMathRange[]; stableEnd: number } {
   if (!input.includes("\\(") && !input.includes("\\[") && !input.includes("$")) return { ranges: [], stableEnd: 0 };
-  const tree = protectionParser.parse(input);
+  const tree = protectionParser.parse(maskMathUnderlines(input));
   const ranges: StreamingMathRange[] = [...findBackslashMath(input, tree, true)]
-    .map(([start, range]) => ({ start, end: range.end }));
+    .map(([start, range]) => ({ start, end: range.end, pending: range.pending }));
   function visit(node: MarkdownNode) {
     if (node.type === "math" || node.type === "inlineMath") {
       const start = node.position?.start.offset;
@@ -162,6 +208,7 @@ declare module "micromark-util-types" {
 function remarkBackslashMath(this: Processor) {
   const nativeParse = this.parser!;
   let ranges = new Map<number, MathRange>();
+  let original = "";
   const tokenize: Tokenizer = function (effects, ok, nok) {
     const context = this;
     const range = ranges.get(context.now().offset);
@@ -201,6 +248,7 @@ function remarkBackslashMath(this: Processor) {
         const display = raw[1] === "[" && !ranges.get(token.start.offset)?.inHeading;
         // 仅去掉显示分隔符独占行造成的首尾换行，不能 trim 掉 TeX 控制空格。
         let value = raw.slice(2, -2).replace(/\r\n?/g, "\n");
+        if (original) value = restoreMathUnderlines(value, original.slice(token.start.offset + 2, token.end.offset - 2));
         if (display) {
           value = value.replace(/^[ \t]*\n/, "");
           const trailingLine = /\n[ \t]*$/.exec(value);
@@ -227,13 +275,18 @@ function remarkBackslashMath(this: Processor) {
     // 第一遍让原生插件标记链接、代码、HTML、美元数学和容器边界。
     // 第二遍只允许已验证的范围进入 tokenizer；每次 parse 均清空，不能泄漏到下一块。
     ranges = new Map();
-    const tree = nativeParse(input, file);
-    if (!input.includes("\\(") && !input.includes("\\[")) return tree;
+    if (!input.includes("\\(") && !input.includes("\\[")) return nativeParse(input, file);
+    const view = maskMathUnderlines(input);
+    const tree = nativeParse(view, file);
     ranges = findBackslashMath(input, tree);
-    if (!ranges.size) return tree;
+    if (!ranges.size) return view === input ? tree : nativeParse(input, file);
     try {
-      return nativeParse(input, file);
+      // 候选可能在代码、链接或有歧义的嵌套分隔符里。只对已验证的公式沿用屏蔽。
+      const source = view === input ? input : maskMathUnderlines(input, ranges);
+      original = source === input ? "" : input;
+      return nativeParse(source, file);
     } finally {
+      original = "";
       ranges = new Map();
     }
   };

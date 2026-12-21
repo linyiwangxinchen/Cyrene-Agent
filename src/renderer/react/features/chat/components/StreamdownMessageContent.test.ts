@@ -52,6 +52,49 @@ function texAnnotations(markup: string): string[] {
 
 describe("StreamdownMessageContent", () => {
 
+  const flux = String.raw`\dot m_\Gamma
+=
+\rho_l(u_{l,n}-V_n)
+=
+\rho_v(u_{v,n}-V_n).`;
+  const fluxBlock = `\\[\n${flux}\n\\]`;
+
+  it.each([false, true])("keeps each standalone equality inside the mass-flux equation (streaming=%s)", (streaming) => {
+    const prefix = "速度关系：\n\\[\n\\phi_t + V_n|\\nabla\\phi|=0\n\\]\n\n以及：\n";
+    for (const eol of ["\n", "\r\n"]) {
+      const markup = render((prefix + fluxBlock + "\n这一步意味着需要双侧速度。").replaceAll("\n", eol), streaming);
+      expect(texAnnotations(markup)).toEqual([String.raw`\phi_t + V_n|\nabla\phi|=0`, flux]);
+      expect(markup.match(/class="katex-display"/g)).toHaveLength(2);
+      expect(markup).not.toMatch(/<h[1-6]\b|katex-error/);
+      expect(markup).toContain("这一步意味着需要双侧速度。");
+    }
+  });
+
+  it("does not flash headings when the streaming equation stops on an operator", () => {
+    for (const tail of ["=", "=\n", "=\nb\n=", "-", "-\n"]) {
+      const markup = render("以及：\n\\[\na\n" + tail, true);
+      expect(markup).not.toMatch(/<h[12]\b|katex-error/);
+      expect(markup).toContain("以及：");
+    }
+  });
+
+  it.each([false, true])("retains real headings, quoted equations and lists (streaming=%s)", (streaming) => {
+    const input = "主标题\n===\n\n" + fluxBlock + "\n\n副标题\n---\n\n> " +
+      fluxBlock.replaceAll("\n", "\n> ") + "\n\n1. \\[\n   a\n   -\n   b\n   \\]\n\n收尾";
+    const markup = render(input, streaming);
+    expect(texAnnotations(markup)).toEqual([flux, flux, "a\n-\nb"]);
+    expect(markup.match(/<h[12]\b/g)).toHaveLength(2);
+    expect(markup).toContain("<blockquote");
+    expect(markup).toContain("<ol");
+    expect(markup).toContain("收尾");
+  });
+
+  it("protects a multiline equation in whole-document reference mode", () => {
+    const markup = render(fluxBlock + "\n\n[参考][r]\n\n[r]: https://example.com", false);
+    expect(texAnnotations(markup)).toEqual([flux]);
+    expect(markup).toContain('href="https://example.com/"');
+  });
+
   it.each(["x^2", String.raw`\text{cost }\$5`])("renders the native dollar fence while its closing marker is partial: %s", (tex) => {
     for (const closing of ["", "$", "$$"]) {
       const markup = render(`$$\n${tex}\n${closing}`, true);

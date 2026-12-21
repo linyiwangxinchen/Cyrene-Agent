@@ -16,6 +16,9 @@ describe("Work renderer performance replay", () => {
       .toEqual(["TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_END", "RUN_FINISHED"]);
     expect(events.at(-3)?.event.delta).toBe(answer);
     expect(events.at(-1)?.event).toMatchObject({ result: { status: "success" } });
-    if (dataset === "work-math") expect(answer).toContain("### 比较 \\[");
+    if (dataset === "work-math") {
+      expect(answer).toContain("### 比较 \\[");
+      expect(answer).toContain("\n=\n");
+    }
   });
 });

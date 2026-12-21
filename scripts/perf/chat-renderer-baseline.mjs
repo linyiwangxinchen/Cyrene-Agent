@@ -191,7 +191,7 @@ async function runCase(context, baseUrl, { dataset, count, scroll }, recordingNa
   const report = await doneHandle.jsonValue();
   const metricsAfter = toMetricMap(await cdp.send("Performance.getMetrics"));
   // 在采样结束后核对真实 DOM，避免把漏绘公式当作性能提升。
-  // work-math 每个示例有两个标题，每个标题两条公式，后跟一个代码块。
+  // 每个示例有两个标题，每个标题两条公式，正文中有一个多行公式和一个代码块。
   if (report?.ok && dataset === "work-math" && scroll === "bottom") {
     const result = await page.evaluate(() => {
       const list = document.querySelector(".cy-message-list");
@@ -200,14 +200,17 @@ async function runCase(context, baseUrl, { dataset, count, scroll }, recordingNa
       return {
         headings: headings.length,
         examples: answer?.querySelectorAll("pre").length ?? 0,
+        displays: answer?.querySelectorAll(".katex-display").length ?? 0,
+        errors: answer?.querySelectorAll("h1,.katex-error").length ?? 0,
         invalid: headings.filter(h => h.querySelectorAll(".katex").length !== 2
           || h.querySelector(".katex-error,.katex-display") || h.scrollWidth > h.clientWidth + 1).length,
         overflow: list ? list.scrollWidth - list.clientWidth : null,
       };
     });
-    if (!result.examples || result.headings !== result.examples * 2 || result.invalid || result.overflow > 1) {
+    if (!result.examples || result.headings !== result.examples * 2 || result.displays !== result.examples
+      || result.errors || result.invalid || result.overflow > 1) {
       await page.close();
-      throw new Error("Work 标题公式回放异常 " + JSON.stringify(result));
+      throw new Error("Work 标题或正文公式回放异常 " + JSON.stringify(result));
     }
     report.diagnostics.headingMath = result;
   }

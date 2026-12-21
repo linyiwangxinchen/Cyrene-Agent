@@ -107,6 +107,25 @@ describe("math-safe streaming completion", () => {
     }
   });
 
+  it("keeps operator lines out of headings while streaming and reuses the finished formula", () => {
+    const analyze = vi.spyOn(math, "getStreamingMathRanges");
+    try {
+      const options = createMessageRemendOptions();
+      const body = "\\[\na\n=\nb\n-\nc";
+      expect(remend(body, options)).toBe("\\[\na\n\\=\nb\n\\-\nc");
+      const frozen = body + "\n\\]\n\n";
+      expect(remend(frozen + "后来", options)).toBe(frozen + "后来");
+      analyze.mockClear();
+      for (const suffix of ["后来一", "后来一二", "后来一二三"]) {
+        expect(remend(frozen + suffix, options)).toBe(frozen + suffix);
+      }
+      expect(analyze).toHaveBeenCalled();
+      expect(analyze.mock.calls.every(([source]) => !source.includes("\\["))).toBe(true);
+    } finally {
+      analyze.mockRestore();
+    }
+  });
+
   it("reuses frozen block analysis rather than parsing the growing document", () => {
     const analyze = vi.spyOn(math, "getStreamingMathRanges");
     try {

@@ -8,7 +8,7 @@ import {
 } from "streamdown";
 import type { PluggableList, Plugin } from "unified";
 import React, { isValidElement, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
-import { messageMathPlugin, analyzeCompletedMarkdown } from "./streamdown-math";
+import { messageMathPlugin, analyzeCompletedMarkdown, parseMessageBlocks } from "./streamdown-math";
 import { renderLongCode } from "./long-code";
 import { createMessageRemendOptions } from "./streamdown-termination";
 import { useTranslation } from "../../../i18n";
@@ -418,6 +418,7 @@ export function StreamdownMessageContent({ content, streaming }: StreamdownMessa
       mode={useBlockMode ? "streaming" : "static"}
       isAnimating={streaming}
       parseIncompleteMarkdown={streaming}
+      parseMarkdownIntoBlocksFn={parseMessageBlocks}
       remend={remendOptions}
       plugins={messagePlugins}
       components={messageComponents}

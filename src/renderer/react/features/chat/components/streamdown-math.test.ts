@@ -3,7 +3,9 @@ import remarkParse from "remark-parse";
 import { defaultRemarkPlugins } from "streamdown";
 import { createMathPlugin } from "@streamdown/math";
 import { unified } from "unified";
-import { analyzeCompletedMarkdown, containsBackslashMath, findBackslashMath, messageMathPlugin } from "./streamdown-math";
+import {
+  analyzeCompletedMarkdown, containsBackslashMath, findBackslashMath, getStreamingMathRanges, messageMathPlugin, parseMessageBlocks,
+} from "./streamdown-math";
 
 const parser = unified().use(remarkParse).use([defaultRemarkPlugins.gfm, messageMathPlugin.remarkPlugin]);
 const nativeParser = unified().use(remarkParse).use([defaultRemarkPlugins.gfm, createMathPlugin({ singleDollarTextMath: true }).remarkPlugin]);
@@ -37,6 +39,47 @@ describe("completed Markdown references", () => {
 });
 
 describe("backslash math tokenizer", () => {
+
+  it.each(["\n", "\r\n", "\r"])("preserves original positions and repeated operator lines with %j", (eol) => {
+    const body = ["x", "  =  ", "z", "-", "x", "==", "y", "---", "w"].join("\n");
+    const equation = `\\[\n${body}\n\\]`;
+    const prefix = "文本与 🌊\n";
+    const source = (prefix + equation + " 其后").replaceAll("\n", eol);
+    const start = source.indexOf("\\[");
+    expect(mathValues(source)).toEqual([body]);
+    expect(containsBackslashMath(source)).toBe(true);
+    const { ranges } = getStreamingMathRanges(source);
+    expect(ranges.map(({ start, end }) => source.slice(start, end))).toEqual([equation.replaceAll("\n", eol)]);
+    expect(parseMessageBlocks(source).join("")).toBe(prefix + equation + " 其后");
+    expect(source.slice(0, start)).toBe(prefix.replaceAll("\n", eol));
+  });
+
+  it.each([
+    "```tex\n\\[\nx\n=\ny\n\\]\n```",
+    "~~~\n\\[\nx\n-\ny\n\\]\n~~~",
+    "    \\[\n    x\n    =\n    y\n    \\]",
+    "> - ```tex\n>   \\[\n>   x\n>   =\n>   y\n>   \\]\n>   ```",
+    "<pre>\n\\[\nx\n=\ny\n\\]\n</pre>",
+    "\\\\[\nx\n=\ny\n\\\\]",
+    "\\[\nx\n=\n\n结束\\]",
+    "\\[\nx\n=\n[link](https://example.org)\n\\]",
+    "\\[\nx\n=\n\\(y\\)\n\\]",
+    "\\[\nx\n=",
+    "前言\n===\n\n副标题\n---",
+  ])("leaves protected or ambiguous underlines alone: %s", (source) => {
+    expect(parser.parse(source)).toEqual(nativeParser.parse(source));
+    expect(containsBackslashMath(source)).toBe(false);
+  });
+
+  it("keeps boundaries outside a formula, including a following Setext title", () => {
+    const equation = "\\[\na\n=\nb\n\\]";
+    const input = `前言\n\n${equation}\n\n标题\n===\n\n收尾`;
+    const blocks = parseMessageBlocks(input);
+    expect(blocks.join("")).toBe(input);
+    expect(blocks.filter(block => block.includes("\\["))).toEqual([equation + "\n\n"]);
+    expect(parser.parse(input).children.map(n => n.type)).toEqual(["paragraph", "paragraph", "heading", "paragraph"]);
+    expect(mathValues(input)).toEqual(["a\n=\nb"]);
+  });
 
   it("keeps backslash math in ATX and Setext headings, without interpreting code or links", () => {
     expect(mathValues(String.raw`## 比较 \[x^2\] 与 \(y\)`)).toEqual(["x^2", "y"]);

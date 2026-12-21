@@ -1,6 +1,5 @@
 import remend, { type RemendOptions } from "remend";
-import { parseMarkdownIntoBlocks } from "streamdown";
-import { getStreamingMathRanges, type StreamingMathRange } from "./streamdown-math";
+import { getStreamingMathRanges, parseMessageBlocks, type StreamingMathRange } from "./streamdown-math";
 
 // 外层只负责调用下面的完整原生补全，避免重复运行处理器或在恢复标记前提前返回。
 const delegatedCompletion: RemendOptions = {
@@ -23,7 +22,7 @@ export function createMessageRemendOptions(): RemendOptions {
           return remend(input);
         }
         const text = input.replace(/\r\n?/g, "\n");
-        const split = parseMarkdownIntoBlocks(text);
+        const split = parseMessageBlocks(text);
         // 分块器可能合并重复定义；坐标必须对应完整原文，否则退回可增量缓存的单块。
         const blocks = split.join("") === text ? split : [text];
         const next = blocks.map((source, index) => {
@@ -64,7 +63,10 @@ export function createMessageRemendOptions(): RemendOptions {
         for (const range of ranges) {
           if (range.end <= cursor) continue;
           masked += text.slice(cursor, Math.max(cursor, range.start));
-          masked += mask(text.slice(Math.max(cursor, range.start), range.end), range.nativeDollar);
+          const source = text.slice(Math.max(cursor, range.start), range.end);
+          // 尚未收到闭合符时，先让独立运算符以普通文本显示，下一帧仍从原文重新补全。
+          const preview = range.pending ? source.replace(/^([ \t>]*)(=+|-+)(?=[ \t]*$)/gm, "$1\\$2") : source;
+          masked += mask(preview, range.nativeDollar);
           cursor = range.end;
         }
         masked += text.slice(cursor);

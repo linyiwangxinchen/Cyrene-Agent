@@ -286,7 +286,8 @@ function buildStreamTarget(dataset: PerfDataset, rand: () => number, minLength: 
       parts.push([
         `## ${round + 1}. 误差 $e_n$ 和 \\(\\alpha_{n+1}\\) 的关系`,
         String.raw`当 $0 < q < 1$ 时，误差满足 $e_{n+1} \le q e_n$，由此得到`,
-        String.raw`\[\sum_{k=0}^n q^k=\frac{1-q^{n+1}}{1-q}\]`,
+        // 单独一行的等号容易被 Markdown 误判为 Setext 标题。
+        ["\\[", String.raw`\sum_{k=0}^n q^k`, "=", String.raw`\frac{1-q^{n+1}}{1-q}`, "\\]"].join("\n"),
         String.raw`### 比较 \[\frac{\partial f}{\partial x}\] 和 $$\nabla f$$`,
         "代入初始条件后，下面的计算会给出误差的上界。",
         "```ts\nconst bound = (q: number, n: number) => q ** n;\n```",
