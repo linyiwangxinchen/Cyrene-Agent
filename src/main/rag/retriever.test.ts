@@ -30,6 +30,32 @@ afterEach(() => {
 });
 
 describe("HybridRetriever", () => {
+  it("reuses the deduplication embedding for writes and preserves source boundaries", async () => {
+    const store = createStore();
+    const embed = vi.fn(provider.embed);
+    const model = { ...provider, embed };
+    const first = await store.add("alpha", "chat_history", model);
+    const second = await store.add("beta", "chat_history", model);
+    const duplicate = await store.add("beta again", "chat_history", model);
+    const separate = await store.add("beta", "user_memory", model);
+    expect(embed.mock.calls).toEqual([["alpha"], ["beta"], ["beta again"], ["beta"]]);
+    expect(duplicate).toBe(second);
+    expect(duplicate.weight).toBeGreaterThan(1);
+    expect(separate).not.toBe(second);
+    expect(first.embedding).toEqual([1, 0]);
+    expect(second.embedding).toEqual([0, 1]);
+    expect(store.stats.total).toBe(3);
+    await store.flush(true);
+  });
+
+  it("deduplicates concurrent writes when both inferences start on an empty store", async () => {
+    const store = createStore();
+    const added = await Promise.all(["alpha", "another"].map(text => store.add(text, "chat_history", provider)));
+    expect(added[0]).toBe(added[1]);
+    expect(store.stats.total).toBe(1);
+    await store.flush(true);
+  });
+
   it("embeds entries in bounded batches", async () => {
     const store = createStore();
     const embedBatch = vi.fn(async (texts: string[]) => texts.map(() => [1, 0]));

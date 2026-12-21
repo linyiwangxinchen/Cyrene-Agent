@@ -1,5 +1,5 @@
 import { checkEmbeddingModelInstalled, getModelInstallStatusDetail } from "./model-status";
-import { loadLocalTransformerPipeline } from "./local-transformer-pipeline";
+import { loadLocalTransformerPipeline, type LocalModelPipeline } from "./local-transformer-pipeline";
 
 // ── 错误类型 ──
 export class EmbeddingDimensionMismatchError extends Error {
@@ -74,12 +74,13 @@ const DEFAULT_MODEL_KEY = "bgem3";
 
 // ── 本地 Pipeline ──
 // bge-m3 是唯一的 embedding 模型，同时服务于 RAG 记忆/文档检索和场景识别
-const localPipelines: Map<string, any> = new Map();
-const localPipelineLoads: Map<string, Promise<any>> = new Map();
+const localPipelines = new Map<string, LocalModelPipeline>();
+const localPipelineLoads = new Map<string, Promise<LocalModelPipeline>>();
+let pipelineGeneration = 0;
 let currentModelKey: string = DEFAULT_MODEL_KEY;
 let localPipelineInitCount = 0;
 
-async function getLocalPipeline(modelKey?: string): Promise<any> {
+async function getLocalPipeline(modelKey?: string): Promise<LocalModelPipeline> {
   const key = modelKey || currentModelKey;
   const config = LOCAL_MODELS[key];
   if (!config) throw new Error("Unknown embedding model: " + key);
@@ -89,11 +90,16 @@ async function getLocalPipeline(modelKey?: string): Promise<any> {
   const loading = localPipelineLoads.get(key);
   if (loading) return loading;
 
+  const generation = pipelineGeneration;
   const load = (async () => {
     localPipelineInitCount += 1;
     const modelDir = getModelInstallStatusDetail("embedding", key).matchedAt;
     if (!modelDir) throw new Error(`Local embedding model "${key}" is not installed`);
     const pipe = await loadLocalTransformerPipeline("feature-extraction", modelDir);
+    if (generation !== pipelineGeneration) {
+      await pipe.dispose();
+      throw new Error("向量模型已停用");
+    }
     localPipelines.set(key, pipe);
     return pipe;
   })();
@@ -101,7 +107,7 @@ async function getLocalPipeline(modelKey?: string): Promise<any> {
   try {
     return await load;
   } finally {
-    localPipelineLoads.delete(key);
+    if (localPipelineLoads.get(key) === load) localPipelineLoads.delete(key);
   }
 }
 
@@ -134,18 +140,18 @@ export function createLocalEmbeddingProvider(modelKey?: string): EmbeddingProvid
 
     async embed(text: string): Promise<number[]> {
       const pipe = await getLocalPipeline(key);
-      const result: any = await pipe(text, { pooling: "mean", normalize: true });
-      return validate(result.data as Float32Array);
+      const result = await pipe.run({ texts: text });
+      return validate(result.data);
     },
 
     async embedBatch(texts: string[]): Promise<number[][]> {
       if (texts.length === 0) return [];
       const pipe = await getLocalPipeline(key);
       // 真批量：数组一次进 pipeline（张量级并行），实测比逐条 await 快约 1.2~1.4 倍
-      const result: any = await pipe(texts, { pooling: "mean", normalize: true });
+      const result = await pipe.run({ texts });
       // 池化归一化后输出形状为 [批数, 维度]，按行切回逐条向量
-      const shape: number[] = result.dims;
-      const data = result.data as Float32Array;
+      const shape = result.dims;
+      const data = result.data;
       if (shape.length !== 2 || shape[0] !== texts.length) {
         throw new Error(
           `Unexpected batch embedding output shape ${JSON.stringify(shape)} for ${texts.length} inputs`
@@ -387,21 +393,28 @@ export function getCurrentModelDims(): number {
   return config ? config.dims : 1024;
 }
 
+function releaseLocalPipelines(): void {
+  pipelineGeneration++;
+  for (const pipe of localPipelines.values()) {
+    void pipe.dispose().catch(error => console.warn("[Embedding] model disposal failed:", error));
+  }
+  localPipelines.clear();
+  localPipelineLoads.clear();
+}
+
 export function switchEmbeddingModel(modelKey: string): void {
   if (modelKey !== "bgem3") {
     console.warn(`[Embedding] ignoring model switch to "${modelKey}" — bge-m3 is the only supported model`);
     return;
   }
   cachedProvider = null;
-  localPipelines.delete(currentModelKey);
-  localPipelineLoads.delete(currentModelKey);
+  releaseLocalPipelines();
   currentModelKey = modelKey;
 }
 
 export function resetEmbeddingProvider(): void {
   cachedProvider = null;
-  localPipelines.clear();
-  localPipelineLoads.clear();
+  releaseLocalPipelines();
   currentModelKey = DEFAULT_MODEL_KEY;
   localPipelineInitCount = 0;
 }

@@ -22,6 +22,17 @@ assert.equal(execFileSync(launcher, ['--node', '-p', 'process.env.PATH.split(":"
 assert.match(execFileSync(launcher, ['--node', '-e', 'const p=require("node:child_process").spawnSync("npx",["--version"],{encoding:"utf8"});if(p.error)throw p.error;process.stdout.write(p.stdout);process.exit(p.status??1)'], { encoding: 'utf8' }).trim(), /^\d+\.\d+\.\d+$/);
 // The Transformers.js import loads the packaged sharp and Linux ONNX native bindings.
 execFileSync(launcher, ['--node', '--input-type=module', '-e', 'await import("@xenova/transformers")'], { cwd: root, timeout: 30_000 });
+// Exercise the bundled worker with the server's Node runtime, without a model download.
+assert.equal(execFileSync(launcher, ['--node', '-e', `
+  const { Worker } = require('node:worker_threads');
+  const worker = new Worker('./dist/headless/local-transformer-worker.js', { execArgv: [] });
+  worker.once('message', result => {
+    require('node:assert/strict').deepEqual([result.empty, result.error], [true, undefined]);
+    process.stdout.write('worker-ready');
+    void worker.terminate();
+  });
+  worker.postMessage({ op: 'dispose', id: 0 });
+`], { cwd: root, encoding: 'utf8', timeout: 30_000 }), 'worker-ready');
 assert.ok(root.includes(' '), 'Acceptance must exercise an installation path containing spaces');
 const require = createRequire(path.join(root, 'package.json'));
 const WebSocket = require('ws');

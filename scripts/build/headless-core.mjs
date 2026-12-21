@@ -15,6 +15,7 @@ await build({ entryPoints: [path.join(root, 'src/main/knowledge-base/knowledge-i
 // The bundled database client resolves its worker beside core.cjs. Ship the
 // compiled worker so production releases do not need TypeScript or esbuild.
 await build({ entryPoints: [path.join(root, 'src/main/storage/conversation-database-worker.ts')], outfile: path.join(root, 'dist/headless/conversation-database-worker.js'), bundle: true, platform: 'node', target: 'node24', format: 'cjs', packages: 'external' });
+await build({ entryPoints: [path.join(root, 'src/main/rag/local-transformer-worker.ts')], outfile: path.join(root, 'dist/headless/local-transformer-worker.js'), bundle: true, platform: 'node', target: 'node24', format: 'cjs', packages: 'external' });
 await cp(path.join(root, 'src/main/plugin-panel'), path.join(root, 'dist/plugin-panel'), { recursive: true });
 await stageBundledPlugins(path.join(root, 'dist/plugins'));
 // The unbundled HTTP server reaches shared adapters and model helpers too.

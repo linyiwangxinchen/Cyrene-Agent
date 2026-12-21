@@ -305,8 +305,9 @@ export class JsonVectorStore {
   ): Promise<MemoryEntry> {
     this.validateDimensionsForProvider(provider);
 
-    // 去重检查
-    const existing = await this.search(text, source, provider, 1, 0.95);
+    // 查重与写入使用同一个向量，避免为一条长回复执行两次本地推理。
+    const embedding = await provider.embed(text);
+    const existing = this.searchByVector(embedding, source, 1, 0.95);
     if (existing.length > 0) {
       // 更新权重和时间
       existing[0].entry.weight = Math.min(existing[0].entry.weight + 0.1, 5.0);
@@ -315,7 +316,6 @@ export class JsonVectorStore {
       return existing[0].entry;
     }
 
-    const embedding = await provider.embed(text);
     // 首次成功写入后记录索引元数据
     this.ensureIndexMeta(provider, embedding.length);
     const entry: MemoryEntry = {
@@ -412,8 +412,16 @@ export class JsonVectorStore {
 
     this.validateDimensionsForProvider(embeddingProvider);
 
-    const queryEmbedding = await embeddingProvider.embed(query);
+    return this.searchByVector(await embeddingProvider.embed(query), source, topK, minScore, options);
+  }
 
+  private searchByVector(
+    queryEmbedding: number[],
+    source: string | undefined,
+    topK: number,
+    minScore: number,
+    options: VectorSearchOptions = {},
+  ): SearchResult[] {
     const now = Date.now();
     const results: SearchResult[] = [];
     const allowedEntryIds = options.allowedEntryIds ? new Set(options.allowedEntryIds) : null;

@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { setMemoryMode } from "../memory/memory-mode";
+import { classifyPairs } from "./local-transformer-runtime";
 import {
   getReranker, getRerankerInstallStatus, getRerankerMode, getRerankerRuntimeStatus,
   initReranker, isRerankerReady, resetReranker,
@@ -21,11 +22,16 @@ function logits(...values: number[]) {
 
 function makePipeline() {
   const inputs = { input_ids: "paired fixture" };
-  return {
+  const pipeline = {
     inputs,
     tokenizer: vi.fn(() => inputs),
     model: vi.fn<() => Promise<ReturnType<typeof logits>>>().mockResolvedValue(logits(0)),
     dispose: vi.fn(async () => undefined),
+  };
+  return {
+    ...pipeline,
+    run: ({ query, documents }: { query: string; documents: string[] }) =>
+      classifyPairs(pipeline as unknown as Parameters<typeof classifyPairs>[0], query, documents),
   };
 }
 

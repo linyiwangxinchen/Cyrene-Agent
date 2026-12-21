@@ -7,7 +7,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const ARTIFACTS = ['dist', 'node_modules'];
-const ENTRY_FILES = ['dist/server/server/index.js', 'dist/headless/core.cjs', 'dist/headless/conversation-database-worker.js', 'dist/renderer/web/index.html'];
+const ENTRY_FILES = ['dist/server/server/index.js', 'dist/headless/core.cjs', 'dist/headless/conversation-database-worker.js', 'dist/headless/local-transformer-worker.js', 'dist/renderer/web/index.html'];
 const TERMINAL = new Set(['complete', 'rolled_back', 'prepare_failed']);
 const exists = async file => fs.lstat(file).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
 const inside = (parent, child) => { const relative = path.relative(parent, child); return relative !== '' && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative); };

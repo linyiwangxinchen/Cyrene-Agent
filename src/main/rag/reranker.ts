@@ -1,8 +1,7 @@
-import type { TextClassificationPipeline } from "@xenova/transformers";
 import { open } from "node:fs/promises";
 import path from "node:path";
 import { getMemoryModeVersion, isVectorMemoryEnabled } from "../memory/memory-mode";
-import { loadLocalTransformerPipeline } from "./local-transformer-pipeline";
+import { loadLocalTransformerPipeline, type LocalModelPipeline } from "./local-transformer-pipeline";
 import { getModelInstallStatusDetail } from "./model-status";
 
 export interface RerankerProvider {
@@ -12,13 +11,12 @@ export interface RerankerProvider {
 
 export type RerankerRuntimeStatus = "disabled" | "missingModel" | "loading" | "ready" | "loadFailed";
 
-type RerankerPipeline = Pick<TextClassificationPipeline, "tokenizer" | "model" | "dispose">;
 interface LoadedReranker {
   provider: RerankerProvider;
   retire(): void;
 }
 
-function createReranker(pipeline: RerankerPipeline, isCurrent: () => boolean): LoadedReranker {
+function createReranker(pipeline: LocalModelPipeline, isCurrent: () => boolean): LoadedReranker {
   let retired = false;
   let active = 0;
 
@@ -36,16 +34,11 @@ function createReranker(pipeline: RerankerPipeline, isCurrent: () => boolean): L
         if (retired || !isCurrent()) throw new Error("重排模型已停用");
         active += 1;
         try {
-          // The text classification pipeline neither takes text_pair nor uses
-          // sigmoid for the single logit returned by BGE.
-          const inputs = pipeline.tokenizer(documents.map(() => query), {
-            text_pair: documents, padding: true, truncation: true,
-          });
-          const { logits } = await pipeline.model(inputs);
+          const logits = await pipeline.run({ query, documents });
           if (retired || !isCurrent()) throw new Error("重排模型已停用");
           if (logits?.dims.length !== 2 || logits.dims[0] !== documents.length || logits.dims[1] !== 1
             || logits.data.length !== documents.length) throw new Error("重排模型没有为每个句对返回一个分数");
-          const scores = Array.from(logits.data as Float32Array);
+          const scores = Array.from(logits.data);
           if (scores.some(score => !Number.isFinite(score))) throw new Error("重排模型返回了非有限分数");
           return documents.map((text, index) => ({ text, score: 1 / (1 + Math.exp(-scores[index])) }))
             .sort((first, second) => second.score - first.score);
@@ -81,7 +74,7 @@ async function loadAndVerify(modelDirectory: string, isCurrent: () => boolean): 
     await weights.close();
   }
   if (!isCurrent()) throw new Error("重排模型已停用");
-  const pipeline: RerankerPipeline = await loadLocalTransformerPipeline("text-classification", modelDirectory);
+  const pipeline = await loadLocalTransformerPipeline("text-classification", modelDirectory);
   const reranker = createReranker(pipeline, isCurrent);
   try {
     await reranker.provider.rerank("哪颗星球被称为红色星球？", ["火星是太阳系的一颗行星。"]);

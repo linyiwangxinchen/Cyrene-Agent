@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { manageLinuxUpdate, parseSystemdEnvironment, parseSystemdWorkingDirectory, run } from '../deployment/update-linux.mjs';
 
-const entries = ['dist/server/server/index.js', 'dist/headless/core.cjs', 'dist/headless/conversation-database-worker.js', 'dist/renderer/web/index.html'];
+const entries = ['dist/server/server/index.js', 'dist/headless/core.cjs', 'dist/headless/conversation-database-worker.js', 'dist/headless/local-transformer-worker.js', 'dist/renderer/web/index.html'];
 const write = async (file, content) => { await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, content); };
 const read = file => fs.readFile(file, 'utf8');
 const present = file => fs.stat(file).then(() => true, () => false);
