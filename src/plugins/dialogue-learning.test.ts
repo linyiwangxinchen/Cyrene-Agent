@@ -25,6 +25,14 @@ function setup(forum:PluginExpressionEvidence[]=[taste], videos:PluginExpression
   return {registry,list};
 }
 describe("跨场景对话学习",()=>{
+  it("中性标签也不能让打趣绕过当下的语气和拒绝", async()=>{
+    const play = {...taste, lesson:{...taste.lesson!,move:"假装选错一项来打趣，再说自己的偏好"}};
+    const {registry}=setup([play],[]);
+    expect(await registry.build(chat)).toBe("");
+    expect(await registry.build({...chat,userText:"哈哈，"+chat.userText})).toContain("假装选错");
+    expect(await registry.build({...chat,userText:"哈哈，我没在开玩笑，"+chat.userText})).toBe("");
+    expect(await registry.build({...chat,userText:"哈哈，今天好累，"+chat.userText})).toBe("");
+  });
   it("从点菜和乐队的问答中迁移接话方式，不复述原句、话题或人名",async()=>{
     const {registry}=setup();
     const prompt=await registry.build(chat);

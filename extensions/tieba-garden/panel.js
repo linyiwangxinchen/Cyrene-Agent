@@ -367,12 +367,20 @@
   function sampleEntry(sample) {
     const card = h("article", "sample");
     card.append(h("h3", "quote", "「" + sample.quote + "」"), h("p", "", sample.scene));
-    if (sample.lesson) {
+    const reading = sample.reading;
+    if (reading) {
+      card.append(h("p", "meta", reading.use === "transfer" ? "可借鉴接法" : reading.use === "local" ? "只在原帖理解" : "还拿不准，暂不模仿"));
+      if (reading.tone) card.append(h("p", "", "听到的语气　「" + reading.signal + "」" + reading.tone));
+      if (reading.meme) card.append(h("p", "", "可能的梗　" + reading.meme));
+      if (reading.alternative) card.append(h("p", "muted", "另一种读法　" + reading.alternative));
+      if (Number.isInteger(reading.contrastTurn)) card.append(h("p", "meta", "对照了同一段上文的另一条回应"));
+    }
+    if (sample.lesson && (!reading || reading.use === "transfer")) {
       card.append(h("p", "meta", sample.lesson.relation === "floor_reply" ? "楼中楼对话" : "回应一楼"),
         h("p", "", "对方在说什么　" + sample.lesson.occasion),
         h("p", "", "可以学的接法　" + sample.lesson.move),
         h("p", "muted", "先别这样接　" + sample.lesson.avoid));
-    } else if (sample.delivery) card.append(h("p", "muted", sample.delivery));
+    } else if (!reading && sample.delivery) card.append(h("p", "muted", sample.delivery));
     card.append(h("p", "meta", [sample.bar ? barLabel(sample.bar) : "", localTime(sample.at)].filter(Boolean).join(" · ")));
     rowActions(card, sourceLink(sample.source, "查看出处"), busyButton("忘记", () => {
       pendingForget = sample.id;

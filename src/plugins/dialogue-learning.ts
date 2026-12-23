@@ -64,7 +64,7 @@ function rhythm(text: string) {
 }
 
 const stopStyle = /别再|别学|不要模仿|别开玩笑|别这么|别这样|好尬|很尬|太油|说人话|别贫|好好说|严肃点|别演|好做作|太做作|少来这套|不想玩梗|正常说|别总是/u;
-const noTransfer = /(?:生病|求助|就医|病危|报警|自杀|自残|丧亲|住院|去世|分手|我哭|难过|伤心|焦虑|认真回答|正经点|只想倾诉|别安慰|没心情|说正事|写代码|写个脚本|查一下|排查|报错|翻译成|只输出|请列出|请解释|文件路径)|\x60{3}|https?:\/\//iu;
+const noTransfer = /(?:别玩梗|别接梗|没在开玩笑|认真的|没开玩笑|不是玩笑|别打趣|别阴阳|别调侃|生病|求助|就医|病危|报警|自杀|自残|丧亲|住院|去世|分手|我哭|难过|伤心|焦虑|认真回答|正经点|只想倾诉|别安慰|没心情|说正事|写代码|写个脚本|查一下|排查|报错|翻译成|只输出|请列出|请解释|文件路径)|\x60{3}|https?:\/\//iu;
 export function pauseDialogueLearning(userText: string, history: DialogueHistory = []) {
   if (stopStyle.test(userText) || noTransfer.test(userText)) return true;
   if (/可以.{0,3}(?:玩梗|逗我|开玩笑)|不介意了|没事了/u.test(userText)) return false;
@@ -85,7 +85,7 @@ export function learnDialogue<T extends Observation>(
   const answering = previous && asks(previous.assistant) && !asks(userText) && userText.length < 24;
   // Resolve elliptical follow-ups only within this conversation. No previous
   // message content is handed to a plugin, cached, or written into the hint.
-  const implied = previous && (answering || /^(那你呢|你呢|你觉得呢|是啊|对呀|就它|这个呢|行呀|继续|嗯)[呀啊呢吧，。！？?~～]*$/u.test(userText))
+  const implied = previous && !current.length && (answering || /^(那你呢|你呢|你觉得呢|是啊|对呀|就它|这个呢|行呀|继续|嗯)[呀啊呢吧，。！？?~～]*$/u.test(userText))
     ? classify(previous.user + "\n" + previous.assistant) : [];
   const wants = new Set([...current, ...implied]);
   const priorShapes = prior.map(row => rhythm(row.assistant));
@@ -100,11 +100,13 @@ export function learnDialogue<T extends Observation>(
     const intents = classify(occasion);
     const shared = intents.filter(key => wants.has(key));
     if (intents.length && !shared.length) return [];
-    if ((intents.includes("play") || item.strategy === "playful") && !wants.has("play")) return [];
+    if ((intents.includes("play") || item.strategy === "playful" || /开玩笑|接梗|反话|调侃|打趣|装傻|阴阳|讽刺/u.test(move))
+      && (!wants.has("play") || wants.has("burden"))) return [];
     if (intents.includes("affinity") && !wants.has("affinity")) return [];
     if (wants.has("leave") && !intents.includes("leave")) return [];
     if (wants.has("burden") && !intents.includes("burden")) return [];
     if (classify(avoid).some(key => wants.has(key) && !shared.includes(key))) return [];
+    if (/(?:揶揄|嘲笑|羞辱|挖苦|攻击对方|讥讽)/u.test(move)) return [];
     if (prior.some(row => normalized(row.assistant).includes(item.normalized))) return [];
     const response = rhythm(item.quote);
     const reception = feedback(item.quote,shared);

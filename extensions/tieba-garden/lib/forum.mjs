@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { dialogueWindow } from "./reading-dialogue.mjs";
 import { createAuthenticatedReader, floorsFromHtml, mobileRepliesFromHtml, mobileReplyPagePath, publicPage, repliesFromMobilePage, threadId, threadTitle, threadsFromHtml, TiebaPageError, TIEBA } from "./public-pages.mjs";
 import { legacyTiebaExpressionId, tiebaExpressionFingerprint, writeReadingNote } from "./notes.mjs";
 import { submitThreadReply } from "./post-reply.mjs";
@@ -202,8 +203,9 @@ export function createForum(ctx, { page, postReply = submitThreadReply, now = Da
           const reference = exactRead && (!previousExact || sameLocation && sample.origin.version !== existing.origin.version)
             ? { quote: sample.quote, source: sample.source, origin: sample.origin } : {};
           const lesson = sameLocation || reference.origin ? sample.lesson : undefined;
-          if (expressionsOnly || reference.origin || lesson || !existing.style && sample.style) samples.set(existing.id, { ...existing, ...reference,
-            ...(lesson || reference.origin ? { lesson } : {}),
+          if (sample.reading || expressionsOnly || reference.origin || lesson || !existing.style && sample.style) samples.set(existing.id, { ...existing, ...reference,
+            ...(lesson || reference.origin || sample.reading ? { lesson } : {}),
+            ...(reference.origin || sameLocation && sample.reading ? { reading: sample.reading } : {}),
             ...(expressionsOnly ? { scene: sample.scene, delivery: sample.delivery ?? existing.delivery, cue: sample.cue ?? existing.cue,
               style: sample.style ?? existing.style } : { style: existing.style ?? sample.style }) });
           acceptedIds.push(existing.id);
@@ -305,13 +307,7 @@ export function createForum(ctx, { page, postReply = submitThreadReply, now = Da
         (floor.reply && currentPosts.has(floor.post) && !refreshedReplies.has(floor.post)
           && !currentReplies.some(reply => sameReply(reply, floor)))));
     }
-    let remaining = 12_000;
-    floors = floors.flatMap(floor => {
-      if (remaining <= 0) return [];
-      const body = floor.body.slice(0, remaining);
-      remaining -= body.length;
-      return [{ ...floor, body }];
-    });
+    floors = dialogueWindow(floors);
     const reading = {
       tid, url: readingUrl(tid, pageNumber), title: title || old?.title || "帖子 " + tid,
       bar, at: now(), floors, imported: Boolean(imported), replyStatus, limited,

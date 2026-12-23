@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 
-const REVISION = 2;
+const REVISION = 3;
 export function createHistoryLearning({ ctx, readings, samples, analyze, enabled, busy, now, paceMs = 500 }) {
   let controller;
   let promise;

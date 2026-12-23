@@ -3,6 +3,35 @@ import test from "node:test";
 import { cancellableModelText, parseModelJson } from "../lib/model-json.mjs";
 import { writeReadingNote, tiebaExpressionEvidence } from "../lib/notes.mjs";
 import { chooseVisitBars } from "../lib/visit-interests.mjs";
+import { dialogueWindow } from "../lib/reading-dialogue.mjs";
+
+test("长帖保留后排的声音，能区分玩笑、圈内梗和有争议的理解", async () => {
+  const large = Array.from({length:80}, (_,i) => ({post:String(i), body:"甲".repeat(740)}));
+  const window = dialogueWindow(large);
+  assert.equal(window[0].post, "0");
+  assert.equal(window.at(-1).post, "79");
+  assert.ok(window.reduce((n,f)=>n+f.body.length,0) <= 12000);
+  const lead = "这两件你更喜欢哪件？";
+  const replies = ["我站左边，口袋够大", "好好好，又轮到我了", "右边可以装下全世界", "都行啊真的"];
+  const floors = [{post:"1",body:lead,origin:"forum_public"}, ...replies.map((body,i)=>({
+    post:"1", reply:true, replyId:String(10+i), body, origin:"forum_public",
+  }))];
+  const rows = replies.map((quote,i)=>({turn:i+1,quote,scene:"两件衣服的选择",
+    lesson:{lead,occasion:"想听对方的偏好",move:"把自己的偏心落在一个具体用途上",avoid:"认真询问尺寸时不合适"},
+    reading:{signal:quote.slice(0,2),tone:"用一件小事说偏好",alternative:"也可能在回应前面那个人",
+      use:"transfer",contrast:{turn:i===1?1:2,quote:replies[i===1?0:1]}}}));
+  rows[1].reading.use="uncertain";
+  rows[2].reading.meme="拿容量故意夸张";
+  rows[3].reading.contrast.quote="杜撰的回应";
+  const llm={generateText: async messages=>{
+    assert.equal(JSON.parse(messages[1].content).floors[4].parentTurn,0);
+    return JSON.stringify({summary:"有人先想到了口袋",evidence:[replies[0]],expressions:rows});
+  }};
+  const {samples}=await writeReadingNote(llm,{tid:"9",floors},true,new AbortController().signal,42);
+  assert.deepEqual(samples.map(s=>s.reading.use),["transfer","uncertain","local","uncertain"]);
+  assert.deepEqual(tiebaExpressionEvidence(samples,10).map(s=>s.quote),[replies[0]]);
+  assert.ok(!JSON.stringify(tiebaExpressionEvidence(samples,10)).includes(lead));
+});
 
 const reading = { tid: "42", title: "读书", bar: "读书", floors: [
   { post: "123", body: "慢慢来，读完这本再看看。", page: 1, origin: "forum_public" },
