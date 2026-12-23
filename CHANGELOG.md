@@ -5,6 +5,19 @@ Cyrene-Agent 的版本变更记录。格式参考 [Keep a Changelog](https://kee
 
 > 本文件由 `pnpm run release` 生成，请勿手工编辑；需要调整措辞请改写对应的提交信息。
 
+## [2.0.6](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v2.0.5...v2.0.6) (2026-12-24)
+
+### 新增
+
+* **视频:** 分开记录字幕依据和私聊分享时的感受 ([89275cf](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/89275cf3663f83e8fa4a08c4b69f21674dd5e500))
+* **贴吧:** 对照语境和不同回应学习表达分寸 ([565185d](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/565185d62795940f6aee9651c0e0c01a2dd1e4ad))
+
+### 修复
+
+* **记忆:** 按用户原话解析追问和话题更正 ([9ca7573](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/9ca7573a6cd14384bc398d15b296567e6b51ab7f))
+* **聊天:** 保留用户消息中手动输入的换行 ([241f96b](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/241f96bd9879edff23ae0ea6425735bf64396b9b))
+* **任务协作:** 定位活动任务并按具体运行订阅跨端通知 ([5147c75](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/5147c75d4e779a3cfe5b3d3d24248fd266936d24))
+
 ## [2.0.5](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v2.0.4...v2.0.5) (2026-12-21)
 
 ### 修复
