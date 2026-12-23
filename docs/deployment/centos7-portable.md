@@ -2,7 +2,7 @@
 
 项目使用 Node.js 24，不能直接把 Ubuntu 上的官方 Node 二进制放到 CentOS 7 的系统 glibc 2.17 下运行。此打包方式使用静态启动器和包内独立动态库，为 Node、原生依赖与 Chromium 设置专用 ELF interpreter/RPATH；不会替换系统 glibc，也不会全局设置 `LD_LIBRARY_PATH`。
 
-已有预编译包时，请直接参阅 [Windows、Ubuntu 与 CentOS 7.9 的下载和安装步骤](../releases/2026-12-21-v2.0.5.md)。
+已有预编译包时，请直接参阅 [Windows、Ubuntu 与 CentOS 7.9 的下载和安装步骤](../releases/2026-12-24-v2.0.6.md)。
 
 ## 构建
 
