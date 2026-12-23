@@ -11,12 +11,15 @@ Cyrene-Agent 的版本变更记录。格式参考 [Keep a Changelog](https://kee
 
 * **视频:** 分开记录字幕依据和私聊分享时的感受 ([89275cf](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/89275cf3663f83e8fa4a08c4b69f21674dd5e500))
 * **贴吧:** 对照语境和不同回应学习表达分寸 ([565185d](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/565185d62795940f6aee9651c0e0c01a2dd1e4ad))
+* **执行进度:** 保存任务结束时的检查状态并在重开会话后展示 ([3fbd985](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/3fbd9856610c3c19c3ab887f7096aa640d979309))
 
 ### 修复
 
 * **记忆:** 按用户原话解析追问和话题更正 ([9ca7573](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/9ca7573a6cd14384bc398d15b296567e6b51ab7f))
 * **聊天:** 保留用户消息中手动输入的换行 ([241f96b](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/241f96bd9879edff23ae0ea6425735bf64396b9b))
+* **任务调度:** 在用户插话后拦住旧计划中尚未派发的操作 ([7e28d80](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/7e28d80a973eba7f498919a4f35fb91a8a39bb58))
 * **任务协作:** 定位活动任务并按具体运行订阅跨端通知 ([5147c75](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/5147c75d4e779a3cfe5b3d3d24248fd266936d24))
+* **私聊记忆:** 按说话人的更正和话题边界检索历史 ([e82e777](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/e82e7773a744e19352ae9525c1e636de7cd9b1ff))
 
 ## [2.0.5](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v2.0.4...v2.0.5) (2026-12-21)
 
