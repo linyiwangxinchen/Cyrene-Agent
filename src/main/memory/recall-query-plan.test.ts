@@ -1,10 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { buildRecallQueryPlan, tokenizeRecallText, validateRecallEventDate } from "./recall-query-plan";
+import { buildRecallQueryPlan, recallTopicHint, tokenizeRecallText, validateRecallEventDate } from "./recall-query-plan";
 import { createRecallScorer, presentRecallDetail, recallAlreadyVisible, selectRecallByTopic, validMemoryGist } from "./recall-presentation";
 
 const now = Date.parse("2026-11-26T16:05:00Z");
 
 describe("local recall plan and presentation", () => {
+  it("grounds short continuations in the last usable user turn, respecting corrections and topic changes", () => {
+    const topicHint = recallTopicHint("后来呢？", ["去看海", "不是青岛，是烟台", "嗯嗯。"]);
+    expect(topicHint).toBe("烟台");
+    expect(buildRecallQueryPlan({query:"后来呢？",topicHint,now}).clauses).toEqual(["后来呢","烟台"]);
+    for (const stop of ["换个话题", "别再提那件事", "https://example.test/", "看这个 C:\\private"]) {
+      expect(recallTopicHint("那件事呢？", ["旧话题", stop])).toBeUndefined();
+    }
+    expect(recallTopicHint("忘掉那个吧",["旧话题"])).toBeUndefined();
+    expect(recallTopicHint("今天吃面",["旧话题"])).toBeUndefined();
+  });
   it("handles explicit conversation dates on either side of local midnight and DST", () => {
     const plan = buildRecallQueryPlan({ query: "昨天我们聊了什么？", now, timeZone: "Asia/Shanghai" });
     expect(plan).toMatchObject({

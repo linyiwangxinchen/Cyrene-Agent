@@ -117,6 +117,24 @@ export function tokenizeRecallText(text: string, mode: "document" | "query"): st
   return [...tokens];
 }
 
+const FOLLOW_UP = /^(?:后来呢|然后呢|继续说|接着呢|接着说|上次说到哪了|那之后呢|有后续吗|what happened next)[呢啊呀吧\s?？。!！]*$/iu;
+const TOPIC_RESET = /换个?话题|翻篇|不(?:想)?聊(?:了|这个|那)|别再提|忘(?:了|掉|记)|不说这个|打住|另一个问题|换件事|new topic|forget (?:it|that)/iu;
+
+/** Only a visible user turn can supply a topic for an elliptical follow-up.
+ * The assistant's guess or an automated share should not seed fact retrieval. */
+export function recallTopicHint(query: string, userTurns: readonly string[]): string | undefined {
+  const current = query.trim();
+  if (current.length > 48 || TOPIC_RESET.test(current) || !(PRONOUN.test(current) || FOLLOW_UP.test(current))) return;
+  for (const value of userTurns.slice(-4).reverse()) {
+    const line = value.normalize("NFKC").trim();
+    if (!line || FILLER.test(line) || FOLLOW_UP.test(line)) continue;
+    if (TOPIC_RESET.test(line) || line.length > 480 || /https?:\/\/|\x60{3}|(?:^|\s)[A-Z]:[\\/]|(?:^|\s)\/(?:home|root|tmp)\//iu.test(line)) return;
+    const corrected = line.match(/(?:不是|别记成)[^，,。\n]{1,80}[，,]\s*(?:而是|是|应该是)(.+)$/u)?.[1] ?? line;
+    const hint = corrected.replace(/\s+/gu, " ").slice(-100);
+    if (tokenizeRecallText(hint, "query").length && hint !== current) return hint;
+  }
+}
+
 /** Calendar dates and query hints are pure, local and bounded before any storage lookup. */
 export function buildRecallQueryPlan(input: { query: string; now?: number; timeZone?: string; topicHint?: string; recentVisible?: readonly string[] }): RecallQueryPlan {
   const query = input.query.normalize("NFKC").trim().slice(0, 320);
@@ -143,7 +161,7 @@ export function buildRecallQueryPlan(input: { query: string; now?: number; timeZ
     .map(clause => clause.replace(/^[,，:：\s]+|[?？!！,，.。\s]+$/gu, ""))
     .filter(clause => clause && !FILLER.test(clause)).slice(0, 4);
   const hint = input.topicHint?.normalize("NFKC").trim().slice(-120);
-  if (hint && clauses.length && query.length <= 48 && PRONOUN.test(body) && !clauses.includes(hint)) {
+  if (hint && clauses.length && query.length <= 48 && !TOPIC_RESET.test(query) && (PRONOUN.test(body) || FOLLOW_UP.test(body)) && !clauses.includes(hint)) {
     if (clauses.length < 4) clauses.push(hint);
   }
   const terms = [...new Set(clauses.flatMap(clause => tokenizeRecallText(clause, "query")))].slice(0, 24);

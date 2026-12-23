@@ -64,7 +64,7 @@ import {
   type ChatContextMessage,
 } from "../chat-time-context";
 import { perf } from "../perf-trace";
-import { buildRecallQueryPlan, type RecallQueryPlan } from "../memory/recall-query-plan";
+import { buildRecallQueryPlan, recallTopicHint, type RecallQueryPlan } from "../memory/recall-query-plan";
 import { debugLog } from "../agent-log";
 import { buildResponseContext } from "../cita/context-package";
 import {
@@ -1299,8 +1299,8 @@ export async function buildAgentRunOptions(
   const recallPlan = ownerMemory && isChatMode && input.currentUser ? buildRecallQueryPlan({
     query: latestUserText,
     timeZone: memoryTimeZone,
-    topicHint: memoryWindow.slice(-2).map(message =>
-      stripTurnModelContextForSideEffects(contentToText(message.content) ?? "").trim().slice(0, 58)).join(" "),
+    topicHint: recallTopicHint(latestUserText, memoryWindow.filter(message => message.role === "user")
+      .map(message => stripTurnModelContextForSideEffects(contentToText(message.content) ?? ""))),
     recentVisible: memoryWindow.map(message => stripTurnModelContextForSideEffects(contentToText(message.content) ?? "")),
   }) : undefined;
   let summaryMemoryContext: Awaited<ReturnType<NonNullable<BuildOptionsDeps["buildSummaryMemoryContext"]>>> | undefined;
