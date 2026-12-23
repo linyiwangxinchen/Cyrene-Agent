@@ -173,6 +173,8 @@ export interface ChatMessage {
   toolExecutions?: ToolExecutionRecord[];
   /** 本轮处理与公开推理的展示指标。 */
   runActivity?: RunActivityRecord;
+  /** Terminal display only. Never use renderer counters as evidence for tools or delivery. */
+  workProgress?: import("./work-progress").WorkProgress;
   /** 活跃 Agent run 的可恢复检查点；非终态快照优先与主进程运行记录核对。 */
   runSnapshot?: {
     runId?: string;
@@ -214,7 +216,7 @@ export interface ChatPresentationDelta {
 
 export type ChatPresentationCheckpointPatch = Partial<Pick<ChatMessage,
   "content" | "reasoning" | "reasoningBlocks" | "processMessages" | "agentRounds" |
-  "taskDelegations" | "channelSource" | "sticker" | "toolExecutions" | "runActivity" |
+  "taskDelegations" | "channelSource" | "sticker" | "toolExecutions" | "runActivity" | "workProgress" |
   "runSnapshot" | "ttsCacheKey" | "ttsCacheVersion" | "musicCard" | "emailDraftCards" | "contextUsage" | "companionReferences"
 >> & { delta?: ChatPresentationDelta };
 

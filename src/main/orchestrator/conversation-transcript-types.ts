@@ -17,6 +17,7 @@ import type {
 } from "../../shared/chat-types";
 import type { SideEffectKind, TodoItem, ToolCallOutcome, UncertainEffect } from "./harness/types";
 import type { ChatMessage as CanonicalChatMessage } from "./vendors/types";
+import { parseWorkProgress } from "../../shared/work-progress";
 import { isContextUsageSnapshot } from "../../shared/context-usage";
 import { isCompanionReferenceList, type HistorySourcePointer } from "../../shared/companion-references";
 import { normalizeMusicCardData } from "../../shared/music-card";
@@ -61,7 +62,7 @@ export function assertValidPresentationPatch(value: unknown): asserts value is T
   }
   const allowed = new Set([
     "content", "reasoning", "reasoningBlocks", "processMessages", "agentRounds",
-    "taskDelegations", "channelSource", "sticker", "toolExecutions", "runActivity",
+    "taskDelegations", "channelSource", "sticker", "toolExecutions", "runActivity", "workProgress",
     "runSnapshot", "ttsCacheKey", "ttsCacheVersion", "musicCard", "emailDraftCards", "contextUsage", "companionReferences", "delta",
   ]);
   if (Object.keys(value).some((key) => !allowed.has(key))) {
@@ -87,6 +88,13 @@ export function assertValidPresentationPatch(value: unknown): asserts value is T
         !optionalField(field, "chatType", (chatType) => ["private", "group"].includes(chatType as string)) ||
         !optionalField(field, "senderName", (senderName) => typeof senderName === "string") ||
         !optionalField(field, "recipientScope", (scope) => typeof scope === "string" && /^peer:[a-f0-9]{64}$/.test(scope))) throw new Error("TRANSCRIPT_INVALID_PRESENTATION_PATCH");
+    } else if (key === "workProgress") {
+      const progress = parseWorkProgress(field);
+      // The event parser strips extra properties. Storage must reject them even inside check records.
+      if (!progress || !isRecord(field) || !hasOnlyKeys(field, Object.keys(progress))
+        || !Array.isArray(field.checks) || !field.checks.every(item => isRecord(item) && hasOnlyKeys(item, ["kind", "state"]))) {
+        throw new Error("TRANSCRIPT_INVALID_PRESENTATION_PATCH");
+      }
     } else if (key === "runActivity") {
       if (!isRecord(field) || !hasOnlyKeys(field, ["startedAt", "completedAt", "reasoningMs", "activeReasoningStartedAt", "keepExpanded"]) || !finiteNumber(field.startedAt) || !finiteNumber(field.reasoningMs) ||
         !optionalField(field, "completedAt", finiteNumber) || !optionalField(field, "activeReasoningStartedAt", finiteNumber) ||

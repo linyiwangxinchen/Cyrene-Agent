@@ -2,6 +2,19 @@ import { describe, expect, it, vi } from "vitest";
 import type { ChatSession } from "../../../../../shared/chat-types";
 import { isShellCompletionSettlementPending, getInitialMode, LAST_MODE_STORAGE_KEY, parseSessionRunActiveError, stageForStep, toUiMessages } from "./chat-page-normalizers";
 
+it("restores final work checks and ignores malformed progress on reload", () => {
+  const workProgress = {
+    calls: 4, rounds: 2, changed: 1, readBack: 0, corrections: 0, failures: 1, skipped: 0, uncertain: 1,
+    overflow: false, checks: [{ kind: "test", state: "stale" }],
+  };
+  const data = { id: "session", messages: [workProgress, { ...workProgress, rounds: 9 }].map((progress, i) => ({
+    id: String(i), role: "model", content: "结束", at: 1, workProgress: progress,
+  })) } as unknown as ChatSession;
+  const [valid, invalid] = toUiMessages(data);
+  expect(valid.workProgress).toEqual(workProgress);
+  expect(invalid.workProgress).toBeUndefined();
+});
+
 describe("parseSessionRunActiveError", () => {
   it("解析干净守卫错误串", () => {
     expect(parseSessionRunActiveError("SESSION_RUN_ACTIVE:run-old")).toBe("run-old");

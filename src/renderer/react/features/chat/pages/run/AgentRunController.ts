@@ -188,7 +188,10 @@ function buildPresentationCheckpointPatch(
 
   const patch: ChatPresentationCheckpointPatch = {};
   if (Object.keys(delta).length) patch.delta = delta;
-  if (status === "terminal") patch.content = current.content;
+  if (status === "terminal") {
+    patch.content = current.content;
+    if (current.workProgress) patch.workProgress = current.workProgress;
+  }
   if (current.runSnapshot && !sameRunSnapshot(previous?.runSnapshot, current.runSnapshot)) {
     patch.runSnapshot = current.runSnapshot;
   }
@@ -737,6 +740,7 @@ export class AgentRunController {
       toolExecutions: this.toolExecutions,
       emailDraftCards: this.emailDraftCards,
       contextUsage: this.contextUsage,
+      ...(status === "terminal" && this.workProgress ? { workProgress: this.workProgress } : {}),
       runSnapshot: {
         ...(this.deps.registries.activeRuns.current[this.input.sessionId]?.runId
           ? { runId: this.deps.registries.activeRuns.current[this.input.sessionId]?.runId }

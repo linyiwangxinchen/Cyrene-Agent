@@ -441,7 +441,9 @@ describe("AgentRunController", () => {
     await promise;
     const reports = host.patchMessage.mock.calls.filter(([, , patch]) => (patch as { workProgress?: unknown }).workProgress);
     expect(reports).toEqual([["session-1", "assistant-1", { workProgress: progress }]]);
-    expect(store.checkpointPresentation.mock.calls.some((call) => JSON.stringify(call[3]).includes("workProgress"))).toBe(false);
+    const saved = store.checkpointPresentation.mock.calls.map(call => call[3]).filter(patch => patch.workProgress);
+    expect(saved).toEqual([expect.objectContaining({ workProgress: progress, runSnapshot: expect.objectContaining({ status: "terminal" }) })]);
+    expect(JSON.stringify(saved)).not.toContain("secret");
   });
 
   it("accepts non-sensitive cache diagnostics without persisting prompt contents", async () => {

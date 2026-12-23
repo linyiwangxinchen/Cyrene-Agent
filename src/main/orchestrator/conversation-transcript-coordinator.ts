@@ -67,7 +67,7 @@ export function buildLegacyBackfillDrafts(
 ): LegacyBackfillDraft[] {
   const patchKeys: Array<Exclude<keyof TranscriptPresentationPatch, "delta">> = [
     "content", "reasoning", "reasoningBlocks", "processMessages", "agentRounds",
-    "taskDelegations", "channelSource", "sticker", "toolExecutions", "runActivity",
+    "taskDelegations", "channelSource", "sticker", "toolExecutions", "runActivity", "workProgress",
     "runSnapshot", "ttsCacheKey", "ttsCacheVersion", "musicCard", "emailDraftCards", "contextUsage",
   ];
   return messages

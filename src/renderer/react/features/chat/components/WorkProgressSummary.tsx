@@ -10,13 +10,14 @@ interface Props {
 export function WorkProgressSummary({ progress: p, expanded, active }: Props) {
   const { t } = useTranslation();
   const intervention = active || p.intervention === "stopped" ? p.intervention : undefined;
-  const checks = p.checks.filter(item => expanded || item.state !== "passed");
-  if (!expanded && !intervention && !checks.length && !p.uncertain) return null;
+  const changed = p.changed > 0 && (expanded || !active);
+  const checks = p.checks.filter(item => expanded || !active || item.state !== "passed");
+  if (!expanded && !changed && !intervention && !checks.length && !p.uncertain) return null;
   return (
     <div className="cy-work-progress" role="group" aria-label={t("workProgress.summary")} title={t("workProgress.help")}>
       {intervention && <strong role="status">{t("workProgress." + intervention)}</strong>}
       {expanded && <span>{t("workProgress.count", { rounds: p.rounds, calls: p.calls })}</span>}
-      {expanded && p.changed > 0 && <span>{t("workProgress.changed", { prefix: p.overflow ? "≥ " : "", count: p.changed })}</span>}
+      {changed && <span>{t("workProgress.changed", { prefix: p.overflow ? "≥ " : "", count: p.changed })}</span>}
       {expanded && p.readBack > 0 && <span>{t("workProgress.read", { count: p.readBack })}</span>}
       {checks.map(({kind,state}) => (
         <span key={kind} className="cy-work-progress__check" data-check={state}>

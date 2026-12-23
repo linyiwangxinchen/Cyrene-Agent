@@ -1,3 +1,4 @@
+import { parseWorkProgress } from "../../../../../shared/work-progress";
 import type { ActiveWorkspaceRun } from "../../../../../shared/run-terminal";
 import type { ChatMessageChannelSource, ChatSession, ConversationMode } from "../../../../../shared/chat-types";
 import type { ChatMessageItem } from "../components/ChatMessageList";
@@ -94,6 +95,7 @@ export function toUiMessages(session: ChatSession, observed?: ActiveWorkspaceRun
       agentRounds: message.agentRounds,
       taskDelegations: message.taskDelegations,
       runActivity: message.runActivity,
+      workProgress: message.role === "model" ? parseWorkProgress(message.workProgress) : undefined,
       ttsCacheKey: message.ttsCacheKey,
       ttsCacheVersion: message.ttsCacheVersion,
       responseStarted: message.role === "model" && Boolean(message.content.trim() || message.sticker),
