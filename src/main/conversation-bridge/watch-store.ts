@@ -133,7 +133,7 @@ export class BridgeWatchStore {
     });
   }
 
-  create(input: BridgeWatchInput, idempotencyKey: string): Promise<BridgeWatch> {
+  create(input: BridgeWatchInput, idempotencyKey: string, reusePending = false): Promise<BridgeWatch> {
     return this.serialized(async () => {
       await this.load();
       if (!validInput(input) || !validId(idempotencyKey)) throw errorWithCode("BRIDGE_WATCH_INVALID_INPUT");
@@ -143,6 +143,12 @@ export class BridgeWatchStore {
       if (existing) {
         if (canonical(inputOf(existing)) !== canonical(normalized)) throw errorWithCode("BRIDGE_WATCH_IDEMPOTENCY_CONFLICT");
         return structuredClone(existing);
+      }
+      if (reusePending && input.report === undefined) {
+        const key = canonical(normalized);
+        const live = [...this.records.values()].find(item => ["watching", "pending", "sending"].includes(item.state)
+          && canonical(inputOf(item)) === key);
+        if (live) return structuredClone(live);
       }
       if (this.records.size >= MAX_RECORDS) throw errorWithCode("BRIDGE_WATCH_STORE_FULL");
       const at = this.now();

@@ -1,12 +1,14 @@
 import type { ConversationMode } from "../../shared/chat-types";
 import type { ChannelId } from "../channels/types";
+import type { PublicWorkStatus } from "../orchestrator/harness/work-status";
 
 export type BridgeStatus = "idle" | "running" | "waiting_user" | "completed" | "failed" | "cancelled" | "interrupted";
 export const BRIDGE_CHANNELS = ["wechat", "feishu", "qq", "qqbot"] as const;
 export type BridgeChannel = typeof BRIDGE_CHANNELS[number];
 
 export class BridgeTargetError extends Error {
-  constructor(readonly code: "channel_not_linked" | "channel_target_ambiguous" | "channel_target_mismatch", message: string) {
+  constructor(readonly code: "channel_not_linked" | "channel_target_ambiguous" | "channel_target_mismatch"
+    | "source_ambiguous" | "source_unavailable" | "source_changed" | "owner_required", message: string) {
     super(message);
   }
 }
@@ -19,6 +21,7 @@ export interface BridgeSnapshot {
   status: BridgeStatus;
   updatedAt: number;
   summary: string;
+  work?: PublicWorkStatus;
 }
 export interface BridgeTarget {
   id: string;

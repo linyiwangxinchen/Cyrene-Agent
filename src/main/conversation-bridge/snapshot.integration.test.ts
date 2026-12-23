@@ -38,6 +38,35 @@ async function answer(id: string, runId: string, content: string, patch?: Record
 }
 
 describe("bridge snapshots against the real SQLite worker", () => {
+  it("reports work progress without exposing the contract or treating a turn end as acceptance", async () => {
+    const id = await session(), runId = "work-checks";
+    await run(id, runId);
+    await database.call("runs.workPhase", runId, { phase:"verifying", revision:1, reason:"SECRET_PATH", blockers:[] });
+    await database.call("runs.workEvidence", runId, { runId, evidenceId:"first", kind:"verification", status:"passed",
+      summary:"SECRET_COMMAND", details:{ verificationType:"test" } });
+    expect(await readBridgeSnapshot(id)).toMatchObject({status:"running",work:{phase:"verifying",checks:{test:"passed"}}});
+    await database.call("runs.workEvidence", runId, {runId,evidenceId:"second",kind:"file_change",status:"passed"});
+    await database.call("runs.workPhase", runId, {phase:"reviewing",revision:2,reason:"criteria_unmet",blockers:[]});
+    await database.call("runs.terminal", runId, "completed");
+    const current = await readBridgeSnapshot(id);
+    expect(current).toMatchObject({status:"completed",work:{delivery:"unverified",checks:{test:"stale"}}});
+    expect(JSON.stringify(await database.call("runs.bridgeLatest",id))).not.toMatch(/SECRET_|workEvidence/);
+  });
+  it("indexes only authorized ids and does not project transcripts into listings", async () => {
+    const id = await session(), other = await session();
+    await run(id, "receipt");
+    await database.call("runs.terminal", "receipt", "completed");
+    await run(id, "long-work");
+    await answer(id, "long-work", "PUBLIC_BUT_NOT_IN_LIST");
+    const heads = await database.call("runs.bridgeHeads", [id, id]);
+    expect(heads).toEqual([expect.objectContaining({ conversationId: id, runId: "long-work", mode: "work", status: "running" })]);
+    expect(JSON.stringify(heads)).not.toContain("PUBLIC_BUT_NOT_IN_LIST");
+    expect(await readBridgeSnapshot(id)).toMatchObject({ runId: "long-work", status: "running" });
+    expect(await database.call("runs.bridgeActive", other, "long-work")).toBe(false);
+    expect(await database.call("runs.bridgeActive", id, "long-work")).toBe(true);
+    await database.call("runs.terminal", "long-work", "completed");
+    expect(await database.call("runs.bridgeActive", id, "long-work")).toBe(false);
+  });
   it("returns idle before any run, maps prepared to running and scopes explicit run lookups to its conversation", async () => {
     const id = await session(), other = await session();
     expect(await readBridgeSnapshot(id)).toMatchObject({ status: "idle", summary: "", mode: "work" });

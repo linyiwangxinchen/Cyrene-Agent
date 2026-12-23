@@ -4,6 +4,7 @@ import { BridgeWatchStore, type BridgeWatchInput, type BridgeWatchRequester } fr
 export interface BridgeWatchEngineDeps {
   store: BridgeWatchStore;
   snapshot(conversationId: string, runId?: string): Promise<BridgeSnapshot | null>;
+  active?(conversationId: string, runId: string): Promise<boolean>;
   authorize(watch: BridgeWatch): Promise<boolean>;
   /** pending means definitely NOT sent; an uncertain remote outcome must be unknown. */
   deliver(watch: BridgeWatch, text: string): Promise<"delivered" | "pending" | "unknown">;
@@ -19,7 +20,7 @@ export function isBridgeWatchEventCurrent(watch: BridgeWatch, current: BridgeSna
   if (watch.report !== undefined) return true;
   const event = watch.event;
   return Boolean(event && current && current.conversationId === watch.sourceConversationId && current.runId === watch.sourceRunId
-    && current.status === event.status && current.mode === event.mode
+    && current.status === event.status && current.mode === event.mode && current.work?.delivery === event.work?.delivery
     && cleanText(current.title, 160) === event.title && cleanText(current.summary, 1_200) === event.summary);
 }
 
@@ -27,7 +28,11 @@ export function formatBridgeWatchNotification(watch: BridgeWatch): string {
   if (watch.report !== undefined) return watch.report;
   const event = watch.event;
   if (!event) throw new Error("BRIDGE_WATCH_EVENT_MISSING");
-  const status = { completed: "这轮已经做完啦♪", failed: "这轮没能完成，回去看看原因哦。", cancelled: "这轮已经停下来了。",
+  const completion = event.work?.delivery === "awaiting_confirmation" ? "这轮跑完了，等你验收。"
+    : event.work?.delivery === "blocked" ? "这轮停在了一个阻碍上，还没做完。"
+    : event.work?.delivery === "unverified" ? "这轮结束了，还有验收项没确认。"
+    : event.work?.delivery === "verified" ? "这轮的验收项都过啦♪" : "这轮已经做完啦♪";
+  const status = { completed: completion, failed: "这轮没能完成，回去看看原因哦。", cancelled: "这轮已经停下来了。",
     interrupted: "这轮中途断开了，还没确认做完。", waiting_user: "现在需要你来定一下。" }[event.status as BridgeWatch["events"][number]];
   if (!status) throw new Error("BRIDGE_WATCH_EVENT_INVALID");
   const title = cleanText(event.title || "未命名任务", 40).replace(/[\r\n]+/g, " ");
@@ -59,12 +64,12 @@ export class BridgeWatchEngine {
     return this.initialized;
   }
 
-  async watch(input: BridgeWatchInput, options: { idempotencyKey: string }): Promise<BridgeWatch> {
+  async watch(input: BridgeWatchInput, options: { idempotencyKey: string; reusePending?: boolean }): Promise<BridgeWatch> {
     await this.initialize();
     // The host resolves targets and grants; re-check before persisting this authority.
     const candidate = { ...input, id: "pending", state: "watching", createdAt: Date.now(), updatedAt: Date.now() } as BridgeWatch;
     if (!await this.deps.authorize(candidate)) throw new Error("BRIDGE_WATCH_FORBIDDEN");
-    return this.deps.store.create(input, options.idempotencyKey);
+    return this.deps.store.create(input, options.idempotencyKey, options.reusePending);
   }
 
   async get(id: string, requester: BridgeWatchRequester): Promise<BridgeWatch | null> {
@@ -117,6 +122,9 @@ export class BridgeWatchEngine {
     }
     if (this.stopped) return;
     if (record.state === "watching") {
+      // Completion-only subscriptions can wait on the run index. Rebuild the
+      // public transcript only for an actual event or an interactive wait.
+      if (!record.events.includes("waiting_user") && await this.deps.active?.(record.sourceConversationId, record.sourceRunId)) return;
       const current = await this.deps.snapshot(record.sourceConversationId, record.sourceRunId);
       if (this.stopped) return;
       if (!current || current.conversationId !== record.sourceConversationId || current.runId !== record.sourceRunId) {

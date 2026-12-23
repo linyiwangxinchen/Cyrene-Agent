@@ -58,6 +58,7 @@ export class ConversationDatabase {
    CREATE TABLE IF NOT EXISTS runs(run_id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     status TEXT NOT NULL, record_json TEXT NOT NULL, request_id TEXT);
    CREATE INDEX IF NOT EXISTS runs_conversation ON runs(conversation_id,status);
+   CREATE INDEX IF NOT EXISTS runs_by_session ON runs(conversation_id);
    CREATE TABLE IF NOT EXISTS transcript_entries(conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     entry_id TEXT NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, turn_id TEXT, revision INTEGER,
     message_id TEXT, mutation_key TEXT, patch_revision INTEGER, entry_json TEXT NOT NULL,

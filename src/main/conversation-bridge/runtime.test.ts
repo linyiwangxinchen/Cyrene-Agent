@@ -34,6 +34,51 @@ async function fixture() {
   return { deps, snapshot, bridge: createConversationBridge(deps) };
 }
 describe("cross-mode conversation runtime", () => {
+  const mobile = { ...ctx, userQuery: "昔涟小姐，你看当前的 work 干完之后，给我在 QQ 上发个信息吧",
+    channelContext: { channel: "wechat" as const, sessionId: "phone", targetId: "self", chatType: "private" as const } };
+  const qq: BridgeTarget = { ...feishu, channel: "qq", conversationId: "chat", id: "channel:qq:self", label: "本人 QQ" };
+
+  it("finds active Work behind pinned titles, scopes QQ separately and pins the original run", async () => {
+    const { deps, snapshot } = await fixture();
+    const old = Array.from({ length: 23 }, (_, i) => ({ ...snapshot, conversationId: "old" + i, status: "completed" as const, updatedAt: i + 10 }));
+    vi.mocked(deps.targets).mockResolvedValue([...old.map(r => target(r.conversationId)), { ...target("work"), label: "修复公式" }, qq]);
+    deps.heads = vi.fn(async () => [...old, snapshot]);
+    deps.active = vi.fn(async () => snapshot.status === "running");
+    const bridge = createConversationBridge(deps);
+    const tools = createConversationBridgeTools(() => bridge);
+    const call = async (id: string, args: Record<string, unknown>) => JSON.parse(await tools.find(tool => tool.id === id)!.execute(args, mobile));
+    for (const args of [{ mode: "work", status: "active" }, { query: "当前的 Work" }, { query: "work" }]) {
+      expect(await call("list_conversations", { ...args, limit: 1, channel: "qq" })).toMatchObject({
+        conversations: [expect.objectContaining({ runId: "work-1" })], activeCount: 1, targets: [expect.objectContaining({ channel: "qq" })],
+      });
+    }
+    expect(deps.snapshot).not.toHaveBeenCalled();
+    expect(await call("watch_conversation", { targetId: "conversation:work", events: ["completed"] })).toMatchObject({ errorCode: "channel_target_mismatch" });
+    expect(await call("watch_conversation", { conversationId: "work", runId: "wrong", channel: "qq", events: ["completed"] })).toMatchObject({ errorCode: "source_changed" });
+    const args = { channel: "qq", events: ["completed"] };
+    const watch = await call("watch_conversation", args);
+    expect(watch).toMatchObject({ state: "watching", conversationId: "work", runId: "work-1" });
+    expect(await call("watch_conversation", { ...args, conversationId: "work", runId: "work-1" })).toMatchObject({ watchId: watch.watchId });
+    expect(await bridge.watch({ ...mobile, runId:"retry" }, args)).toMatchObject({ watchId: watch.watchId });
+    vi.mocked(deps.snapshot).mockClear();
+    await bridge.pump();
+    expect(deps.snapshot).not.toHaveBeenCalled();
+    snapshot.status = "completed";
+    await bridge.pump(); await bridge.pump();
+    expect(deps.deliver).toHaveBeenCalledOnce();
+    expect(vi.mocked(deps.deliver).mock.calls[0][0]).toEqual(qq);
+  });
+  it("never auto-subscribes the asking chat or silently selects one of two Works", async () => {
+    const { deps, snapshot } = await fixture();
+    vi.mocked(deps.targets).mockResolvedValue([target("work"), target("work2"), qq]);
+    deps.heads = vi.fn(async () => [snapshot, { ...snapshot, conversationId: "work2", status: "waiting_user" as const }]);
+    const bridge = createConversationBridge(deps);
+    expect(await bridge.list(mobile, { mode: "work", limit: 1 })).toMatchObject({ activeCount: 2 });
+    await expect(bridge.watch(mobile, { channel: "qq" })).rejects.toMatchObject({ code: "source_ambiguous" });
+    deps.heads = async () => [];
+    await expect(bridge.watch(mobile, { channel: "qq" })).rejects.toMatchObject({ code: "source_unavailable" });
+    expect(await deps.store.list()).toEqual([]);
+  });
   it("routes both an immediate report and a completion watch to the named Feishu channel from Work", async () => {
     const { bridge, deps, snapshot } = await fixture();
     vi.mocked(deps.targets).mockResolvedValue([target("work"), feishu]);

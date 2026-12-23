@@ -6,6 +6,7 @@ import { ConversationStoreError, diagnosticHash } from "./conversation-store-err
 import { reduceTranscriptProjection } from "../orchestrator/conversation-transcript-projection";
 import type { CreateHarnessRunInput, HarnessRunSession, WorkDeliveryConfirmation } from "../orchestrator/harness/run-store";
 import { canConfirmWorkDelivery, WorkStateMachine, workEvidenceFingerprint } from "../orchestrator/harness/work-state-machine";
+import { publicWorkStatus } from "../orchestrator/harness/work-status";
 
 /** Only Work evidence used the unredacted retry key. Leave actual replay keys and all other run fields intact. */
 function redactWorkEvidence(record: HarnessRunSession): boolean {
@@ -82,11 +83,30 @@ export function runCommand(database: ConversationDatabase, method: string, args:
     return Boolean(db.prepare("SELECT 1 FROM conversation_requests WHERE conversation_id=? AND request_id=?").get(args[0], args[1])
       || db.prepare("SELECT 1 FROM transcript_entries WHERE conversation_id=? AND kind='user' AND turn_id=? LIMIT 1").get(args[0], args[1]));
   }
+  if (method === "runs.bridgeHeads") {
+    // One worker round trip for the authorized set. No replay of transcripts or
+    // run payloads when looking for an active task behind pinned conversations.
+    const select = db.prepare(`SELECT json_extract(c.record_json,'$.title') AS title,
+      coalesce(json_extract(c.record_json,'$.mode'),'work') AS mode, c.id AS conversationId,
+      coalesce(json_extract(r.record_json,'$.updatedAt'),json_extract(c.record_json,'$.updatedAt'),0) AS updatedAt,
+      r.run_id AS runId, CASE WHEN r.status = 'running' AND json_extract(r.record_json,'$.workPhase.phase') = 'waiting_user'
+        THEN 'waiting_user' ELSE coalesce(r.status,'idle') END AS status
+      FROM conversations c LEFT JOIN runs r ON r.rowid = coalesce(
+        (SELECT max(rowid) FROM runs WHERE conversation_id=c.id AND status IN ('prepared','running')),
+        (SELECT max(rowid) FROM runs WHERE conversation_id=c.id))
+      WHERE c.id=? AND c.record_json IS NOT NULL AND c.deleted=0`);
+    return [...new Set<string>(args[0])].map(id => select.get(id)).filter(Boolean);
+  }
+  if (method === "runs.bridgeActive") {
+    return Boolean(db.prepare("SELECT 1 FROM runs WHERE conversation_id=? AND run_id=? AND status IN ('prepared','running')").get(args[0], args[1]));
+  }
   if (method === "runs.bridgeLatest") {
     // Use the conversation index; never materialize every historical run for a status poll.
     const row = args[1]
       ? db.prepare("SELECT record_json FROM runs WHERE conversation_id=? AND run_id=?").get(args[0], args[1])
-      : db.prepare("SELECT record_json FROM runs WHERE conversation_id=? ORDER BY rowid DESC LIMIT 1").get(args[0]);
+      : db.prepare(`SELECT record_json FROM runs WHERE rowid = coalesce(
+          (SELECT max(rowid) FROM runs WHERE conversation_id=? AND status IN ('prepared','running')),
+          (SELECT max(rowid) FROM runs WHERE conversation_id=?))`).get(args[0], args[0]);
     if (!row) return null;
     const run = JSON.parse(row.record_json as string);
     const entries = database.entries(args[0], true);
@@ -97,7 +117,8 @@ export function runCommand(database: ConversationDatabase, method: string, args:
     const canonicalIds = new Set(projection.state?.nodes.filter(node => node.kind === "assistant" && ownedIds.has(node.entryId)).map(node => node.messageId));
     const visible = [...projection.messages].reverse().find(message => message.role === "model"
       && (messageIds.has(message.id) || (!canonicalIds.has(message.id) && message.runSnapshot?.runId === run.runId)));
-    return { ...run, summary: (visible?.content || visible?.processMessages?.at(-1)?.content || "").slice(0, 1600),
+    return { runId: run.runId, status: run.status, updatedAt: run.updatedAt, work: publicWorkStatus(run),
+      summary: (visible?.content || visible?.processMessages?.at(-1)?.content || "").slice(0, 1600),
       waitingUser: visible?.runSnapshot?.status === "waiting_user" };
   }
   if (method === "runs.cancelUnstartedRequest") {
