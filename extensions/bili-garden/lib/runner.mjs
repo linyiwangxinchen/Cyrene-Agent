@@ -27,7 +27,12 @@ function tool(
   };
 }
 const str = (description) => ({ type: "string", description });
-const reportWriting = "summary 事实压缩成一两句，reason 说清哪一处让你想把视频分享出去。diary 用第一人称写一个留得住的细节和它让你想到的事，像当天随手写下的小记。每个视频的 say 是直接说给对方听的一两句话，可以从那句字幕或让你停下来的转折开口。按当时的感受接话，别只把摘要改成人称。找不到可靠细节可以留空。把实际读到的编号放在 citations，优先列出最能支撑分享细节的那一段。来源为 asr 时，留意可能识别错的地方；字幕没有提供的画面和声音不要补写。";
+const reportWriting = [
+  "读到哪一句，你有一瞬间想把手机递给对方？把那句的真实编号放在 citations 第一位。先想自己怎么接那句话，再决定要不要分享。没有这一瞬可以不选。",
+  "每个视频的 say 是直接说给对方听的一两句话。试着从半句原话、你猜错的地方、你不赞成的一点、想和对方一起试的念头里挑一个。顺着你们平时的关系说，省去介绍、推荐理由、价值提炼和例行问句。别靠固定称呼、撒娇或表情给稿子装亲密。",
+  "reaction 留给自己，记住那一瞬的念头或还没想明白的小事。diary 用第一人称写当天的余味，可以只记一件事，不列片单，不重复 say。没有依据不编一起做过的事、对方的喜好或反应。memories 只留自己的兴趣和待追的问题。",
+  "事实备查只需 citations。可选的 summary 只放可核对的事实，reason 不必写。来源为 asr 时，留意识别误差，字幕没有提供的画面和声音不要补写。",
+].join("\n");
 const companionReply = "开头先接住用户问的那一点，再说有证据的细节。说自己的感受时给人一个具体缘由。工作流程、工具回执、文件权限和存储格式只有当用户明确问到时才谈。";
 function addRunUsage(result, retry) {
   result.rounds = (result.rounds ?? 0) + (retry.rounds ?? 0);
@@ -294,7 +299,7 @@ export class GardenRunner {
       ),
       tool(
         "finish_report",
-        "保存视频事实、可核对的字幕和昔涟的手记。单条视频的分享话另放在 say。保存后结束。",
+        "留下自己想记的一刻，给对方的话放在每条视频的 say，用 citations 关联字幕。保存后结束。",
         {
           items: {
             type: "array",
@@ -302,20 +307,19 @@ export class GardenRunner {
               type: "object",
               properties: {
                 bvid: str("BV号"),
-                summary: str("一两句可从字幕或转写核对的视频内容"),
-                reason: str("让你想分享的那一处细节和理由"),
+                reaction: str("给自己留的一笔，当时的具体念头，和给对方的话分开。"),
                 say: str("直接对用户说的一两句自然的话。接住一个读到的细节，用自己的话说，最多 150 字。"),
                 citations: { type: "array", items: { type: "integer" }, description: "视频真实字幕或转写片段的编号" },
               },
-              required: ["bvid", "summary", "reason", "citations"],
+              required: ["bvid", "reaction", "citations"],
             },
           },
-          summary: str("本轮简短记录，空报告说明跳过原因"),
+          summary: str("可选。没有选中视频时记下原因。"),
           diary: str("昔涟的第一人称手记。写下一个细节、当时的感受或它让你想到的事。"),
           say: str("可选。想直接对用户说的本轮一句话；具体到每个视频的表达写在 items[].say。"),
           memories: { type: "array", items: { type: "string" } },
         },
-        ["items", "summary"],
+        ["items"],
         async (a) => {
           signal.throwIfAborted();
           if (run.kind === "question")

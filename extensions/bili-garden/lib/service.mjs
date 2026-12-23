@@ -207,6 +207,7 @@ export class GardenService {
                 title: item.title,
                 summary: item.summary,
                 reason: item.reason,
+                reaction: item.reaction,
                 clip: item.citations?.[0] ? { text: item.citations[0].text, from: item.citations[0].from } : undefined,
                 say: item.say || (report.items.length === 1 ? report.say : undefined),
                 evidenceSource: item.evidenceSource,

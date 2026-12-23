@@ -418,15 +418,17 @@ describe("Bilibili video shares in the shared lifecycle", () => {
     for (const [call] of mocks.runModel.mock.calls) {
       const messages = call.messages.map((message: { content: string }) => message.content).join("\n");
       expect(messages).toContain(source);
-      expect(messages).toContain(summary);
+      if (mode === "legacy") expect(messages).toContain(summary);
+      else expect(messages).not.toContain(summary);
       expect(messages).toContain("省去逐条复述、剧情梗概和评语");
       expect(messages).not.toContain("链接还没核实");
       if (mode === "current") {
         expect(messages).toContain(clip.text);
         const evidence = messages.split("\n").find((line: string) => line.startsWith('{"title":'));
         expect(evidence).not.toContain(say);
-        expect(messages).toContain("只提供分享角度");
-        expect(messages).toContain(say);
+        expect(messages).toContain("不能作证");
+        if (call.parse === "message") expect(messages).not.toContain(say);
+        else expect(messages).toContain(say);
       } else {
         expect(messages).not.toContain(say);
       }
@@ -435,7 +437,7 @@ describe("Bilibili video shares in the shared lifecycle", () => {
     expect(decisionCall.parse).toBeUndefined();
     expect(decisionCall.messages[0].content).toContain("计划只记这个分享点和你想说的感受");
     expect(composeCall.parse).toBe("message");
-    expect(composeCall.messages.at(-1).content).toContain("开口就聊那一处细节");
+    expect(composeCall.messages.at(-1).content).toContain("你们上一句的语气");
     expect(composeCall.messages.at(-1).content).toContain("直接分享你的想法，别用问句收尾");
     expect(composeCall.messages.at(-1).content).not.toContain("不用回");
     const sent = prose + "\n\n" + source;
@@ -447,6 +449,21 @@ describe("Bilibili video shares in the shared lifecycle", () => {
     ]);
   });
 
+  it.each([true,false])("rewrites a digest once and only sends the personal line if present (%s)", async natural => {
+    random.mockReturnValue(0.99);
+    setup({ companionPluginSharingEnabled: true });
+    lifecycle.enqueueCompanionMoment(normalizePluginObservation("bili-garden", "interesting-item", {
+      eventId: run + ":" + bvid, occurredAt: NOW, bvid, title, summary, clip,
+    })!);
+    const line = "这字幕还知道停下来等我一下，怪有礼貌的♪";
+    mocks.runModel.mockResolvedValueOnce({kind:"send",text:"想聊字幕停下来的那一刻"})
+      .mockResolvedValueOnce({kind:"send",text:summary})
+      .mockResolvedValueOnce({kind:"send",text:natural ? line : "本期介绍了字幕剪辑方法。"});
+    for (let i = 0; i <= 5 && mocks.runModel.mock.calls.length < 3; i++) await tick(NOW + i * minute);
+    expect(mocks.runModel).toHaveBeenCalledTimes(3);
+    expect(appendAssistant).toHaveBeenCalledTimes(natural ? 1 : 0);
+    if (natural) expect(appendAssistant).toHaveBeenCalledWith({message:{role:"assistant",content:line+"\n\n"+source},roundId:"proactive"});
+  });
   it("does not compose or send a source link when the planning model drops the video", async () => {
     random.mockReturnValue(0.99);
     setup({ companionPluginSharingEnabled: true });

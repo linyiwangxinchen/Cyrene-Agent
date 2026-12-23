@@ -17,7 +17,7 @@ export function normalizePluginObservation(
   const summary = typeof value.summary === "string" ? value.summary.trim().slice(0, 700) : "";
   if (!itemId) return null;
   const bilibiliVideo = normalizeBilibiliVideoEvidence({
-    bvid: value.bvid, title, summary, reason: value.reason, clip: value.clip, evidenceSource: value.evidenceSource, say: value.say,
+    bvid: value.bvid, title, summary, reason: value.reason, reaction: value.reaction, clip: value.clip, evidenceSource: value.evidenceSource, say: value.say,
   });
   const sourceSummary = summary || bilibiliVideo?.clip?.text || "";
   if (!title && !sourceSummary) return null;

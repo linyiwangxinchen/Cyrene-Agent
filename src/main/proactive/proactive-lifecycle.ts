@@ -2,7 +2,7 @@ import { imageGenerationReady } from "../../shared/image-generation";
 import { canAskAboutRecentWellbeing, relationshipOpportunities, standaloneCareOpportunity, standaloneCareWindowDate, STANDALONE_CARE_SCENE, userCareOpportunity, REQUESTS_SPACE } from "./relationship-opportunities";
 import { followupIdFromScene, followupOpportunities } from "./followup-opportunities";
 import { createCompanionLifeStore, type CompanionDeliveryReviewStatus, type CompanionLifeObservationKind, type CompanionLifeStore, type CompanionMoment } from "./companion-life";
-import { bilibiliShareProse, bilibiliVideoSource, videoAlreadyShared, type BilibiliVideoEvidence } from "./bilibili-share";
+import { bilibiliShareProse, bilibiliVideoSource, videoAlreadyShared, videoDraftIssue, type BilibiliVideoEvidence } from "./bilibili-share";
 import { withConversationRun } from "../orchestrator/conversation-run-guard";
 import { buildRelationshipContext, getRelationshipStore, recordCompanionEvent } from "../relationship/relationship-log";
 import { app, powerMonitor } from "electron";
@@ -588,7 +588,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
     const presence = initiative?.source === COMPANION_PRESENCE_SOURCE;
     const sourceContext = initiative?.source === "amphoreus"
       ? worldInitiativeContext(worldStore.worldView().amphoreus, initiative, snapshot.now)
-      : presence ? undefined : thread?.context ?? moment?.summary ?? candidate.momentSummary;
+      : presence || moment?.bilibiliVideo ? undefined : thread?.context ?? moment?.summary ?? candidate.momentSummary;
     if (initiative?.source === "amphoreus") {
       generationShares.worldOpportunity = initiative;
       if (!sourceContext) generationShares.careStale = true;
@@ -1121,6 +1121,12 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
           if (problem === "pressure" || problem === "meta") return { kind: "drop", reason: "reply_pressure" };
           if (compose.replyBurden === "none" && /[?？]|(?:请|记得|记着|一定要)(?:你)?(?:回我|回复|告诉我|说一声)/u.test(prose))
             return { kind: "hold", resumeOn: "user_message", reason: "reply_required" };
+          const videoIssue = video && videoDraftIssue(prose, video);
+          if (videoIssue) {
+            if (attempt) return { kind: "drop", reason: "formulaic_draft" };
+            revision = videoIssue;
+            continue;
+          }
           if (problem) {
             if (attempt || !(compose.history.length || compose.sourceContext || video || selfie))
               return { kind: "drop", reason: "formulaic_draft" };

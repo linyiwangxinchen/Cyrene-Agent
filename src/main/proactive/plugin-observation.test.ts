@@ -1,11 +1,24 @@
 import { describe, expect, it } from "vitest";
 import { normalizePluginObservation } from "./plugin-observation";
-import { bilibiliEvidencePrompt, bilibiliMomentEvidence, bilibiliShareProse } from "./bilibili-share";
+import { bilibiliEvidencePrompt, bilibiliMomentEvidence, bilibiliShareProse, videoDraftIssue } from "./bilibili-share";
 
 const bvid = "BV1TqCMBGExu";
 const source = "https://www.bilibili.com/video/" + bvid;
 
 describe("normalizePluginObservation", () => {
+  it("keeps the clip and reaction separate from the digest, checking the actual outgoing draft", () => {
+    const video = normalizePluginObservation("bili-garden", "interesting-item", { bvid,
+      title: "迟到的那个人", summary: "这条视频讲了五个关于时间的故事。", reason: "推荐理由是能引发共鸣",
+      clip: { text: "可那只表也慢了五分钟", from: 12 }, reaction: "我都替他想好借口了，怎么偏偏是表慢了。",
+    })!.bilibiliVideo!;
+    const compose = bilibiliEvidencePrompt(video, "compose");
+    expect(compose).toContain(video.clip!.text);
+    expect(compose).toContain(video.reaction);
+    expect(compose).not.toContain(video.summary);
+    expect(compose).not.toContain(video.reason);
+    for (const text of [video.summary, video.clip!.text, "本期介绍了时间管理。", "这个视频主要讲了五件事"]) expect(videoDraftIssue(text, video)).toBeTruthy();
+    expect(videoDraftIssue("表也跟着迟到了五分钟，谁给谁打掩护呢",video)).toBeUndefined();
+  });
   it("keeps only a bounded, safe Bilibili observation", () => {
     const result = normalizePluginObservation("bili-garden", "interesting-item", {
       eventId: "report-1:" + bvid,

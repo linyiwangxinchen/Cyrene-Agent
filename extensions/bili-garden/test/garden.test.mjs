@@ -247,6 +247,21 @@ test("仅受邀回复重新验证UP身份与否定语义", async (t) => {
   await assert.rejects(() => p.execute(a.id), /邀请/);
   assert.equal(sent, 0);
 });
+test("只用一句字幕和自己的想法就能记下，拒绝把简介当成私聊或臆测用户喜好", t => {
+  const { store } = setup(t);
+  evidence(store);
+  const reaction = "我会先抱着花盆在阳台挪来挪去吧。";
+  const report = saveReport(store, { id:"moment", day:"2026-12-24" }, {
+    items:[{bvid:BV, citations:[0], reaction, say:"该视频主要介绍了种花的注意事项。"}],
+    memories:["用户一定喜欢园艺","我还想查查耐阴的品种。"],
+  },1);
+  const [item] = report.items;
+  assert.equal(item.summary,item.citations[0].text);
+  assert.equal(item.say,undefined);
+  assert.equal(store.get("video",BV).reaction,reaction);
+  assert.deepEqual(store.list("memory").map(m=>m.text),["我还想查查耐阴的品种。"]);
+  assert.ok(markdownReport([report]).indexOf(reaction)<markdownReport([report]).indexOf("片段备查"));
+});
 test("结构化报告按轮累积，伪造证据拒绝；限时片单有真实时长", (t) => {
   const { store } = setup(t);
   evidence(store);
@@ -372,7 +387,8 @@ test("发现报告的补交保留片段时间和识别状态，逐条发布视�
     listProfiles: async () => [{ id: "garden-fixture" }],
     runGoal: async (options) => {
       assert.equal(options.modelProfileId, "garden-fixture");
-      assert.match(options.goal, /diary 用第一人称.*say 是直接说给对方听的一两句话/);
+      assert.match(options.goal, /diary 用第一人称/);
+      assert.match(options.goal, /say 是直接说给对方听的一两句话/);
       const runTool = (name, args) => options.tools.find(t => t.name === name).execute(args);
       if (++calls === 1) {
         const cached = JSON.parse(await runTool("read_video", { bvid: BV }));

@@ -4,7 +4,7 @@
     state = { tab: "discover", data: null, dirty: false, busy: false, queueDraft: "" };
   let pageSignature = "", statusSignature = "", queueView = null;
   const videoView = (v) => [v.bvid, v.cover, v.title, v.owner, v.duration, v.summary,
-    v.reason, v.say, v.evidenceSource, v.queueStatus, v.available, v.picked, v.feedback];
+    v.reason, v.reaction, v.say, v.evidenceSource, v.queueStatus, v.available, v.picked, v.feedback];
   const evidenceSourceLabel = source => source === "asr" ? "本地语音转写，可能有识别误差"
     : source === "subtitle" ? "视频字幕" : "";
   const tabs = [
@@ -176,8 +176,11 @@
         v.duration ? " · " + Math.ceil(v.duration / 60) + " 分钟" : "",
       ),
       v.say ? h("p", { class: "quote" }, v.say) : null,
-      v.summary ? h("p", {}, v.summary) : null,
-      v.reason ? h("p", { class: "reason" }, v.reason) : null,
+      v.reaction ? h("p", { class: "reason" }, v.reaction) : null,
+      v.summary || v.reason ? h("details", {},
+        h("summary", { class: "muted" }, "看原片记录"),
+        v.summary ? h("p", {}, v.summary) : null,
+        v.reason && v.reason !== v.reaction ? h("p", {}, v.reason) : null) : null,
       v.evidenceSource === "asr" ? h("small", { class: "muted" }, evidenceSourceLabel(v.evidenceSource)) : null,
     );
     const buttons = h(
@@ -523,8 +526,14 @@
             h("span", { class: "muted" }, `${r.items.length} 条视频`),
           ),
           r.diary ? h("p", {}, r.diary) : null,
-          h("p", { class: r.diary ? "muted" : "" }, r.summary),
-          r.say ? h("div", { class: "quote" }, r.say) : null,
+          ...r.items.flatMap(item => {
+            const line = item.reaction || item.say;
+            return line && line !== r.diary ? [h("p", {}, line), link(item.bvid)] : [];
+          }),
+          r.say && !r.items.some(item => item.say === r.say) ? h("div", { class: "quote" }, r.say) : null,
+          r.summary ? r.items.length && (r.diary || r.items.some(item => item.say || item.reaction))
+            ? h("details", {}, h("summary", { class: "muted" }, "本轮记录"), h("p", {}, r.summary))
+            : h("p", {}, r.summary) : null,
           button("导出当天", reportExport({ day: r.day })),
         ),
       );

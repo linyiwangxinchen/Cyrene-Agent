@@ -54,6 +54,15 @@ export function validateCitations(evidence, indices) {
     };
   });
 }
+function personalLine(value, facts, limit) {
+  if (typeof value !== "string" || value.trim().length > limit) return "";
+  const line = text(value, limit);
+  const key = s => s.normalize("NFKC").replace(/[\p{P}\p{Z}\s]/gu, "");
+  if (!line || facts.some(s => typeof s === "string" && key(s) === key(line))) return "";
+  if (/^(?:推荐理由|内容[概摘]要|本期|本片|视频简介|核心观点)|(?:这[条个部段]|该)视频(?:主要|讲述|展示|介绍|通过|围绕)|值得(?:一看|推荐)|https?:\/\//iu.test(line)) return "";
+  return line;
+}
+
 export function saveReport(store, run, input, quota) {
   if (store.get("report", run.id)) return store.get("report", run.id);
   if (!Array.isArray(input.items) || input.items.length > quota)
@@ -66,18 +75,22 @@ export function saveReport(store, run, input, quota) {
     const evidence = store.get("evidence", bvid),
       video = store.get("video", bvid);
     if (!evidence?.text || !video) throw new Error(`尚未读取 ${bvid} 的内容`);
-    const summary = text(item.summary, 1600),
-      reason = text(item.reason, 600);
-    const spoken = text(typeof item.say === "string" ? item.say : "", 150);
-    if (!summary || !reason) throw new Error("每条视频需有摘要与推荐理由");
+    const citations = validateCitations(evidence, item.citations);
+    const summary = text(item.summary, 1600) || citations[0].text;
+    const facts = [summary, video.title, ...citations.map(c => c.text)];
+    const reaction = personalLine(item.reaction, facts, 200);
+    const reason = text(item.reason, 600) || reaction;
+    const spoken = personalLine(item.say, [...facts, item.reason], 150);
+    if (!reaction && !spoken && !item.reason) throw new Error("这条只剩字幕了。请挑一处写下自己的念头，或跳过它。");
     return {
       ...video,
       bvid,
       summary,
       reason,
-      say: spoken && spoken !== summary ? spoken : undefined,
+      reaction: reaction && reaction !== spoken ? reaction : undefined,
+      say: spoken || undefined,
       evidenceSource: evidence.source,
-      citations: validateCitations(evidence, item.citations),
+      citations,
     };
   });
   const report = {
@@ -85,8 +98,8 @@ export function saveReport(store, run, input, quota) {
     day: run.day,
     created: Date.now(),
     items,
-    diary: text(input.diary, 3000),
-    say: text(input.say, 150),
+    diary: personalLine(input.diary, [input.summary, ...items.map(item => item.summary)], 3000),
+    say: personalLine(input.say, [input.summary, ...items.map(item => item.summary)], 150),
     summary: text(input.summary, 1500),
   };
   store.transaction(() => {
@@ -97,6 +110,7 @@ export function saveReport(store, run, input, quota) {
         picked: true,
         summary: item.summary,
         reason: item.reason,
+        reaction: item.reaction,
         say: item.say,
         evidenceSource: item.evidenceSource,
         citations: item.citations,
@@ -106,7 +120,8 @@ export function saveReport(store, run, input, quota) {
       : []
     ).slice(0, 3)) {
       const body = text(memory, 500);
-      if (body)
+      // A recommendation cannot establish the recipient's preferences.
+      if (body && !/(?:用户|主人|对方|你)(?:也|很|最|特别|可能|应该|一定|会|更|不|一直|很可能)*(?:喜欢|热爱|讨厌|偏爱|想要|偏好|感兴趣|爱看)/u.test(body))
         store.put("memory", randomUUID(), {
           text: body,
           day: run.day,
@@ -132,8 +147,11 @@ export function markdownReport(
         const body = (r.items ?? [])
           .map(
             (item) =>
-              `### ${escape(item.title)}\n\n[${item.bvid}](https://www.bilibili.com/video/${item.bvid}) · ${escape(item.owner)}\n\n${escape(item.summary)}\n\n**想和你分享的理由**：${escape(item.reason)}\n\n` +
+              `### ${escape(item.title)}\n\n[${item.bvid}](https://www.bilibili.com/video/${item.bvid}) · ${escape(item.owner)}\n\n` +
               (item.say ? `**昔涟的话** ${escape(item.say)}\n\n` : "") +
+              (item.reaction ? `${escape(item.reaction)}\n\n` : "") +
+              `**片段备查** ${escape(item.summary)}\n\n` +
+              (item.reason && item.reason !== item.reaction ? `${escape(item.reason)}\n\n` : "") +
               (item.evidenceSource === "asr" ? "**内容依据** 本地语音转写，可能有识别误差\n\n" : item.evidenceSource === "subtitle" ? "**内容依据** 视频字幕\n\n" : "") +
               (item.citations ?? [])
                 .map(
@@ -144,7 +162,7 @@ export function markdownReport(
           )
           .join("\n\n");
         const say = r.say && !(r.items ?? []).some(item => item.say === r.say) ? r.say : "";
-        return `## ${r.day} · ${new Date(r.created).toISOString()}\n\n${escape(r.summary)}\n\n${body}\n\n${r.diary ? "### 手记\n\n" + escape(r.diary) : ""}\n\n${say ? "*" + escape(say) + "*" : ""}`;
+        return `## ${r.day} · ${new Date(r.created).toISOString()}\n\n${r.diary ? "### 手记\n\n" + escape(r.diary) : ""}\n\n${body}\n\n${escape(r.summary)}\n\n${say ? "*" + escape(say) + "*" : ""}`;
       })
       .join("\n\n---\n\n")
   );
