@@ -916,6 +916,7 @@ describe("CyreneHarness completion", () => {
       const first = await runCyreneHarness({
         systemPrompt: "文件任务", vendorConfig, config, includeInteractiveTools: false,
         runId: "run-first", tools: [safeReadTool("read_file")],
+        toolContext: { mode: "work", userQuery: "继续读取文件" },
         messages: (await journal.buildModelContext("c1")).messages,
         initialInternalContext: { kind: "run_start", content: "当前运行环境仅供本轮使用" },
         companionReplyContext: "本轮修正仅影响本次回复",
@@ -934,6 +935,8 @@ describe("CyreneHarness completion", () => {
       expect(retainedTool.content.split(output)).toHaveLength(2);
       expect(secondRequest.messages.some((message: ChatMessage) => String(message.content).includes("当前运行环境仅供本轮使用"))).toBe(true);
       expect(JSON.stringify(secondRequest)).toContain("本轮修正仅影响本次回复");
+      expect(JSON.stringify(secondRequest)).toContain("继续读取文件");
+      expect(JSON.stringify((await store.read("c1")).entries)).not.toContain("WORK_HANDOFF");
       expect(JSON.stringify(summarize.mock.calls)).not.toContain("本轮修正仅影响本次回复");
       expect(JSON.stringify((await store.read("c1")).entries)).not.toContain("本轮修正仅影响本次回复");
       const usages = events.filter((event): event is Extract<HarnessEvent, { type: "context_usage" }> => event.type === "context_usage");

@@ -333,16 +333,27 @@ async function executeToolCallWithRetry(run: HarnessRun, call: ToolCall): Promis
     const delay = Math.max(policy.backoffMs[attempt] ?? 1_000, raw?.retryAfterMs ?? 0);
     if (!Number.isFinite(delay) || delay > 60_000 || delay * 1.3 >= run.clock.remainingExecutionMs()) break;
     input.onEvent?.({ type: "tool_retry", toolCallId: call.id, retryNumber: attempt + 1, maxRetries: limit });
-    await sleepWithJitter(delay, input.signal);
+    const proposal = run.toolDispatchContext.proposal;
+    const generation = proposal?.generation;
+    const waitSignal = generation && input.signal ? AbortSignal.any([generation, input.signal]) : generation ?? input.signal;
+    try {
+      await sleepWithJitter(delay, waitSignal);
+    } catch (error) {
+      if (input.signal?.aborted || !proposal?.generation.aborted) throw error;
+      proposal.skipped++;
+      break; // Preserve the failed attempt as the receipt. Never mark it as unexecuted.
+    }
     if (run.clock.isExecutionTimeout()) break;
     input.signal?.throwIfAborted();
     // The retry belongs to the same invocation. Never append a second copy of the arguments to its UI card.
-    result = await raceWithSignal(dispatchToolCall(call, {
+    const retry = await raceWithSignal(dispatchToolCall(call, {
       ...run.toolDispatchContext,
       onEvent: event => {
         if (event.type !== "tool_start") run.toolDispatchContext.onEvent?.(event);
       },
     }), input.signal);
+    if (generation?.aborted && retry.outcome === "not_executed") break;
+    result = retry;
   }
   return persistToolDispatchResult(call, result, run.toolDispatchContext);
 }

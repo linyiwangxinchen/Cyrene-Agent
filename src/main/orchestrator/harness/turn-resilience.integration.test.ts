@@ -86,6 +86,91 @@ describe("bounded turn recovery with real SDK and dispatcher", () => {
     }
   }, 4_000);
 
+  it.each(["first-call", "approval", "admission-failed", "before-start", "record-start"] as const)(
+    "commits all receipts but fences obsolete writes during %s", async stage => {
+      const steering = new RunSteering();
+      const queue: Array<{ id: string; rawContent: string }> = [];
+      const submit = () => steering.submit("change", "先不要写入", async () => {
+        await new Promise(resolve => setTimeout(resolve, 10));
+        if (stage === "admission-failed") return { ok: false };
+        queue.push({ id: "change", rawContent: "先不要写入" });
+        return { ok: true };
+      }, async () => ({ ok: true }));
+      const execute = vi.fn(async () => {
+        if (stage === "first-call" || stage === "admission-failed") void submit();
+        return "已处理";
+      });
+      const { input, events, start, commit, assistant } = scenario(execute, "mutation");
+      input.steering = steering;
+      input.pollRunAdjustments = async () => queue.splice(0);
+      if (stage === "approval") input.checkPermission = async () => { void submit(); return true; };
+      if (stage === "before-start") assistant.mockImplementationOnce(async () => { await submit(); return "entry"; });
+      if (stage === "record-start") start.mockImplementationOnce(async () => { await submit(); });
+      const batch = streamEvents("openai", { text: "", tool: true });
+      for (const event of batch) {
+        const calls = (event as { choices?: Array<{ delta: { tool_calls?: Array<Record<string, unknown>> } }> }).choices?.[0].delta.tool_calls;
+        if (calls) calls.push({ ...calls[0], index: 1, ...(calls[0].id ? { id: "call_second" } : {}) });
+      }
+      const network = vi.fn().mockResolvedValueOnce(sseResponse(batch, true))
+        .mockResolvedValueOnce(sseResponse(streamEvents("openai", { text: "收到" }), true));
+      vi.stubGlobal("fetch", network);
+      expect((await runCyreneHarness(input)).finalAnswer).toBe("收到");
+      const count = stage === "first-call" ? 1 : stage === "admission-failed" ? 2 : 0;
+      expect(execute).toHaveBeenCalledTimes(count);
+      expect(start).toHaveBeenCalledTimes(stage === "record-start" ? 1 : count);
+      expect(commit.mock.calls.map(([entry]) => entry.outcome)).toEqual(
+        [0, 1].map(index => index < count ? "success" : "not_executed"),
+      );
+      expect(events.filter(event => event.type === "runtime_feedback")).toHaveLength(count < 2 ? 1 : 0);
+      const request = JSON.parse(String(network.mock.calls[1][1].body));
+      expect(request.messages.filter((m: { role: string }) => m.role === "tool")
+        .map((m: { tool_call_id: string }) => m.tool_call_id)).toEqual(["call_test", "call_second"]);
+      if (count < 2) expect(request.messages.at(-1).content).toBe("先不要写入");
+    },
+  );
+
+  it("steering interrupts tool backoff while retaining the actual first failure", async () => {
+    const execute = vi.fn().mockRejectedValue(Object.assign(new Error("busy"), { status: 429, retryAfterMs: 5000 }));
+    const { input, commit } = scenario(execute);
+    const gate = input.steering = new RunSteering();
+    const queue: Array<{ id: string; rawContent: string }> = [];
+    input.pollRunAdjustments = async () => queue.splice(0);
+    input.onEvent = event => {
+      if (event.type === "tool_retry") void gate.submit("id", "换个方式", async () => {
+        queue.push({ id: "id", rawContent: "换个方式" });
+        return { ok: true };
+      }, async () => ({ ok: true }));
+    };
+    const network = mockToolRun();
+    expect((await runCyreneHarness(input)).finalAnswer).toBe("完成");
+    expect(execute).toHaveBeenCalledOnce();
+    expect(commit.mock.calls[0][0].outcome).toBe("failure");
+    expect(network.mock.calls[1][1].body).toContain("换个方式");
+  }, 2500);
+
+  it("uses only the latest correction for query-dependent authorization in the next tool round", async () => {
+    const gate = new RunSteering();
+    const queue: Array<{ id: string; rawContent: string }> = [];
+    const observed: string[] = [];
+    const { input } = scenario(async (_args, context) => {
+      observed.push(context!.userQuery);
+      if (observed.length === 1) await gate.submit("id", "只读", async () => {
+        queue.push({ id: "id", rawContent: "只读" });
+        return { ok: true };
+      }, async () => ({ ok: true }));
+      return "结果";
+    });
+    input.toolContext = { userQuery: "发出去", mode: "work" };
+    input.steering = gate;
+    input.pollRunAdjustments = async () => queue.splice(0);
+    const next = JSON.parse(JSON.stringify(streamEvents("openai", { tool: true })).replaceAll("call_test", "again"));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(sseResponse(streamEvents("openai", { tool: true }), true))
+      .mockResolvedValueOnce(sseResponse(next, true)).mockResolvedValueOnce(sseResponse(streamEvents("openai", { text: "结束" }), true)));
+    expect((await runCyreneHarness(input)).finalAnswer).toBe("结束");
+    expect(observed).toEqual(["发出去", "只读"]);
+    expect(input.toolContext.userQuery).toBe("发出去");
+  });
+
   it("a failed admission cannot cancel a model request", async () => {
     const steering = new RunSteering(), signal = steering.signal;
     const result = await steering.submit("id", "abc", async () => ({ ok: false }), async () => ({ ok: false }));

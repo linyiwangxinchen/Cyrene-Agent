@@ -43,6 +43,7 @@ import type { ToolOutputRef } from "./tool-output/tool-output-store";
 import { INITIAL_HARNESS_CACHE_STATE, DEFAULT_HARNESS_CONFIG } from "./types";
 import { getHarnessBuiltinToolSpecs } from "./builtin-tools";
 import { collectLoadedToolIdsFromHistory, DeferredToolState, TOOL_SEARCH_TOOL_ID, toolSearchToolSpec } from "./tool-search";
+import { isWorkHandoff, WorkHandoff } from "./work-handoff";
 import type { ToolDispatchContext } from "./tool-dispatcher";
 import { buildCompactionCheckpoint, compressForAgentLoop, findSafeCutPointForRetainedTokens, isCompactionCheckpointMessage, resolveCompactionRetainTokens, resolveReservedOutputTokens, type TokenBudget } from "./compaction";
 import { computeHarnessRequestBudget } from "./request-budget";
@@ -86,6 +87,7 @@ export interface HarnessRun {
   config: HarnessConfig;
   state: AgentState;
   supervisor?: WorkSupervisor;
+  handoff?: WorkHandoff;
   clock: TimeoutClock;
   streamController: StreamController;
   /** 模型可见的完整工具清单（registry + harness built-in）。
@@ -348,7 +350,13 @@ export async function runCyreneHarness(input: HarnessInput): Promise<HarnessResu
     if (toolCalls.length > 0) {
       let outcome: ToolRoundOutcome;
       try {
+        // Bind all calls (including approvals and retries) to the generation that proposed them.
+        const proposal = steering && generation ? { steering, generation, skipped: 0 } : undefined;
+        run.askDispatchContext.proposal = run.toolDispatchContext.proposal = proposal;
         outcome = await runToolRound(run, toolCalls);
+        if (proposal?.skipped) {
+          input.onEvent?.({ type: "runtime_feedback", message: `收到新指令，原计划中有 ${proposal.skipped} 项调用或重试未发出。已执行的结果会保留。` });
+        }
       } catch (error) {
         // 调度器已闭合 transcript（合成失败结果 + not_executed）后上抛的
         // 非取消错误：统一走 finishRun 终态结算，不得冲出 runCyreneHarness。
@@ -428,7 +436,15 @@ export async function runCyreneHarness(input: HarnessInput): Promise<HarnessResu
 /** 工具结果已完整提交后追加插话，下一轮使用新的助手展示分组。 */
 function applyRunAdjustments(run: HarnessRun, adjustments: RunAdjustmentMessage[]): void {
   run.supervisor?.resetLoop(requestsMonitoring(adjustments.at(-1)?.rawContent));
-  for (const adjustment of adjustments) run.messages.push({ role: "user", content: adjustment.rawContent });
+  for (const adjustment of adjustments) {
+    run.handoff?.adjust(adjustment.rawContent);
+    run.messages.push({ role: "user", content: adjustment.rawContent });
+  }
+  // Tools consulting the user's explicit request must not reuse an earlier send/write instruction.
+  const userQuery = adjustments.at(-1)!.rawContent;
+  for (const context of [run.askDispatchContext, run.toolDispatchContext]) {
+    if (context.toolContext) context.toolContext = { ...context.toolContext, userQuery };
+  }
   const assistantMessageId = `${run.input.runId ?? "harness-run"}:adjust:${adjustments.at(-1)!.id}`;
   run.input.assistantTurnId = assistantMessageId;
   run.input.transcriptSink?.setAssistantTurnId?.(assistantMessageId);
@@ -567,6 +583,7 @@ function createRun(input: HarnessInput): HarnessRun {
     lastPersistedTodoItemsJson: JSON.stringify({ items: state.todoItems, continuity: state.continuity }),
     ...(input.workContract ? { workStateMachine: new WorkStateMachine(input.workContract, input.workPhase) } : {}),
   };
+  if (run.supervisor) run.handoff = new WorkHandoff(input.messages);
   return run;
 }
 
@@ -753,18 +770,21 @@ async function runCompaction(run: HarnessRun, promptLayers: PromptLayers, budget
     && message.role === "user"
     && message.internal?.runId === (input.runId ?? "harness-run"));
   const durableCompaction = Boolean(input.compactTranscript && input.transcriptSink);
-  const transientMessages = durableCompaction ? compactWorkNotes(run, runtimeMessages) : runtimeMessages;
+  // Keep internal facts out of the summarizer, including when no durable sink is available.
+  const separateRuntime = durableCompaction || !!run.handoff;
+  const transientMessages = separateRuntime ? compactWorkNotes(run, runtimeMessages.filter(m => !isWorkHandoff(m))) : [];
+  const runtimeSet = new Set(runtimeMessages);
+  const history = separateRuntime ? run.messages.filter(m => !runtimeSet.has(m)) : run.messages;
   const canDefer = budget.estimatedInput <= budget.usableInputBudget;
   let prefixEnd: ChatMessage | undefined;
   if (durableCompaction || !canDefer) {
-    const history = durableCompaction ? run.messages.filter((message) => !runtimeMessages.includes(message)) : run.messages;
     if (canDefer && findSafeCutPointForRetainedTokens(history, 1, messageOrigin) === 0) return;
     retainTokens = resolveCompactionRetainTokens({
       messages: history,
       defaultRetainTokens: retainTokens,
       usableInputBudget: budget.usableInputBudget,
       fixedInputTokens: budget.estimatedInput - estimateMessageTokens(run.messages, messageOrigin),
-      transientTokens: durableCompaction ? estimateMessageTokens(transientMessages, messageOrigin) : 0,
+      transientTokens: estimateMessageTokens(transientMessages, messageOrigin),
       messageOrigin,
     });
     if (canDefer) {
@@ -790,8 +810,8 @@ async function runCompaction(run: HarnessRun, promptLayers: PromptLayers, budget
       return;
     }
   } else {
-    compactedMessages = await compressForAgentLoop({
-      messages: run.messages,
+    const compressed = await compressForAgentLoop({
+      messages: history,
       messageOrigin,
       retainTokens,
       summarize: (history) => summarizeHistory(
@@ -809,6 +829,7 @@ async function runCompaction(run: HarnessRun, promptLayers: PromptLayers, budget
         },
       ),
     });
+    compactedMessages = compressed === history ? run.messages : [...compressed, ...transientMessages];
   }
   // 检查点重建会重新加载工具原文或附件。无持久化 sink 的调用同样遵守硬预算。
   const after = measure(compactedMessages);
@@ -820,6 +841,19 @@ async function runCompaction(run: HarnessRun, promptLayers: PromptLayers, budget
     compactedMessages = projected;
   }
   if (compactedMessages !== run.messages) {
+    // Use only spare capacity. Never evict a live tool pair to make room for a reminder.
+    if (run.handoff) {
+      const room = measure(compactedMessages);
+      const reminder = run.handoff.project({
+        messages: compactedMessages, items: run.state.todoItems, runId: input.runId ?? "harness-run",
+        tokenLimit: Math.min(1_200, Math.floor(config.contextWindowTokens * 0.04), room.usableInputBudget - room.estimatedInput),
+        estimate: message => estimateMessageTokens([message], messageOrigin),
+      });
+      if (reminder) {
+        const withReminder = [...compactedMessages, reminder];
+        if (measure(withReminder).estimatedInput <= room.usableInputBudget) compactedMessages = withReminder;
+      }
+    }
     run.lastUnreducedPrefixEnd = undefined;
     run.cache = { cacheEpoch: run.cache.cacheEpoch + 1, epochReason: "compaction" };
     run.messages = compactedMessages;

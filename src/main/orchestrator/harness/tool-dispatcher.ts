@@ -148,6 +148,8 @@ export function truncateOutput(
 // ── 工具执行接口 ─────────────────────────────────────────
 
 export interface ToolDispatchContext {
+  /** Never pass the proposal signal into running tools. Only gate work still awaiting dispatch. */
+  proposal?: { steering: import("./run-steering").RunSteering; generation: AbortSignal; skipped: number };
   /** 当前窗口中本次 read_tool_result 回读页的字节预算；执行时读取以覆盖并行工具。 */
   getReadToolResultMaxBytes?: () => number;
   state: AgentState;
@@ -195,6 +197,14 @@ export interface ToolDispatchResult extends ToolObservation {
   rawResult?: ToolCallResult;
 }
 
+function supersededToolCall(call: ToolCall, proposal: NonNullable<ToolDispatchContext["proposal"]>): ToolDispatchResult {
+  proposal.skipped++;
+  return {
+    outcome: "not_executed", category: "runtime_safety", retryDecision: "no_retry", tool: call.name,
+    message: "用户已追加指令，此项未派发。请结合接下来的用户消息和已返回的结果重新决定，不要重复已完成的操作。",
+  };
+}
+
 /**
  * 统一 dispatch 工具调用。
  *
@@ -205,6 +215,8 @@ export async function dispatchToolCall(
   call: ToolCall,
   ctx: ToolDispatchContext,
 ): Promise<ToolDispatchResult> {
+  if (ctx.proposal?.steering.writing) await ctx.proposal.steering.flush();
+  if (ctx.proposal?.generation.aborted) return supersededToolCall(call, ctx.proposal);
   let args: Record<string, unknown>;
   try { args = parseToolCallArgumentObject(call); }
   catch {
@@ -265,6 +277,8 @@ export async function dispatchToolCall(
         message: "工具已记录开始，但在实际派发前被取消",
       };
     }
+    if (ctx.proposal?.steering.writing) await ctx.proposal.steering.flush();
+    if (ctx.proposal?.generation.aborted) return supersededToolCall(call, ctx.proposal);
     ctx.onEvent?.({ type: "tool_start", toolCallId: call.id, toolName: call.name, args });
     const result = await executeHarnessBuiltin(call, ctx);
     return ctx.deferOutputPersistence ? result : persistToolDispatchResult(call, result, ctx);
@@ -357,6 +371,8 @@ export async function dispatchToolCall(
     };
   }
 
+  if (ctx.proposal?.steering.writing) await ctx.proposal.steering.flush();
+  if (ctx.proposal?.generation.aborted) return supersededToolCall(call, ctx.proposal);
   // 合同与宿主审批均检查 Hook 处理后的实际参数，每次重试重新判断。
   const sideEffect = resolveToolDispatchSideEffect(call.name, args, ctx.tools);
   const blocked = ctx.checkWorkDispatch?.(call.name, args, sideEffect);
@@ -376,6 +392,8 @@ export async function dispatchToolCall(
     }
   }
 
+  if (ctx.proposal?.steering.writing) await ctx.proposal.steering.flush();
+  if (ctx.proposal?.generation.aborted) return supersededToolCall(call, ctx.proposal);
   // Reserve a matching one-shot authorization synchronously so parallel calls
   // cannot both consume it. If persistence fails, the next recovery projection
   // restores it because no authorized tool_started event was committed.
@@ -397,6 +415,8 @@ export async function dispatchToolCall(
     };
   }
 
+  if (ctx.proposal?.steering.writing) await ctx.proposal.steering.flush();
+  if (ctx.proposal?.generation.aborted) return supersededToolCall(call, ctx.proposal);
   // 执行工具
   ctx.onEvent?.({
     type: "tool_start",
