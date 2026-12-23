@@ -1297,6 +1297,12 @@
   line-height: 1.75;
 }
 
+/* 用户按 Shift+Enter 输入的软换行属于消息内容，不能被 Markdown 的
+   普通段落规则折叠。只作用于用户气泡，代码块、公式和助手回答沿用原有排版。 */
+.cy-message__user-body .cy-streamdown-message :is(p, li, blockquote) {
+  white-space: pre-wrap;
+}
+
 /* 由代码块自己滚动，避免单行的固有宽度把右对齐的整条消息挤到屏幕左侧。 */
 .cy-message__user-body .cy-message-code-block pre,
 .cy-message__user-source {

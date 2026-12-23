@@ -414,6 +414,9 @@ describe("ChatComposer 键盘边界（真实 Sender）", () => {
     expect(handlers.onSubmit).not.toHaveBeenCalled();
     // 未 preventDefault，浏览器 textarea 默认插入换行
     expect(event.defaultPrevented).toBe(false);
+    input("第一行\n第二行\n\n第四行");
+    pressEnter();
+    expect(handlers.onSubmit).toHaveBeenCalledExactlyOnceWith("第一行\n第二行\n\n第四行");
   });
 
   it("运行中 Shift+Enter 同样只换行、不入队", async () => {
