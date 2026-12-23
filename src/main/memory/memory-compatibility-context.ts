@@ -5,7 +5,7 @@ import { getMemoryModeVersion, isPersonalMemoryEnabled, type MemoryMode } from "
 import { activeMemorySourceFacts } from "./memory-owner-recall";
 import { readMemoryEpisodes } from "./memory-episode-recall";
 import { buildRecallQueryPlan, recallEventDateMatches, validateRecallEventDate, verifiedRecallEventDates, type RecallQueryPlan } from "./recall-query-plan";
-import { createRecallScorer, matchesRecallConversationDate, mergeScopedRecall, presentRecallDetail, recallAlreadyVisible, selectRecallByTopic } from "./recall-presentation";
+import { createRecallScorer, matchesRecallConversationDate, mergeScopedRecall, presentRecallDetail, omitRecall, selectRecallByTopic } from "./recall-presentation";
 import { memorySourceKey } from "./memory-source-policy";
 import { selectSummaryRecallText } from "./summary-memory-context";
 import { resolveSummaryMemoryPaths } from "./summary-memory-paths";
@@ -121,7 +121,7 @@ async function readCompatibleWiki(input: MemoryCompatibilityInput, plan: RecallQ
   for (const page of pages) {
     if (!page) continue;
     const pageMatch = match(page.title);
-    const ranked = page.claims.filter(item => item.status === "current" && !recallAlreadyVisible(plan, item.value,
+    const ranked = page.claims.filter(item => item.status === "current" && !omitRecall(plan, item.value,
       ...item.sources.map(source => source.kind === "chat" ? source.evidenceQuote : undefined)))
       .map(claim => {
         const direct = match(`${claim.predicate}：${claim.value}`);

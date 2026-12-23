@@ -1,10 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { buildRecallQueryPlan, recallTopicHint, tokenizeRecallText, validateRecallEventDate } from "./recall-query-plan";
-import { createRecallScorer, presentRecallDetail, recallAlreadyVisible, selectRecallByTopic, validMemoryGist } from "./recall-presentation";
+import { buildRecallQueryPlan, chatRecallFocus, recallTopicHint, tokenizeRecallText, validateRecallEventDate } from "./recall-query-plan";
+import { createRecallScorer, presentRecallDetail, omitRecall, recallAlreadyVisible, selectRecallByTopic, validMemoryGist } from "./recall-presentation";
 
 const now = Date.parse("2026-11-26T16:05:00Z");
 
 describe("local recall plan and presentation", () => {
+  it("separates corrections from questions and quotes and lets the user reopen a topic", () => {
+    const history = ["不是青岛，是烟台"];
+    expect(chatRecallFocus(history[0], [])).toMatchObject({ subject: "烟台", corrected: true, rejectedTerms: ["青岛"] });
+    for (const line of ["不是青岛，是烟台吗？", "他问“不是青岛，是烟台”", "如果不是青岛，是烟台", "不是青岛，是青岛北"]) {
+      expect(chatRecallFocus(line, []).corrected).toBe(false);
+    }
+    const focus = chatRecallFocus("接着说", history);
+    expect(focus.semanticQuery).toBe("烟台");
+    const plan = buildRecallQueryPlan({ query: focus.subject, topicHint: focus.topicHint, rejectedTerms: focus.rejectedTerms });
+    expect(omitRecall(plan, "那次去青岛看海")).toBe(true);
+    expect(omitRecall(plan, "那次去烟台看海")).toBe(false);
+    expect(chatRecallFocus("那青岛呢", history).rejectedTerms).toEqual([]);
+    expect(chatRecallFocus("后来呢", ["海边", "换个话题"]).paused).toBe(true);
+    expect(chatRecallFocus("你忘了上次去哪里了吗", history).paused).toBe(false);
+  });
+
   it("grounds short continuations in the last usable user turn, respecting corrections and topic changes", () => {
     const topicHint = recallTopicHint("后来呢？", ["去看海", "不是青岛，是烟台", "嗯嗯。"]);
     expect(topicHint).toBe("烟台");

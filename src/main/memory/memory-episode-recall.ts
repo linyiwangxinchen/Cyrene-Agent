@@ -2,7 +2,7 @@ import { rankEpisodes, verifiedExcerpt } from "./episode-priority";
 import { searchMemoryEntries } from "../rag";
 import { getMemoryModeVersion, isPersonalMemoryEnabled } from "./memory-mode";
 import { activeMemorySourceFacts, selectOwnerL2Memories } from "./memory-owner-recall";
-import { createRecallScorer, matchesRecallConversationDate, mergeScopedRecall, presentRecallDetail, recallAlreadyVisible, selectRecallByTopic } from "./recall-presentation";
+import { createRecallScorer, matchesRecallConversationDate, mergeScopedRecall, presentRecallDetail, omitRecall, selectRecallByTopic } from "./recall-presentation";
 import { recallEventDateMatches, validateRecallEventDate, verifiedRecallEventDates, type RecallQueryPlan } from "./recall-query-plan";
 import { candidateSources, memorySourceKey } from "./memory-source-policy";
 import { memoryStore } from "./memory-store";
@@ -39,7 +39,7 @@ export async function readMemoryEpisodes(input: { query: string; plan: RecallQue
   const state = await memoryStore.load();
   const match = createRecallScorer(input.plan);
   const candidates = state.l2.filter(item => (item.status === "active" || item.status === "aging")
-    && !recallAlreadyVisible(input.plan, item.content, item.sourceQuote, item.triggerText)
+    && !omitRecall(input.plan, item.content, item.sourceQuote, item.triggerText)
     && (input.plan.timeBasis !== "event" || candidateHasEventDate(item, input.plan, input.timeZone)));
   const ranked = candidates.map(item => ({ item, ...match(`${item.slug ?? ""}\n${item.content}`) }));
   if (!ranked.length || getMemoryModeVersion() !== version) return [];

@@ -103,6 +103,19 @@ export function matchesRecallConversationDate(plan: RecallQueryPlan, at: number 
   return typeof at === "number" && plan.from !== undefined && plan.to !== undefined && at >= plan.from && at < plan.to;
 }
 
+export function rejectedByCorrection(terms: readonly string[] | undefined, ...evidence: Array<string | undefined>): boolean {
+  if (!terms?.length) return false;
+  return evidence.some(text => {
+    if (!text) return false;
+    const key = normalize(text);
+    return terms.some(term => term && exactRecallPhrase(normalize(term)).test(key));
+  });
+}
+
+export function omitRecall(plan: RecallQueryPlan, ...evidence: Array<string | undefined>): boolean {
+  return rejectedByCorrection(plan.rejectedTerms, ...evidence) || recallAlreadyVisible(plan, ...evidence);
+}
+
 export function recallAlreadyVisible(plan: RecallQueryPlan, ...evidence: Array<string | undefined>): boolean {
   const current = (plan.recentVisible ?? []).map(sentenceKey);
   return evidence.some(text => {

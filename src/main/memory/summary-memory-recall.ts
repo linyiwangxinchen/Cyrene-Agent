@@ -1,6 +1,6 @@
 import type { SummaryReadResult } from "./summary-memory-store";
 import { activeMemorySourceFacts } from "./memory-owner-recall";
-import { createRecallScorer, matchesRecallConversationDate, mergeScopedRecall, presentRecallDetail, recallAlreadyVisible, selectRecallByTopic } from "./recall-presentation";
+import { createRecallScorer, matchesRecallConversationDate, mergeScopedRecall, presentRecallDetail, omitRecall, selectRecallByTopic } from "./recall-presentation";
 import { recallEventDateMatches, verifiedRecallEventDates, type RecallQueryPlan } from "./recall-query-plan";
 
 type SummaryRecallOptions = {
@@ -14,7 +14,7 @@ async function selectSummaryRecallParts(file: SummaryReadResult, plan: RecallQue
   const textParts = explicitCurrent && plan.from === undefined ? [file.content]
     : file.content.split(/\n\s*\n|\n(?=[-*#])|(?<=[。！？])\s*/u).filter(part => part.trim());
   const ranked = textParts.map(text => ({ text, ...(explicitCurrent ? { score: 4, topics: [] } : match(text)) }))
-    .filter(({ text, score }) => score > 0 && !recallAlreadyVisible(plan, text)).sort((a, b) => b.score - a.score);
+    .filter(({ text, score }) => score > 0 && !omitRecall(plan, text)).sort((a, b) => b.score - a.score);
   if (!ranked.length) return [];
   let eligible = ranked;
   if (plan.from !== undefined) {

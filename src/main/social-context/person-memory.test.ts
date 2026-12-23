@@ -37,6 +37,17 @@ describe("what she remembers about the person", () => {
     expect(faded).toHaveLength(1);
   });
 
+  it("keeps a correction target for reconciliation without surfacing that claim, and shows the newest duplicate once", () => {
+    const stale = atom("old-city", "long_term", "旅行地点是青岛", NOW - DAY);
+    const current = atom("current", "short_term", "旅行地点是烟台", NOW);
+    const result = buildPersonMemoryContext([stale, current, { ...current, id: "copy", createdAt: NOW - 1 }], "烟台",
+      { now: NOW, timezone: "Asia/Shanghai", rejectedTerms: ["青岛"] });
+    expect(result.contextBlock).not.toContain("青岛");
+    expect(result.contextBlock.match(/烟台/gu)).toHaveLength(1);
+    expect(result.retrievedAtoms.map(item => item.id)).toEqual(["old-city", "current"]);
+    expect(stale.status).toBe("active");
+  });
+
   it("returns nothing when there is nothing to remember", () => {
     expect(buildPersonMemoryContext([], "喵", { now: NOW, timezone: "Asia/Shanghai" }).contextBlock).toBe("");
   });

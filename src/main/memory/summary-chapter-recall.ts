@@ -1,7 +1,7 @@
 import { readSummaryChapter } from "./summary-memory-chapters";
 import { areSummaryMemorySourcesCurrent } from "./summary-memory-sources";
 import { selectSummaryRecallText } from "./summary-memory-recall";
-import { recallAlreadyVisible, selectRecallByTopic } from "./recall-presentation";
+import { omitRecall, selectRecallByTopic } from "./recall-presentation";
 import type { RecallQueryPlan } from "./recall-query-plan";
 import { querySummaryCandidates } from "./summary-index-query";
 import type { SummaryIndexCoverage } from "../storage/conversation-summary-index-types";
@@ -47,7 +47,7 @@ export async function recallSummaryChapters(input: {
     if (!file?.sources || (!input.summaryPaths && !file.sources.every(source => source.conversationId === row.conversationId))
       || !await areSummaryMemorySourcesCurrent(input.userDataRoot, file.sources).catch(() => false)) continue;
     const text = await selectSummaryRecallText(file, input.plan, { root: input.userDataRoot, timeZone: input.timeZone });
-    if (!text || seen.has(text.trim()) || recallAlreadyVisible(input.plan, text)
+    if (!text || seen.has(text.trim()) || omitRecall(input.plan, text)
       || input.exclude?.some(current => current.includes(text) || text.includes(current) && current.length > 20)) continue;
     seen.add(text.trim());
     results.push({ text, score: row.score, topics: row.topics, fact: { text, kind: "unknown",

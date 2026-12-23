@@ -454,13 +454,13 @@ export function createAgentRuntime(rawDeps: AgentRuntimeDeps): AgentRuntime {
         return captionImageSafe(filePath, IMAGE_CAPTION_PROMPT, vision.config);
       },
       prepareCitaTurn: (input) => rawDeps.citaService.prepareTurn(input),
-      buildChatSocialContext: async ({ conversationId, memoryScope, readScopes, query, timezone }) => {
+      buildChatSocialContext: async ({ conversationId, memoryScope, readScopes, query, timezone, rejectedTerms }) => {
         const now = Date.now();
         const candidates = readScopes && readScopes.length > 1 && rawDeps.socialAtomStore.listActiveInScopes
           ? rawDeps.socialAtomStore.listActiveInScopes(readScopes, now)
           : rawDeps.socialAtomStore.listActive(conversationId, now, memoryScope);
         const active = await filterActiveSocialAtoms(candidates);
-        return buildPersonMemoryContext(active, query, { now, timezone: timezone ?? "Asia/Shanghai" });
+        return buildPersonMemoryContext(active, query, { now, rejectedTerms, timezone: timezone ?? "Asia/Shanghai" });
       },
       buildMomentsContext: (query, conversationId) => {
         // 只读本地 moments 数据（内存缓存），同步返回。

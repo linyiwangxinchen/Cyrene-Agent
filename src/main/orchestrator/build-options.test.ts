@@ -1240,6 +1240,38 @@ describe("build-options", () => {
     expect(result.options.toolSystemContent).not.toContain("可信根目录")
   })
 
+  it.each(["desktop", "wechat", "qq"] as const)("grounds %s memory search in the speaker even with tool-enabled private chat", async channel => {
+    const deps = createBuildDeps();
+    deps.loadGeneralSettings = () => ({ chatSocialContextEnabled: true });
+    deps.loadModelSettings = () => ({ provider: "fixture", baseUrl: "https://example.test", model: "m", apiKey: "fixture", memoryMode: "vector" });
+    deps.buildChatSocialContext = vi.fn(async () => ({ contextBlock: "OLD_SOCIAL", retrievedAtoms: [] }));
+    deps.buildMemoryCompatibilityContext = vi.fn(async () => "OLD_MEMORY");
+    deps.buildVectorMemoryContext = vi.fn(async () => "OLD_VECTOR");
+    deps.buildProactiveContext = vi.fn(() => "OLD_SHARE");
+    const desktop = channel === "desktop";
+    const run = (text: string) => buildAgentRunOptions({
+      sessionId: "focus", executionMode: desktop ? "chat" : "work", mode: desktop ? "chat" : "work",
+      ...(desktop ? {} : { channel, privateRelationshipContext: true, memoryScope: "peer:mobile_fixture123" }),
+      currentUser: { text, turnId: "focus-u" },
+      modelContext: { throughSeq: 4, uncertainEffects: [], messages: [
+        { role: "user", content: "不是青岛，是烟台" },
+        { role: "assistant", content: "我猜是在杭州？" }, { role: "user", visibility: "internal", content: "运行标签" },
+        { role: "user", content: text },
+      ] },
+    }, deps);
+    await run("后来呢？");
+    expect(deps.buildChatSocialContext).toHaveBeenCalledWith(expect.objectContaining({ query: "烟台", rejectedTerms: ["青岛"] }));
+    if (desktop) {
+      expect(deps.buildVectorMemoryContext).toHaveBeenCalledWith("烟台", expect.objectContaining({
+        rejectedTerms: ["青岛"], clauses: ["后来呢", "烟台"],
+      }), expect.any(String), expect.any(Function));
+    } else expect(deps.buildVectorMemoryContext).not.toHaveBeenCalled();
+    const next = (await run("换个话题吧")).options;
+    expect(deps.buildChatSocialContext).toHaveBeenCalledTimes(1);
+    expect(next.soulRuntimeContext).not.toMatch(/OLD_SOCIAL|OLD_MEMORY|OLD_VECTOR|OLD_SHARE/u);
+    expect(next.messages.at(-1)?.content).toContain("换个话题吧");
+  });
+
   it("adds a bounded social background only to enabled Chat runs", async () => {
     const deps = createBuildDeps()
     const retrievedAtom: SocialAtom = {
@@ -1277,7 +1309,7 @@ describe("build-options", () => {
 
     expect(deps.buildChatSocialContext).toHaveBeenCalledWith(expect.objectContaining({
       conversationId: "chat-a",
-      query: expect.stringMatching(/^message-13\n/),
+      query: "message-13",
       timezone: expect.any(String),
     }))
     // CTA Phase 1：社交开关只影响检索块，不再截断模型历史

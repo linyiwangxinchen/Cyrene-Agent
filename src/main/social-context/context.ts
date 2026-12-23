@@ -1,3 +1,4 @@
+import { rejectedByCorrection } from "../memory/recall-presentation";
 import { rankSocialAtoms } from "./retrieval";
 import type { SocialAtom } from "./types";
 import { formatContextTimestamp, resolveChatContextTimezone } from "../chat-time-context";
@@ -51,17 +52,29 @@ function newestFirst(atoms: readonly SocialAtom[]): SocialAtom[] {
 export function buildPersonMemoryContext(
   atoms: readonly SocialAtom[],
   query: string,
-  options: { now: number; timezone: string },
+  options: { now: number; timezone: string; rejectedTerms?: readonly string[] },
 ): { contextBlock: string; retrievedAtoms: SocialAtom[] } {
-  const active = atoms.filter((atom) => atom.status === "active"
+  const eligible = atoms.filter((atom) => atom.status === "active"
     && (typeof atom.expiresAt !== "number" || atom.expiresAt > options.now));
-  const longTerm = active.filter((atom) => atom.type === "long_term");
+  // The extractor still needs the old record's identity to reconcile a correction.
+  // Only source-checked rows from the caller's existing scope reach this stage.
+  const superseded = new Set(eligible.filter(atom =>
+    rejectedByCorrection(options.rejectedTerms, atom.content, atom.evidenceQuote)));
+  const active = newestFirst(eligible.filter(atom => !superseded.has(atom)));
+  const seen = new Set<string>();
+  const distinct = active.filter(atom => {
+    const key = socialAtomDisplayText(atom).normalize("NFKC").replace(/\s+/gu, "").toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const longTerm = distinct.filter((atom) => atom.type === "long_term");
   const relevant = rankSocialAtoms(query, longTerm, { now: options.now, limit: MAX_LONG_TERM });
   const facts = [...relevant, ...newestFirst(longTerm).filter((atom) => !relevant.includes(atom))].slice(0, MAX_LONG_TERM);
-  const recent = newestFirst(active.filter((atom) => atom.type === "short_term")).slice(0, MAX_RECENT);
-  const open = newestFirst(active.filter((atom) => atom.type === "open_loop")).slice(0, MAX_OPEN);
-  const retrievedAtoms = [...facts, ...recent, ...open];
-  if (retrievedAtoms.length === 0) return { contextBlock: "", retrievedAtoms };
+  const recent = distinct.filter(atom => atom.type === "short_term").slice(0, MAX_RECENT);
+  const open = distinct.filter(atom => atom.type === "open_loop").slice(0, MAX_OPEN);
+  const retrievedAtoms = [...newestFirst([...superseded]).slice(0, 2), ...facts, ...recent, ...open];
+  if (!facts.length && !recent.length && !open.length) return { contextBlock: "", retrievedAtoms };
   const lines = [
     "【你记得的关于对方的事】",
     "这些是过去对话留下的背景。相关时自然地接上，像本来就记得；不要复述清单，也不要刻意说“我记得”“根据记录”。和对方现在说的冲突时，以现在说的为准。",

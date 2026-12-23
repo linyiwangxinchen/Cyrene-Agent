@@ -64,7 +64,7 @@ import {
   type ChatContextMessage,
 } from "../chat-time-context";
 import { perf } from "../perf-trace";
-import { buildRecallQueryPlan, recallTopicHint, type RecallQueryPlan } from "../memory/recall-query-plan";
+import { buildRecallQueryPlan, chatRecallFocus, type RecallQueryPlan } from "../memory/recall-query-plan";
 import { debugLog } from "../agent-log";
 import { buildResponseContext } from "../cita/context-package";
 import {
@@ -233,6 +233,7 @@ export interface BuildOptionsDeps {
     memoryScope: string;
     readScopes?: string[];
     query: string;
+    rejectedTerms?: readonly string[];
     /** 用户时区，用来给“对方最近的事”标日期。 */
     timezone?: string;
   }) => Promise<{
@@ -804,7 +805,7 @@ export async function buildAgentRunOptions(
     ?? (input.currentUser
       ? [{ role: "user" as const, content: input.currentUser.text } as ChatMessage]
       : []);
-  const latestUserIndex = transcriptMessages.map((message) => message.role).lastIndexOf("user");
+  const latestUserIndex = transcriptMessages.map((message) => message.visibility === "internal" ? "" : message.role).lastIndexOf("user");
   const currentAttachments = input.currentUser?.attachments ?? transcriptMessages[latestUserIndex]?.userAttachments;
   const hasFileAttachments = Boolean(currentAttachments?.some((attachment) =>
     (attachment.kind === "image" || attachment.kind === "document")
@@ -880,6 +881,21 @@ export async function buildAgentRunOptions(
     && styleSettings.momentsEnabled === true
     && Boolean(deps.buildMomentsContext);
   const profile = deps.loadUserProfile();
+  const memoryTimeZone = resolveChatContextTimezone(profile.timezone);
+  const memoryWindow = memoryScope && companionChat && latestUserIndex > 0
+    ? transcriptMessages.slice(0, latestUserIndex).filter(message =>
+      message.visibility !== "internal" && (message.role === "user" || message.role === "assistant")).slice(-8)
+      .map(message => ({ role: message.role, text: stripTurnModelContextForSideEffects(contentToText(message.content) ?? "") }))
+    : [];
+  const visibleQuery = stripTurnModelContextForSideEffects(input.currentUser?.visibleContent ?? input.currentUser?.text ?? latestUserText);
+  const userHistory = memoryWindow.filter(message => message.role === "user").map(message => message.text);
+  const focus = companionChat && privateContext ? chatRecallFocus(visibleQuery, userHistory) : undefined;
+  const recallQuery = focus?.semanticQuery ?? latestUserText;
+  const recallPlan = ownerMemory && companionChat && input.currentUser ? buildRecallQueryPlan({
+    query: focus?.subject ?? latestUserText, timeZone: memoryTimeZone, topicHint: focus?.topicHint,
+    rejectedTerms: focus?.rejectedTerms, recentVisible: memoryWindow.map(message => message.text),
+  }) : undefined;
+  const quiet = Boolean(focus?.paused || focus?.corrected);
   const { cleanMessages: cleanLlm, timestampedMessages: llmMessages, timeContext: conversationTimeContext } = buildConversationTimeContext(
     messages as unknown as ChatContextMessage[],
     resolveChatContextTimezone(profile.timezone),
@@ -889,7 +905,7 @@ export async function buildAgentRunOptions(
 
   let alwaysOnContext = "";
   if (privateContext) try {
-    alwaysOnContext = await perf.track("build_always_on_context", () => deps.buildAlwaysOnContext(latestUserText, slimMessages, ownerMemory));
+    alwaysOnContext = await perf.track("build_always_on_context", () => deps.buildAlwaysOnContext(latestUserText, slimMessages, ownerMemory && !quiet));
   } catch (err) {
     console.warn("[Cyrene] always-on context build failed:", err);
   }
@@ -952,7 +968,7 @@ export async function buildAgentRunOptions(
 
 
   let momentsContextBlock = "";
-  if (momentsContextEnabled) {
+  if (momentsContextEnabled && !quiet) {
     try {
       momentsContextBlock = deps.buildMomentsContext!(latestUserText, conversationId);
     } catch (err) {
@@ -962,16 +978,16 @@ export async function buildAgentRunOptions(
 
   let chatSocialContextBlock = "";
   let retrievedSocialAtoms: SocialAtom[] = [];
-  if (socialContextEnabled && memoryScope) {
+  if (socialContextEnabled && memoryScope && !focus?.paused) {
     try {
-      const recentText = slimMessages.slice(-4).map((message) => typeof message.content === "string" ? message.content : "").join("\n");
       const built = await perf.track("build_chat_social_context", () => (
         deps.buildChatSocialContext!({
           conversationId,
           memoryScope,
           ...(identitySharing?.scopes.facts.length && identitySharing.scopes.facts.length > 1
             ? { readScopes: identitySharing.scopes.facts } : {}),
-          query: `${latestUserText}\n${recentText}`.trim(),
+          query: recallQuery,
+          ...(focus?.rejectedTerms.length ? { rejectedTerms: focus.rejectedTerms } : {}),
           timezone: resolveChatContextTimezone(profile.timezone),
         })
       ));
@@ -1291,20 +1307,8 @@ export async function buildAgentRunOptions(
       + `\n所有本地文件的读取、创建与生成都必须以此目录为根；不得写入桌面、下载目录或其他目录。`
     : "";
 
-  const memoryTimeZone = resolveChatContextTimezone(profile.timezone);
-  const memoryWindow = ownerMemory && isChatMode && input.currentUser
-    ? transcriptMessages.slice(0, latestUserIndex).filter(message =>
-      message.visibility !== "internal" && (message.role === "user" || message.role === "assistant")).slice(-8)
-    : [];
-  const recallPlan = ownerMemory && isChatMode && input.currentUser ? buildRecallQueryPlan({
-    query: latestUserText,
-    timeZone: memoryTimeZone,
-    topicHint: recallTopicHint(latestUserText, memoryWindow.filter(message => message.role === "user")
-      .map(message => stripTurnModelContextForSideEffects(contentToText(message.content) ?? ""))),
-    recentVisible: memoryWindow.map(message => stripTurnModelContextForSideEffects(contentToText(message.content) ?? "")),
-  }) : undefined;
   let summaryMemoryContext: Awaited<ReturnType<NonNullable<BuildOptionsDeps["buildSummaryMemoryContext"]>>> | undefined;
-  if (ownerMemory && memoryMode === "summary" && deps.buildSummaryMemoryContext) {
+  if (!focus?.paused && ownerMemory && memoryMode === "summary" && deps.buildSummaryMemoryContext) {
     try {
       summaryMemoryContext = await deps.buildSummaryMemoryContext(conversationId, recallPlan, memoryTimeZone);
     } catch (error) {
@@ -1352,16 +1356,16 @@ export async function buildAgentRunOptions(
   }
   const onMemoryFact: MemoryFactObserver = fact => memoryMentionCandidates.push(fact);
   let vectorMemoryContext = "";
-  if (isChatMode && ownerMemory && memoryMode === "vector" && latestUserText.trim() && deps.buildVectorMemoryContext) {
+  if (!focus?.paused && companionChat && ownerMemory && memoryMode === "vector" && recallQuery.trim() && deps.buildVectorMemoryContext) {
     try {
-      vectorMemoryContext = await perf.track("build_vector_memory_context", () => deps.buildVectorMemoryContext!(latestUserText, recallPlan, memoryTimeZone, onMemoryFact));
+      vectorMemoryContext = await perf.track("build_vector_memory_context", () => deps.buildVectorMemoryContext!(recallQuery, recallPlan, memoryTimeZone, onMemoryFact));
     } catch (error) {
       console.warn("[Cyrene] vector memory context unavailable:", error);
     }
   }
-  const compatibleMemoryContext = ownerMemory && input.currentUser && deps.buildMemoryCompatibilityContext
+  const compatibleMemoryContext = !focus?.paused && ownerMemory && input.currentUser && deps.buildMemoryCompatibilityContext
     ? await perf.track("build_compatible_memory_context", () => deps.buildMemoryCompatibilityContext!({
-      mode: memoryMode, conversationId, query: latestUserText, workspaceRoot: resolvedWorkspaceRoot, recallPlan, timeZone: memoryTimeZone,
+      mode: memoryMode, conversationId, query: recallQuery, workspaceRoot: resolvedWorkspaceRoot, recallPlan, timeZone: memoryTimeZone,
       alreadySuppliedSummaryTexts: summaryMemoryContext?.recalledSummaryTexts,
       onFact: onMemoryFact,
     })).catch(() => "")
@@ -1377,13 +1381,13 @@ export async function buildAgentRunOptions(
       visibleMemoryContexts.includes(fact.text) || visibleMemoryContexts.includes(JSON.stringify(fact.text))) }).catch(() => undefined)
     : undefined;
   let life: ConversationLife | undefined;
-  const lifeContext = privateContext && companionChat && !input.transcriptRewind
+  const lifeContext = !quiet && privateContext && companionChat && !input.transcriptRewind
     && (!companionReply || companionReply.mode === "light") && allowsSpontaneousLifeCue(latestUserText)
     ? await deps.buildXilianLifeContext?.(latestUserText, value => { life = value; }) : "";
-  const proactiveContext = privateContext ? deps.buildProactiveContext?.({ conversationId,
+  const proactiveContext = !quiet && privateContext ? deps.buildProactiveContext?.({ conversationId,
     channel: input.channel === "desktop" || input.channel === "web" ? undefined : input.channel, recipientScope: relationshipScope }) : "";
   const memoryStillAvailable = () => getMemoryModeVersion() === memoryModeVersion && isPersonalMemoryEnabled();
-  const allowAttention = Boolean(companionChat && currentUserMoodText && relationshipScope
+  const allowAttention = Boolean(!quiet && companionChat && currentUserMoodText && relationshipScope
     && !input.skipLearnedCompanionStyle && !input.transcriptRewind);
   // null marks an unavailable or revoked view. Undefined is a dependency-free host.
   const readContinuity = async (): Promise<ContinuityView | null | undefined> => {
@@ -1432,6 +1436,8 @@ export async function buildAgentRunOptions(
       environmentContext,
       conversationTimeContext,
       workspaceRuntimeContext,
+      focus?.corrected ? "对方刚纠正了说法。接着更正后的意思聊，别把旧说法再当成事实，也别声称已经修改存档。" : "",
+      focus?.paused ? "只接眼前这段对话。对方收住的话题就放下，别借旧事、待办或主动分享把话题绕回去。" : "",
       memoryIsCurrent ? chatSocialContextBlock : "",
       memoryIsCurrent ? vectorMemoryContext : "",
       memoryIsCurrent ? compatibleMemoryContext : "",
