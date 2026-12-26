@@ -98,8 +98,8 @@
 .cy-control-select__check { position: absolute; right: 8px; display: flex; color: var(--rb-text-secondary); }
 
 .cy-control-slider { position: relative; display: flex; width: 100%; height: 22px; align-items: center; touch-action: none; user-select: none; }
-.cy-control-slider__track { position: relative; flex: 1; height: 4px; overflow: hidden; border-radius: 999px; background: var(--rb-surface-hover); }
-.cy-control-slider__range { position: absolute; height: 100%; border-radius: inherit; background: var(--rb-accent); }
+.cy-control-slider__track { position: relative; flex: 1; height: 4px; overflow: hidden; border-radius: 999px; background: var(--rb-border-default); }
+.cy-control-slider__range { position: absolute; height: 100%; border-radius: inherit; background: var(--rb-control-gradient); }
 .cy-control-slider__thumb {
   display: block;
   width: 15px;
@@ -108,7 +108,7 @@
   border-radius: 50%;
   outline: none;
   background: var(--rb-surface-elevated);
-  box-shadow: 0 1px 3px color-mix(in srgb, var(--rb-text-primary) 16%, transparent);
+  box-shadow: var(--rb-rose-shadow);
 }
 .cy-control-slider__thumb:focus-visible { box-shadow: 0 0 0 4px color-mix(in srgb, var(--rb-accent) 18%, transparent); }
 
@@ -127,7 +127,7 @@
   cursor: pointer;
   transition: background-color 140ms ease, box-shadow 140ms ease;
 }
-.cy-control-switch[data-state="checked"] { background: var(--rb-accent); }
+.cy-control-switch[data-state="checked"] { background: var(--rb-control-gradient); box-shadow: var(--rb-rose-shadow); }
 .cy-control-switch:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--rb-accent) 18%, transparent); }
 .cy-control-switch__thumb {
   display: block;
@@ -135,7 +135,7 @@
   height: 17px;
   transform: translateX(0);
   border-radius: 50%;
-  background: #fff;
+  background: var(--rb-slider-thumb);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
   transition: transform 140ms ease;
 }
@@ -172,7 +172,7 @@
   line-height: 1;
 }
 .cy-control-segmented .ant-segmented-item:not(.ant-segmented-item-selected):hover { color: var(--rb-text-primary); }
-.cy-control-segmented .ant-segmented-item-selected { color: var(--rb-text-primary); background: var(--rb-surface-elevated); box-shadow: none; }
+.cy-control-segmented .ant-segmented-item-selected { color: var(--rb-primary-ink); background: var(--rb-control-gradient); box-shadow: var(--rb-rose-shadow); }
 .cy-control-segmented .ant-segmented-item:focus-visible { outline: 2px solid var(--rb-accent); outline-offset: 1px; }
 .cy-control-slider[data-disabled] { cursor: not-allowed; opacity: 0.55; }
 

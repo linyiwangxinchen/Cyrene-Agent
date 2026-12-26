@@ -71,6 +71,7 @@
     "attachmentsLabel": "送信待ちの添付ファイル",
     "queueLabel": "送信待ちキュー",
     "queueCount": "送信待ちメッセージ · {{count}} 件",
+    "send": "送信",
     "queueSend": "送信待ちキューに追加",
     "stopRun": "実行を停止",
     "queueEdit": "編集",
@@ -273,6 +274,38 @@
     "lint": "静的解析",
     "build": "ビルド",
     "help": "今回のツール結果です。読み込みや正常終了だけでは内容の正しさを保証できません。"
+  },
+  "toolTimeline": {
+    "title": "ツール実行",
+    "success": "成功",
+    "running": "実行中",
+    "failure": "失敗",
+    "unknown": "結果不明",
+    "not_executed": "未実行",
+    "args": "引数",
+    "noOutput": "出力なし",
+    "skippedCount": "未実行 {{count}} 件",
+    "unknownCount": "結果不明 {{count}} 件",
+    "trace": "実行履歴",
+    "truncated": "出力の一部を表示",
+    "elapsed": "所要時間 {{duration}}",
+    "pending": "ツールの応答を待っています",
+    "unconfirmed": "実行結果が不明です。再試行の前に実際の状態を確認してください。",
+    "latest": "最後にツールを使った実行"
+  },
+  "runDisplay": {
+    "steps": "進捗 {{done}}/{{total}}",
+    "review": "操作を確認してください",
+    "command": "コマンド",
+    "location": "実行ディレクトリ",
+    "uncertain": "再実行の確認",
+    "attention": "確認が必要です",
+    "approvePlan": "承認前に計画の変更範囲を確認してください。",
+    "progress": "実行状況",
+    "target": "対象のパス",
+    "notRecorded": "このターンにはツール呼び出しの記録がありません",
+    "empty": "このセッションにはツール呼び出しがありません",
+    "traceHeading": "このターンの実行履歴"
   },
   "messageList": {
     "commandTerminalTitle": "ターミナル出力",
@@ -523,6 +556,7 @@
     "openInCyrene": "Cyrene で開く",
     "openExternal": "外部ブラウザーで開く",
     "address": "アドレス",
+    "enterAddress": "URL を入力",
     "addressPlaceholder": "URL を入力（例: example.com）",
     "back": "戻る",
     "forward": "進む",
@@ -1053,6 +1087,7 @@
     "statusFailed": "未完了"
   },
   "reasoning": {
+    "shortLabel": "思考",
     "followModel": "モデルに従う"
   },
   "modelSelector": {
@@ -2208,6 +2243,7 @@
     "themeSystem": "システムに合わせる",
     "themePearlWhite": "パールホワイト",
     "themeCharcoalPink": "クラシックダーク",
+    "defaultFont": "システム既定のフォント",
     "uiFont": "UI フォント",
     "cyreneAvatar": "キュレネのアバター",
     "cyreneAvatarDescription": "画像をアップロードすると、アプリ内のキュレネのアバターが一括で置き換わります。通知アイコンは変更されません。",
@@ -2228,7 +2264,8 @@
     "messageLetterSpacingDescription": "文字と文字の間隔です（0～2 px）。",
     "messageFontWeight": "太さ",
     "messageFontWeightDescription": "文字の太さです。400 は標準、700 は太字です。",
-    "messageTypographyPreviewText": "プレビュー：やあ、久しぶり！このあと…素敵な二人の時間をどう過ごしたい？",
+    "typographyPreview": "表示プレビュー",
+    "messageTypographyPreviewText": "久しぶり！今日は一緒に何をしようか？",
     "pet": "デスクトップコンパニオン",
     "petDescription": "デスクトップコンパニオンの表示とサイズを調整します。",
     "petAlwaysOnTop": "常に最前面",

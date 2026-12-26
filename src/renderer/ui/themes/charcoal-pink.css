@@ -2,28 +2,28 @@
 [data-ui-theme="charcoal-pink"] {
   color-scheme: dark;
 
-  --rb-surface-page: #141414;
-  --rb-surface-workspace: #1b1b1b;
-  --rb-surface-elevated: #252525;
-  --rb-surface-hover: #303030;
-  --rb-surface-active: #3a232c;
-  --rb-surface-soft: #252525;
+  --rb-surface-page: #161419;
+  --rb-surface-workspace: #211d26;
+  --rb-surface-elevated: #2b2631;
+  --rb-surface-hover: #38313e;
+  --rb-surface-active: #482836;
+  --rb-surface-soft: #26222c;
   --rb-surface-secondary: var(--rb-surface-soft);
-  --rb-code-bg: #252525;
-  --rb-diff-bg: #1b1b1b;
+  --rb-code-bg: #221f28;
+  --rb-diff-bg: #211d26;
   --rb-diff-add-bg: #183424;
   --rb-diff-add-text: #8ee3a3;
   --rb-diff-remove-bg: #3a1f24;
   --rb-diff-remove-text: #ff9aa1;
   --rb-diff-info-bg: #1f2d3d;
   --rb-diff-info-text: #91caff;
-  --rb-text-primary: #ebebeb;
-  --rb-text-secondary: #a3a3a3;
-  --rb-text-disabled: #707070;
+  --rb-text-primary: #f2eaf0;
+  --rb-text-secondary: #bfb0be;
+  --rb-text-disabled: #958696;
   --rb-text-on-accent: #24151b;
-  --rb-border-default: #363636;
-  --rb-border-subtle: #303030;
-  --rb-border-elevated: #666666;
+  --rb-border-default: #453946;
+  --rb-border-subtle: rgb(252 209 229 / 11%);
+  --rb-border-elevated: #695467;
   --rb-border-focus: #ff7aa0;
   --rb-accent: #ff5b8a;
   --rb-accent-hover: #ff7aa0;
@@ -32,18 +32,18 @@
   --rb-warning: #e6b45c;
   --rb-info: #ff5b8a;
 
-  --rb-bg-0: #141414;
-  --rb-bg-1: #1b1b1b;
-  --rb-bg-2: #252525;
-  --rb-bg-3: #303030;
-  --rb-bg-elevated: #252525;
-  --rb-text-strong: #ebebeb;
-  --rb-text-default: #ebebeb;
-  --rb-text-muted: #a3a3a3;
-  --rb-text-faint: #707070;
+  --rb-bg-0: var(--rb-surface-page);
+  --rb-bg-1: var(--rb-surface-workspace);
+  --rb-bg-2: var(--rb-surface-soft);
+  --rb-bg-3: var(--rb-surface-hover);
+  --rb-bg-elevated: var(--rb-surface-elevated);
+  --rb-text-strong: #f2eaf0;
+  --rb-text-default: #e8dfe6;
+  --rb-text-muted: #beafbd;
+  --rb-text-faint: #a192a2;
   --rb-text-on-pink: #24151b;
-  --rb-border-faint: #303030;
-  --rb-border-soft: #363636;
+  --rb-border-faint: var(--rb-border-subtle);
+  --rb-border-soft: var(--rb-border-default);
   --rb-border-strong: #4a4a4a;
   --rb-border-grid: #303030;
   --rb-pink-50: #3a232c;
@@ -56,14 +56,14 @@
   --rb-pink-700: #c43a64;
   --rb-pink-glow: #ff7aa0;
 
-  --rb-card-bg: #252525;
+  --rb-card-bg: var(--rb-surface-elevated);
   --rb-divider-light: #363636;
   --rb-hover-light: #303030;
   --rb-active-light: #3a232c;
-  --rb-input-bg: #252525;
-  --rb-input-border: #363636;
+  --rb-input-bg: var(--rb-surface-elevated);
+  --rb-input-border: var(--rb-border-default);
   --rb-input-text: #ebebeb;
-  --rb-input-placeholder: #a3a3a3;
+  --rb-input-placeholder: #b7a8b6;
   --rb-slider-track: #363636;
   --rb-slider-fill: #ff5b8a;
   --rb-slider-thumb: #ebebeb;
@@ -83,12 +83,17 @@
   --rb-shadow-card: 0 2px 8px rgb(0 0 0 / 20%);
   --rb-shadow-elevated: 0 8px 28px rgb(0 0 0 / 36%);
   --rb-shadow-pink: 0 4px 16px rgb(255 91 138 / 20%);
-  --rb-shadow-workspace: inset 0 1px 3px rgb(0 0 0 / 20%);
-  --rb-shadow-bubble-neutral: 0 2px 8px rgb(0 0 0 / 22%);
+  --rb-shadow-workspace: inset 0 1px 0 rgb(255 225 239 / 5%), 0 6px 22px rgb(9 6 14 / 20%);
+  --rb-shadow-bubble-neutral: inset 0 1px 0 rgb(255 224 244 / 6%), 0 2px 5px rgb(14 9 18 / 20%), 0 8px 24px rgb(12 8 16 / 12%);
   --rb-shadow-bubble-accent: 0 3px 12px rgb(255 91 138 / 18%);
   --rb-shadow-control-hover: 0 3px 12px rgb(0 0 0 / 24%);
   --rb-shadow-control-focus: 0 0 0 3px rgb(255 91 138 / 18%);
 
+  --rb-rose-ink: #ff98b9;
+  --rb-primary-ink: #351321;
+  --rb-sheen: rgb(255 220 239 / 8%);
+  --rb-ambient: rgb(250 95 152 / 7%);
+  --rb-violet-mist: rgb(156 116 202 / 6%);
   --rb-task-card-surface: var(--rb-surface-elevated);
   --rb-task-card-border: var(--rb-border-subtle);
   --rb-task-card-shadow: var(--rb-shadow-bubble-neutral);
@@ -116,7 +121,7 @@
 }
 
 [data-ui-theme="charcoal-pink"] .cy-command-terminal {
-  --rb-surface-elevated: #141414;
+  --rb-surface-elevated: #2b2631;
   background: #141414;
 }
 

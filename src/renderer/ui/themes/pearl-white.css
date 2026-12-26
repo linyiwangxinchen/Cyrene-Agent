@@ -1,11 +1,11 @@
 /* Pearl-white semantic theme contract. */
 [data-ui-theme="pearl-white"] {
-  --rb-surface-page: #ECECEE;
-  --rb-surface-workspace: #FFFFFF;
-  --rb-surface-elevated: #ffffff;
-  --rb-surface-hover: #fff1f6;
-  --rb-surface-active: #fde0ed;
-  --rb-surface-soft: var(--rb-surface-hover);
+  --rb-surface-page: #fcf3f5;
+  --rb-surface-workspace: #fffafb;
+  --rb-surface-elevated: #fffdfd;
+  --rb-surface-hover: #fceaf1;
+  --rb-surface-active: #ffddea;
+  --rb-surface-soft: #f9f2f6;
   --rb-surface-secondary: var(--rb-surface-soft);
   --rb-code-bg: #fafafa;
   --rb-diff-bg: #fbfafb;
@@ -15,25 +15,30 @@
   --rb-diff-remove-text: #82071e;
   --rb-diff-info-bg: #ddf4ff;
   --rb-diff-info-text: #0550ae;
-  --rb-text-primary: #1d1d1f;
-  --rb-text-secondary: #8e8e93;
-  --rb-text-disabled: #6e6e73;
+  --rb-text-primary: #362b35;
+  --rb-text-secondary: #72606d;
+  --rb-text-disabled: #8b7987;
   --rb-text-on-accent: #ffffff;
-  --rb-border-default: #f2f2f2;
-  --rb-border-subtle: rgba(0, 0, 0, 0.06);
-  --rb-border-elevated: #d2d2d7;
-  --rb-border-focus: #ff9fbd;
+  --rb-border-default: #ead8df;
+  --rb-border-subtle: rgb(140 76 105 / 12%);
+  --rb-border-elevated: #dcc3ce;
+  --rb-border-focus: #ec7fa3;
   --rb-accent: #ff5b8a;
   --rb-accent-hover: #f04b7c;
   --rb-danger: #d94f61;
   --rb-success: #43a877;
   --rb-warning: #c58a31;
   --rb-info: #ff5b8a;
-  --rb-shadow-workspace: inset 0 2px 8px rgba(31, 35, 48, 0.04), inset 0 0 2px rgba(31, 35, 48, 0.03);
-  --rb-shadow-bubble-neutral: 2px 2px 3px rgba(31, 35, 48, 0.06), 3px 5px 16px rgba(31, 35, 48, 0.055);
+  --rb-shadow-workspace: inset 0 1px 1px rgb(255 252 254 / 78%), 0 2px 4px rgb(108 48 83 / 4%), 0 9px 24px rgb(141 67 102 / 5%);
+  --rb-shadow-bubble-neutral: inset 0 1px 0 rgb(255 254 254 / 75%), 0 2px 4px rgb(108 54 79 / 5%), 0 6px 18px rgb(114 51 85 / 6%);
   --rb-shadow-bubble-accent: 2px 2px 4px rgba(255, 91, 138, 0.12), 3px 7px 16px rgba(255, 91, 138, 0.16);
   --rb-shadow-control-hover: 2px 2px 5px rgba(31, 35, 48, 0.075), 3px 8px 18px rgba(31, 35, 48, 0.065);
   --rb-shadow-control-focus: 0 0 0 3px rgba(255, 91, 138, 0.10), 2px 6px 16px rgba(31, 35, 48, 0.08);
+  --rb-rose-ink: #b52b60;
+  --rb-primary-ink: #471529;
+  --rb-sheen: rgb(255 253 254 / 85%);
+  --rb-ambient: rgb(255 131 174 / 10%);
+  --rb-violet-mist: rgb(192 146 221 / 7%);
   --rb-task-card-surface: var(--rb-surface-elevated);
   --rb-task-card-border: var(--rb-border-subtle);
   --rb-task-card-shadow: var(--rb-shadow-bubble-neutral);
@@ -54,29 +59,30 @@
 [data-ui-theme="pearl-white"] {
   color-scheme: light;
 
-  /* Surfaces — pure white */
-  --rb-bg-0: #ffffff;
-  --rb-bg-1: #f5f5f7;
-  --rb-bg-2: #fafafc;
-  --rb-bg-3: #ffffff;
-  --rb-bg-elevated: #ffffff;
+  /* Warm pearl surfaces */
+  --rb-bg-0: var(--rb-surface-page);
+  --rb-bg-1: var(--rb-surface-workspace);
+  --rb-bg-2: var(--rb-surface-soft);
+  --rb-bg-3: var(--rb-surface-elevated);
+  --rb-bg-elevated: var(--rb-surface-elevated);
 
   /* Text — near-black */
-  --rb-text-strong:  #1d1d1f;
-  --rb-text-default: #2c2c2e;
-  --rb-text-muted:   #4f4a57;
-  --rb-text-faint:   #6f6876;
+  --rb-text-strong:  #362b35;
+  --rb-text-default: #473844;
+  --rb-text-muted:   #695762;
+  --rb-text-faint:   #816f7c;
   --rb-text-on-pink: #ffffff;
 
   /* Borders / dividers */
-  --rb-border-faint: rgba(0, 0, 0, 0.06);
-  --rb-border-soft:  #e5e5ea;
-  --rb-border-strong:#d2d2d7;
+  --rb-border-faint: var(--rb-border-subtle);
+  --rb-border-soft:  var(--rb-border-default);
+  --rb-border-strong:var(--rb-border-elevated);
   --rb-border-grid:  rgba(0, 0, 0, 0.04);
 
-  /* Glows / shadows — soft black, no color cast */
+  /* Soft elevations */
   --rb-glow-pink:   0 0 12px rgba(255, 91, 138, 0.18);
   --rb-glow-soft:   0 0 6px  rgba(0, 0, 0, 0.06);
+  --rb-glow-violet: var(--rb-glow-secondary);
   --rb-glow-secondary: 0 0 10px rgba(0, 0, 0, 0.04);
   --rb-shadow-card:    0 1px 2px rgba(0, 0, 0, 0.06), 0 4px 16px rgba(0, 0, 0, 0.04);
   --rb-shadow-elevated:0 8px 32px rgba(0, 0, 0, 0.10);
@@ -94,14 +100,14 @@
   --rb-pink-glow: #ff6ec7;
 
   /* Light-mode component primitives */
-  --rb-card-bg:        #ffffff;
+  --rb-card-bg:        var(--rb-surface-elevated);
   --rb-divider-light:  rgba(0, 0, 0, 0.08);
   --rb-hover-light:    rgba(0, 0, 0, 0.04);
   --rb-active-light:   rgba(0, 0, 0, 0.08);
-  --rb-input-bg:       #ffffff;
+  --rb-input-bg:       var(--rb-surface-elevated);
   --rb-input-border:   #d2d2d7;
   --rb-input-text:     #1d1d1f;
-  --rb-input-placeholder: #6f6876;
+  --rb-input-placeholder: #836c7a;
   --rb-slider-track:   rgba(0, 0, 0, 0.08);
   --rb-slider-fill:    var(--rb-pink-500);
   --rb-slider-thumb:   #ffffff;

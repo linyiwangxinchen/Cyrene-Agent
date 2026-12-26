@@ -28,18 +28,22 @@ function applyRadius(radius: boolean): void {
 
 document.documentElement.dataset.uiFont = "source-han";
 
-void window.cyreneTheme?.get()
-  .then(applyUiTheme)
-  .catch(() => applyUiTheme("pearl-white"));
+let bound: Window["cyreneTheme"];
+export function bindUiTheme(initial?: { theme: unknown; radius: boolean }) {
+  if (initial) {
+    applyUiTheme(initial.theme);
+    applyRadius(initial.radius);
+  }
+  const api = window.cyreneTheme;
+  if (!api || bound === api) return;
+  bound = api;
+  api.onChanged(applyUiTheme);
+  api.onRadiusChanged(applyRadius);
+  if (!initial) {
+    void api.get().then(applyUiTheme).catch(() => applyUiTheme("pearl-white"));
+    void api.getRadius().then(applyRadius).catch(() => applyRadius(true));
+  }
+}
 
-window.cyreneTheme?.onChanged((theme) => {
-  applyUiTheme(theme);
-});
-
-void window.cyreneTheme?.getRadius()
-  .then(applyRadius)
-  .catch(() => applyRadius(true));
-
-window.cyreneTheme?.onRadiusChanged((theme) => {
-  applyRadius(theme);
-});
+// The Web bridge and theme module can finish in either order.
+if (!document.getElementById("cyrene-web-root")) bindUiTheme();

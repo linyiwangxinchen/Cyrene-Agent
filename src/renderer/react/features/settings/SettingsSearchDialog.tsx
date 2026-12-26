@@ -141,11 +141,11 @@ export function SettingsSearchDialog({ open, onClose, onSelect }: SettingsSearch
   }
 
   return <>
-    <Modal className="cy-settings-search-modal" open={open} centered width={600} title={t("settingsSearch.title")} footer={null} onCancel={onClose} destroyOnHidden>
+    <Modal className="cy-settings-search-modal" rootClassName="cy-settings-search-layer" open={open} centered width={600} title={t("settingsSearch.title")} footer={null} onCancel={onClose} destroyOnHidden>
       <div className="cy-settings-search" onKeyDown={onKeyDown}>
         <Input ref={inputRef} autoFocus allowClear prefix={<Search size={16} />} placeholder={t("settingsSearch.placeholder")} aria-label={t("settingsSearch.title")}
           value={query} onChange={(event) => { setDirection("forward"); setActive(0); setQuery(event.target.value); }}
-          role="combobox" aria-expanded={results.length > 0} aria-controls="settings-search-results"
+          role="combobox" aria-autocomplete="list" aria-expanded={results.length > 0} aria-controls="settings-search-results"
           aria-activedescendant={results[active] ? `settings-search-result-${active}` : undefined} />
         {category && <button className="cy-settings-search__back" type="button" onClick={goBack}><ArrowLeft size={14} /><span>{path}</span></button>}
         {!query.trim() && !category ? <div key={viewKey} className="cy-settings-search__categories">

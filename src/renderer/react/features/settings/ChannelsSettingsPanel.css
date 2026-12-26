@@ -53,9 +53,10 @@
   gap: 12px;
   min-height: 76px;
   padding: 14px;
-  border: 1px solid color-mix(in srgb, var(--rb-text-primary) 10%, var(--rb-surface-elevated));
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--rb-surface-hover) 42%, var(--rb-surface-elevated));
+  border: 1px solid var(--rb-border-default);
+  border-radius: 16px;
+  background: var(--rb-panel-glass);
+  box-shadow: var(--rb-shadow-bubble-neutral);
   color: var(--rb-text-primary);
   text-align: left;
   cursor: pointer;
@@ -63,7 +64,8 @@
 }
 
 .cy-channels-provider:hover {
-  border-color: color-mix(in srgb, var(--rb-accent) 42%, var(--rb-border));
+  border-color: var(--rb-rose-border);
+  box-shadow: var(--rb-rose-shadow);
   background: var(--rb-surface-hover);
 }
 

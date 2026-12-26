@@ -71,6 +71,7 @@
     "attachmentsLabel": "Attachments ready to send",
     "queueLabel": "Pending queue",
     "queueCount": "Pending · {{count}} messages",
+    "send": "Send",
     "queueSend": "Add to pending queue",
     "stopRun": "Stop run",
     "queueEdit": "Edit",
@@ -273,6 +274,38 @@
     "lint": "Lint",
     "build": "Build",
     "help": "Based on this run’s tool results. A read or normal exit alone cannot establish correctness."
+  },
+  "toolTimeline": {
+    "title": "Tool calls",
+    "success": "Success",
+    "running": "Running",
+    "failure": "Failed",
+    "unknown": "Unknown",
+    "not_executed": "Not run",
+    "args": "Arguments",
+    "noOutput": "No output",
+    "skippedCount": "{{count}} not run",
+    "unknownCount": "{{count}} unknown",
+    "trace": "Trace",
+    "truncated": "Showing partial output",
+    "elapsed": "Duration {{duration}}",
+    "pending": "Waiting for the tool to respond",
+    "unconfirmed": "The result is unknown. Check the actual state before retrying.",
+    "latest": "Latest run with tool calls"
+  },
+  "runDisplay": {
+    "steps": "Steps {{done}}/{{total}}",
+    "review": "Review this action",
+    "command": "Command",
+    "location": "Working directory",
+    "uncertain": "Confirm before repeating",
+    "attention": "Confirmation required",
+    "approvePlan": "Check the scope of changes before approving the plan.",
+    "progress": "Progress",
+    "target": "Target path",
+    "notRecorded": "No tool calls recorded for this turn",
+    "empty": "No tool calls in this session",
+    "traceHeading": "Execution trace for this turn"
   },
   "messageList": {
     "commandTerminalTitle": "Terminal output",
@@ -523,6 +556,7 @@
     "openInCyrene": "Open in Cyrene",
     "openExternal": "Open in external browser",
     "address": "Address",
+    "enterAddress": "Enter URL",
     "addressPlaceholder": "Enter a URL, e.g. example.com",
     "back": "Back",
     "forward": "Forward",
@@ -1053,6 +1087,7 @@
     "statusFailed": "Not completed"
   },
   "reasoning": {
+    "shortLabel": "Think",
     "followModel": "Follow model"
   },
   "modelSelector": {
@@ -2208,6 +2243,7 @@
     "themeSystem": "Follow system",
     "themePearlWhite": "Pearl White",
     "themeCharcoalPink": "Classic Dark",
+    "defaultFont": "System default",
     "uiFont": "Interface font",
     "cyreneAvatar": "Cyrene avatar",
     "cyreneAvatarDescription": "Replace Cyrene's avatar throughout the app. Notification icons stay unchanged.",
@@ -2228,7 +2264,8 @@
     "messageLetterSpacingDescription": "Spacing between characters (0–2 px).",
     "messageFontWeight": "Weight",
     "messageFontWeightDescription": "Stroke thickness: 400 regular, 700 bold.",
-    "messageTypographyPreviewText": "Preview: Hi, long time no see! Now... how would you like to spend our wonderful alone time together?",
+    "typographyPreview": "Message preview",
+    "messageTypographyPreviewText": "Hey, it’s been a while! What would you like to do together today?",
     "pet": "Desktop companion",
     "petDescription": "Adjust the desktop companion's visibility and size.",
     "petAlwaysOnTop": "Always on top",

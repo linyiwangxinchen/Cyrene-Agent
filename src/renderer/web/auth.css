@@ -1,0 +1,200 @@
+/* The gate is a small independent surface. No component-library reset yet. */
+*, *::before, *::after { box-sizing: border-box; }
+html, body, #cyrene-web-root { width: 100%; height: 100%; margin: 0; }
+html[data-ui-theme] { background: var(--rb-surface-page); color: var(--rb-text-primary); }
+.cy-web-loading, .cy-web-auth {
+  height: var(--cy-web-viewport-height, 100dvh);
+  color: var(--rb-text-primary);
+  background:
+    radial-gradient(ellipse at 16% 24%, var(--rb-violet-mist), transparent 48%),
+    radial-gradient(ellipse at 80% 85%, var(--rb-ambient), transparent 46%),
+    var(--rb-surface-page);
+  font: 14px/1.55 var(--rb-font-ui, system-ui, sans-serif);
+}
+.cy-web-auth {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  overflow: auto;
+  padding: max(28px, env(safe-area-inset-top)) 18px max(28px, env(safe-area-inset-bottom));
+  overscroll-behavior: contain;
+}
+.cy-web-auth::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(circle, color-mix(in srgb, var(--rb-accent) 25%, transparent) 0.85px, transparent 1px) 50% / 22px 22px;
+  mask-image: radial-gradient(ellipse 54% 63% at center, transparent 21%, rgb(100 80 90 / 65%) 68%, transparent);
+}
+.cy-web-auth__card {
+  margin: auto;
+  position: relative;
+  text-align: center;
+  padding: 34px 36px 36px;
+  width: min(100%, 406px);
+  border-radius: 26px;
+  border: 1px solid color-mix(in srgb, var(--rb-border-default), var(--rb-accent) 19%);
+  background: linear-gradient(150deg, var(--rb-ambient), transparent 44%), var(--rb-panel-glass);
+  box-shadow: var(--rb-inset-highlight), 0 2px 4px var(--rb-violet-mist), 0 18px 64px var(--rb-ambient), var(--rb-shadow-elevated);
+  backdrop-filter: blur(16px);
+}
+.cy-web-auth__portrait {
+  position: relative;
+  width: 86px;
+  height: 86px;
+  margin: 0 auto 16px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--rb-rose-border);
+  background: var(--rb-surface-elevated);
+  box-shadow: var(--rb-rose-shadow), 0 0 0 5px var(--rb-ambient);
+}
+.cy-web-auth__portrait img { display: block; border-radius: inherit; object-fit: cover; }
+.cy-web-auth__portrait::before, .cy-web-auth__portrait::after {
+  content: "";
+  position: absolute;
+  top: 12px;
+  right: -12px;
+  width: 12px;
+  aspect-ratio: 1;
+  background: var(--rb-accent);
+  clip-path: polygon(50% 0, 64% 37%, 100% 50%, 64% 63%, 50% 100%, 36% 63%, 0 50%, 36% 37%);
+}
+.cy-web-auth__portrait::after { top: 65px; left: -9px; width: 9px; opacity: .65; }
+.cy-web-auth__card h1 { margin: 0; font-size: 25px; font-weight: 640; line-height: 1.4; letter-spacing: -.02em; }
+.cy-web-auth__card p { margin: 5px 0 0; color: var(--rb-text-secondary); overflow-wrap: anywhere; }
+.cy-web-auth__form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; text-align: start; margin-top: 24px; }
+.cy-web-auth__form label { font-size: 13px; font-weight: 550; display: block; }
+.cy-web-auth__field, .cy-web-auth__captcha {
+  min-height: 48px;
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 14px 4px;
+  border-radius: 13px;
+  border: 1px solid var(--rb-border-default);
+  color: var(--rb-text-secondary);
+  background: var(--rb-well);
+  box-shadow: inset 1px 2px 4px var(--rb-violet-mist), 0 1px var(--rb-sheen);
+  transition: border-color .18s, box-shadow .18s, background .18s;
+}
+.cy-web-auth__form svg { flex: none; }
+.cy-web-auth__field:focus-within, .cy-web-auth__captcha:focus-within {
+  color: var(--rb-rose-ink);
+  background: var(--rb-surface-elevated);
+  border-color: var(--rb-accent);
+  box-shadow: var(--rb-shadow-control-focus);
+}
+.cy-web-auth input {
+  min-width: 0;
+  flex: 1;
+  padding: 0;
+  height: 44px;
+  color: var(--rb-text-primary);
+  background: transparent;
+  border: 0;
+  outline: 0;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  caret-color: var(--rb-accent);
+}
+.cy-web-auth input::placeholder { color: var(--rb-input-placeholder, var(--rb-text-secondary)); }
+.cy-web-auth input:autofill { -webkit-text-fill-color: var(--rb-text-primary); box-shadow: 0 0 0 100px var(--rb-well) inset; }
+.cy-web-auth button, .cy-web-loading button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  padding: 0 14px;
+  border-radius: 12px;
+  min-height: 44px;
+  border: var(--rb-frost-border);
+  background: var(--rb-surface-elevated);
+  transition: background .18s, transform .16s, box-shadow .18s;
+}
+.cy-web-auth button:focus-visible, .cy-web-loading button:focus-visible { outline: 2px solid var(--rb-accent); outline-offset: 2px; }
+.cy-web-auth button:disabled { cursor: not-allowed; opacity: .62; }
+.cy-web-auth button:active:not(:disabled) { transform: scale(.985); }
+.cy-web-auth__form button[type="button"] { flex: none; width: 44px; padding: 0; border: none; background: none; }
+.cy-web-auth__form button[type="button"]:hover { color: var(--rb-rose-ink); background: var(--rb-ambient); }
+.cy-web-auth__form .cy-web-auth__submit {
+  margin-top: 7px;
+  min-height: 48px;
+  font-size: 15px;
+  font-weight: 650;
+  background: var(--rb-control-gradient);
+  color: var(--rb-primary-ink);
+  box-shadow: var(--rb-rose-shadow);
+}
+.cy-web-auth__form .cy-web-auth__submit:hover:not(:disabled) { box-shadow: var(--rb-shadow-pink); filter: saturate(1.08); }
+.cy-web-auth__captcha { gap: 4px; padding: 4px 4px 4px 12px; }
+.cy-web-auth__captcha img { width: 42%; height: auto; max-width: 150px; border-radius: 8px; border: var(--rb-frost-border); }
+.cy-web-auth__card .cy-web-auth__error, .cy-web-auth__card .cy-web-auth__transport-warning {
+  margin: 0;
+  text-align: start;
+  font-size: 13px;
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--rb-danger) 9%, var(--rb-surface-elevated));
+  color: color-mix(in srgb, var(--rb-danger), var(--rb-text-primary) 42%);
+  border: 1px solid color-mix(in srgb, var(--rb-danger) 32%, transparent);
+  border-radius: 12px;
+}
+.cy-web-auth__card .cy-web-auth__transport-warning { margin-top: 18px; }
+.cy-web-auth__card .cy-web-auth__hint { margin-top: 18px; font-size: 12px; }
+.cy-web-auth__card > button { margin: 12px 5px 0; }
+.cy-web-loading { display: grid; grid-template-columns: 238px 1fr; gap: 16px; padding: 52px 14px 14px; }
+.cy-web-loading__sidebar { display: grid; align-content: start; gap: 20px; padding: 12px 14px; }
+.cy-web-loading i, .cy-web-loading__title {
+  display: block;
+  height: 14px;
+  border-radius: 12px;
+  background: var(--rb-border-subtle);
+  animation: cy-web-breathe 1.6s ease-in-out infinite alternate;
+}
+.cy-web-loading__sidebar i:first-child { width: 70%; height: 30px; background: var(--rb-ambient); }
+.cy-web-loading__sidebar i:nth-child(odd) { width: 68%; }
+.cy-web-loading__workspace {
+  position: relative;
+  display: grid;
+  place-items: center;
+  grid-template-rows: min-content 1fr min-content;
+  padding: 22px;
+  border: var(--rb-frost-border);
+  background: var(--rb-surface-workspace);
+  border-radius: 18px;
+  box-shadow: var(--rb-shadow-workspace);
+}
+.cy-web-loading__notice { display: grid; justify-items: center; gap: 16px; color: var(--rb-text-secondary); }
+.cy-web-loading__notice img { border-radius: 50%; box-shadow: var(--rb-rose-shadow); }
+.cy-web-loading__title { justify-self: start; width: min(170px, 70%); }
+.cy-web-loading__composer {
+  display: grid;
+  width: min(740px, 100%);
+  gap: 42px;
+  padding: 18px;
+  background: var(--rb-surface-elevated);
+  border: var(--rb-frost-border);
+  border-radius: 18px;
+  box-shadow: var(--rb-shadow-bubble-neutral);
+}
+.cy-web-loading__composer i:first-child { width: 40%; }
+.cy-web-loading__composer i:last-child { width: 23%; height: 24px; background: var(--rb-ambient); }
+@keyframes cy-web-breathe { from { opacity: .4; } to { opacity: .96; } }
+@media (max-width: 760px) {
+  .cy-web-loading { grid-template-columns: 1fr; padding: 56px 8px 10px; }
+  .cy-web-loading__sidebar { display: none; }
+  .cy-web-auth__card { padding: 28px clamp(16px, 6vw, 32px); }
+  .cy-web-auth input { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cy-web-loading i, .cy-web-loading__title { animation: none; }
+  .cy-web-auth * { transition: none !important; }
+}

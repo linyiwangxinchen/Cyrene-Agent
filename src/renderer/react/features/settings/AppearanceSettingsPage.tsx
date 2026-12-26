@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, Button, Spin } from "antd";
-import { ArrowLeft, AudioLines, BarChart3, BookOpen, Bot, Boxes, Brain, FileText, Globe, Headphones, Heart, Mail, Monitor, Palette, Search, Power, Puzzle, Settings2, Smartphone, Sparkles, Type, Wrench } from "lucide-react";
+import { ArrowLeft, AudioLines, Check, MessageCircle, X, BarChart3, BookOpen, Bot, Boxes, Brain, FileText, Globe, Headphones, Heart, Mail, Monitor, Palette, Search, Power, Puzzle, Settings2, Smartphone, Sparkles, Type, Wrench } from "lucide-react";
 import { MCP } from "@lobehub/icons";
 import packageJson from "../../../../../package.json";
 import { normalizeUiThemeChoice, type UiThemeChoice } from "../../../../shared/ui-theme";
@@ -16,7 +16,7 @@ import { applyMessageTypography } from "../../../ui/message-typography";
 import { applyUiThemeChoice } from "../../../ui/theme";
 import { WindowControls } from "../../components/ui/WindowControls";
 import { Card } from "../../components/ui/Card";
-import { SettingsSegmented, SettingsSlider, SettingsSwitch } from "../../components/ui/SettingsControls";
+import { SettingsSlider, SettingsSwitch } from "../../components/ui/SettingsControls";
 import "../../components/ui/NewTaskButton.css";
 import { PreferencesSettingsPanel } from "./PreferencesSettingsPanel";
 import { GeneralSettingsPanel } from "./GeneralSettingsPanel";
@@ -43,7 +43,7 @@ import { locateSettingsSearchTarget } from "./settings-search-navigation";
 import { settingsGroups } from "./settings-groups";
 import { SettingsSearchDialog } from "./SettingsSearchDialog";
 import type { SettingsSearchItem } from "./settings-search-index";
-import settingsLogoUrl from "../../../settings/100.png";
+import { WorkspaceAccount } from "../../app/WorkspaceAccount";
 import "../../components/ui/WindowControls.css";
 import "./AppearanceSettingsPage.css";
 
@@ -138,7 +138,63 @@ function SettingsNavItem({ section, currentSection, icon, label, onSelect }: Set
     >
       <span className="cy-side-action-icon" aria-hidden="true">{icon}</span>
       <span className="cy-side-action-label">{label}</span>
+      {active && <Sparkles size={14} aria-hidden="true" />}
     </button>
+  );
+}
+
+const THEMES = [
+  ["system", "settingsPage.themeSystem"],
+  ["pearl-white", "settingsPage.themePearlWhite"],
+  ["charcoal-pink", "settingsPage.themeCharcoalPink"],
+] as const;
+
+function ThemeChoices({ value, onChange }: { value: UiThemeChoice; onChange: (choice: UiThemeChoice) => void }) {
+  const { t } = useTranslation();
+  return (
+    <div className="cy-theme-choices" role="radiogroup" aria-label={t("settingsPage.theme")}>
+      {THEMES.map(([choice, label]) => (
+        <label className="cy-theme-choice" key={choice}>
+          <input type="radio" name="ui-theme" checked={choice === value} onChange={() => onChange(choice)} />
+          <span className="cy-theme-choice__sample" aria-hidden="true">
+            {(choice === "system" ? ["pearl-white", "charcoal-pink"] : [choice]).map(theme => (
+              <span className="cy-theme-sample" data-ui-theme={theme} key={theme}>
+                <span className="cy-theme-sample__window"><i /><i /><i /></span>
+              </span>
+            ))}
+          </span>
+          <span>{t(label)}</span>
+          {choice === value && <Check aria-hidden="true" className="cy-theme-choice__check" size={18} strokeWidth={3} />}
+        </label>
+      ))}
+    </div>
+  );
+}
+
+interface TypographyScaleProps {
+  "data-settings-search-id": string;
+  setting: keyof MessageTypography;
+  step: number;
+  unit?: string;
+  values: MessageTypography;
+  onChange: (setting: keyof MessageTypography, value: number) => void;
+  onCommit: (key: keyof MessageTypography, value: number) => void;
+}
+
+function TypographyScale({ "data-settings-search-id": id, setting, step, unit, values, onChange, onCommit }: TypographyScaleProps) {
+  const { t } = useTranslation();
+  return (
+    <Card className="cy-settings-row cy-appearance__scale">
+      <div className="cy-settings-row__copy">
+        <strong data-settings-search-id={id}>{t(id)}</strong>
+        <span>{t(`${id}Description`)}</span>
+      </div>
+      <div className="cy-settings-slider">
+        <SettingsSlider {...MESSAGE_TYPOGRAPHY_RANGES[setting]} step={step} ariaLabel={t(id)}
+          value={values[setting]} onChange={value => onChange(setting, value)} onChangeComplete={value => onCommit(setting, value)} />
+        <output>{values[setting]}{unit}</output>
+      </div>
+    </Card>
   );
 }
 
@@ -156,8 +212,22 @@ export function AppearanceSettingsPage({ section, onSelectSection, onBackToWorks
   const versionTitleKey = resolveVersionTitleKey(packageJson.version);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const menuRef = useRef<HTMLButtonElement>(null);
+  function closeMenu() {
+    setMobileNavOpen(false);
+    menuRef.current?.focus();
+  }
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const media = window.matchMedia("(max-width: 760px)");
+    const resize = () => { if (!media.matches) setMobileNavOpen(false); };
+    media.addEventListener("change", resize);
+    document.querySelector<HTMLElement>('.cy-settings-nav-item[aria-current="page"]')?.focus();
+    return () => media.removeEventListener("change", resize);
+  }, [mobileNavOpen]);
   // 昔涟消息字体：ref 记住最新值，松手保存时不依赖可能过期的渲染闭包
   const typographyRef = useRef<MessageTypography>(DEFAULT_MESSAGE_TYPOGRAPHY);
+  const typographyWrites = useRef(Promise.resolve());
 
   useEffect(() => {
     let disposed = false;
@@ -206,7 +276,7 @@ export function AppearanceSettingsPage({ section, onSelectSection, onBackToWorks
         event.preventDefault();
         event.stopPropagation();
         setSearchOpen(true);
-      } else if (event.key === "Escape" && mobileNavOpen && !searchOpen) setMobileNavOpen(false);
+      } else if (event.key === "Escape" && mobileNavOpen && !searchOpen) closeMenu();
     };
     window.addEventListener("keydown", handle, true);
     return () => window.removeEventListener("keydown", handle, true);
@@ -221,7 +291,7 @@ export function AppearanceSettingsPage({ section, onSelectSection, onBackToWorks
   function selectSection(next: SettingsSection) {
     setSearchTarget(undefined);
     setSearchNotice(false);
-    setMobileNavOpen(false);
+    if (mobileNavOpen) closeMenu();
     onSelectSection(next);
   }
 
@@ -297,15 +367,29 @@ export function AppearanceSettingsPage({ section, onSelectSection, onBackToWorks
     setStatus(t("settingsPage.applyOnRelease"));
   }
 
-  function saveTypography() {
-    void savePatch({ messageTypography: typographyRef.current });
+  function persistTypography(next: MessageTypography, message?: string) {
+    // Serialize quick key repeats so a slow acknowledgement cannot win
+    // over a newer value. Keep a drag in progress visible after broadcasts.
+    typographyWrites.current = typographyWrites.current.then(async () => {
+      await savePatch({ messageTypography: next }, message);
+      if (typographyRef.current !== next) applyMessageTypography(typographyRef.current);
+    });
   }
+
+  function saveTypography(key: keyof MessageTypography, value: number) {
+    // Radix can commit keyboard changes before firing onValueChange.
+    const next = { ...typographyRef.current, [key]: value };
+    typographyRef.current = next;
+    persistTypography(next);
+  }
+
+  const scaleProps = { values: values.messageTypography, onChange: updateTypography, onCommit: saveTypography };
 
   function resetTypography() {
     typographyRef.current = DEFAULT_MESSAGE_TYPOGRAPHY;
     setValues((current) => ({ ...current, messageTypography: DEFAULT_MESSAGE_TYPOGRAPHY }));
     applyMessageTypography(DEFAULT_MESSAGE_TYPOGRAPHY);
-    void savePatch({ messageTypography: DEFAULT_MESSAGE_TYPOGRAPHY }, t("settingsPage.messageTypographyReset"));
+    persistTypography(DEFAULT_MESSAGE_TYPOGRAPHY, t("settingsPage.messageTypographyReset"));
   }
 
   function updatePetBoolean(key: "petAlwaysOnTop" | "petVisible", checked: boolean) {
@@ -317,42 +401,51 @@ export function AppearanceSettingsPage({ section, onSelectSection, onBackToWorks
 
   return (
     <div className={`cy-page cy-settings-page${mobileNavOpen ? " is-mobile-nav-open" : ""}`}>
-      {window.__cyreneWeb && <>
-        <button type="button" className="cy-web-settings-toggle" aria-label={t("settingsPage.navigation")} aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(value => !value)}><Settings2 size={20} /><span>{t("settingsPage.navigation")}</span></button>
-        {mobileNavOpen && <button type="button" className="cy-web-settings-backdrop" aria-label={t("settingsPage.navigation")} onClick={() => setMobileNavOpen(false)} />}
-      </>}
-      <header className="cy-page-windows cy-settings-titlebar">
-        {!window.__cyreneWeb && <button className="cy-settings-search-trigger" type="button" aria-keyshortcuts="Control+k Meta+k" onClick={() => setSearchOpen(true)}><Search size={15} />{t("settingsSearch.title")}<kbd aria-hidden="true">Ctrl K</kbd></button>}
-        <WindowControls
-          onMinimize={() => window.chat?.minimize()}
-          onMaximize={() => window.chat?.toggleMaximize()}
-          onClose={() => window.chat?.close()}
-        />
-      </header>
+      {window.__cyreneWeb ? <>
+        <button ref={menuRef} type="button" className="cy-web-settings-toggle" aria-controls="cy-settings-nav"
+          aria-label={t("settingsPage.navigation")} aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(value => !value)}>
+          {mobileNavOpen ? <X size={18} /> : <Settings2 size={18} />}<span>{t("settingsPage.navigation")}</span>
+        </button>
+        <button type="button" className="cy-web-settings-backdrop" aria-hidden="true" tabIndex={-1} onClick={closeMenu} />
+      </> : (
+        <header className="cy-page-windows cy-settings-titlebar">
+          <WindowControls
+            onMinimize={() => window.chat?.minimize()}
+            onMaximize={() => window.chat?.toggleMaximize()}
+            onClose={() => window.chat?.close()}
+          />
+        </header>
+      )}
 
       <SettingsSearchDialog open={searchOpen} onClose={() => setSearchOpen(false)} onSelect={selectSearchResult} />
 
-      <aside className="cy-page-sidebar cy-settings-sidebar">
-        <div className="cy-settings-brand"><img className="cy-settings-brand__logo" src={settingsLogoUrl} alt="" aria-hidden="true" /><span>昔涟</span></div>
-        {window.__cyreneWeb && <button className="cy-settings-search-trigger cy-settings-search-trigger--sidebar" type="button" aria-keyshortcuts="Control+k Meta+k" onClick={() => setSearchOpen(true)}><Search size={15} />{t("settingsSearch.title")}<kbd aria-hidden="true">Ctrl K</kbd></button>}
+      <aside id="cy-settings-nav" className="cy-page-sidebar cy-settings-sidebar">
+        <div className="cy-settings-brand">
+          <img className="cy-settings-brand__logo" src={cyreneAvatarUrl} alt="" />
+          <div>
+            <strong>昔涟</strong><small>Cyrene Agent</small>
+            <span className="cy-settings-sidebar__footer">v{packageJson.version}{versionTitleKey && ` · ${t(versionTitleKey)}`}</span>
+          </div>
+        </div>
         <Button className="cy-settings-back" type="text" icon={<ArrowLeft size={16} />} onClick={onBackToWorkspace}>
           {t("settingsPage.backToWorkspace")}
         </Button>
+        <button className="cy-settings-search-trigger cy-settings-search-trigger--sidebar" type="button"
+          aria-keyshortcuts="Control+k Meta+k" onClick={() => setSearchOpen(true)}>
+          <Search size={15} /><span>{t("settingsSearch.title")}</span><kbd aria-hidden="true">Ctrl+K</kbd>
+        </button>
         <nav className="cy-settings-sidebar__nav" aria-label={t("settingsPage.navigation")}>
-        {settingsGroups.map((group, index) => <div key={group.id} role="group" aria-label={t(group.key)}>
-          <div className={"cy-settings-sidebar__group-title" + (index ? " cy-settings-sidebar__group-title--spaced" : "")}>{t(group.key)}</div>
-          {group.sections.map(key => <SettingsNavItem key={key} section={key} currentSection={section}
-            icon={navigation[key].icon} label={t(navigation[key].label)} onSelect={selectSection} />)}
-        </div>)}
-      </nav>
-        <div className="cy-settings-sidebar__footer">
-          v{packageJson.version}
-          {versionTitleKey && ` · ${t(versionTitleKey)}`}
-        </div>
+          {settingsGroups.map((group, index) => <div key={group.id} role="group" aria-label={t(group.key)}>
+            <div className={"cy-settings-sidebar__group-title" + (index ? " cy-settings-sidebar__group-title--spaced" : "")}>{t(group.key)}</div>
+            {group.sections.map(key => <SettingsNavItem key={key} section={key} currentSection={section}
+              icon={navigation[key].icon} label={t(navigation[key].label)} onSelect={selectSection} />)}
+          </div>)}
+        </nav>
       </aside>
 
-      <main className="cy-workspace is-empty cy-settings-content">
+      <main className="cy-workspace is-empty cy-settings-content" inert={mobileNavOpen}>
         <div ref={contentRef} className={`cy-settings-content__inner${section === "knowledge" ? " is-knowledge-settings" : ""}`}>
+          <WorkspaceAccount />
           {searchNotice && <Alert className="cy-settings-alert" type="info" showIcon message={t("settingsSearch.unavailable")} />}
           {section === "amphoreus" ? <Suspense fallback={<Spin />}><AmphoreusWorldPanel searchTarget={searchTarget?.section === section ? searchTarget : undefined} /></Suspense> : section === "email" ? <EmailSettingsPanel /> : section === "browser" ? <BrowserControlSettingsPanel /> : section === "preferences" ? <PreferencesSettingsPanel /> : section === "models" ? <ModelSettingsPanel searchTarget={searchTarget?.section === section ? searchTarget : undefined} /> : section === "usage" ? <UsageStatsPanel /> : section === "general" ? <GeneralSettingsPanel /> : section === "toolToggle" ? <ToolToggleSettingsPanel /> : section === "tools" ? <ToolSettingsPanel musicSettingsNavigation={musicSettingsNavigation} /> : section === "subagents" ? <SubagentSettingsPanel /> : section === "plugins" ? <PluginSettingsPanel /> : section === "memory" ? <MemorySettingsPanel /> : section === "knowledge" ? <KnowledgeBaseSettingsPanel /> : section === "cyrene" ? <CyreneSettingsPanel searchTarget={searchTarget} /> : section === "skill" ? <SkillSettingsPanel /> : section === "asr" ? <AsrSettingsPanel /> : section === "tts" ? <TtsSettingsPanel /> : section === "mcp" ? <McpSettingsPanel /> : section === "channels" ? <ChannelsSettingsPanel /> : section === "disclaimer" ? <DisclaimerSettingsPanel /> : <>
             <h1>{t("settingsPage.appearance")}</h1>
@@ -361,21 +454,44 @@ export function AppearanceSettingsPage({ section, onSelectSection, onBackToWorks
             {loadError && <Alert className="cy-settings-alert" type="error" showIcon message={t("settingsPage.loadFailed")} />}
             {loading ? <div className="cy-settings-loading"><Spin /></div> : (
               <>
-              <section className="cy-settings-section">
+              <section className="cy-settings-section cy-appearance">
                 <div className="cy-settings-section__heading">
                   <h2 data-settings-search-id="settingsPage.interface"><Type size={18} />{t("settingsPage.interface")}</h2>
                   <p>{t("settingsPage.interfaceDescription")}</p>
                 </div>
-                <Card>
-                  <div className="cy-settings-row">
-                    <div className="cy-settings-row__copy"><strong data-settings-search-id="settingsPage.theme">{t("settingsPage.theme")}</strong><span>{t("settingsPage.themeDescription")}</span></div>
-                    <SettingsSegmented value={values.uiTheme} onChange={(value) => void selectTheme(value as UiThemeChoice)} options={[{ label: t("settingsPage.themeSystem"), value: "system" }, { label: t("settingsPage.themePearlWhite"), value: "pearl-white" }, { label: t("settingsPage.themeCharcoalPink"), value: "charcoal-pink" }]} />
+                <Card className="cy-settings-row cy-appearance__themes">
+                  <div className="cy-settings-row__copy">
+                    <strong data-settings-search-id="settingsPage.theme">{t("settingsPage.theme")}</strong>
+                    <span>{t("settingsPage.themeDescription")}</span>
                   </div>
-                  <div className="cy-settings-row">
-                    <div className="cy-settings-row__copy"><strong data-settings-search-id="settingsPage.uiFont">{t("settingsPage.uiFont")}</strong><span>{t("settingsPage.defaultFont")}</span></div>
+                  <ThemeChoices value={values.uiTheme} onChange={value => void selectTheme(value)} />
+                </Card>
+                <div className="cy-appearance__heading">
+                  <div className="cy-settings-row__copy">
+                    <strong data-settings-search-id="settingsPage.messageTypography">{t("settingsPage.messageTypography")}</strong>
+                    <span>{t("settingsPage.messageTypographyDescription")}</span>
                   </div>
+                  <Button onClick={resetTypography}>{t("settingsPage.messageTypographyResetButton")}</Button>
+                </div>
+                <div className="cy-appearance__grid">
+                  <TypographyScale {...scaleProps} data-settings-search-id="settingsPage.messageFontSize" setting="fontSize" step={0.5} unit="px" />
+                  <TypographyScale {...scaleProps} data-settings-search-id="settingsPage.messageLineHeight" setting="lineHeight" step={0.05} />
+                  <TypographyScale {...scaleProps} data-settings-search-id="settingsPage.messageLetterSpacing" setting="letterSpacing" step={0.1} unit="px" />
+                  <TypographyScale {...scaleProps} data-settings-search-id="settingsPage.messageFontWeight" setting="fontWeight" step={50} />
+                </div>
+                <Card className="cy-appearance__preview">
+                  <strong><MessageCircle size={16} />{t("settingsPage.typographyPreview")}</strong>
+                  <div>
+                    <img className="cy-settings-avatar-preview" src={cyreneAvatarUrl} alt="" />
+                    <p className="cy-message-typography-preview">{t("settingsPage.messageTypographyPreviewText")}</p>
+                  </div>
+                </Card>
+                <Card className="cy-appearance__identity">
                   <div className="cy-settings-row">
-                    <div className="cy-settings-row__copy"><strong data-settings-search-id="settingsPage.cyreneAvatar">{t("settingsPage.cyreneAvatar")}</strong><span>{t("settingsPage.cyreneAvatarDescription")}</span></div>
+                    <div className="cy-settings-row__copy">
+                      <strong data-settings-search-id="settingsPage.cyreneAvatar">{t("settingsPage.cyreneAvatar")}</strong>
+                      <span>{t("settingsPage.cyreneAvatarDescription")}</span>
+                    </div>
                     <div className="cy-settings-row__control cy-settings-avatar-control">
                       <img className="cy-settings-avatar-preview" src={cyreneAvatarUrl} alt={t("settingsPage.cyreneAvatar")} />
                       <Button disabled={avatarBusy} onClick={() => void uploadCyreneAvatar()}>{t("settingsPage.cyreneAvatarUpload")}</Button>
@@ -383,46 +499,13 @@ export function AppearanceSettingsPage({ section, onSelectSection, onBackToWorks
                     </div>
                   </div>
                   <div className="cy-settings-row">
-                    <div className="cy-settings-row__copy"><strong data-settings-search-id="settingsPage.messageTypography">{t("settingsPage.messageTypography")}</strong><span>{t("settingsPage.messageTypographyDescription")}</span></div>
-                    <div className="cy-settings-row__control cy-settings-button-group">
-                      <Button onClick={resetTypography}>{t("settingsPage.messageTypographyResetButton")}</Button>
-                    </div>
-                  </div>
-                  <div className="cy-settings-row">
-                    <div className="cy-settings-row__copy"><strong data-settings-search-id="settingsPage.messageFontSize">{t("settingsPage.messageFontSize")}</strong><span>{t("settingsPage.messageFontSizeDescription")}</span></div>
-                    <div className="cy-settings-row__control cy-settings-slider">
-                      <SettingsSlider min={MESSAGE_TYPOGRAPHY_RANGES.fontSize.min} max={MESSAGE_TYPOGRAPHY_RANGES.fontSize.max} step={0.5} value={values.messageTypography.fontSize} ariaLabel={t("settingsPage.messageFontSize")} onChange={(value) => updateTypography("fontSize", value)} onChangeComplete={() => saveTypography()} />
-                      <span>{values.messageTypography.fontSize}px</span>
-                    </div>
-                  </div>
-                  <div className="cy-settings-row">
-                    <div className="cy-settings-row__copy"><strong data-settings-search-id="settingsPage.messageLineHeight">{t("settingsPage.messageLineHeight")}</strong><span>{t("settingsPage.messageLineHeightDescription")}</span></div>
-                    <div className="cy-settings-row__control cy-settings-slider">
-                      <SettingsSlider min={MESSAGE_TYPOGRAPHY_RANGES.lineHeight.min} max={MESSAGE_TYPOGRAPHY_RANGES.lineHeight.max} step={0.05} value={values.messageTypography.lineHeight} ariaLabel={t("settingsPage.messageLineHeight")} onChange={(value) => updateTypography("lineHeight", value)} onChangeComplete={() => saveTypography()} />
-                      <span>{values.messageTypography.lineHeight}</span>
-                    </div>
-                  </div>
-                  <div className="cy-settings-row">
-                    <div className="cy-settings-row__copy"><strong data-settings-search-id="settingsPage.messageLetterSpacing">{t("settingsPage.messageLetterSpacing")}</strong><span>{t("settingsPage.messageLetterSpacingDescription")}</span></div>
-                    <div className="cy-settings-row__control cy-settings-slider">
-                      <SettingsSlider min={MESSAGE_TYPOGRAPHY_RANGES.letterSpacing.min} max={MESSAGE_TYPOGRAPHY_RANGES.letterSpacing.max} step={0.1} value={values.messageTypography.letterSpacing} ariaLabel={t("settingsPage.messageLetterSpacing")} onChange={(value) => updateTypography("letterSpacing", value)} onChangeComplete={() => saveTypography()} />
-                      <span>{values.messageTypography.letterSpacing}px</span>
-                    </div>
-                  </div>
-                  <div className="cy-settings-row">
-                    <div className="cy-settings-row__copy"><strong data-settings-search-id="settingsPage.messageFontWeight">{t("settingsPage.messageFontWeight")}</strong><span>{t("settingsPage.messageFontWeightDescription")}</span></div>
-                    <div className="cy-settings-row__control cy-settings-slider">
-                      <SettingsSlider min={MESSAGE_TYPOGRAPHY_RANGES.fontWeight.min} max={MESSAGE_TYPOGRAPHY_RANGES.fontWeight.max} step={50} value={values.messageTypography.fontWeight} ariaLabel={t("settingsPage.messageFontWeight")} onChange={(value) => updateTypography("fontWeight", value)} onChangeComplete={() => saveTypography()} />
-                      <span>{values.messageTypography.fontWeight}</span>
-                    </div>
-                  </div>
-                  <div className="cy-settings-row">
-                    <p className="cy-message-typography-preview">{t("settingsPage.messageTypographyPreviewText")}</p>
+                    <strong data-settings-search-id="settingsPage.uiFont">{t("settingsPage.uiFont")}</strong>
+                    <span className="cy-appearance__font"><Type size={14} />{t("settingsPage.defaultFont")}</span>
                   </div>
                 </Card>
               </section>
 
-              {!(window as any).__cyreneWeb && <section className="cy-settings-section">
+              {!window.__cyreneWeb && <section className="cy-settings-section">
                 <div className="cy-settings-section__heading">
                   <h2 data-settings-search-id="settingsPage.pet"><Monitor size={18} />{t("settingsPage.pet")}</h2>
                   <p>{t("settingsPage.petDescription")}</p>

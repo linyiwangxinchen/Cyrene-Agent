@@ -954,7 +954,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
           <h1>{t("settingsPage.modelSettings.title")}</h1>
           <p className="cy-settings-intro">{t("settingsPage.modelSettings.description")}</p>
         </div>
-        <Button icon={<Plus size={16} />} onClick={() => startNewDraft()}>{t("settingsPage.modelSettings.addProfile")}</Button>
+        <Button type="primary" icon={<Plus size={16} />} onClick={() => startNewDraft()}>{t("settingsPage.modelSettings.addProfile")}</Button>
       </header>
 
       <section className="cy-model-layout" aria-label={t("settingsPage.modelSettings.title")}>

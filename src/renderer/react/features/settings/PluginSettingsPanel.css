@@ -50,8 +50,15 @@
   padding: 14px 0 24px;
 }
 
-.cy-settings-plugin-panel .plugin-card-ui:hover {
-  background: var(--rb-surface-elevated);
+.cy-settings-plugin-panel .plugin-card-ui {
+  border: 1px solid var(--rb-border-default);
+  border-radius: 16px;
+  background: var(--rb-panel-glass);
+  box-shadow: var(--rb-shadow-bubble-neutral);
+}
+.cy-settings-plugin-panel .plugin-card-ui:is(:hover, :focus-within) {
+  border-color: var(--rb-rose-border);
+  box-shadow: var(--rb-rose-shadow);
 }
 
 .cy-settings-plugin-panel .plugin-panel__search {

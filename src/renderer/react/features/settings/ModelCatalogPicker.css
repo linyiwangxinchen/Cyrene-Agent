@@ -3,7 +3,7 @@
   display: grid;
   gap: 6px;
   min-width: 0;
-  padding-block: 4px;
+  padding: 10px 12px;
 }
 .cy-model-catalog__status {
   display: flex;
@@ -23,7 +23,7 @@
 .cy-model-catalog__status .ant-btn {
   min-height: 30px;
   flex: 0 0 auto;
-  color: var(--rb-accent);
+  color: var(--rb-rose-ink);
 }
 .cy-model-catalog__status .ant-btn:disabled { color: var(--rb-text-disabled); }
 .cy-model-catalog__options { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }

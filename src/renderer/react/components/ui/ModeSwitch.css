@@ -3,14 +3,14 @@
   --sc-padding: 0 10px;
   --sc-font-size: 12px;
   --sc-color: var(--rb-accent);
-  --sc-label-color: var(--rb-text-on-accent);
+  --sc-label-color: var(--rb-primary-ink);
 
   height: 38px;
   padding: 3px;
   gap: 1px;
   border: 1px solid var(--rb-border-subtle);
   border-radius: 12px;
-  background: var(--rb-surface-elevated);
+  background: var(--rb-panel-glass);
   box-shadow: var(--rb-shadow-bubble-neutral);
   app-region: no-drag;
   -webkit-app-region: no-drag;
@@ -18,8 +18,8 @@
 
 .cy-mode-switch__indicator {
   border-radius: 9px;
-  background: var(--rb-accent);
-  box-shadow: var(--rb-shadow-bubble-accent);
+  background: var(--rb-control-gradient);
+  box-shadow: var(--rb-rose-shadow);
 }
 
 .cy-mode-switch__label {
@@ -34,7 +34,8 @@
 }
 
 .cy-mode-switch__label[data-active] {
-  color: var(--rb-text-on-accent);
+  font-weight: 600;
+  color: var(--rb-primary-ink);
 }
 
 .cy-mode-switch__label:not([data-active]):hover {

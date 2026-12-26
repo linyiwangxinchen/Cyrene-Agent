@@ -29,6 +29,8 @@ html body {
   height: 100vh;
   width: 100vw;
   background: var(--rb-surface-page);
+  background-image: radial-gradient(ellipse at 80% 8%, var(--rb-ambient), transparent 42%),
+    radial-gradient(ellipse at 12% 90%, var(--rb-violet-mist), transparent 42%);
   box-sizing: border-box;
   padding: 50px 10px 10px 262px;
   position: relative;
@@ -82,7 +84,7 @@ html body {
   place-items: center;
   border: 2px dashed var(--rb-accent);
   border-radius: 10px;
-  background: rgb(255 255 255 / 88%);
+  background: var(--rb-panel-glass);
   color: var(--rb-accent);
   font: 600 15px/1.4 var(--rb-font-sans, sans-serif);
   pointer-events: none;
@@ -92,8 +94,8 @@ html body {
 .cy-file-drop-overlay span {
   padding: 10px 16px;
   border-radius: 999px;
-  background: #fff;
-  box-shadow: 0 8px 24px rgb(255 91 138 / 16%);
+  background: var(--rb-surface-elevated);
+  box-shadow: var(--rb-rose-shadow);
 }
 
 .cy-page.is-collapsed {
@@ -214,6 +216,7 @@ html body {
   cursor: pointer;
   transition: color .12s ease, background .12s ease, border-color .12s ease;
 }
+.cy-inspector-browser-toggle[aria-pressed="true"],
 .cy-inspector-browser-toggle:hover {
   border-color: color-mix(in srgb, var(--rb-accent, #e75d87) 45%, transparent);
   background: var(--rb-surface-hover, #fff1f6);
@@ -299,7 +302,7 @@ html body {
   width: 100%;
   height: 100%;
   background: var(--rb-surface-workspace);
-  border-radius: 10px;
+  border-radius: 16px;
   border: 1px solid var(--rb-border-default);
   box-shadow: var(--rb-shadow-workspace);
   position: relative;
@@ -344,7 +347,7 @@ html body {
 }
 
 /* 侧栏收起时，给左上角控件留出空间。 */
-.cy-page.is-collapsed .cy-page-top-center {
+html:not([data-cyrene-web]) .cy-page.is-collapsed .cy-page-top-center {
   left: calc(50% - 85px);
 }
 
@@ -439,4 +442,18 @@ html body {
 
 .cy-workspace.has-messages .cy-workspace-composer {
   padding: 22px 24px;
+}
+
+.cy-panel-placeholder {
+  flex: 1;
+  min-height: 120px;
+  min-width: 0;
+  margin: 12px;
+  border: var(--rb-frost-border);
+  border-radius: 16px;
+  background:
+    linear-gradient(var(--rb-border-subtle) 0 0) 16px 22px / 42% 14px no-repeat,
+    linear-gradient(var(--rb-border-subtle) 0 0) 16px 56px / calc(100% - 32px) 10px no-repeat,
+    linear-gradient(var(--rb-border-subtle) 0 0) 16px 82px / 60% 10px no-repeat,
+    var(--rb-panel-glass);
 }

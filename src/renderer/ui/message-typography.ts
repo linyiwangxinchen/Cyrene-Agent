@@ -18,6 +18,7 @@ export function applyMessageTypography(value: unknown): MessageTypography {
 applyMessageTypography(DEFAULT_MESSAGE_TYPOGRAPHY);
 
 // 启动时从通用设置恢复；设置页拖动滑块时直接调用 applyMessageTypography 实时预览
-void window.settings?.getGeneral()
+// The Web handshake already fetched the general settings.
+if (!document.getElementById("cyrene-web-root")) void window.settings?.getGeneral()
   .then((config) => applyMessageTypography((config as { messageTypography?: unknown } | null | undefined)?.messageTypography))
   .catch(() => applyMessageTypography(DEFAULT_MESSAGE_TYPOGRAPHY));

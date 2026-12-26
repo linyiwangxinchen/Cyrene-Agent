@@ -69,6 +69,25 @@ describe("agent settings migration", () => {
     expect(footer.startsWith(`v${packageJson.version}`)).toBe(true);
   });
 
+  it("saves the committed keyboard step and keeps the live typography preview in sync", async () => {
+    const saveGeneral = vi.fn(async () => {});
+    Object.assign(window, { settings: { getGeneral: async () => ({}), saveGeneral } });
+    const host = await renderSettings();
+    const sliders = host.querySelectorAll<HTMLElement>('.cy-appearance__grid [role="slider"]');
+    expect(sliders).toHaveLength(4);
+    for (const slider of sliders) {
+      await act(async () => {
+        slider.focus();
+        slider.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      });
+    }
+    expect(saveGeneral).toHaveBeenLastCalledWith({
+      messageTypography: { fontSize: 15.5, lineHeight: 1.9, letterSpacing: 0.9, fontWeight: 450 },
+    });
+    expect(document.documentElement.style.getPropertyValue("--cy-msg-size")).toBe("15.5px");
+    expect(host.querySelector(".cy-appearance__grid output")?.textContent).toBe("15.5px");
+  });
+
   it("opens memory in the React settings workspace and saves an edited long-term profile", async () => {
     const payload = {
       l0: { preferredName: "小明", occupation: "学生", longTermInterests: "音乐", language: "中文", permanentNote: "" },

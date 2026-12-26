@@ -70,9 +70,17 @@
 
 .cy-skill-settings .skill-card {
   min-width: 0;
-  padding: 16px 0;
-  margin: 0 16px;
-  border-top: 1px solid var(--rb-border-default);
+  padding: 14px;
+  margin: 10px 12px;
+  border: var(--rb-frost-border);
+  border-radius: 14px;
+  background: var(--rb-surface-workspace);
+  box-shadow: var(--rb-inset-highlight);
+}
+
+.cy-skill-settings .skill-card:is(:hover, :focus-within) {
+  border-color: var(--rb-rose-border);
+  box-shadow: var(--rb-rose-shadow);
 }
 
 .cy-skill-settings .skill-card__inspect {

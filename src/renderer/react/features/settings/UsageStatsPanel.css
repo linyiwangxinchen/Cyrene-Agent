@@ -6,9 +6,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--rb-text-primary) 10%, var(--rb-surface-elevated));
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--rb-surface-hover) 42%, var(--rb-surface-elevated));
+  background: var(--rb-panel-glass);
 }
 
 @media (min-width: 720px) {
@@ -101,9 +99,9 @@
 
 .cy-settings-page .cy-usage-heatmap__mode-selector.ant-segmented .ant-segmented-item-selected {
   border-radius: 999px;
-  color: var(--rb-text-primary);
-  background: var(--rb-surface-elevated);
-  box-shadow: none;
+  color: var(--rb-primary-ink);
+  background: var(--rb-control-gradient);
+  box-shadow: var(--rb-rose-shadow);
 }
 
 /* Segmented 的滑动指示层与选项本身分离，需单独覆盖其默认小圆角。 */

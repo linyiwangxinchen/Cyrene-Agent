@@ -148,15 +148,15 @@ export function GeneralSettingsPanel() {
     const previous = values.language;
     if (next === previous) return;
     setValues((current) => ({ ...current, language: next }));
-    setUiLocale(next);
     setStatus(t("settingsPage.preferences.saving"));
     try {
       if (!window.settings) throw new Error("Settings API unavailable");
+      await setUiLocale(next);
       await window.settings.saveGeneral({ language: next });
       setStatus(t("settingsPage.applied"));
     } catch {
       setValues((current) => ({ ...current, language: previous }));
-      setUiLocale(previous);
+      await setUiLocale(previous);
       setStatus(t("settingsPage.saveFailed"));
     }
   }
