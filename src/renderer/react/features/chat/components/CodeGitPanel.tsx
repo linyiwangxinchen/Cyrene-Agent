@@ -40,7 +40,9 @@ function ToggleIcon() {
 
 export function CodeGitPanel({ sessionId, projectName, todoState, containerRef, planPhase, onOpenPlan, compact }: CodeGitPanelProps) {
   const { t } = useTranslation();
-  const [status, setStatus] = useState<CodeGitStatus | null>(null);
+  const [lastStatus, setStatus] = useState<CodeGitStatus | null>(null);
+  const status = lastStatus?.sessionId === sessionId ? lastStatus : null;
+  const watchId = status?.state === "ready" ? status.sessionId : null;
   const [refreshing, setRefreshing] = useState(false);
   const [dialog, setDialog] = useState<"branch" | "commit" | null>(null);
   const [newBranch, setNewBranch] = useState("");
@@ -52,6 +54,7 @@ export function CodeGitPanel({ sessionId, projectName, todoState, containerRef, 
   const floating = useFloatingCard({ width: 260, containerRef, compact: compact && planPhase !== "review" });
 
   useEffect(() => {
+    setStatus(null);
     setDialog(null);
     setNewBranch("");
     setCommitMessage("");
@@ -67,14 +70,23 @@ export function CodeGitPanel({ sessionId, projectName, todoState, containerRef, 
       busy: setRefreshing,
     });
     refreshControllerRef.current = controller;
-    void api.watch(sessionId).catch(() => undefined);
     controller.request();
     return () => {
       controller.dispose();
       if (refreshControllerRef.current === controller) refreshControllerRef.current = null;
-      void api.unwatch(sessionId).catch(() => undefined);
     };
   }, [api, sessionId]);
+
+  useEffect(() => {
+    if (!api || !watchId) return;
+    // Unbound sessions and ordinary directories have a status, but no Git
+    // directory to watch. Pair each successful registration with one release,
+    // even when the user switches sessions before the request finishes.
+    const registered = api.watch(watchId).then(() => true, () => false);
+    return () => {
+      void registered.then(started => started ? api.unwatch(watchId) : undefined).catch(() => undefined);
+    };
+  }, [api, watchId]);
 
   useEffect(() => api?.onChanged((payload) => {
     if (payload.sessionId === sessionId) refreshControllerRef.current?.request();

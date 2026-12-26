@@ -106,8 +106,19 @@ await withWeb(async ({ browser, base, setupToken, credentials }) => {
     const initialScripts = paths.filter(p => p.endsWith(".js"));
     assert(initialScripts.some(p => p.includes("/zh-CN-")));
     assert.deepEqual(initialScripts.filter(p =>
-      /\/(?:ja-JP|en|BrowserPanel|CodeGitPanel|MomentsPanel|SchedulerPanel|NewsDialog|syntax-engine|katex|mermaid|StreamdownMessageContent)-/i.test(p)), []);
+      /\/(?:ja-JP|en|BrowserPanel|CodeGitPanel|MomentsPanel|ScheduledTasksPanel|StickerManagerModal|AppearanceSettingsPage|NewsDialog|syntax-engine|katex|mermaid|MermaidBlock|StreamdownMessageContent)-/i.test(p)), []);
     await openBrowser("light", false);
+    assert(paths.some(p => p.includes("/BrowserPanel-")));
+    const sidebarAction = label => page.locator(".cy-page-newtask button").filter({ hasText: label }).first();
+    await sidebarAction("定时任务").click();
+    await el(".cy-scheduled-page").waitFor();
+    assert(paths.some(p => p.includes("/ScheduledTasksPanel-")));
+    assert(!paths.some(p => p.includes("/MomentsPanel-")));
+    await sidebarAction("空间动态").click();
+    await el(".moments-panel").waitFor();
+    assert(paths.some(p => p.includes("/MomentsPanel-")));
+    await sidebarAction("空间动态").click();
+    await workspace();
     await openSettings();
     await snap("settings-light");
     const preview = el(".cy-message-typography-preview");
