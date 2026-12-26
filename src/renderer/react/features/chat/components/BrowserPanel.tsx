@@ -133,6 +133,7 @@ export function BrowserPanel({ active }: { active: boolean }) {
 
   const activeTab = state.tabs.find((tab) => tab.id === state.activeTabId) ?? EMPTY_TAB;
   const blank = !activeTab.url || activeTab.url === "about:blank";
+  const controlled = state.controlTabId === activeTab.id;
   const activeTriggerId = activeTab.id ? `cy-browser-tab-${activeTab.id}` : undefined;
   const pageError = activeTab.error === "load_failed"
     ? t("browserPanel.errors.loadFailed")
@@ -224,13 +225,15 @@ export function BrowserPanel({ active }: { active: boolean }) {
             />
             <button className="cy-browser-panel__go" type="submit">{t("browserPanel.go")}</button>
           </form>
-          <div className="cy-browser-panel__page-meta">
-            <span className="cy-browser-panel__page-title" title={activeTab.title || activeTab.url}>{activeTab.title || activeTab.url || t("browserPanel.emptyTitle")}</span>
-            {state.controlTabId === activeTab.id && <span className="cy-browser-panel__control-state" role="status">
-              {t("browserPanel.agentControl")}{state.controlAction && state.controlAction !== "active" ? ` · ${t(`browserPanel.actions.${state.controlAction}`)}` : ""}
-            </span>}
-            {activeTab.loading && <LoaderCircle size={13} className="cy-browser-panel__spinner" aria-label={t("browserPanel.loading")} />}
-          </div>
+          {(!blank || controlled || activeTab.loading) && (
+            <div className="cy-browser-panel__page-meta">
+              {!blank && <span className="cy-browser-panel__page-title" title={activeTab.title || activeTab.url}>{activeTab.title || activeTab.url}</span>}
+              {controlled && <span className="cy-browser-panel__control-state" role="status">
+                {t("browserPanel.agentControl")}{state.controlAction && state.controlAction !== "active" ? ` · ${t(`browserPanel.actions.${state.controlAction}`)}` : ""}
+              </span>}
+              {activeTab.loading && <LoaderCircle size={13} className="cy-browser-panel__spinner" aria-label={t("browserPanel.loading")} />}
+            </div>
+          )}
           {pageError && <div className="cy-browser-panel__error" role="status"><span>{pageError}</span>{activeTab.crashed && <button type="button" onClick={() => void window.browserPanel?.reload()}>{t("browserPanel.reload")}</button>}</div>}
           {commandError && <div className="cy-browser-panel__error" role="alert">{commandError}<button type="button" aria-label={t("common.close")} onClick={() => setCommandError("")}><X size={13} /></button></div>}
           <div className="cy-browser-panel__webview" ref={hostRef}>

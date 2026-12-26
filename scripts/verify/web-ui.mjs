@@ -64,6 +64,7 @@ await withWeb(async ({ browser, base, setupToken, credentials }) => {
   const openBrowser = async (theme, isDark) => {
     await el('button[aria-label="打开浏览器"]').click();
     await el(".cy-browser-panel__guide").waitFor();
+    assert.equal(await page.locator(".cy-browser-panel__page-title").count(), 0);
     await snap(theme + "-browser");
     await el(".cy-browser-panel__guide button").click();
     assert(await el(".cy-browser-panel__address").evaluate(n => n === document.activeElement));
@@ -149,13 +150,24 @@ await withWeb(async ({ browser, base, setupToken, credentials }) => {
     assert.equal(await el("#web-password").inputValue(), "");
     await snap("phone-login");
     await page.setViewportSize(desktop);
+    const authColors = () => el(".cy-web-auth__card").evaluate(card => ({
+      page: getComputedStyle(document.documentElement).backgroundColor,
+      card: getComputedStyle(card).backgroundColor,
+    }));
+    await el('html[data-ui-theme="charcoal-pink"]').waitFor();
     await snap("login-dark");
+    const dark = await authColors();
     await page.emulateMedia({ colorScheme: "light" });
+    await el('html[data-ui-theme="pearl-white"]').waitFor();
     await snap("login-light");
+    const light = await authColors();
+    assert.notEqual(dark.page, light.page);
+    assert.notEqual(dark.card, light.card);
     await el('input[autocomplete="username"]').fill(credentials.username);
     await el("#web-password").fill(credentials.password);
     await el(".cy-web-auth__submit").click();
     await workspace();
+    await el('html[data-ui-theme="charcoal-pink"]').waitFor();
     assert(sockets.length >= 2);
     assert.deepEqual(results.errors, []);
     console.log("Web UI passed", results.captures.length, "screens", results.layout.map(l => l.width));

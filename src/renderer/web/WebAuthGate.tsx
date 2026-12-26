@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { resolveAsset } from "../../shared/renderer-base";
 import type { RealtimeState } from "./realtime-client";
 import { installWebRuntimeGlobals, webAuth } from "./web-runtime";
@@ -97,6 +97,20 @@ export function WebAuthGate() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const generation = useRef(0);
+
+  // The authenticated workspace owns its saved theme. The public form should
+  // follow the OS again after logout or expiry, even without a page reload.
+  const authenticated = Boolean(state?.authenticated);
+  useLayoutEffect(() => {
+    if (authenticated || !window.matchMedia) return;
+    const scheme = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      document.documentElement.dataset.uiTheme = scheme.matches ? "charcoal-pink" : "pearl-white";
+    };
+    apply();
+    scheme.addEventListener("change", apply);
+    return () => scheme.removeEventListener("change", apply);
+  }, [authenticated]);
 
   const leave = useCallback((next: AuthState) => {
     ++generation.current;
