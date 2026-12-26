@@ -21,6 +21,15 @@ function prep(text: string, pairs: string[][]=[], override: Partial<Parameters<t
     text, messages:[...pairs.flatMap(([user,assistant])=>[{role:"user",content:user},{role:"assistant",content:assistant}]),{role:"user",content:text}], ...override });
 }
 describe("an exchange with a specific past", () => {
+  it("keeps an unsupported press update hypothetical without revealing whether a private issue exists",()=>{
+    const text="你那本三日小刊最近怎么样啦？有没有哪一点还让你惦记着？";
+    const layer=prep(text,[],{channel:"desktop"});
+    expect(layer.attention()).toContain("【三日小刊的问话】");
+    expect(layer.attention(options)).toContain("不虚构进度");
+    for(const other of ["如果一起写三日小刊，最后一页写什么？","我想看看我的小刊最近怎么样了","别提那本三日小刊了。","最近怎么样？"]){
+      expect(prep(other).attention(options)).not.toContain("【三日小刊的问话】");
+    }
+  });
   it("keeps topic and uncertainty across softened follow-ups, without using assistant guesses as evidence",()=>{
     const a = prep(first);
     const b = prep("那份额外的礼物呢？", [[first,"日记本、羽毛笔和仪式剑。"]]);

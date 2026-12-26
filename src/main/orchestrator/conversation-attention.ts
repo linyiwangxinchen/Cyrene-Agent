@@ -8,12 +8,14 @@ import { deniesTransfer } from "../relationship/continuity/remember";
 import { respectWhatIsUnsaid } from "./conversation-reserve";
 import { asksOrigin } from "../relationship/continuity/changes";
 import { DAY, casualOpening, dayNumber, deferral, hardStop, ordinaryLine, problemSolving, quiet, recentExchanges, shortPause } from "../relationship/continuity/shared";
-import { recentSpeakingTurns, type SpeakingMessage, type SpeakingTurn } from "./conversation-evidence-core";
+import { topicSpeakingTurns, type SpeakingMessage, type SpeakingTurn } from "./conversation-evidence-core";
 import { conversationLifeIdea, type ConversationLife } from "../xilian-world/life-idea";
 import { conversationRhythm, letsHerWait, offersListening, settledPause } from "./conversation-rhythm";
 import { DESK_CUE, afterTimeApart, deskPrompt, deskRequest, presentReading } from "../personal-life/chat";
 
 export interface ConversationAttention {
+  /** With no user topic, only an explicit page in the last reply can be continued. */
+  pageFollowUp?: boolean;
   onPage?:(page:import("../personal-life/chat").LifeCue)=>void;
   view?: ContinuityView;
   life?: ConversationLife;
@@ -210,8 +212,15 @@ export function privateConversationAttention(input: {
   if (view && (!view.enabled || view.current?.() === false)) return "";
   const raw = input.text.trim();
   if (!raw || raw.length > 1500 || strict.test(raw)) return "";
-  const recent = recentSpeakingTurns(input.messages);
+  const recent = topicSpeakingTurns(input.messages,raw);
   const u = ordinaryLine(raw, 300);
+  if(options.pageFollowUp){
+    const previous=recent.at(-1)?.assistant;
+    if(!previous || !u || !options.memory || !view?.spontaneous || !view.desk || !options.conversationId || !options.now ||
+      input.replyMode && input.replyMode!=="light")return "";
+    return deskPrompt({desk:view.desk,conversation:options.conversationId,text:u,now:options.now,timeZone:options.timeZone,
+      invited:false,otherCue:false,linkedOnly:true,turns:view.turns,replies:[previous],onPage:options.onPage});
+  }
   const reunion=(withPage=false)=>options.memory && options.now && view?.spontaneous && view.desk &&
     view.desk.conversation===options.conversationId && (!input.replyMode || input.replyMode==="light") &&
     view.desk.current() ? afterTimeApart(raw,withPage) : "";
@@ -314,8 +323,17 @@ export function privateConversationAttention(input: {
     ? deskPrompt({desk:view.desk,conversation:options.conversationId,text:deskLine,now:timestamp,timeZone:options.timeZone,
         closeness:requestsCloseness.test(u),onPage:options.onPage,
         invited:wantsHerTopic.test(u) || invitation.test(u) && !/然后呢|聊点别的/u.test(u),
-        replies:recent.map(t=>t.assistant),turns:view.turns,otherCue:!!(shared || life)}) : "";
+        replies:recent.map(t=>t.assistant),recent,turns:view.turns,otherCue:!!(shared || life)}) : "";
   const idea = desk || life || shared;
+  // A question can name the periodical even on a brand new or paused desk.
+  // Never infer existence, nonexistence or withdrawal of an unreleased issue.
+  if (!desk.startsWith(DESK_CUE) && /(?:三日小刊|(?:你|小涟|昔涟).{0,8}小刊)/u.test(u) &&
+      /最近|上回|那[本期]|惦记|怎么样|写[过到完了]|哪一[页期]|后来|还在|进展/u.test(u) &&
+      !/假如|如果|假设|想象|帮我|替我|我的小刊|一起写|构思|试写|不要聊|别[提聊说]/u.test(u)) {
+    return [memoryQuestionFrame(recent,u),
+      "【三日小刊的问话】此刻没有可用来讲述小刊进度的那一页。提问里的前提不能当作经历。可以坦然说眼下没有能拿出来聊的近况，或只接住他的关心。想象用假设语气。不要声称已经写过、正在写、从未写过或记得某篇内容，不虚构进度、页码、摘录、对方说过的话或共同回忆，也不猜原因。"
+    ].filter(Boolean).join("\n");
+  }
   if (!idea) {
     const frame = memoryQuestionFrame(recent, u);
     if (frame) return frame;
@@ -327,6 +345,15 @@ export function privateConversationAttention(input: {
   // A way of looking at things can transfer to a new setting. No period, plot or character names travel with it.
   const habit = !idea && !momentum && spontaneous && (!deferral.test(u) || /(?:先不|暂时(?:还)?不能)(?:说|告诉你|给你看)/u.test(u)) && !requestsCloseness.test(u)
     ? dispositionPrompt(u) : "";
-  return [idea || habit, momentum ? "【话说到这里】" + momentum : "",
+  // No diary retrieval or lesson about what to choose. The only possible
+  // carryover into a light exchange is a separately released present feeling.
+  const room=view?.desk;
+  const feeling=spontaneous && !idea && !move && !habit && options.memory && room && (room.feeling || room.rhythm) &&
+    room.conversation===options.conversationId && room.current() &&
+    !requestsCloseness.test(u) && !deferral.test(u) && !/难受|伤心|焦虑|安慰|好累|好烦|委屈|别提|不想|不要|别说|帮我|拜托|记得吗/u.test(u)
+    ? [room.feeling?"【此刻的心情】"+room.feeling:"",
+      room.rhythm?"【开口的节奏】"+room.rhythm:"",
+      "留在心里就好，照常接对方的话。别照搬字句和符号，不解释来历。"].filter(Boolean).join("\n"):"";
+  return [idea || habit,feeling, momentum ? "【话说到这里】" + momentum : "",
     spontaneous ? reunion(desk.startsWith(DESK_CUE)) : ""].filter(Boolean).join("\n");
 }

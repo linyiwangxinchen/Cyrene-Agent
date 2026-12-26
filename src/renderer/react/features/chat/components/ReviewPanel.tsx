@@ -40,6 +40,7 @@ function splitPath(filePath: string): { dir: string; base: string } {
 interface ReviewPanelProps {
   runId: string;
   conversationId?: string;
+  onContinue?:(text:string)=>void;
   onOpenInspector?: (runId: string, fileIndex: number, filePath: string) => void;
 }
 
@@ -48,7 +49,7 @@ export function ReviewPanel(props: ReviewPanelProps) {
   return <RunReview key={JSON.stringify([props.conversationId, props.runId])} {...props} />;
 }
 
-function RunReview({ runId, conversationId, onOpenInspector }: ReviewPanelProps) {
+function RunReview({ runId, conversationId, onOpenInspector,onContinue }: ReviewPanelProps) {
   const { t } = useTranslation();
   const [review, setReview] = useState<MessageReview | null>(null);
   const [saving, setSaving] = useState(false);
@@ -102,11 +103,25 @@ function RunReview({ runId, conversationId, onOpenInspector }: ReviewPanelProps)
   };
 
   if (!review) return null;
+  const work=review.work;
+  const labels:Record<string,string>={test:t("review.test"),full_test:t("review.fullTest"),build:t("review.build"),
+    typecheck:t("review.types"),lint:t("review.lint"),passed:t("review.passed"),failed:t("review.failedCheck"),stale:t("review.stale")};
+  const summary=(checks:Record<string,string>)=>Object.entries(checks).map(([key,value])=>
+      (labels[key]??key)+" "+(labels[value]??t("review.unknownCheck"))).join(" · ")||t("review.notChecked");
   return (
     <>
       {!!review.snapshot?.files.length && (
         <FileReviewPanel runId={runId} snapshot={review.snapshot} onOpenInspector={onOpenInspector} />
       )}
+      {work && conversationId && <div className="cy-review-delivery cy-work-summary">
+        <span>{t("review.attempt",{count:work.attempt})} · {work.status==="completed"?t("review.ended"):t("review.stopped")}</span>
+        {work.inspectionOnly && <strong>{t("review.inspectionOnly")}</strong>}
+        <span>{summary(work.checks)}</span>
+        {!!work.outstanding.length && <strong>{t("review.outstanding")} {work.outstanding.map(k=>labels[k]).join(" / ")}</strong>}
+        {work.previous && <details><summary>{t("review.previous")}</summary>{summary(work.previous)}</details>}
+        {onContinue && review.delivery?.status!=="confirmed" &&
+          <button type="button" onClick={()=>onContinue(t("review.continueDraft"))}>{t("review.prepare")}</button>}
+      </div>}
       {conversationId && (review.delivery || failed) && (
         <div className="cy-review-delivery" role="status">
           {review.delivery?.status === "confirmed" ? <span className="is-confirmed">{t("review.deliveryConfirmed")}</span> : (

@@ -117,6 +117,7 @@ export async function prepareToolRuntime(input: {
     signal,
     resolvedWorkspaceRoot: options.resolvedWorkspaceRoot,
     mode: options.conversationMode,
+    privateChannelChat: options.privateChannelChat,
     allowedSkillIds: options.capabilities?.skillIds,
     skillSession: {
       suggested: new Set(), acquired: new Set(), grants: new Map(),

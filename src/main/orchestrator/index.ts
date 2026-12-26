@@ -27,7 +27,7 @@ export { buildToneInjection } from "./tone-injector";
 
 /**
  * 构建相关记忆注入：返回经 V5 DMAE 排序后的 active L2 记忆，以及实体关系。
- * L2 DMAE 状态更新由调用方（call-prompt-builder.ts）在调用本函数前完成。
+ * 主动发起对话使用已激活条目。文字和通话共用下方的按话题检索。
  */
 export async function buildMemoryInjection(userInput: string, onFact?: MemoryFactObserver, timezone?: string): Promise<string> {
   if (!isMemoryEnabled()) return "";
@@ -79,7 +79,7 @@ export async function buildMemoryInjection(userInput: string, onFact?: MemoryFac
   return parts.join("\n\n");
 }
 
-/** 文字聊天使用同一份受来源约束的 L2；索引未就绪时仍可匹配可信的本地正文。 */
+/** 文字聊天和通话使用同一份受来源约束的 L2；索引未就绪时仍可匹配可信的本地正文。 */
 export async function buildVectorMemoryContext(query: string, plan?: RecallQueryPlan, timeZone?: string, onFact?: MemoryFactObserver): Promise<string> {
   if (!isMemoryEnabled() || !query.trim()) return "";
   const content = await readMemoryEpisodes({ query, plan: plan ?? buildRecallQueryPlan({ query, timeZone }), timeZone, semantic: true, onFact });

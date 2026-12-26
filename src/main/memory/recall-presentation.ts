@@ -1,3 +1,4 @@
+import { asksForOtherSubject, readCorrection } from "./dialogue-focus";
 import { tokenizeRecallText, type RecallQueryPlan } from "./recall-query-plan";
 
 const GIST_LIMIT = 160;
@@ -107,13 +108,24 @@ export function rejectedByCorrection(terms: readonly string[] | undefined, ...ev
   if (!terms?.length) return false;
   return evidence.some(text => {
     if (!text) return false;
-    const key = normalize(text);
+    // A source quotation can contain both the rejected value and its replacement.
+    const key = normalize(readCorrection(text)?.after ?? text);
     return terms.some(term => term && exactRecallPhrase(normalize(term)).test(key));
   });
 }
 
 export function omitRecall(plan: RecallQueryPlan, ...evidence: Array<string | undefined>): boolean {
-  return rejectedByCorrection(plan.rejectedTerms, ...evidence) || recallAlreadyVisible(plan, ...evidence);
+  if (recallAlreadyVisible(plan, ...evidence)) return true;
+  return !!plan.rejectedTerms?.some(term => {
+    if (!rejectedByCorrection([term], ...evidence)) return false;
+    const quote = plan.correctionSubjects?.find(c => c.term === term)?.previous;
+    const query = plan.clauses.join(" ");
+    // Keep another sourced subject only on positive evidence. A vague follow-up,
+    // or an entry also containing the corrected claim, remains excluded.
+    return !quote || asksForOtherSubject(query,[term],quote)
+      || evidence.some(s=>s && normalize(s).includes(normalize(quote)))
+      || !asksForOtherSubject(query,[term],...evidence);
+  });
 }
 
 export function recallAlreadyVisible(plan: RecallQueryPlan, ...evidence: Array<string | undefined>): boolean {

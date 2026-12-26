@@ -15,6 +15,7 @@ import { preparePlanRunContext } from "./plan-lifecycle";
 import { app } from "electron";
 import { createPersistentExecutionLedger } from "../../../storage/persistent-execution-ledger";
 import { createWorkContract } from "../work-contract";
+import { asksToContinue, continuationContext, continueWork, startWork } from "../work-series";
 import { WorkStateMachine, type WorkPhaseState } from "../work-state-machine";
 
 /**
@@ -92,15 +93,20 @@ export async function prepareHarnessRun(
   const tools = [...(options.capabilities?.tools ?? options.tools ?? toolRegistry.getEnabledTools())]
     .filter(tool => options.harnessInteractiveTools !== false || !requiresUserInteraction(tool));
   const runStore = getHarnessRunStore(app.getPath("userData"));
-  const workContract = options.workContract ?? ((options.conversationMode === "work" || options.conversationMode === "code")
-    ? createWorkContract({
+  const seriesAllowed=options.allowWorkSeries===true && !options.channelContext && !options.recipientIsolated;
+  let workContract = options.workContract ?? ((options.conversationMode === "work" || options.conversationMode === "code")
+    ? (seriesAllowed?startWork:createWorkContract)({
       contractId: `${runId}:contract`,
       conversationId: threadId,
       runId,
       mode: options.conversationMode,
       goal: options.originalQuery?.trim() || extractLastUserQuery(options.messages).trim() || "完成当前任务",
-    })
+      ...(options.resolvedWorkspaceRoot?{workspace:{root:options.resolvedWorkspaceRoot,workspaceKind:"workspace" as const}}:{}),
+    },options.resolvedWorkspaceBinding)
     : undefined);
+  if(seriesAllowed && workContract && !options.workContract && asksToContinue(workContract.goal)){
+    workContract=continueWork(workContract,await runStore.previousWork?.(threadId,runId));
+  }
   let workPhase: WorkPhaseState | undefined;
   if (workContract) {
     if (workContract.runId !== runId || workContract.conversationId !== threadId) throw new Error("WORK_CONTRACT_RUN_MISMATCH");
@@ -110,7 +116,7 @@ export async function prepareHarnessRun(
   }
   // 消息历史与待办/未决副作用均来自会话轨迹投影；这里只为旧入口保留兼容文本提示。
   const baseRunMessages = options.messages;
-  const recoveryContext = [options.recoveryContext, planContextBlock]
+  const recoveryContext = [options.recoveryContext, planContextBlock, continuationContext(workContract)]
     .filter(Boolean).join("\n\n");
   const promptLayers = buildHarnessPromptLayers(
     recoveryContext ? { ...options, recoveryContext } : options,

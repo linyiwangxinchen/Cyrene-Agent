@@ -1,3 +1,4 @@
+import { inspectOnly, rememberConstraints } from "./work-intent";
 import type { VerificationStep } from "../verification-runner";
 
 export type WorkMode = "work" | "code";
@@ -16,6 +17,7 @@ export interface WorkSuccessCriterion {
   id: string;
   description: string;
   kind: WorkCriterionKind;
+  fullSuite?: boolean;
   required: boolean;
   status: "pending" | "passed" | "failed" | "stale" | "not_run";
   evidenceIds: string[];
@@ -35,11 +37,15 @@ export interface WorkTaskContract {
   runId: string;
   sessionId?: string;
   parentRunId?: string;
+  inspectionOnly?: boolean;
+  series?: {root:string;attempt:number;request?:string;previous?:import("./work-status").PublicWorkStatus};
   mode: WorkMode;
   goal: string;
   deliverables: WorkDeliverable[];
   successCriteria: WorkSuccessCriterion[];
   constraints: WorkConstraint[];
+  /** Ordered references to committed user turns, never a source of permission. */
+  adjustmentIds?: string[];
   workspace: {
     root?: string;
     worktreeId?: string;
@@ -82,6 +88,22 @@ export interface CreateWorkContractInput {
   now?: number;
 }
 
+/** A user requirement can add a gate. It never grants permission or supplies shell input. */
+export function requestedChecks(goal:string): WorkSuccessCriterion[] {
+  const checks=new Map<string,WorkSuccessCriterion>();
+  for(const sentence of goal.split(/[。！？!?；;\n]/u)){
+    if(/不(?:用|必|要|需|跑)|无需|别跑|禁止|跳过|如果|假如|为什么|解释|举例|能否|吗|是否|示例|只读|don't|do not|skip|example/iu.test(sentence))continue;
+    for(const [kind,pattern,label] of [
+      ["tests_pass",/测试|\btests?\b/iu,"测试"],["build_passes",/构建|\bbuild\b/iu,"构建"]
+    ] as const){
+      if(!pattern.test(sentence) || !/(?:必须|务必|确保|要求|运行|跑完|跑一遍|确认|执行|需要).{0,32}(?:通过|成功|全绿)|(?:测试|构建)(?:全部)?(?:通过|成功).{0,6}(?:才能|再交付|再提交|再发)|\b(?:must pass|ensure .{0,30}pass|pass before)\b/iu.test(sentence))continue;
+      const full=kind==="tests_pass" && /(?:完整|全量|全套|全部|所有)(?:的)?测试|\b(?:full|all) tests?\b/iu.test(sentence);
+      checks.set(kind,{id:"goal:"+kind,kind,description:(full?"全量":"")+label+"通过",required:true,status:"pending",evidenceIds:[],...(full?{fullSuite:true}:{})});
+    }
+  }
+  return [...checks.values()];
+}
+
 export function createWorkContract(input: CreateWorkContractInput): WorkTaskContract {
   const now = input.now ?? Date.now();
   const goal = input.goal.trim();
@@ -93,7 +115,7 @@ export function createWorkContract(input: CreateWorkContractInput): WorkTaskCont
     required: true,
     status: "pending" as const,
     evidenceIds: [],
-  }];
+  },...requestedChecks(goal)];
   return {
     schemaVersion: 1,
     contractId: input.contractId,
@@ -103,9 +125,10 @@ export function createWorkContract(input: CreateWorkContractInput): WorkTaskCont
     ...(input.parentRunId ? { parentRunId: input.parentRunId } : {}),
     mode: input.mode,
     goal,
+    ...(inspectOnly(goal) ? { inspectionOnly:true } : {}),
     deliverables: structuredClone(input.deliverables ?? []),
     successCriteria: structuredClone(criteria),
-    constraints: structuredClone(input.constraints ?? []),
+    constraints: rememberConstraints(structuredClone(input.constraints ?? []), goal, "goal"),
     workspace: input.workspace ?? { workspaceKind: "unknown" },
     // 合同只增加约束。未指定时沿用宿主逐调用的实时权限检查，不再添加第二套审批。
     authorization: input.authorization ? {
@@ -141,7 +164,7 @@ export function validateWorkContract(value: unknown): value is WorkTaskContract 
     && typeof contract.revision === "number" && Number.isSafeInteger(contract.revision) && contract.revision > 0;
 }
 
-export function reviseWorkContract(contract: WorkTaskContract, patch: Partial<Pick<WorkTaskContract, "goal" | "deliverables" | "successCriteria" | "constraints" | "verification" | "budget">>, now = Date.now()): WorkTaskContract {
+export function reviseWorkContract(contract: WorkTaskContract, patch: Partial<Pick<WorkTaskContract, "goal" | "deliverables" | "successCriteria" | "constraints" | "adjustmentIds" | "inspectionOnly" | "verification" | "budget">>, now = Date.now()): WorkTaskContract {
   const next = { ...contract, ...structuredClone(patch), revision: contract.revision + 1, updatedAt: now };
   if (!next.goal.trim()) throw new Error("WORK_CONTRACT_EMPTY_GOAL");
   return next;

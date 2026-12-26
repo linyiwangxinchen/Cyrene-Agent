@@ -61,6 +61,8 @@ export interface ToolContext {
   resolvedWorkspaceRoot?: string;
   /** 当前会话的 UI 模式；工具可用它做模式隔离。 */
   mode?: ConversationMode;
+  /** A private channel may run tools in Work mode while still being the requesting chat. */
+  privateChannelChat?: boolean;
   /** 本次 Run 允许加载的 Skill ID；缺失时仅兼容旧的非 bridge 调用。 */
   allowedSkillIds?: ReadonlySet<string>;
   /** Host-owned per-run additions. Never supplied through tool arguments or shared with background tasks. */

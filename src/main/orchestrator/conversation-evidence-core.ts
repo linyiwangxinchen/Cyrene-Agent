@@ -1,3 +1,5 @@
+import { splitRecallTurn } from "../memory/dialogue-focus";
+
 /** Only already recipient-filtered, visible conversation may enter this view. */
 export type SpeakingMessage = {
   role: string;
@@ -47,6 +49,19 @@ export function recentSpeakingTurns(messages: readonly SpeakingMessage[]): Speak
   }
   finish();
   return turns.slice(-MAX_RECENT_TURNS);
+}
+
+/** Use the same topic boundary as retrieval. Only the optional context
+ * window changes. Neither the transcript nor a message's offsets are rewritten. */
+export function topicSpeakingTurns(messages: readonly SpeakingMessage[], current:string): SpeakingTurn[] {
+  if(splitRecallTurn(current).reset)return [];
+  const turns=recentSpeakingTurns(messages);
+  for(let i=turns.length-1;i>=0;i--){
+    const turn=turns[i];
+    const burst=turn.userMessageSpans?.map(s=>turn.user.slice(s.start,s.end)) ?? [turn.user];
+    if(burst.some(line=>splitRecallTurn(line).reset))return turns.slice(i+1);
+  }
+  return turns;
 }
 
 type SourceSpan = { start: number; end: number; text: string };

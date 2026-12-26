@@ -1,3 +1,5 @@
+import { readCorrection, splitRecallTurn } from "./dialogue-focus";
+
 export interface RecallQueryPlan {
   kind: "recent" | "query";
   clauses: readonly string[];
@@ -14,6 +16,7 @@ export interface RecallQueryPlan {
   recentVisible?: readonly string[];
   /** Short-lived exclusions from an explicit user correction. Never persisted. */
   rejectedTerms?: readonly string[];
+  correctionSubjects?: readonly {term: string; previous: string}[];
 }
 
 interface DateRange { fromDay: number; throughDay: number }
@@ -119,41 +122,41 @@ export function tokenizeRecallText(text: string, mode: "document" | "query"): st
   return [...tokens];
 }
 
-const FOLLOW_UP = /^(?:后来呢|然后呢|继续说|接着呢|接着说|上次说到哪了|那之后呢|有后续吗|what happened next)[呢啊呀吧\s?？。!！]*$/iu;
+const FOLLOW_UP = /^(?:后来呢|然后呢|继续说|再后来呢|接下去呢|接着呢|接着说|接下来呢|再讲讲|上次说到哪了|那之后呢|有后续吗|what happened next)[呢啊呀吧\s?？。!！]*$/iu;
 const TOPIC_RESET = /换个?话题|翻篇|不(?:想)?聊(?:了|这个|那)|别再提|忘(?:了|掉|记)|不说这个|打住|另一个问题|换件事|new topic|forget (?:it|that)/iu;
 
-function correction(text: string): { before: string; after: string } | undefined {
-  // Strict declarative forms only. A question, quotation or comparison isn't a correction.
-  if (text.length > 180 || /[?？“”「」『』`"\n]|吗[。！!]*$|是不是|要不是|如果|假如|比如|举例/u.test(text)) return;
-  const match = text.normalize("NFKC").trim().match(
-    /^(?:(?:不对|你记错了|我说错了|更正一下|纠正一下)[,\s]*)?(?:不是|别记成)\s*([^,。!]{2,40})[,\s]+(?:而是|应该是|是)\s*([^,。!]{1,60})[。!]*$/u,
-  );
-  if (!match) return;
-  const before = match[1].trim().toLowerCase(), after = match[2].trim();
-  if (before.length < 2 || !after || after.toLowerCase().includes(before) || /https?:|[\\/]/iu.test(before + after)) return;
-  return { before, after };
-}
-
-const PAUSE_RECALL = /^(?:好了[,，\s]*)?(?:换个?话题|先?不(?:想)?聊(?:了|这个|那)|先?别(?:再)?提|先?不说这个|打住|翻篇|别翻旧账|不要回忆|new topic\b|drop (?:it|that)\b)/iu;
-
-/** Keep live dialogue and memory search separate. No assistant or tool text enters the search. */
+/** Resolve user speech in order, without storing guesses from the assistant. */
 export function chatRecallFocus(query: string, userTurns: readonly string[]) {
-  const current = query.normalize("NFKC").trim();
-  const corrected = correction(current);
-  const recent = userTurns.slice(-4);
-  const rejected = new Set<string>();
-  for (const raw of [...recent, current]) {
-    const text = raw.normalize("NFKC").trim();
-    const change = correction(text);
-    if (change) rejected.add(change.before);
-    // A direct request to revisit the previous subject should work immediately.
-    for (const term of rejected) if ((change?.after ?? text).toLowerCase().includes(term)) rejected.delete(term);
+  const recent: string[] = [];
+  const rejected = new Map<string, string | undefined>();
+  let closedEarlier=false;
+  const current = splitRecallTurn(query);
+  const corrected = readCorrection(current.line);
+  for (const raw of userTurns.slice(-8)) {
+    const part = splitRecallTurn(raw);
+    if (part.reset) { recent.length = 0; rejected.clear(); closedEarlier=true; }
+    if (part.line) recent.push(part.line);
   }
-  const topicHint = !corrected ? recallTopicHint(current, recent) : undefined;
-  const paused = !corrected && (PAUSE_RECALL.test(current) || (FOLLOW_UP.test(current) && !topicHint));
-  const subject = corrected?.after ?? current;
-  const semanticQuery = topicHint ? [topicHint, ...(FOLLOW_UP.test(subject) ? [] : [subject])].join("\n") : subject;
-  return { subject, semanticQuery, topicHint, paused, corrected: !!corrected, rejectedTerms: [...rejected] };
+  if (current.reset) recent.length = 0;
+  let previous: string | undefined;
+  for (const text of [...recent, current.line]) {
+    const change = readCorrection(text);
+    if (change) rejected.set(change.before,previous);
+    for (const term of rejected.keys()) {
+      const name = text.toLowerCase().replace(/^(?:那|说回|再聊聊|回到)/u,"").replace(/[呢呀啊吧?？。!！\s]+$/u,"");
+      // A mention about a different subject does not undo the correction.
+      if (change?.after.toLowerCase() === term || name === term) rejected.delete(term);
+    }
+    previous = text;
+  }
+  const subject = corrected?.after ?? current.line;
+  const topicHint = corrected ? undefined : recallTopicHint(subject, recent);
+  const followUp = FOLLOW_UP.test(subject);
+  const paused = (current.reset && !subject) || (followUp && !topicHint);
+  const semanticQuery = topicHint ? [topicHint, ...(followUp ? [] : [subject])].join("\n") : subject;
+  return { subject, semanticQuery, topicHint, paused, followUp, reset:current.reset || closedEarlier && paused,
+    quiet: paused || !!corrected || current.reset,
+    corrected: !!corrected, rejectedTerms: [...rejected.keys()], correctionAnchors: rejected };
 }
 
 /** Only a visible user turn can supply a topic for an elliptical follow-up.
@@ -165,16 +168,22 @@ export function recallTopicHint(query: string, userTurns: readonly string[]): st
     const line = value.normalize("NFKC").trim();
     if (!line || FILLER.test(line) || FOLLOW_UP.test(line)) continue;
     if (TOPIC_RESET.test(line) || line.length > 480 || /https?:\/\/|\x60{3}|(?:^|\s)[A-Z]:[\\/]|(?:^|\s)\/(?:home|root|tmp)\//iu.test(line)) return;
-    const corrected = correction(line)?.after ?? line;
+    const corrected = readCorrection(line)?.after ?? line;
     const hint = corrected.replace(/\s+/gu, " ").slice(-100);
     if (tokenizeRecallText(hint, "query").length && hint !== current) return hint;
   }
 }
 
 /** Calendar dates and query hints are pure, local and bounded before any storage lookup. */
-export function buildRecallQueryPlan(input: { query: string; now?: number; timeZone?: string; topicHint?: string; recentVisible?: readonly string[]; rejectedTerms?: readonly string[] }): RecallQueryPlan {
+export function buildRecallQueryPlan(input: { query: string; now?: number; timeZone?: string; topicHint?: string; recentVisible?: readonly string[]; rejectedTerms?: readonly string[];
+  correctionAnchors?: ReadonlyMap<string,string|undefined> }): RecallQueryPlan {
   const query = input.query.normalize("NFKC").trim().slice(0, 320);
-  if (!query || FILLER.test(query)) return { kind: "recent", clauses: [], exactPhrases: [], terms: [] };
+  if (!query || FILLER.test(query)) return { kind: "recent", clauses: [], exactPhrases: [], terms: [],
+    ...(input.rejectedTerms?.length ? {rejectedTerms:input.rejectedTerms.slice(-4)} : {}) };
+  const correctionSubjects=input.rejectedTerms?.slice(-4).flatMap(term=>{
+    const previous=input.correctionAnchors?.get(term);
+    return previous && previous.length<=320 && previous.toLowerCase().includes(term)?[{term,previous}]:[];
+  });
   const formatter = dayFormatter(input.timeZone);
   const now = Number.isFinite(input.now) ? input.now! : Date.now();
   const { items: dates, invalid } = dateMentions(query, localDay(now, formatter));
@@ -216,6 +225,7 @@ export function buildRecallQueryPlan(input: { query: string; now?: number; timeZ
     ...(distinct ? { scoped: datedClauses } : {}),
     ...(SESSION_CONTEXT.test(query) ? { wantsSessionContext: true as const } : {}),
     ...(input.rejectedTerms?.length ? { rejectedTerms: input.rejectedTerms.slice(-4) } : {}),
+    ...(correctionSubjects?.length ? {correctionSubjects} : {}),
     ...(input.recentVisible?.length ? { recentVisible: input.recentVisible.slice(-8).map(text => text.slice(-1_200)) } : {}),
   };
 }

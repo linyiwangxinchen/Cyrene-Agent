@@ -1270,6 +1270,9 @@ describe("build-options", () => {
     expect(deps.buildChatSocialContext).toHaveBeenCalledTimes(1);
     expect(next.soulRuntimeContext).not.toMatch(/OLD_SOCIAL|OLD_MEMORY|OLD_VECTOR|OLD_SHARE/u);
     expect(next.messages.at(-1)?.content).toContain("换个话题吧");
+    const closed=(await run("我不想再聊这件事了")).options;
+    expect(closed.soulRuntimeContext).not.toMatch(/OLD_SOCIAL|OLD_MEMORY|OLD_VECTOR|OLD_SHARE/u);
+    expect(closed.soulRuntimeContext).toContain("只接眼前");
   });
 
   it("adds a bounded social background only to enabled Chat runs", async () => {

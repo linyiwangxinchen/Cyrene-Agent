@@ -22,6 +22,9 @@ export interface LearnProgress {
   currentTopic?: string;
   currentSection?: string;
   topics: Record<string, LearnTopicProgress>;
+  /** Bounded replay protection. No student answer text. */
+  attempts?: {id:string; topic:string; grade:"correct"|"incorrect"|"pending_model"}[];
+  sourceHash?:string;
   nextStep?: string;
   updatedAt: string;
 }

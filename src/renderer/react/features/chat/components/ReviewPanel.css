@@ -221,3 +221,7 @@
 .cy-review-panel__restore-summary.is-error {
   color: var(--rb-danger);
 }
+
+.cy-work-summary { padding-inline-start: 10px; border-inline-start: 2px solid var(--rb-border-default); }
+.cy-work-summary strong { font-weight: 550; color: var(--rb-text-primary); }
+.cy-work-summary summary { cursor: pointer; }

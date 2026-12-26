@@ -138,3 +138,28 @@ describe("work phase state machine", () => {
     expect(state.canComplete()).toBe(false);
   });
 });
+
+it("does not let a focused green run erase an independent failing check", () => {
+  const state = machine();
+  const record = (id:string, commandHash:string, status:WorkEvidence["status"]) => state.recordEvidence({
+    runId:"run", evidenceId:id, kind:"verification",status, summary:"check",fingerprint:id,
+    criterionIds:[], occurredAt:Date.now(), details:{verificationType:"test",commandHash},
+  });
+  record("one","full","failed");
+  record("two","focused","passed");
+  expect(state.getContract().successCriteria.find(c=>c.kind==="tests_pass")?.status).toBe("failed");
+  expect(state.canComplete()).toBe(false);
+  record("three","full","passed");
+  expect(state.canComplete()).toBe(true);
+  state.acceptUserChange("u1","保留源文件，只能改副本。");
+  expect(state.acceptUserChange("u1","保留源文件，只能改副本。").adjustmentIds).toEqual(["u1"]);
+  expect(state.getContract().constraints.at(-1)).toMatchObject({source:"user",text:"保留源文件，只能改副本"});
+});
+
+it("distinguishes explicit acceptance requirements from discussion and exclusions",()=>{
+ const contract=(goal:string)=>createWorkContract({goal,runId:"r",mode:"work",contractId:"c",conversationId:"m"});
+ expect(contract("修复报错，运行完整测试并确认通过再交付。").successCriteria.map(c=>c.kind)).toContain("tests_pass");
+ expect(contract("修好，并且必须构建通过。").successCriteria.map(c=>c.kind)).toContain("build_passes");
+ for(const goal of ["看看测试能通过吗？","不用跑测试，先读代码","只解释为什么测试通过","如果测试通过会怎么样？"])
+    expect(contract(goal).successCriteria.map(c=>c.kind)).toEqual(["user_confirmed"]);
+});

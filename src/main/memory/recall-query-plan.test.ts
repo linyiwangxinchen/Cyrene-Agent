@@ -93,3 +93,26 @@ describe("local recall plan and presentation", () => {
     expect(presentRecallDetail(detail, 1)).toMatch(/…$/u);
   });
 });
+
+it("follows colloquial corrections, boundaries, and deliberate new recall requests", () => {
+  for (const turn of ["不是青岛啦，是烟台呀", "我说的是烟台，不是青岛。", "你记反了，是烟台，不是青岛"]) {
+    expect(chatRecallFocus("后来呢", [turn])).toMatchObject({semanticQuery:"烟台",rejectedTerms:["青岛"]});
+  }
+  expect(chatRecallFocus("不想再聊这件事了，陪我安静一会儿。", ["毕业旅行"])).toMatchObject({paused:true,reset:true});
+  expect(chatRecallFocus("后来呢？", ["毕业旅行","算了，换个话题吧"])).toMatchObject({paused:true,reset:true});
+  expect(chatRecallFocus("嗯，换个话题吧", ["毕业旅行"])).toMatchObject({paused:true});
+  expect(chatRecallFocus("先不聊这个了，讲讲上次在青岛吃的那家店", ["毕业旅行"])).toMatchObject({
+    paused:false, semanticQuery:"讲讲上次在青岛吃的那家店",
+  });
+  expect(chatRecallFocus("后来呢", ["不是青岛，是烟台", "换个话题", "电影节"])).toMatchObject({semanticQuery:"电影节",rejectedTerms:[]});
+});
+
+it("keeps a sourced location for a different person after a correction and incidental mention",()=>{
+ const text="我爸妈住在哪儿？";
+ const focus=chatRecallFocus(text,["我明天去青岛出差","不是青岛，是烟台。","青岛不是还有别人吗？"]);
+ expect(focus.rejectedTerms).toEqual(["青岛"]);
+ const plan=buildRecallQueryPlan({query:text,correctionAnchors:focus.correctionAnchors,rejectedTerms:focus.rejectedTerms});
+ expect(omitRecall(plan,"我爸妈住在青岛")).toBe(false);
+ expect(omitRecall(plan,"我明天去青岛出差")).toBe(true);
+ expect(omitRecall(plan,"爸妈住在青岛，我明天去青岛出差")).toBe(true);
+});

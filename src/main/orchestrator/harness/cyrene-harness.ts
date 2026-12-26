@@ -438,6 +438,10 @@ function applyRunAdjustments(run: HarnessRun, adjustments: RunAdjustmentMessage[
   run.supervisor?.resetLoop(requestsMonitoring(adjustments.at(-1)?.rawContent));
   for (const adjustment of adjustments) {
     run.handoff?.adjust(adjustment.rawContent);
+    if (run.workStateMachine) {
+      const revised = run.workStateMachine.acceptUserChange(adjustment.id, adjustment.rawContent);
+      run.input.onWorkContractChange?.(revised);
+    }
     run.messages.push({ role: "user", content: adjustment.rawContent });
   }
   // Tools consulting the user's explicit request must not reuse an earlier send/write instruction.
@@ -583,7 +587,7 @@ function createRun(input: HarnessInput): HarnessRun {
     lastPersistedTodoItemsJson: JSON.stringify({ items: state.todoItems, continuity: state.continuity }),
     ...(input.workContract ? { workStateMachine: new WorkStateMachine(input.workContract, input.workPhase) } : {}),
   };
-  if (run.supervisor) run.handoff = new WorkHandoff(input.messages);
+  if (run.supervisor || input.workContract) run.handoff = new WorkHandoff(input.messages, input.workContract);
   return run;
 }
 
@@ -773,6 +777,16 @@ async function runCompaction(run: HarnessRun, promptLayers: PromptLayers, budget
   // Keep internal facts out of the summarizer, including when no durable sink is available.
   const separateRuntime = durableCompaction || !!run.handoff;
   const transientMessages = separateRuntime ? compactWorkNotes(run, runtimeMessages.filter(m => !isWorkHandoff(m))) : [];
+  // Reserve space before choosing the history cut. The final projection may omit
+  // anything retained verbatim. Never split a tool invocation from its receipt.
+  const handoffBudget = Math.min(1800, Math.floor(config.contextWindowTokens * 0.05));
+  const handoffOptions = {
+    items: run.state.todoItems, runId: input.runId ?? "harness-run",
+    progress: run.supervisor?.snapshot(run.state.uncertainEffects.length),
+    estimate: (message: ChatMessage) => estimateMessageTokens([message], messageOrigin),
+  };
+  const reservation = run.handoff?.project({ ...handoffOptions, messages: [], tokenLimit: handoffBudget });
+  const reserve = reservation ? handoffOptions.estimate(reservation) : 0;
   const runtimeSet = new Set(runtimeMessages);
   const history = separateRuntime ? run.messages.filter(m => !runtimeSet.has(m)) : run.messages;
   const canDefer = budget.estimatedInput <= budget.usableInputBudget;
@@ -784,7 +798,7 @@ async function runCompaction(run: HarnessRun, promptLayers: PromptLayers, budget
       defaultRetainTokens: retainTokens,
       usableInputBudget: budget.usableInputBudget,
       fixedInputTokens: budget.estimatedInput - estimateMessageTokens(run.messages, messageOrigin),
-      transientTokens: estimateMessageTokens(transientMessages, messageOrigin),
+      transientTokens: estimateMessageTokens(transientMessages, messageOrigin) + reserve,
       messageOrigin,
     });
     if (canDefer) {
@@ -845,9 +859,8 @@ async function runCompaction(run: HarnessRun, promptLayers: PromptLayers, budget
     if (run.handoff) {
       const room = measure(compactedMessages);
       const reminder = run.handoff.project({
-        messages: compactedMessages, items: run.state.todoItems, runId: input.runId ?? "harness-run",
-        tokenLimit: Math.min(1_200, Math.floor(config.contextWindowTokens * 0.04), room.usableInputBudget - room.estimatedInput),
-        estimate: message => estimateMessageTokens([message], messageOrigin),
+        ...handoffOptions, messages: compactedMessages,
+        tokenLimit: Math.min(handoffBudget, room.usableInputBudget - room.estimatedInput),
       });
       if (reminder) {
         const withReminder = [...compactedMessages, reminder];

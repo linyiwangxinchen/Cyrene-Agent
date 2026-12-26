@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import type { WorkCheck, WorkCheckKind, WorkProgress } from "../../../shared/work-progress";
+import { CheckHistory } from "./check-history";
 import { checkKinds } from "../../../shared/work-progress";
 import type { ToolCallResult } from "../types";
 import type { SideEffectKind, ToolCallOutcome } from "./types";
@@ -141,13 +142,10 @@ export class WorkReceipts {
   private failures = 0;
   private readonly files = new Map<string, boolean>();
   private overflow = false;
-  private readonly checks = new Map<WorkCheckKind, WorkCheck["state"]>();
+  private readonly checks = new CheckHistory();
 
   constructor(private readonly root?: string) {}
 
-  private invalidateChecks() {
-    for (const kind of this.checks.keys()) this.checks.set(kind, "stale");
-  }
 
   observe({ name, outcome, result, effect, sensitive, runId, toolCallId, delegatedWrite }: WorkReceipt): WorkStep {
     this.calls++;
@@ -171,27 +169,33 @@ export class WorkReceipts {
     if (blocked) this.skipped++;
     else if (failed) this.failures++;
 
+    const cwd = data.actualCwd ?? data.cwd;
+    // Keep distinct checks apart even when an older tool omitted the resolved directory.
+    // Missing cwd must never satisfy a required step with an explicit directory.
+    const commandHash = checked && typeof data.command === "string" && data.command
+      ? typeof cwd === "string" && cwd ? verificationCommandHash(data.command, cwd)
+        : workEvidenceFingerprint("unknown-cwd\0" + data.command)
+      : undefined;
     if (runId && toolCallId) {
       const kind = checked || name === "run_verification" ? "verification"
         : writes ? "file_change" : shell ? "command" : reads ? "readback" : "preflight";
       const status = blocked || waiting ? "incomplete" : outcome === "unknown" ? "unknown"
         : failed ? "failed" : checked?.state ?? (kind === "verification" ? "incomplete" : "passed");
       const evidenceId = `${runId}:${toolCallId}`;
-      const cwd = data.actualCwd ?? data.cwd;
-      const commandHash = checked && typeof data.command === "string" && typeof cwd === "string" && cwd
-        ? verificationCommandHash(data.command, cwd) : undefined;
       step.evidence = {
         evidenceId, runId, kind, status, sourceToolCallId: toolCallId, occurredAt: Date.now(),
         summary: `${name} ${status}`, criterionIds: [],
         // 证据只关联这一次调用，不能复用重试检测中含参数的指纹。
         fingerprint: workEvidenceFingerprint(evidenceId),
-        ...(checked ? { details: { verificationType: checked.kind, commandHash } } : {}),
+        ...(checked ? { details: { verificationType: checked.kind, commandHash,
+          ...(checked.kind==="test" && typeof data.command==="string" && typeof cwd==="string" && cwd &&
+            (!this.root || path.resolve(cwd)===path.resolve(this.root)) && fullTestCommand(data.command)?{fullSuite:true}:{}) } } : {}),
       };
     }
 
     if (blocked) return step;
-    if (checked) this.checks.set(checked.kind, checked.state);
-    if (invalidatesChecks) this.invalidateChecks();
+    if (checked) this.checks.record(checked.kind, checked.state, commandHash);
+    if (invalidatesChecks) this.checks.invalidate();
     if (!raw || outcome !== "success" || raw.status !== "succeeded" || data.success === false) return step;
     if (writes && effect !== "read_only") {
       const changed =
@@ -226,7 +230,13 @@ export class WorkReceipts {
       changed: this.files.size,
       readBack: Array.from(this.files.values()).filter(Boolean).length,
       overflow: this.overflow,
-      checks: Array.from(this.checks, ([kind, state]) => ({ kind, state })),
+      checks: this.checks.entries().map(({ kind, state }) => ({ kind, state: state === "unknown" ? "incomplete" : state })),
     };
   }
+}
+
+// Conservative, unfiltered invocations only. Filters, file lists and unknown wrappers are not proof of a full run.
+export function fullTestCommand(command:string){
+  return /^(?:(?:npm|pnpm|yarn|bun) (?:run )?test|node node_modules\/vitest\/vitest\.mjs run|(?:npx |pnpm exec )?vitest run|(?:python3? -m )?pytest|go test \.\/\.\.\.|cargo test(?: --workspace)?|dotnet test)$/u
+    .test(command.trim().replaceAll("\\","/").replace(/\s+/gu," "));
 }

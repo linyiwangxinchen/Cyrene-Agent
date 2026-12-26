@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildConversationEvidence, excerptConversationText, recentSpeakingTurns } from "./conversation-evidence-core";
+import { buildConversationEvidence, excerptConversationText, recentSpeakingTurns, topicSpeakingTurns } from "./conversation-evidence-core";
 import { buildCompanionSpeakingContext, buildRecentPhrasingHint } from "./expression-context-core";
 
 describe("visible conversational evidence", () => {
@@ -108,4 +108,19 @@ describe("visible conversational evidence", () => {
     expect(context).toContain("不为了求变化刻意冷淡或换话题");
     for (const reply of replies) expect(context).toContain(reply);
   });
+});
+
+it("limits extra speaking evidence to the active topic without changing the transcript",()=>{
+  const input=["旧事","不说这个了","新故事"].flatMap(content=>[{role:"user",content},{role:"assistant",content:content+"的回复"}]);
+  expect(topicSpeakingTurns(input,"后来呢？").map(t=>t.user)).toEqual(["新故事"]);
+  expect(topicSpeakingTurns(input,"换个话题吧")).toEqual([]);
+  expect(input).toHaveLength(6);
+});
+
+it("makes room for her own choice without converting a wish into an offline arrangement",()=>{
+  const context=(text:string)=>buildCompanionSpeakingContext({messages:[],text,owner:true});
+  const thought=context("我只想听你自己的取舍，不用反问我。");
+  expect(thought).toContain("放在想象或条件里");
+  expect(thought).toContain("让话在我这边多走一步");
+  expect(context("去哪里找昨天的附件？")).not.toContain("放在想象或条件里");
 });

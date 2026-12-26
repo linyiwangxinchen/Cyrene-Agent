@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import type { HarnessRunMetadata, HarnessRunSession } from "./run-store";
-import { reviseWorkContract, type WorkEffectScope, type WorkTaskContract, type WorkSuccessCriterion } from "./work-contract";
+import { verificationHistory } from "./check-history";
+import { inspectOnly, rememberConstraints } from "./work-intent";
+import { requestedChecks, reviseWorkContract, type WorkEffectScope, type WorkTaskContract, type WorkSuccessCriterion } from "./work-contract";
 
 export type WorkPhase = "intake" | "preflight" | "planning" | "executing" | "verifying" | "reviewing" | "waiting_user" | "blocked" | "recovering" | "unknown" | "completed" | "cancelled";
 export type WorkEvidenceKind = "preflight" | "file_change" | "readback" | "command" | "verification" | "user_confirmation" | "reconcile";
@@ -46,6 +48,7 @@ export interface WorkEvidence {
   details?: {
     files?: string[];
     commandHash?: string;
+    fullSuite?: boolean;
     invalidatesChecks?: boolean;
     exitCode?: number;
     verificationType?: "typecheck" | "test" | "lint" | "build";
@@ -64,7 +67,7 @@ export function verificationCommandHash(command: string, cwd: string): string {
 }
 
 export function hasConfirmedWorkDelivery(record: HarnessRunSession): boolean {
-  if (record.schemaVersion !== 2 || record.status !== "completed" || record.workPhase?.phase !== "completed"
+  if (record.schemaVersion !== 2 || record.status !== "completed" || record.workEvidenceIncomplete || record.workPhase?.phase !== "completed"
     || record.workPhase.reason !== "user_confirmed_delivery" || !record.workContract
     || record.workContract.runId !== record.runId || record.workContract.conversationId !== record.conversationId
     || !record.workContract.successCriteria.some(item => item.required && item.kind === "user_confirmed")) return false;
@@ -72,7 +75,7 @@ export function hasConfirmedWorkDelivery(record: HarnessRunSession): boolean {
 }
 
 export function canConfirmWorkDelivery(record: HarnessRunSession): record is HarnessRunMetadata & { workContract: WorkTaskContract; workPhase: WorkPhaseState } {
-  if (record.schemaVersion !== 2 || record.status !== "completed" || record.workPhase?.phase !== "reviewing"
+  if (record.schemaVersion !== 2 || record.status !== "completed" || record.workEvidenceIncomplete || record.workPhase?.phase !== "reviewing"
     || record.workPhase.reason !== "delivery_confirmation_pending" || !record.workContract
     || record.workContract.runId !== record.runId || record.workContract.conversationId !== record.conversationId) return false;
   return new WorkStateMachine(record.workContract, record.workPhase, record.workEvidence).canConfirmDelivery();
@@ -128,6 +131,19 @@ export class WorkStateMachine {
     }
   }
 
+  acceptUserChange(id: string, text: string): WorkTaskContract {
+    const ids = this.contract.adjustmentIds ?? [];
+    if (!ids.includes(id)) {
+      this.contract = reviseWorkContract(this.contract, {
+        adjustmentIds: [...ids, id].slice(-128),
+        inspectionOnly:inspectOnly(text,this.contract.inspectionOnly),
+        successCriteria:mergeChecks(this.contract.successCriteria,text),
+        constraints: rememberConstraints(this.contract.constraints, text, id),
+      });
+    }
+    return this.getContract();
+  }
+
   getState(): WorkPhaseState { return structuredClone(this.state); }
   getContract(): WorkTaskContract { return structuredClone(this.contract); }
   listEvidence(): WorkEvidence[] { return [...this.evidence.values()].map(item => structuredClone(item)); }
@@ -136,6 +152,9 @@ export class WorkStateMachine {
     if (!phaseGate.allowed) return phaseGate;
     if (!this.contract.authorization.allowedEffects.includes(input.effect)) {
       return { allowed: false, reason: "WORK_CONTRACT_EFFECT_NOT_ALLOWED", requiresUser: false };
+    }
+    if (this.contract.inspectionOnly && input.effect !== "read") {
+      return {allowed:false,reason:"WORK_INSPECTION_ONLY",requiresUser:false};
     }
     if (this.contract.authorization.approvalRequired.includes(input.effect)) {
       return { allowed: false, reason: "WORK_CONTRACT_EFFECT_REQUIRES_APPROVAL", requiresUser: true };
@@ -173,6 +192,7 @@ export class WorkStateMachine {
     const criterionIds = this.contract.successCriteria.filter(item => {
       if (item.kind === "user_confirmed") return evidence.kind === "user_confirmation" && evidence.criterionIds.includes(item.id);
       if (evidence.kind === "user_confirmation") return false;
+      if(item.fullSuite && !evidence.details?.fullSuite)return false;
       if (evidence.criterionIds.length) return evidence.criterionIds.includes(item.id);
       return (verification === "test" && item.kind === "tests_pass")
         || (verification === "build" && item.kind === "build_passes");
@@ -180,10 +200,13 @@ export class WorkStateMachine {
     const recorded = { ...evidence, criterionIds };
     if (invalidatesChecks) recorded.details = { ...evidence.details, invalidatesChecks: true };
     this.evidence.set(evidence.evidenceId, structuredClone(recorded));
-    const status = evidence.status === "unknown" || evidence.status === "incomplete" ? "not_run" : evidence.status;
+    const group = verification && verificationHistory(this.evidence.values(), this.contract.runId).result(verification);
     const successCriteria = this.contract.successCriteria.map<WorkSuccessCriterion>(item => {
       if (invalidatesChecks && item.status === "passed") return { ...item, status: "stale" as const };
       if (!criterionIds.includes(item.id)) return item;
+      const result = group && (item.kind === "tests_pass" && verification === "test" ||
+        item.kind === "build_passes" && verification === "build") ? group : evidence.status;
+      const status = result === "unknown" || result === "incomplete" ? "not_run" : result;
       return { ...item, status, evidenceIds: [...new Set([...item.evidenceIds, evidence.evidenceId])] };
     });
     if (successCriteria.some((item, i) => item !== this.contract.successCriteria[i])) {
@@ -207,10 +230,11 @@ export class WorkStateMachine {
     if (item.status !== "passed") return false;
     const type = item.kind === "tests_pass" ? "test" : item.kind === "build_passes" ? "build" : undefined;
     const last = this.latest(entry => entry.criterionIds.includes(item.id)
-      || (!!type && entry.kind === "verification" && entry.details?.verificationType === type));
+      || (!!type && entry.kind === "verification" && (!item.fullSuite || entry.details?.fullSuite===true) && entry.details?.verificationType === type));
     if (!last || last.status !== "passed" || !last.criterionIds.includes(item.id) || item.evidenceIds.at(-1) !== last.evidenceId) return false;
     if (item.kind === "user_confirmed") return last.kind === "user_confirmation";
-    if (type) return last.kind === "verification" && last.details?.verificationType === type;
+    if (type) return last.kind === "verification" && last.details?.verificationType === type
+      && verificationHistory(this.evidence.values(), this.contract.runId).result(type) === "passed";
     return last.kind !== "user_confirmation";
   }
 
@@ -233,4 +257,14 @@ export class WorkStateMachine {
     const required = this.contract.successCriteria.filter(item => item.required);
     return required.length > 0 && this.requiredChecksPassed() && required.every(item => this.hasProof(item));
   }
+}
+
+function mergeChecks(items:WorkSuccessCriterion[],text:string){
+  const next=items.slice();
+  for(const added of requestedChecks(text)){
+    const index=next.findIndex(c=>c.id===added.id);
+    if(index<0)next.push(added);
+    else if(added.fullSuite && !next[index].fullSuite)next[index]=added;
+  }
+  return next;
 }

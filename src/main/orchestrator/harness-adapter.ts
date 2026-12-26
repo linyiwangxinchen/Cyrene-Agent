@@ -72,6 +72,16 @@ export async function runHarnessWithAdapter(
   const { toolContext, checkPermission, toolOutputStore, taskExecutor, closeTaskExecutor, openTaskCompanions, toolResultImages } = toolRuntime;
 
   // ── 构建 HarnessInput ──
+  // Persist work events in issue order. A terminal row is immutable, so a
+  // late receipt must settle before cancellation or success is committed.
+  let stored = Promise.resolve();
+  let storageFailed = false;
+  const persist = (write: () => Promise<unknown>) => {
+    stored = stored.then(async () => { await write(); }).catch(error => {
+      storageFailed = true;
+      console.warn(`${LOG_PREFIX} work persistence failed`, error);
+    });
+  };
   const harnessInput: HarnessInput = {
     systemPrompt,
     promptLayers: harnessPromptLayers,
@@ -130,7 +140,7 @@ export async function runHarnessWithAdapter(
     ...(options.compactTranscript ? { compactTranscript: options.compactTranscript } : {}),
     ...(workContract && workPhase ? {
       onWorkPhaseChange: (state: import("./harness/work-state-machine").WorkPhaseState) => {
-        void runStore.updateWorkPhase(runId, state).catch(error => console.warn(`${LOG_PREFIX} work phase persistence failed`, error));
+        persist(() => runStore.updateWorkPhase(runId, state));
         const service = options.companionStateForRun?.();
         if (service) {
           void service.recordWorkPhase({
@@ -142,7 +152,7 @@ export async function runHarnessWithAdapter(
         }
       },
       onWorkEvidence: (evidence: import("./harness/work-state-machine").WorkEvidence) => {
-        void runStore.updateWorkEvidence(runId, evidence).catch(error => console.warn(`${LOG_PREFIX} work evidence persistence failed`, error));
+        persist(() => runStore.updateWorkEvidence(runId, evidence));
         const service = options.companionStateForRun?.();
         if (service) {
           void service.recordWorkEvidence({
@@ -154,14 +164,14 @@ export async function runHarnessWithAdapter(
         }
       },
       onWorkContractChange: (contract: import("./harness/work-contract").WorkTaskContract) => {
-        void runStore.updateWorkContract(runId, contract).catch(error => console.warn(`${LOG_PREFIX} work contract persistence failed`, error));
+        persist(() => runStore.updateWorkContract(runId, contract));
       },
     } : {}),
   };
 
   // ── 运行 Harness ──
   // 这是唯一的真实执行边界。事件回调只负责同步转发，业务状态仍由各自的所有者维护。
-  const result = await runCyreneHarness(harnessInput).finally(toolResultImages.close);
+  const result = await runCyreneHarness(harnessInput).finally(toolResultImages.close).finally(() => stored);
 
   // ── 转换结果 ──
   const completionReason = mapTerminateReason(result.terminateReason);
@@ -176,6 +186,9 @@ export async function runHarnessWithAdapter(
     result.terminateReason,
     hasUncertainEffects,
   );
+  if (storageFailed && terminal.status === "success") {
+    terminal = { status:"runtime_error",reason:"work_receipt_persistence_failed",externalEffectsMayContinue:hasUncertainEffects };
+  }
   let terminalRunStatus: "completed" | "cancelled" | "failed" = terminal.status === "success"
     ? "completed"
     : terminal.status === "cancelled" ? "cancelled" : "failed";

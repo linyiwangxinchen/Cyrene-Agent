@@ -170,6 +170,7 @@ export interface CyreneRunOptions {
   /** 原始 UI 模式（work / learn / chat / code），供工具做模式隔离。 */
   conversationMode?: ConversationMode;
   /** 可选的受宿主控制的 Work/Code 任务合同。缺省时由 Harness 适配层按用户请求创建。 */
+  allowWorkSeries?:boolean;
   workContract?: import("./harness/work-contract").WorkTaskContract;
   /** 统一陪伴状态协调层，用于接收 Work 阶段与证据事件。 */
   companionStateForRun?: () => import("../companion/companion-state-service").CompanionStateService | undefined;
@@ -238,6 +239,7 @@ export interface CyreneRunOptions {
     userTurnId: string;
     assistantTurnId: string;
     retrievedAtoms: SocialAtom[];
+    correctionTargetId?: string | null;
     userTurnAt?: number;
     now: number;
     timezone?: string;

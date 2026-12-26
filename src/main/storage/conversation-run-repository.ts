@@ -5,6 +5,7 @@ import { ConversationDatabase, persisted, withoutStickerModelText, comparableReq
 import { ConversationStoreError, diagnosticHash } from "./conversation-store-error";
 import { reduceTranscriptProjection } from "../orchestrator/conversation-transcript-projection";
 import type { CreateHarnessRunInput, HarnessRunSession, WorkDeliveryConfirmation } from "../orchestrator/harness/run-store";
+import { retainWorkEvidence } from "../orchestrator/harness/check-history";
 import { canConfirmWorkDelivery, WorkStateMachine, workEvidenceFingerprint } from "../orchestrator/harness/work-state-machine";
 import { publicWorkStatus } from "../orchestrator/harness/work-status";
 
@@ -99,6 +100,19 @@ export function runCommand(database: ConversationDatabase, method: string, args:
   }
   if (method === "runs.bridgeActive") {
     return Boolean(db.prepare("SELECT 1 FROM runs WHERE conversation_id=? AND run_id=? AND status IN ('prepared','running')").get(args[0], args[1]));
+  }
+  if(method==="runs.previousWork"){
+    const row=db.prepare("SELECT record_json FROM runs WHERE conversation_id=? AND run_id<>? ORDER BY rowid DESC LIMIT 1").get(args[0],args[1]);
+    if(!row)return;
+    const prior=JSON.parse(row.record_json as string) as HarnessRunSession;
+    if(prior.schemaVersion!==2 || !prior.workContract?.series || prior.status==="running")return;
+    const {goal,constraints,series}=prior.workContract;
+    // Never recover an edited/deleted user request from a stale run cache.
+    const visible=reduceTranscriptProjection(database.entries(args[0],true)).messages
+      .filter(message=>message.role==="user" && typeof message.content==="string").map(m=>m.content.trim());
+    if(!visible.includes(goal.trim()) || (series.request && !visible.some(s=>s.startsWith(series.request!))) ||
+       constraints.some(c=>c.source==="user" && !visible.some(s=>s.includes(c.text.replace(/^…|…$/gu,"")))))return;
+    return prior;
   }
   if (method === "runs.bridgeLatest") {
     // Use the conversation index; never materialize every historical run for a status poll.
@@ -297,7 +311,9 @@ export function runCommand(database: ConversationDatabase, method: string, args:
         throw new ConversationStoreError("WORK_EVIDENCE_RUN_MISMATCH");
       const previous = Array.isArray(record.workEvidence) ? record.workEvidence : [];
       if (!previous.some((item: any) => item?.evidenceId === evidence?.evidenceId)) {
-        record.workEvidence = [...previous, { ...persisted(evidence), fingerprint: workEvidenceFingerprint(evidence.evidenceId) }].slice(-256);
+        const retained=retainWorkEvidence([...previous, { ...persisted(evidence), fingerprint: workEvidenceFingerprint(evidence.evidenceId) }]);
+        record.workEvidence=retained.rows;
+        if(retained.incomplete)record.workEvidenceIncomplete=true;
       }
       record.updatedAt = at;
       db.prepare("UPDATE runs SET record_json=? WHERE run_id=?").run(JSON.stringify(record), runId);

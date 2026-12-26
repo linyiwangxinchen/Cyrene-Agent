@@ -482,6 +482,9 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
     setActiveTabId((id) => id === "preview" ? null : id);
   }, [scopeKey]);
   const draft = drafts[scopeKey] ?? "";
+  const resumeDraft=useCallback((text:string)=>{
+    setDrafts(current=>current[scopeKey]?.trim()?current:{...current,[scopeKey]:text});
+  },[scopeKey]);
   const messages = activeSessionId ? (messagesBySession[activeSessionId] ?? []) : [];
   const canUseCompanionControls = mode === "chat"
     && !(activeSession?.id === activeSessionId && activeSession?.purpose)
@@ -2343,6 +2346,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
             onScrollToBottomVisibilityChange={setScrollToBottomVisible}
             onRegisterScrollToBottom={registerScrollToBottom}
             onOpenReviewInspector={openDiffTab}
+            onContinueReview={!draft.trim()?resumeDraft:undefined}
             onOpenTaskInspector={openTaskInspector}
             workspaceRoot={activeSession?.workspaceBinding?.workspaceRoot}
             onOpenFileLink={openFileTab}

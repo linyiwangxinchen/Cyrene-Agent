@@ -74,3 +74,21 @@ describe("what she remembers about the person", () => {
     expect(prompt).toContain("撒娇和亲昵互动");
   });
 });
+
+it("does not hide the corrected fact when a verbatim source also mentions the old city", () => {
+  const corrected = atom("a", "long_term", "上次旅行地点是烟台", NOW, {evidenceQuote:"不是青岛，是烟台"});
+  const stale = atom("b", "long_term", "上次旅行地点是青岛", NOW-DAY);
+  const ctx = buildPersonMemoryContext([corrected, stale], "烟台", {now:NOW, timezone:"Asia/Shanghai", rejectedTerms:["青岛"]});
+  expect(ctx.contextBlock).toContain("上次旅行地点是烟台");
+  expect(ctx.contextBlock).not.toContain("旅行地点是青岛");
+});
+
+it("keeps an invitation with its speaker and trusts the original over an unverified paraphrase",()=>{
+  const rows=[
+    atom("a","open_loop","用户同意了",NOW,{quoteOnly:true,evidenceRole:"assistant",evidenceQuote:"明天要不要一起聊聊？"}),
+    atom("b","long_term","用户去了青岛",NOW,{quoteOnly:true,evidenceRole:"user",evidenceQuote:"不是青岛，是烟台"}),
+  ];
+  const {contextBlock}=buildPersonMemoryContext(rows,"去哪儿了",{now:NOW,timezone:"Asia/Shanghai",rejectedTerms:["青岛"]});
+  expect(contextBlock).toContain("不代表对方答应").toContain("不是青岛，是烟台");
+  expect(contextBlock).not.toContain("同意了");
+});

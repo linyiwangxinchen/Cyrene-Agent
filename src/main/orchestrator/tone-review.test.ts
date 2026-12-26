@@ -262,3 +262,12 @@ describe("independent tone review", () => {
     expect(generate).not.toHaveBeenCalled();
   });
 });
+
+it.each([
+ ["固定相机是你提的。我只是画了张表。","固定相机的主意是我想的呀，你帮我画了张表。"],
+ ["只列了3次记录的空表，一次都没测。","刚测了3次，结果我都记好啦。"],
+ ["我还没发给他。","我已经发给他了。"],
+])("keeps provenance on final send: %s", async (draft,edited)=>{
+ const reviewed=await run(async(_,ctx)=>response(ctx.stage==="check"?'{"needsRewrite":true}':edited),{draft:response(draft)});
+ expect(reviewed.text).toBe(draft);
+});

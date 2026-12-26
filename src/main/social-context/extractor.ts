@@ -1,3 +1,4 @@
+import { readCorrection } from "../memory/dialogue-focus";
 import { randomUUID } from "crypto";
 import { normalizeMemoryMentionKind, MEMORY_MENTION_KIND_GUIDANCE } from "../memory/memory-mention-types";
 import { extractJsonCandidates } from "../orchestrator/structured-output/json-candidates";
@@ -136,6 +137,7 @@ export function parseAndValidateSocialExtraction(
       if (
         !target
         || target.conversationId !== input.conversationId
+        || target.memoryScope !== input.memoryScope
         || target.type !== "open_loop"
         || !isActive(target, input.now)
         || turn.role !== "user"
@@ -170,6 +172,16 @@ export function parseAndValidateSocialExtraction(
       rejectedCount += 1;
       continue;
     }
+    const change = turn.role === "user" ? readCorrection(turn.text) : undefined;
+    // Never let a model keep just the negated half of a correction, or use
+    // its own invitation as evidence to replace a fact about the user.
+    if ((operation === "supersede" && turn.role !== "user")
+        || (change && (!evidenceQuote.normalize("NFKC").includes(change.after)
+          || !content.normalize("NFKC").includes(change.after)
+          || content.normalize("NFKC").toLowerCase().includes(change.before)))) {
+      rejectedCount++;
+      continue;
+    }
     const sourceAt = typeof turn.at === "number" && Number.isFinite(turn.at) && turn.at > 0 && turn.at <= input.now ? turn.at : undefined;
     let expiresAt: number | undefined;
     if (type === "open_loop") {
@@ -196,6 +208,12 @@ export function parseAndValidateSocialExtraction(
       if (
         !target
         || target.conversationId !== input.conversationId
+        || target.memoryScope !== input.memoryScope
+        || change && (target.evidenceRole==="assistant" ||
+          !target.evidenceQuote.normalize("NFKC").toLowerCase().includes(change.before) ||
+          (input.correctionTargetId!==undefined ? input.correctionTargetId!==target.id :
+            input.retrievedAtoms.filter(a=>a.conversationId===input.conversationId && a.memoryScope===input.memoryScope &&
+              isActive(a,input.now) && a.evidenceRole!=="assistant" && a.evidenceQuote.normalize("NFKC").toLowerCase().includes(change.before)).length!==1))
         || !isActive(target, input.now)
       ) {
         rejectedCount += 1;
@@ -215,7 +233,8 @@ export function parseAndValidateSocialExtraction(
       content,
       ...(record.mentionKind !== undefined ? { mentionKind: normalizeMemoryMentionKind(record.mentionKind) } : {}),
       evidenceTurnId: evidenceTurnId!,
-      evidenceQuote,
+      evidenceRole: turn.role,
+      evidenceQuote: change ? turn.text.trim() : evidenceQuote,
       createdAt: input.now,
       ...(sourceAt !== undefined ? { sourceAt } : {}),
       ...(expiresAt ? { expiresAt } : {}),
@@ -251,7 +270,9 @@ export function buildSocialExtractionPrompt(
     `add/supersede可同时提供mentionKind。${MEMORY_MENTION_KIND_GUIDANCE}`,
     "type 只能是 long_term、short_term、open_loop。short_term 的 expiresAt 使用毫秒时间戳。",
     "long_term/short_term 的 evidenceTurnId 必须来自用户；open_loop 可来自用户或助手。",
+    "明确纠正旧值时，核对旧原子是否说的同一件事。能对应才用 supersede，content 只写改正后的事实，evidenceQuote 保留整句更正。助手的提议不能改变对方的事实或证明对方答应了。",
     "evidenceQuote 必须是对应消息的严格原文子串。纠正和关闭只能引用下面给出的 supersedesAtomId。",
+    "更正只替换同一件事中的旧值，证据保留整句纠正，content 只写新事实。不要把讨论的备选方案、否定项和角色台词写成真实经历。助手的邀请、推测与提问不能证明用户答应或做过。",
     "resolve 只用于用户已经回答一个 open_loop，不带 type/content。",
     "",
     "记什么：这是昔涟记住“这个人”的长期记忆。",

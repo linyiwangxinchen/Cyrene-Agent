@@ -43,3 +43,19 @@ describe("long work handoff", () => {
     expect(isWorkHandoff({ role: "user", content: note.content })).toBe(false);
   });
 });
+
+it("keeps constraints from the middle and older changes and distinguishes them from later updates", () => {
+  const note = new WorkHandoff([{role:"user",content:"整理文档。" + "已有材料。".repeat(120) + "只限本地，禁止上传。" + "资料说明。".repeat(90) + "输出报告。"}]);
+  for (const edit of ["不可覆盖原件。", "增加表格", "合并重复行", "用中文"]) note.adjust(edit);
+  expect(project(note)?.content).toMatch(/禁止上传.*不可覆盖原件.*增加表格.*合并重复行.*用中文/u);
+});
+
+it("retains a later restriction in one unpunctuated brief and degrades under a tight budget",()=>{
+  const goal="只能在副本处理"+"说明".repeat(192)+"禁止上传"+"其他内容".repeat(100);
+  expect(project(new WorkHandoff([{role:"user",content:goal}]),[],800)?.content).toContain("禁止上传");
+  const handoff=new WorkHandoff([{role:"user",content:"分析"}]);
+  for(let i=1;i<=7;i++)handoff.adjust("不要改动第"+i+"份"+"材料".repeat(50));
+  const note=project(handoff,[],320);
+  expect(note?.content).toContain("第7份");
+  expect(String(note?.content).length).toBeLessThanOrEqual(320);
+});

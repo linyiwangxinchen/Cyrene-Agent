@@ -1658,6 +1658,21 @@ describe("agui-bridge pending adjust IPC", () => {
     expect(mocks.markPendingAdjust).not.toHaveBeenCalled();
   });
 
+  it("跨会话插话原子绑定活跃运行，和桌面共用同一份回执", async () => {
+    mocks.getSession.mockReturnValue({ id:"relay", mode:"work", workspaceBinding:{ workspaceRoot:"C:\\workspace",displayName:"w",boundAt:1 } });
+    mocks.skipDefaultRunFinished = mocks.neverComplete = true;
+    const { adjustHandler, runHandler } = await setupBridge();
+    const sender = makeSender();
+    const { runId } = await runHandler({ sender }, {assistantTurnId:"relay-a", messages:[{role:"user",content:"修改文档"}],sessionId:"relay"}) as {runId:string};
+    const { steerConversationRun } = await import("./conversation-bridge/dispatch");
+    mocks.enqueuePendingMessage.mockResolvedValue({ok:true,queue:[]});
+    expect(await steerConversationRun("relay","same","old","只读")).toMatchObject({ok:false});
+    const sent = steerConversationRun("relay","same",runId,"只读");
+    const direct = adjustHandler({sender}, {sessionId:"relay", messageId:"same",steer:{runId,text:"只读"}});
+    expect(await Promise.all([sent,direct])).toMatchObject([{ok:true},{ok:true}]);
+    expect(mocks.enqueuePendingMessage).toHaveBeenCalledExactlyOnceWith("relay",{id:"same",rawContent:"只读",visibleContent:"只读"},runId);
+  });
+
   it("直接插话校验原运行，成功回执丢失后重复提交不创建第二条消息", async () => {
     mocks.getSession.mockReturnValue({
       id: "steer", mode: "work", workspaceBinding: { workspaceRoot: "C:\\workspace", displayName: "w", boundAt: 1 },

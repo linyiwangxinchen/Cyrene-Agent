@@ -1,4 +1,4 @@
-import { recentSpeakingTurns } from "./conversation-evidence-core";
+import { topicSpeakingTurns } from "./conversation-evidence-core";
 import { buildStylePromptBlock } from "./expression-context-core";
 import { buildConversationExpressionLayers } from "./conversation-expression-core";
 import { allowsSpontaneousLifeCue } from "./conversation-attention";
@@ -38,7 +38,7 @@ import { existsSync } from "fs";
 import { basename, isAbsolute, resolve } from "path";
 import { isDeepStrictEqual } from "node:util";
 import type { MemoryFactObserver, MemoryMentionFact, MemoryMentionPreparation } from "../memory/memory-mention-types";
-import { socialAtomDisplayText } from "../social-context/context";
+import { correctionTarget, socialAtomDisplayText } from "../social-context/context";
 import {
   resolveExecutionMode,
   type CyreneRunOptions,
@@ -234,11 +234,14 @@ export interface BuildOptionsDeps {
     readScopes?: string[];
     query: string;
     rejectedTerms?: readonly string[];
+    correctionAnchors?: ReadonlyMap<string, string | undefined>;
+    correctionQuery?: string;
     /** 用户时区，用来给“对方最近的事”标日期。 */
     timezone?: string;
   }) => Promise<{
     contextBlock: string;
     retrievedAtoms: SocialAtom[];
+    correctionTargetId?: string | null;
   }>;
   /** 构建朋友圈 Chat 背景块（只读本地 moments 数据，同步）；返回空串表示无内容。 */
   buildMomentsContext?: (query: string, conversationId?: string) => string;
@@ -893,9 +896,10 @@ export async function buildAgentRunOptions(
   const recallQuery = focus?.semanticQuery ?? latestUserText;
   const recallPlan = ownerMemory && companionChat && input.currentUser ? buildRecallQueryPlan({
     query: focus?.subject ?? latestUserText, timeZone: memoryTimeZone, topicHint: focus?.topicHint,
-    rejectedTerms: focus?.rejectedTerms, recentVisible: memoryWindow.map(message => message.text),
+    rejectedTerms: focus?.rejectedTerms, correctionAnchors: focus?.correctionAnchors, recentVisible: memoryWindow.map(message => message.text),
   }) : undefined;
-  const quiet = Boolean(focus?.paused || focus?.corrected);
+  const quiet = Boolean(focus?.quiet);
+  const topicClosed = Boolean(focus?.reset && focus.paused);
   const { cleanMessages: cleanLlm, timestampedMessages: llmMessages, timeContext: conversationTimeContext } = buildConversationTimeContext(
     messages as unknown as ChatContextMessage[],
     resolveChatContextTimezone(profile.timezone),
@@ -922,9 +926,9 @@ export async function buildAgentRunOptions(
       ? stripTurnModelContextForSideEffects(input.currentUser.visibleContent ?? input.currentUser.text ?? "") : undefined,
   };
   try {
-    const useLearnedStyle = Boolean(preferenceContext.currentUserText) && !input.skipLearnedCompanionStyle;
+    const useLearnedStyle = !quiet && Boolean(preferenceContext.currentUserText) && !input.skipLearnedCompanionStyle;
     // Chat 是聊天，不是待办：助手承诺账本只给 Work/Code/Learn。
-    relationshipContext = await perf.track("build_relationship_context", () => {
+    if (!topicClosed) relationshipContext = await perf.track("build_relationship_context", () => {
       return deps.buildRelationshipContext(conversationId, privateContext, currentUserMoodText, useLearnedStyle,
         ownerContext && !companionChat, relationshipScope, item => companionReferences.push(item),
         preferenceContext, identitySharing?.scopes);
@@ -978,6 +982,7 @@ export async function buildAgentRunOptions(
 
   let chatSocialContextBlock = "";
   let retrievedSocialAtoms: SocialAtom[] = [];
+  let targetFromScope: string | null | undefined;
   if (socialContextEnabled && memoryScope && !focus?.paused) {
     try {
       const built = await perf.track("build_chat_social_context", () => (
@@ -987,11 +992,13 @@ export async function buildAgentRunOptions(
           ...(identitySharing?.scopes.facts.length && identitySharing.scopes.facts.length > 1
             ? { readScopes: identitySharing.scopes.facts } : {}),
           query: recallQuery,
-          ...(focus?.rejectedTerms.length ? { rejectedTerms: focus.rejectedTerms } : {}),
+          ...(focus?.rejectedTerms.length ? { rejectedTerms: focus.rejectedTerms, correctionAnchors: focus.correctionAnchors } : {}),
+          ...(focus?.corrected ? { correctionQuery: visibleQuery } : {}),
           timezone: resolveChatContextTimezone(profile.timezone),
         })
       ));
       chatSocialContextBlock = built.contextBlock;
+      targetFromScope = built.correctionTargetId;
       // 提取时可以纠正或关闭本轮看到的任何一条，而不只是前五条。
       retrievedSocialAtoms = built.retrievedAtoms.slice(0, 20);
     } catch (err) {
@@ -1060,13 +1067,13 @@ export async function buildAgentRunOptions(
 
   let pluginPromptContext = "";
   try {
-    const canLearn = relationshipScope && currentUserMoodText && !input.skipLearnedCompanionStyle
+    const canLearn = !quiet && relationshipScope && currentUserMoodText && !input.skipLearnedCompanionStyle
       && !input.transcriptRewind && (input.promptSource ?? "conversation") === "conversation";
-    const recent = canLearn ? recentSpeakingTurns(transcriptMessages) : [];
+    const recent = canLearn ? topicSpeakingTurns(transcriptMessages,visibleQuery) : [];
     const scopes = canLearn ? identitySharing?.scopes.expression : undefined;
     const hostContext: [scope?: string, history?: typeof recent, expressionScopes?: readonly string[]] = !relationshipScope ? []
       : scopes ? [relationshipScope, recent, scopes] : recent.length ? [relationshipScope, recent] : [relationshipScope];
-    const building = deps.buildPluginPromptContext?.({
+    const building = quiet ? undefined : deps.buildPluginPromptContext?.({
       source: input.promptSource ?? "conversation",
       mode: resolvedMode,
       ...(canLearn && { privateCompanion: true as const }),
@@ -1387,7 +1394,8 @@ export async function buildAgentRunOptions(
   const proactiveContext = !quiet && privateContext ? deps.buildProactiveContext?.({ conversationId,
     channel: input.channel === "desktop" || input.channel === "web" ? undefined : input.channel, recipientScope: relationshipScope }) : "";
   const memoryStillAvailable = () => getMemoryModeVersion() === memoryModeVersion && isPersonalMemoryEnabled();
-  const allowAttention = Boolean(!quiet && companionChat && currentUserMoodText && relationshipScope
+  const pageFollowUp=Boolean(focus?.followUp && focus.paused && !topicClosed);
+  const allowAttention = Boolean((!quiet || pageFollowUp) && companionChat && currentUserMoodText && relationshipScope
     && !input.skipLearnedCompanionStyle && !input.transcriptRewind);
   // null marks an unavailable or revoked view. Undefined is a dependency-free host.
   const readContinuity = async (): Promise<ContinuityView | null | undefined> => {
@@ -1420,7 +1428,7 @@ export async function buildAgentRunOptions(
         : "")
       + (skillCatalog ? "\n\n---\n\n" + skillCatalog : "")
       + (autoInjectedSkillContext ? "\n\n---\n\n" + autoInjectedSkillContext : "");
-    const historyToolContext = finalCapabilities.toolIds.has("search_chat_history")
+    const historyToolContext = !topicClosed && finalCapabilities.toolIds.has("search_chat_history")
       ? "用户提到另一次聊天、上次谈过的事或要接着旧话题，而当前上下文缺少所需细节时，先用 search_chat_history 按标题、关键词或独特短语查找旧会话。"
         + "保留用户指定的会话日期。两个独立日期或话题分开查，优先使用具体名称和原短语。"
         + "若用户只问上一次聊了什么，可以省略关键词查看最近旧会话。"
@@ -1437,7 +1445,7 @@ export async function buildAgentRunOptions(
       conversationTimeContext,
       workspaceRuntimeContext,
       focus?.corrected ? "对方刚纠正了说法。接着更正后的意思聊，别把旧说法再当成事实，也别声称已经修改存档。" : "",
-      focus?.paused ? "只接眼前这段对话。对方收住的话题就放下，别借旧事、待办或主动分享把话题绕回去。" : "",
+      topicClosed ? "只接眼前这段对话。对方收住的话题就放下，别借旧事、待办或主动分享把话题绕回去。" : "",
       memoryIsCurrent ? chatSocialContextBlock : "",
       memoryIsCurrent ? vectorMemoryContext : "",
       memoryIsCurrent ? compatibleMemoryContext : "",
@@ -1455,7 +1463,7 @@ export async function buildAgentRunOptions(
       life?.available?.() === false ? "" : lifeContext,
       proactiveContext,
       companionSpeakingContext,
-      allowAttention && continuity !== null ? attention({ view:continuity, life, conversationId, timeZone:resolveChatContextTimezone(profile.timezone),
+      allowAttention && continuity !== null ? attention({ view:continuity, pageFollowUp, life, conversationId, timeZone:resolveChatContextTimezone(profile.timezone),
         onPage:ownerContext && (input.channel??"desktop")==="desktop" && continuity?.desk ? page=>{
           lifePage=pageInReply(page,conversationId,()=>memoryStillAvailable() &&
             continuity.current?.()===true && continuity.desk?.current()===true);
@@ -1463,7 +1471,7 @@ export async function buildAgentRunOptions(
         now:Date.now(), memory:memoryIsCurrent && !!memoryScope }) : "",
       imageGenerationPersonaContext,
       attachmentContext,
-      pluginPromptContext,
+      quiet ? "" : pluginPromptContext,
       memoryIsCurrent ? summaryMemoryContext?.runtimeContext : undefined,
     ].filter((context): context is string => Boolean(context?.trim())).join("\n\n---\n\n");
     return { finalTools, finalCapabilities, finalDeferredToolIds, historyToolContext, toolSystemContent, soulSystemBaseContent, soulRuntimeContext };
@@ -1651,6 +1659,7 @@ export async function buildAgentRunOptions(
           userTurnId: (input.userTurnId ?? input.memoryTurnIds?.userTurnId)!,
           assistantTurnId: (input.assistantTurnId ?? input.memoryTurnIds?.assistantTurnId)!,
           retrievedAtoms: retrievedSocialAtoms,
+          ...(focus?.corrected ? { correctionTargetId: targetFromScope === undefined ? correctionTarget(retrievedSocialAtoms,visibleQuery,userHistory.at(-1)) : targetFromScope } : {}),
           userTurnAt: cleanLlm.filter(message => message.role === "user" && message.visibility !== "internal").at(-1)?.at,
           now: Date.now(),
           timezone: resolveChatContextTimezone(profile.timezone),
@@ -1664,6 +1673,10 @@ export async function buildAgentRunOptions(
       ...(availableSkills.length > 0 ? { availableSkills } : {}),
       resolvedWorkspaceRoot,
       resolvedWorkspaceBinding: workspaceBinding ?? null,
+      ...((resolvedMode==="work" || resolvedMode==="code") && input.sessionId && input.currentUser &&
+        (!input.channel || input.channel==="desktop" || input.channel==="web") &&
+        !transcriptContext?.recipientIsolated && !input.transcriptRewind && (input.promptSource??"conversation")==="conversation"
+        ? {allowWorkSeries:true}:{}),
       ...(taskMethodRun ? { taskMethodRun } : {}),
     },
     latestUserText,
@@ -1735,6 +1748,7 @@ export async function onAgentRunFinished(
         text: chatContent,
       },
       retrievedAtoms: socialContext.retrievedAtoms,
+      ...(socialContext.correctionTargetId !== undefined ? {correctionTargetId:socialContext.correctionTargetId} : {}),
       now: socialContext.now,
       ...(socialContext.timezone ? { timezone: socialContext.timezone } : {}),
     });

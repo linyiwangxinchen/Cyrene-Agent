@@ -12,7 +12,7 @@ import { stageMemoryMentions, confirmDesktopMemoryMentions } from "./memory/memo
 import { getMemoryModeVersion, isPersonalMemoryEnabled } from "./memory/memory-mode";
 import { tryAcquireConversationRun } from "./orchestrator/conversation-run-guard";
 import { randomUUID } from "node:crypto";
-import { setConversationBridgeDispatch } from "./conversation-bridge/dispatch";
+import { setConversationBridgeDispatch, setConversationBridgeSteer } from "./conversation-bridge/dispatch";
 import { getConversationDatabase } from "./storage/conversation-database-client";
 import type { DispatchReceipt } from "./storage/conversation-run-repository";
 import { getHarnessRunStore } from "./orchestrator/harness/run-store";
@@ -95,6 +95,7 @@ function shellWorkspaceIdentity(binding?: { workspaceRoot: string; boundAt: numb
   return JSON.stringify([binding?.workspaceRoot ?? null, binding?.boundAt ?? null]);
 }
 export async function disposeShellCompletionDispatch(): Promise<void> {
+  setConversationBridgeSteer(undefined);
   setConversationBridgeDispatch(undefined);
   if (shellCompletions) retiringShellDispatchers.set(shellCompletions, undefined);
   const disposed = retryShellDisposals();
@@ -303,6 +304,22 @@ interface SessionActiveRun {
 }
 
 const sessionActiveRuns = new Map<string, SessionActiveRun>();
+
+// Desktop, Web and forwarded corrections share the live guard, atomic queue admission and generation fence.
+async function steerSession(sessionId: string, messageId: string, expectedRunId: string, text?: string) {
+  const active = sessionActiveRuns.get(sessionId);
+  if (!active || active.runId !== expectedRunId || (text !== undefined && active.background))
+    return { ok: false, error: "no-active-run" };
+  if (active.mode === "chat") return { ok: false, error: "no-safe-next-step" };
+  type Admission = { ok: boolean; error?: string; queue?: PendingChatMessage[] };
+  const result = await active.steering.submit<Admission>(messageId, text, () => text !== undefined
+    ? chatsStore.enqueuePendingMessage(sessionId, { id: messageId, rawContent: text, visibleContent: text }, expectedRunId)
+    : chatsStore.markPendingAdjust(sessionId, messageId, expectedRunId),
+    async () => ({ ok: true, queue: await chatsStore.getPendingMessages(sessionId) ?? [] }));
+  if (result.ok && sessionActiveRuns.get(sessionId) !== active)
+    await chatsStore.resetPendingAdjustByRun(sessionId, expectedRunId);
+  return result;
+}
 // 失败不代表结果失效；进程内保留来源，直到后续成功消费或会话变更。
 const retainedCompletionRuns = new Map<string, Set<SessionActiveRun>>();
 const pendingCompletionRetirements = new Map<string, Set<SessionActiveRun>>();
@@ -1608,6 +1625,7 @@ export function registerAgUiIpc(
               // 取走本轮抽查的实测作答（take 语义：取后即清，避免重复计入）
               const quizEvidence = takeQuizEvidenceForRun(runId);
               void runLearnPostTurnHook({
+                runId,
                 workspaceRoot: session.workspaceBinding!.workspaceRoot,
                 adapter,
                 cfg: options.settings,
@@ -1684,6 +1702,7 @@ export function registerAgUiIpc(
   // 后台结束派发只能由主进程发起，渲染端输入不能指定这一标记。
   // 从收到 IPC 到返回 runId 之间，停止也必须精确指向这一轮。
   const starting = new Set<{ input: AguiRunInput; controller: AbortController }>();
+  setConversationBridgeSteer(steerSession);
   setConversationBridgeDispatch(async (sessionId, messageId) => {
     // Existing runs consume marked adjustments at their own safe request boundary.
     // Do not interrupt a run, claim someone else's queued message, or bypass its locks.
@@ -1784,18 +1803,8 @@ export function registerAgUiIpc(
       return { ok: false, error: "no-safe-next-step", queue: (await chatsStore.getPendingMessages(sessionId)) ?? [] };
     }
     const text = typeof steer?.text === "string" ? steer.text : undefined;
-    type Admission = { ok: boolean; error?: string; queue?: PendingChatMessage[] };
-    const result = await active.steering.submit<Admission>(messageId, text, () => text !== undefined
-      ? chatsStore.enqueuePendingMessage(sessionId, { id: messageId, rawContent: text, visibleContent: text }, active.runId)
-      : chatsStore.markPendingAdjust(sessionId, messageId, active.runId),
-    async () => ({ ok: true, queue: await chatsStore.getPendingMessages(sessionId) ?? [] }));
-    if (result.ok) {
-      // 标记写盘期间运行可能已结束，补做终态入册，避免已显示的消息滞留在旧运行。
-      if (sessionActiveRuns.get(sessionId)?.runId !== active.runId) {
-        await chatsStore.resetPendingAdjustByRun(sessionId, active.runId);
-      }
-      broadcastChatsChanged(event.sender);
-    }
+    const result = await steerSession(sessionId, messageId, active.runId, text);
+    if (result.ok) broadcastChatsChanged(event.sender);
     return result;
   });
 }

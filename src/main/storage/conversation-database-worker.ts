@@ -187,7 +187,7 @@ async function execute(method: string, args: any[]): Promise<unknown> {
     return database.transaction(() => runMemoryCommand(database, method, args));
   }
   if (method.startsWith('runs.')) {
-    if (method === 'runs.bridgeLatest' || method === 'runs.bridgeInstructionExists') await importTranscript(args[0]);
+    if (method === 'runs.previousWork' || method === 'runs.bridgeLatest' || method === 'runs.bridgeInstructionExists') await importTranscript(args[0]);
     if (method === 'runs.admit' || method === 'runs.rejectLearnBusy') {
       await importTranscript(args[0]);
       return database.transaction(() => {

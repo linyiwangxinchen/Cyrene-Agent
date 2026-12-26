@@ -38,6 +38,7 @@ import {
 } from "../settings/model-settings";
 import { planSessionModelUpdate } from "../../shared/session-model";
 import { FileToolOutputStore } from "../orchestrator/harness/tool-output/file-tool-output-store";
+import { publicWorkStatus } from "../orchestrator/harness/work-status";
 import { canConfirmWorkDelivery, getHarnessRunStore, hasConfirmedWorkDelivery, type HarnessRunMetadata } from "../orchestrator/harness/run-store";
 import type { MessageReview, WorkDeliveryConfirmation } from "../../shared/review-types";
 import { getConversationTranscriptStore } from "../orchestrator/conversation-transcript-store";
@@ -806,6 +807,13 @@ export async function registerChatsIpc(
     if (conversationId === undefined) return tracker.finalizeIfPending(runId, session.createdAt, "halted");
     const snapshot = tracker.summaryIfPending(runId, session.createdAt, "halted");
     const review: MessageReview = { snapshot };
+    const work=publicWorkStatus(session);
+    if(session.schemaVersion===2 && session.workContract?.series && work){
+      const series=session.workContract.series;
+      review.work={attempt:series.attempt,status:session.status,
+        checks:work.checks,outstanding:work.outstanding??[],inspectionOnly:work.inspectionOnly,
+        ...(series.previous?{previous:series.previous.checks}:{})};
+    }
     if (canConfirmWorkDelivery(session)) {
       review.delivery = { status: "pending", contractId: session.workContract.contractId, expectedRevision: session.workContract.revision };
     } else if (hasConfirmedWorkDelivery(session)) {

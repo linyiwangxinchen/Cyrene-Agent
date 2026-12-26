@@ -21,6 +21,9 @@ export function isBridgeWatchEventCurrent(watch: BridgeWatch, current: BridgeSna
   const event = watch.event;
   return Boolean(event && current && current.conversationId === watch.sourceConversationId && current.runId === watch.sourceRunId
     && current.status === event.status && current.mode === event.mode && current.work?.delivery === event.work?.delivery
+    && current.work?.accepted === event.work?.accepted && current.work?.inspectionOnly === event.work?.inspectionOnly
+    && JSON.stringify(current.work?.outstanding) === JSON.stringify(event.work?.outstanding)
+    && JSON.stringify(current.work?.checks) === JSON.stringify(event.work?.checks)
     && cleanText(current.title, 160) === event.title && cleanText(current.summary, 1_200) === event.summary);
 }
 
@@ -28,17 +31,26 @@ export function formatBridgeWatchNotification(watch: BridgeWatch): string {
   if (watch.report !== undefined) return watch.report;
   const event = watch.event;
   if (!event) throw new Error("BRIDGE_WATCH_EVENT_MISSING");
-  const completion = event.work?.delivery === "awaiting_confirmation" ? "这轮跑完了，等你验收。"
+  const checks = Object.values(event.work?.checks ?? {});
+  const caution = checks.includes("failed") ? "还有检查未通过。"
+    : checks.some(s => s === "unknown" || s === "incomplete") ? "有检查结果尚未确认。"
+    : checks.includes("stale") ? "改动后还有检查要重跑。" : "";
+  const completion = caution ? "这轮结束了，" + caution
+    : event.work?.delivery === "awaiting_confirmation" ? "这轮跑完了，等你验收。"
     : event.work?.delivery === "blocked" ? "这轮停在了一个阻碍上，还没做完。"
+    : event.work?.delivery === "accepted" ? "你已接受这版结果，未运行技术检查。"
+    : event.work?.outstanding?.includes("full_test") ? "这轮结束了，还没有全量测试通过的记录。"
     : event.work?.delivery === "unverified" ? "这轮结束了，还有验收项没确认。"
-    : event.work?.delivery === "verified" ? "这轮的验收项都过啦♪" : "这轮已经做完啦♪";
+    : event.work?.delivery === "verified" ? "这轮的验收项都过啦♪" : event.mode === "work" || event.mode === "code" ? "这轮结束了，尚未核实验收结果。" : "这轮已经做完啦♪";
   const status = { completed: completion, failed: "这轮没能完成，回去看看原因哦。", cancelled: "这轮已经停下来了。",
     interrupted: "这轮中途断开了，还没确认做完。", waiting_user: "现在需要你来定一下。" }[event.status as BridgeWatch["events"][number]];
   if (!status) throw new Error("BRIDGE_WATCH_EVENT_INVALID");
   const title = cleanText(event.title || "未命名任务", 40).replace(/[\r\n]+/g, " ");
   const summary = cleanText(event.summary, 241).trim();
   const clipped = Array.from(summary).length > 240;
-  return `「${title}」${status}${summary ? `\n${Array.from(summary).slice(0, 240).join("")}${clipped ? "……详情在原对话" : ""}` : ""}`;
+  const limits = event.work?.inspectionOnly ? "当前任务只读。" : "";
+  const accepted = event.work?.accepted && event.work.delivery==="unverified" ? "你已接受当前结果。" : "";
+  return `「${title}」${status}${limits}${accepted}${summary ? `\n${Array.from(summary).slice(0, 240).join("")}${clipped ? "……详情在原对话" : ""}` : ""}`;
 }
 
 /** Polling is a wake-up mechanism; JSON receipts decide what can be delivered. */

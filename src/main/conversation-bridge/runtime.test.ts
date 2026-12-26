@@ -29,7 +29,7 @@ async function fixture() {
     targets: vi.fn(async () => [target("chat"), target("work")]), validateTarget: vi.fn(async () => true),
     snapshot: vi.fn(async id => ({ ...snapshot, conversationId: id, mode: id === "chat" ? "chat" : "work", runId: id === "chat" ? "ask-1" : snapshot.runId })),
     deliver: vi.fn(async () => "delivered" as const), enqueue: vi.fn(async () => ({ ok: true })),
-    instructionExists: vi.fn(async () => false), adjust: vi.fn(async () => ({})), kick: vi.fn(async () => ({})), changed: vi.fn(),
+    instructionExists: vi.fn(async () => false), steer: vi.fn(async () => ({ ok: true })), kick: vi.fn(async () => ({})), changed: vi.fn(),
   };
   return { deps, snapshot, bridge: createConversationBridge(deps) };
 }
@@ -38,6 +38,28 @@ describe("cross-mode conversation runtime", () => {
     channelContext: { channel: "wechat" as const, sessionId: "phone", targetId: "self", chatType: "private" as const } };
   const qq: BridgeTarget = { ...feishu, channel: "qq", conversationId: "chat", id: "channel:qq:self", label: "本人 QQ" };
 
+  it.each(["正在跑的 Work 干完后在 QQ 上发个信息", "那个 Work 好了给我在 QQ 上发消息", "手头工作做完通知我"])(
+    "never attaches an implicit mobile task subscription to the requesting chat: %s", async userQuery => {
+      const { deps, bridge } = await fixture();
+      vi.mocked(deps.targets).mockResolvedValue([target("chat"), target("work"), qq]);
+      expect(await bridge.watch({ ...mobile, userQuery }, { channel: "qq", events: ["completed"] }))
+        .toMatchObject({ runId: "work-1", conversationId: "work" });
+    });
+  it("does not let Work execution of a private phone chat subscribe to itself",async()=>{
+    const {deps,bridge}=await fixture();
+    vi.mocked(deps.targets).mockResolvedValue([target("chat"),target("work"),qq]);
+    const phone={...mobile,mode:"work" as const,privateChannelChat:true,userQuery:"那个 Work 跑完了在 QQ 上通知我"};
+    expect(await bridge.watch(phone,{channel:"qq",events:["completed"]})).toMatchObject({conversationId:"work",runId:"work-1"});
+    await expect(bridge.watch(phone,{channel:"qq",runId:phone.runId,conversationId:"chat"})).rejects.toMatchObject({code:"source_changed"});
+  });
+  it("rejects an outdated instruction without starting a different run and honors next-turn queues", async () => {
+    const { deps, bridge } = await fixture();
+    const args = { conversationId:"work", kind:"instruction", message:"不要写入" };
+    await expect(bridge.send(mobile, { ...args, runId:"old", timing:"steer" })).rejects.toMatchObject({code:"source_changed"});
+    expect(deps.enqueue).not.toHaveBeenCalled();
+    expect(await bridge.send(mobile, { ...args, timing:"queue" })).toMatchObject({state:"queued", timing:"queue"});
+    expect(deps.enqueue).toHaveBeenCalledOnce();
+  });
   it("finds active Work behind pinned titles, scopes QQ separately and pins the original run", async () => {
     const { deps, snapshot } = await fixture();
     const old = Array.from({ length: 23 }, (_, i) => ({ ...snapshot, conversationId: "old" + i, status: "completed" as const, updatedAt: i + 10 }));
@@ -160,9 +182,9 @@ describe("cross-mode conversation runtime", () => {
   it("queues instructions and marks them for the active work run without changing permissions", async () => {
     const { bridge, deps } = await fixture();
     expect(await bridge.send(ctx, { conversationId: "work", kind: "instruction", message: "先验证再打包" })).toMatchObject({ state: "queued" });
-    expect(deps.enqueue).toHaveBeenCalledWith("work", expect.stringMatching(/^bridge:/), expect.stringContaining("先验证再打包"));
-    expect(deps.adjust).toHaveBeenCalledWith("work", expect.any(String), "work-1");
-    expect(deps.kick).toHaveBeenCalledWith("work", expect.any(String));
+    expect(deps.steer).toHaveBeenCalledWith("work", expect.stringMatching(/^bridge:/), "work-1", expect.stringContaining("先验证再打包"));
+    expect(deps.enqueue).not.toHaveBeenCalled();
+    expect(deps.kick).not.toHaveBeenCalled();
   });
   it("does not execute a previously consumed instruction again", async () => {
     const { bridge, deps } = await fixture(); vi.mocked(deps.instructionExists).mockResolvedValue(true);

@@ -1,6 +1,6 @@
 import type { RelationshipChannel } from "../relationship/relationship-log-core";
 import type { CompanionReplyMode } from "../../shared/companion";
-import { buildConversationEvidence, recentSpeakingTurns, type SpeakingMessage } from "./conversation-evidence-core";
+import { buildConversationEvidence, recentSpeakingTurns, topicSpeakingTurns, type SpeakingMessage } from "./conversation-evidence-core";
 
 /** Work/Code 的固定表达层；与聊天风格采样、私聊情绪推断和工具规则分开。 */
 export const TASK_EXPRESSION = `【昔涟的任务表达】
@@ -48,7 +48,11 @@ export function buildCompanionSpeakingContext(input: {
   mode?: CompanionReplyMode;
   nickname?: string;
 }): string {
-  const recent = recentSpeakingTurns(input.messages);
+  const recent = topicSpeakingTurns(input.messages,input.text);
+  const lastTwo = recent.slice(-2);
+  const keepsAsking = lastTwo.length===2 && lastTwo.every(t=>/[?？][\s♪~～”」]*$/u.test(t.assistant));
+  const ownChoice = /你(?:倒是|呢|自己|本人|个人|心里|更|最|还|到底|究竟){0,3}(?:想要|想留|会选|想选|想做|想试|喜欢|偏爱|怎么选|怎么看|觉得|在意|好奇)|你自己(?:拿主意|决定|的取舍|的意思|的选择|的看法)|随你挑/u.test(input.text);
+  const wantsToListen = /我(?:就|只|想|只想|先){1,3}听|不用(?:问|给我|管我)|别(?:总|再|老|又)?问我|不用我(?:选|做)|让我听/u.test(input.text);
   const channel = input.channel === "wechat" ? "微信私聊" : input.channel === "qq" || input.channel === "qqbot" ? "QQ 私聊"
     : input.channel === "feishu" ? "飞书私聊" : "当前私聊";
   return [
@@ -61,6 +65,10 @@ export function buildCompanionSpeakingContext(input: {
     input.mode ? "本轮回应方式：参考用户本轮选定的方式接话；当前原话明确改变了需求时，以原话为准。这个选择只用于本轮，不当作长期偏好。" : "",
     "连续消息按顺序一起理解，改口只更新它实际修改的部分；引用他人的话不等于对你提出要求。上轮能核实的事本轮没再列出，不等于上轮说错。没新证据别反过来认错，也别把上次猜的当作已经证实。",
     "临时要求只跟着当前事情走，不扩成永久口吻或关系设定。明确恢复、改变要求或转入新话题时跟上新语境；同一件事还没聊完时继续尊重原要求。",
+    ownChoice && (!input.mode || input.mode==="light")
+      ? "他想听我的取舍。愿意就当场试一点能自己做的事，或说想留下哪个细节，缘由可以很小。眼下才冒出来的喜好就留在这一次。需要身体、设备或外出才能实现的愿望，放在想象或条件里，别说成自己接下来会去做的安排。" : "",
+    wantsToListen || keepsAsking && !/[?？]/u.test(input.text)
+      ? "这会儿让话在我这边多走一步。把刚才想说的说完就好，别把选择、实验或下一道问题递回去。" : "",
     phrasingHint(recent.map(turn => turn.assistant)),
   ].filter(Boolean).join("\n");
 }

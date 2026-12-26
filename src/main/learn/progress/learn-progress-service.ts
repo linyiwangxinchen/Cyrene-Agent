@@ -24,7 +24,7 @@ const YAML_RE = /^---\s*\n([\s\S]*?)\n---/;
 export async function loadProgress(workspace = obsidianWorkspace): Promise<LearnProgress> {
   try {
     const result = await workspace.readFile({ path: PROGRESS_FILE });
-    return parseProgressFile(result.content);
+    return {...parseProgressFile(result.content),sourceHash:result.contentHash};
   } catch {
     // 文件不存在，返回默认
     return {
@@ -75,6 +75,8 @@ function parseProgressFile(content: string): LearnProgress {
       currentSection:
         typeof frontmatter.currentSection === "string" ? frontmatter.currentSection : undefined,
       topics,
+      ...(Array.isArray(frontmatter.attempts)?{attempts:frontmatter.attempts.filter((v:any)=>v &&
+        typeof v.id==="string" && typeof v.topic==="string" && ["correct","incorrect","pending_model"].includes(v.grade)).slice(-512)}:{}),
       nextStep: typeof frontmatter.nextStep === "string" ? frontmatter.nextStep : undefined,
       updatedAt:
         typeof frontmatter.updatedAt === "string"
@@ -123,6 +125,7 @@ export async function saveProgress(progress: LearnProgress, workspace = obsidian
 
     // 文件不存在时创建；存在时携带 hash 替换（外部修改过则本轮放弃保存）
     const existing = await workspace.readFile({ path: PROGRESS_FILE }).catch(() => null);
+    if(progress.sourceHash && existing?.contentHash!==progress.sourceHash)return false;
     if (!existing) {
       await workspace.edit({
         operation: "create",
@@ -155,6 +158,7 @@ function buildProgressFile(progress: LearnProgress): string {
     updatedAt: now,
   };
 
+  if(progress.attempts?.length)frontmatter.attempts=progress.attempts;
   if (progress.currentTopic) frontmatter.currentTopic = progress.currentTopic;
   if (progress.currentSection) frontmatter.currentSection = progress.currentSection;
   if (progress.nextStep) frontmatter.nextStep = progress.nextStep;
@@ -218,10 +222,11 @@ export function applyUpdate(progress: LearnProgress, update: LearnProgressUpdate
   const now = new Date().toISOString();
   const updated: LearnProgress = {
     ...progress,
+    topics:{...progress.topics},
     updatedAt: now,
   };
 
-  if (update.topic) {
+  if (update.topic && !Object.hasOwn(Object.prototype,update.topic)) {
     updated.currentTopic = update.topic;
 
     // 初始化或更新主题
@@ -234,7 +239,7 @@ export function applyUpdate(progress: LearnProgress, update: LearnProgressUpdate
       };
     }
 
-    const topicProgress = { ...updated.topics[update.topic] };
+    const topicProgress = { ...updated.topics[update.topic],unresolvedQuestions:[...updated.topics[update.topic].unresolvedQuestions] };
     topicProgress.lastStudiedAt = now;
 
     // 状态更新
@@ -251,7 +256,9 @@ export function applyUpdate(progress: LearnProgress, update: LearnProgressUpdate
     }
 
     // 自动推断状态
-    if (topicProgress.mastery >= 90 && !update.status) {
+    if (!update.status && topicProgress.status==="mastered" && (update.masteryDelta??0)<0 && topicProgress.mastery<90) {
+      topicProgress.status="reviewing";
+    } else if (topicProgress.mastery >= 90 && !update.status) {
       topicProgress.status = "mastered";
     } else if (topicProgress.mastery >= 50 && topicProgress.status === "learning" && !update.status) {
       topicProgress.status = "reviewing";

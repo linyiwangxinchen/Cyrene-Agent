@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { createConversationBridge } from "../../conversation-bridge/runtime";
+import { BridgeWatchStore } from "../../conversation-bridge/watch-store";
 import { RunSteering } from "./run-steering";
 import { runCyreneHarness } from "./cyrene-harness";
 import type { HarnessEvent, HarnessInput } from "./types";
@@ -10,6 +12,10 @@ import { ExecutionLedger } from "../execution-ledger";
 import { sseResponse, streamEvents } from "../vendors/sdk-stream/model-fixtures";
 
 vi.mock("../../token-usage-store", () => ({ recordUsage: vi.fn(), recordRequest: vi.fn() }));
+vi.mock("electron", () => ({ app: { getPath: () => "unused" } }));
+vi.mock("../../chats/chats-store", () => ({}));
+vi.mock("../../chats/chats-ipc", () => ({ broadcastChatsChanged: vi.fn() }));
+vi.mock("../../conversation-bridge/routing", () => ({}));
 afterEach(() => vi.unstubAllGlobals());
 
 function scenario(execute: ToolDefinition["execute"], effectKind: ToolDefinition["effectKind"] = "read") {
@@ -86,7 +92,7 @@ describe("bounded turn recovery with real SDK and dispatcher", () => {
     }
   }, 4_000);
 
-  it.each(["first-call", "approval", "admission-failed", "before-start", "record-start"] as const)(
+  it.each(["first-call", "forwarded", "approval", "admission-failed", "before-start", "record-start"] as const)(
     "commits all receipts but fences obsolete writes during %s", async stage => {
       const steering = new RunSteering();
       const queue: Array<{ id: string; rawContent: string }> = [];
@@ -98,6 +104,24 @@ describe("bounded turn recovery with real SDK and dispatcher", () => {
       }, async () => ({ ok: true }));
       const execute = vi.fn(async () => {
         if (stage === "first-call" || stage === "admission-failed") void submit();
+        if (stage === "forwarded") {
+          const bridge=createConversationBridge({
+            store:new BridgeWatchStore("unused"),isOwner:()=>true,requesterContext:async()=>null,
+            targets:async()=>[{id:"conversation:work",kind:"conversation",conversationId:"work",label:"Work"}],
+            validateTarget:async()=>true,instructionExists:async()=>false,
+            snapshot:async id=>({conversationId:id,title:id,status:"running",updatedAt:1,summary:"",
+              mode:id==="work"?"work":"chat",runId:id+"-1"}),
+            deliver:async()=>{throw Error("unexpected send");},
+            enqueue:async()=>{throw Error("missed steering");},kick:async()=>{},changed:()=>{},
+            steer:async (chat,id,runId,text)=>{
+              expect([chat,runId]).toEqual(["work","work-1"]);
+              return steering.submit(id,text,async()=>{queue.push({id,rawContent:text});return {ok:true};},async()=>({ok:true}));
+            },
+          });
+          const result=await bridge.send({conversationId:"phone",runId:"phone-1",mode:"chat",userQuery:"告诉Work先不要写入"},
+            {kind:"instruction",conversationId:"work",message:"先不要写入"});
+          expect(result).toMatchObject({state:"queued",timing:"steer",runId:"work-1"});
+        }
         return "已处理";
       });
       const { input, events, start, commit, assistant } = scenario(execute, "mutation");
@@ -115,7 +139,7 @@ describe("bounded turn recovery with real SDK and dispatcher", () => {
         .mockResolvedValueOnce(sseResponse(streamEvents("openai", { text: "收到" }), true));
       vi.stubGlobal("fetch", network);
       expect((await runCyreneHarness(input)).finalAnswer).toBe("收到");
-      const count = stage === "first-call" ? 1 : stage === "admission-failed" ? 2 : 0;
+      const count = stage === "first-call" || stage === "forwarded" ? 1 : stage === "admission-failed" ? 2 : 0;
       expect(execute).toHaveBeenCalledTimes(count);
       expect(start).toHaveBeenCalledTimes(stage === "record-start" ? 1 : count);
       expect(commit.mock.calls.map(([entry]) => entry.outcome)).toEqual(
@@ -125,7 +149,8 @@ describe("bounded turn recovery with real SDK and dispatcher", () => {
       const request = JSON.parse(String(network.mock.calls[1][1].body));
       expect(request.messages.filter((m: { role: string }) => m.role === "tool")
         .map((m: { tool_call_id: string }) => m.tool_call_id)).toEqual(["call_test", "call_second"]);
-      if (count < 2) expect(request.messages.at(-1).content).toBe("先不要写入");
+      if (stage === "forwarded") expect(request.messages.at(-1).content).toMatch(/转交的要求.*\n先不要写入$/u);
+      else if (count < 2) expect(request.messages.at(-1).content).toBe("先不要写入");
     },
   );
 

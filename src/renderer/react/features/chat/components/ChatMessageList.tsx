@@ -172,6 +172,7 @@ interface ChatMessageListProps {
   onOpenFileLink?: (relPath: string, line?: number) => void;
   /** 点击助手消息网页链接 → 在 Cyrene 右侧浏览器打开，或从右键菜单选择外部浏览器。 */
   onOpenWebLink?: (url: string, destination: "cyrene" | "external") => void | Promise<void>;
+  onContinueReview?:(text:string)=>void;
   onMailDraftChange?: (messageId: string, card: MailDraftCardData) => void;
 }
 
@@ -1147,6 +1148,7 @@ function createRoles(
   onOpenReviewInspector?: (runId: string, fileIndex: number, filePath: string) => void,
   onOpenTaskInspector?: (delegation: TaskDelegationDisplayRecord) => void,
   onMailDraftChange?: (messageId: string, card: MailDraftCardData) => void,
+  onContinueReview?:(text:string)=>void, latestRun?:string,
 ) {
   return {
   user: {
@@ -1332,7 +1334,7 @@ function createRoles(
     rootClassName: "cy-message cy-message--review",
     contentRender: (_content: string, info: { extraInfo?: { runId?: string } }) => (
       info.extraInfo?.runId
-        ? <ReviewPanel runId={info.extraInfo.runId} conversationId={conversationId} onOpenInspector={onOpenReviewInspector} />
+        ? <ReviewPanel runId={info.extraInfo.runId} conversationId={conversationId} onOpenInspector={onOpenReviewInspector} onContinue={latestRun===info.extraInfo.runId?onContinueReview:undefined} />
         : null
     ),
   },
@@ -1624,6 +1626,7 @@ export function ChatMessageList({
   onOpenReviewInspector,
   onOpenTaskInspector,
   onMailDraftChange,
+  onContinueReview,
   workspaceRoot,
   onOpenFileLink,
   onOpenWebLink,
@@ -1699,8 +1702,9 @@ export function ChatMessageList({
       onOpenReviewInspector,
       onOpenTaskInspector,
       onMailDraftChange,
+      onContinueReview, messages.at(-1)?.runId,
     ),
-    [beginEdit, cancelEdit, conversationId, editDraft, editingMessageId, mode, onMailDraftChange, onOpenReviewInspector, onOpenTaskInspector, onReasoningExpand, onRegenerateLastResponse, onTtsCacheKey, preferredAddress, reasoningExpanded, revisionBusy, submitEdit, userAvatar, userAvatarUrl],
+    [beginEdit, cancelEdit, conversationId, editDraft, editingMessageId, mode, onMailDraftChange, onContinueReview, messages.at(-1)?.runId, onOpenReviewInspector, onOpenTaskInspector, onReasoningExpand, onRegenerateLastResponse, onTtsCacheKey, preferredAddress, reasoningExpanded, revisionBusy, submitEdit, userAvatar, userAvatarUrl],
   );
 
   useEffect(() => {

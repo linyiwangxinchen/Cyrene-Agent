@@ -157,7 +157,7 @@ describe("BridgeWatchEngine delivery lifecycle", () => {
     const watch = await f.engine.watch(input(), { idempotencyKey: "request" });
     await f.engine.pump();
     const text = formatBridgeWatchNotification((await f.store.get(watch.id))!);
-    expect(text.split("\n")[0]).toBe(`「${"题".repeat(40)}」这轮已经做完啦♪`);
+    expect(text.split("\n")[0]).toBe(`「${"题".repeat(40)}」这轮结束了，尚未核实验收结果。`);
     expect(text.split("\n")[1]).toBe(`${"🌸".repeat(240)}……详情在原对话`);
   });
 

@@ -12,6 +12,7 @@ const { trace, runHarness, runStore, reviewTracker } = vi.hoisted(() => ({
     recordTool: vi.fn(),
     recordCompaction: vi.fn(),
     markTerminal: vi.fn(),
+    updateWorkPhase: vi.fn(), updateWorkEvidence: vi.fn(), updateWorkContract: vi.fn(),
   },
   reviewTracker: {
     finalizeReview: vi.fn(),
@@ -113,6 +114,32 @@ describe("harness-adapter characterization", () => {
     ]);
   });
 
+  it.each([true,false])("flushes ordered work writes and refuses a success after a storage failure (%s)",async fail=>{
+    runStore.updateWorkPhase.mockImplementationOnce(async()=>{
+      await new Promise(resolve=>setTimeout(resolve,5));
+      trace.push("phase");
+    });
+    runStore.updateWorkEvidence.mockImplementationOnce(async()=>{
+      trace.push("evidence");
+      if(fail)throw Error("unavailable");
+    });
+    runStore.updateWorkContract.mockImplementationOnce(async()=>{trace.push("contract");});
+    runHarness.mockImplementationOnce(async input=>{
+      input.onWorkPhaseChange(input.workPhase);
+      input.onWorkEvidence({runId:input.runId,evidenceId:"e1"});
+      input.onWorkContractChange(input.workContract);
+      return {finalAnswer:"答复",finalState:{todoItems:[],uncertainEffects:[]},terminated:true,rounds:1};
+    });
+    const result=await runHarnessWithAdapter({
+      runId:"receipt-order",settings:{provider:"test",baseUrl:"",model:"test-model",apiKey:"",contextWindowTokens:256000},
+      messages:[{role:"user",content:"处理"}],toolSystemContent:"",soulSystemBaseContent:"昔涟",
+      executionMode:"work",conversationMode:"work",
+    } as never,new AbortController().signal,()=>undefined);
+    expect(trace.slice(1,5)).toEqual(["phase","evidence","contract","runStore.markTerminal"]);
+    expect(runStore.markTerminal.mock.calls[0][1]).toBe(fail?"failed":"completed");
+    if(fail)expect(result.terminal).toMatchObject({status:"runtime_error",reason:"work_receipt_persistence_failed"});
+  });
+
   it.each([true, false])("passes private channel Chat classification through Work execution: %s", async privateChannelChat => {
     await runHarnessWithAdapter({
       runId: "mobile-tone-review", settings: { provider: "test", baseUrl: "", model: "test-model", apiKey: "", contextWindowTokens: 256_000 },
@@ -120,5 +147,6 @@ describe("harness-adapter characterization", () => {
       executionMode: "work", conversationMode: "work", chatToneReviewEnabled: true, privateChannelChat,
     } as never, new AbortController().signal, () => undefined);
     expect(runHarness.mock.calls[0][0].config).toMatchObject({ privateChannelChat, chatToneReviewEnabled: privateChannelChat });
+    expect(runHarness.mock.calls[0][0].toolContext.privateChannelChat).toBe(privateChannelChat);
   });
 });

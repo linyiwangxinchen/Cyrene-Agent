@@ -209,7 +209,7 @@ describe("explicit conversation bridge routes", () => {
         store, isOwner: current.isBridgeContextOwner, requesterContext: current.resolveBridgeRequesterContext,
         targets: current.listBridgeTargets, validateTarget: current.validateBridgeTarget,
         snapshot: async () => snapshot, deliver: current.deliverBridgeNotification,
-        enqueue: vi.fn(), instructionExists: vi.fn(), adjust: vi.fn(), kick: vi.fn(), changed: vi.fn(),
+        enqueue: vi.fn(), instructionExists: vi.fn(), steer: vi.fn(), kick: vi.fn(), changed: vi.fn(),
       });
       return { bridge, store };
     }
@@ -248,7 +248,7 @@ describe("explicit conversation bridge routes", () => {
     expect(sent.every(([message]) => message.targetId === chatId)).toBe(true);
     const sentText = (watchId: string) => sent.filter(([, options]) => options?.operationId === `bridge:watch:${watchId}`)
       .flatMap(([message]) => message.parts.map(part => part.kind === "text" ? part.text : "")).join("");
-    expect(sentText(watch.watchId)).toBe(resumedAccount === "same account" ? "「项目」这轮已经做完啦♪\n完成一项检查" : "");
+    expect(sentText(watch.watchId)).toBe(resumedAccount === "same account" ? "「项目」这轮结束了，尚未核实验收结果。\n完成一项检查" : "");
     expect(sent.slice(1).filter(([, options]) => options?.operationId !== `bridge:watch:${watch.watchId}`)
       .flatMap(([message]) => message.parts)).toEqual(resumedAccount === "same account" ? [{ kind: "text", text: "另一结果" }] : []);
     await next.bridge.pump();

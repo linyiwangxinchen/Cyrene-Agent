@@ -9,7 +9,7 @@ import { BridgeWatchStore } from "./watch-store";
 import { BridgeWatchEngine, isBridgeWatchEventCurrent } from "./watch-engine";
 import { listBridgeTargets, isBridgeContextOwner, resolveBridgeRequesterContext, validateBridgeTarget, deliverBridgeNotification } from "./routing";
 import { BRIDGE_CHANNELS, BridgeTargetError, type BridgeChannel, type BridgeSnapshot, type BridgeTarget, type BridgeWatch, type BridgeWatchEvent } from "./types";
-import { dispatchConversationBridgeMessage } from "./dispatch";
+import { dispatchConversationBridgeMessage, steerConversationRun } from "./dispatch";
 import { hasPendingApprovalForRun } from "../permission";
 import { hasPendingChoiceForRun } from "../user-choice";
 import { hasPendingQuizForRun } from "../orchestrator/pop-quiz";
@@ -96,7 +96,7 @@ export interface BridgeRuntimeDeps {
   deliver(target: BridgeTarget, message: string, operationId: string, guard?: { signal?: AbortSignal; canContinue?: () => Promise<boolean> }): Promise<"delivered" | "pending" | "unknown">;
   enqueue(id: string, messageId: string, message: string): Promise<{ ok: boolean; error?: string }>;
   instructionExists(id: string, messageId: string): Promise<boolean>;
-  adjust(id: string, messageId: string, runId: string): Promise<unknown>;
+  steer: typeof steerConversationRun;
   kick(id: string, messageId: string): Promise<unknown>;
   changed(): void;
 }
@@ -203,7 +203,9 @@ export function createConversationBridge(deps: BridgeRuntimeDeps) {
       if (args.kind === "report") assertMobileDestination(ctx.userQuery, target, ctx.conversationId!);
       if (!target || !await deps.validateTarget(target)) fail("目标不可用，请先查找对话与收件目标");
       if (target!.conversationId === ctx.conversationId && args.kind === "instruction") fail("当前对话请直接继续处理，无需给自己转发任务");
-      const id = operationId(ctx, [target!.id, args.kind, message]);
+      const expected = text(args.runId);
+      const timing = args.timing ?? (expected ? "steer" : "auto");
+      const id = operationId(ctx, [target!.id, args.kind, message, ...(args.kind === "instruction" ? [timing, expected] : [])]);
       if (args.kind === "report") {
         await authorized(ctx, true);
         const watch = await engine.watch({ requesterConversationId: ctx.conversationId!, requesterScope: ctx.memoryScope || "owner",
@@ -227,24 +229,41 @@ export function createConversationBridge(deps: BridgeRuntimeDeps) {
       await authorized(ctx, true);
       if (!await deps.validateTarget(target!)) fail("目标已变更，消息未入队");
       ctx.signal?.throwIfAborted();
-      const result = await deps.enqueue(target!.conversationId, id, forwarded);
-      if (!result.ok) fail(`消息未能入队：${result.error ?? "unknown"}`);
-      const current = await deps.snapshot(target!.conversationId);
-      if (current?.status === "running" && current.mode !== "chat" && current.runId) await deps.adjust(target!.conversationId, id, current.runId);
+      const current = timing === "queue" ? null : await deps.snapshot(target!.conversationId, expected || undefined);
+      const steer = current && live(current) && current.mode !== "chat" && current.runId;
+      if (timing === "steer" && !steer || expected && steer !== expected)
+        throw new BridgeTargetError("source_changed", "指定运行已结束或不支持插话，未转交到下一轮。请重新核对。");
+      await authorized(ctx, true);
+      if (!await deps.validateTarget(target!)) fail("目标已变更，消息未入队");
+      ctx.signal?.throwIfAborted();
+      const result = steer
+        ? await deps.steer(target!.conversationId, id, steer, forwarded)
+        : await deps.enqueue(target!.conversationId, id, forwarded);
+      if (!result.ok) {
+        if (steer && result.error === "no-active-run") throw new BridgeTargetError("source_changed", "运行已变更，未改投下一轮。");
+        fail(`消息未能入队：${result.error ?? "unknown"}`);
+      }
       deps.changed();
-      // The host's existing dispatch path owns model selection, permissions and session locks.
-      void deps.kick(target!.conversationId, id).catch(() => console.warn("[ConversationBridge] 消息已保留，等待目标对话继续处理"));
-      return { operationId: id, state: "queued", target: publicTarget(target!), note: "已持久入队；正在工作的对话会在安全边界接收。queued 不表示已完成。" };
+      if (!steer) void deps.kick(target!.conversationId, id).catch(() => console.warn("[ConversationBridge] 消息已保留，等待目标对话继续处理"));
+      return { operationId: id, state: "queued", target: publicTarget(target!), timing: steer ? "steer" : "queue",
+        ...(steer ? { runId: steer } : {}), note: steer
+          ? "已登记本轮插话。已派发的操作仍可能完成，下一步会读取新要求。" : "已排入后续轮次，未改变当前运行。" };
     },
     async watch(ctx: ToolContext, args: Args) {
       const targets = await authorized(ctx, true);
       let sourceId = text(args.conversationId) || ctx.conversationId!;
       let runId = text(args.runId);
-      const currentWork = /(?:当前|正在(?:运行|工作)?|进行中|运行中|眼下|现在)\s*的?\s*work\b/i.test(ctx.userQuery);
-      if (currentWork && ctx.mode !== "work" && (!args.conversationId || sourceId === ctx.conversationId)) {
-        const work = (await index(ctx, targets)).filter(row => row.mode === "work" && live(row) && row.conversationId !== ctx.conversationId);
-        if (work.length > 1) throw new BridgeTargetError("source_ambiguous", "有多个活动 Work，请先用 list_conversations 核对标题，让用户指定。");
-        if (!work.length) throw new BridgeTargetError("source_unavailable", "当前实例没有可见的活动 Work，请核对会话。未订阅手机聊天本身。");
+      // A phone Chat is a requester, never an implicit source. Prefer a pinned reference.
+      const implicit = !args.conversationId || sourceId === ctx.conversationId;
+      const requestingChat = ctx.privateChannelChat || ctx.mode === "chat" || (!!ctx.channelContext && !ctx.mode);
+      const workRequested = args.sourceMode === "work" || /(?:^|[^a-z0-9_])work(?![a-z0-9_])/i.test(ctx.userQuery);
+      const currentWork = workRequested || (implicit && requestingChat && !args.sourceMode);
+      if (implicit && requestingChat) {
+        if (runId || args.sourceMode === "chat") throw new BridgeTargetError("source_changed", "请明确指定要订阅的另一会话及其运行。");
+        const mode = workRequested ? "work" : args.sourceMode ?? "work";
+        const work = (await index(ctx, targets)).filter(row => row.mode === mode && live(row) && row.conversationId !== ctx.conversationId && row.runId);
+        if (work.length > 1) throw new BridgeTargetError("source_ambiguous", `有多个活动 ${mode === "work" ? "Work" : mode}，请先用 list_conversations 核对标题，让用户指定。`);
+        if (!work.length) throw new BridgeTargetError("source_unavailable", `当前实例没有可见的活动 ${mode === "work" ? "Work" : mode}，请核对会话。未订阅手机聊天本身。`);
         sourceId = work[0].conversationId;
         runId ||= work[0].runId ?? "";
       }
@@ -254,7 +273,8 @@ export function createConversationBridge(deps: BridgeRuntimeDeps) {
       assertMobileDestination(ctx.userQuery, target, sourceId);
       if (!target) fail("请使用查找对话返回的 targetId 明确通知位置");
       const snapshot = await source(ctx, sourceId, runId || undefined);
-      if (currentWork && (snapshot.mode !== "work" || (!runId && !live(snapshot)))) {
+      if ((args.sourceMode && snapshot.mode !== args.sourceMode) ||
+        (currentWork && (snapshot.mode !== "work" || (!runId && !live(snapshot))))) {
         throw new BridgeTargetError("source_changed", "未定位到正在进行的 Work，请重新查询并指定运行。");
       }
       if (!snapshot.runId) fail("该对话尚无可订阅的运行");
@@ -319,7 +339,7 @@ export function getConversationBridge() {
     },
     enqueue: (id, messageId, message) => chats.enqueuePendingMessage(id, { id: messageId, rawContent: message, visibleContent: message }),
     instructionExists: (id, messageId) => getConversationDatabase(app.getPath("userData")).call<boolean>("runs.bridgeInstructionExists", id, messageId),
-    adjust: (id, messageId, runId) => chats.markPendingAdjust(id, messageId, runId),
+    steer: steerConversationRun,
     kick: dispatchConversationBridgeMessage, changed: () => broadcastChatsChanged(),
   });
 }

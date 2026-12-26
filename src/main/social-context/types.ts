@@ -16,6 +16,7 @@ export interface SocialExtractionInput {
   userTurn: SocialTurnEvidence & { role: "user" };
   assistantTurn: SocialTurnEvidence & { role: "assistant" };
   retrievedAtoms: SocialAtom[];
+  correctionTargetId?: string | null;
   now: number;
   /** 用户时区；提取时把“明天”“周五”换成具体日期。 */
   timezone?: string;
@@ -29,6 +30,8 @@ export interface SocialAtom {
   type: SocialAtomType;
   content: string;
   evidenceTurnId: string;
+  /** Older rows may have no speaker. Do not infer agreement from an assistant question. */
+  evidenceRole?: "assistant" | "user";
   sourceEntryId?: string;
   /** 自动整理的转述尚未经用户核实，召回时使用可检查的原话。 */
   quoteOnly?: boolean;

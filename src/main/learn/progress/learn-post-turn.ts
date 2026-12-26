@@ -10,6 +10,9 @@
  * - 失败仅 log warn，永不抛出异常上浮
  */
 
+import { createHash } from "node:crypto";
+import path from "node:path";
+import type { LearnProgress } from "./learn-progress-types";
 import { extractProgress } from "./learn-progress-extractor";
 import { loadProgress, applyUpdate, saveProgress, ensureProgressFile } from "./learn-progress-service";
 import { ObsidianWorkspaceService } from "../obsidian/obsidian-workspace-service";
@@ -19,6 +22,7 @@ import type { QuizAnswerResult } from "../../../shared/pop-quiz";
 
 export interface LearnPostTurnDeps {
   workspaceRoot: string;
+  runId?: string;
   adapter: ChatVendorAdapter;
   cfg: VendorConfig;
   systemPrompt: string;
@@ -41,13 +45,28 @@ export async function runLearnPostTurnHook(deps: LearnPostTurnDeps): Promise<voi
     return;
   }
 
-  try {
-    // 跳过短消息（短回复通常不是教学）
-    if (deps.assistantMessage.length < 50) return;
-
-    // 确保 progress.md 存在
-    await ensureProgressFile(workspace);
-  } catch {}
+  if (!deps.quizEvidence?.length && deps.assistantMessage.length < 50) return;
+  const changed=await commitProgress(deps.workspaceRoot,workspace,state=>{
+    if(!deps.quizEvidence?.length)return state;
+    const attempts=[...(state.attempts??[])];
+    let changed=false;
+    for(const [index,item] of deps.quizEvidence.entries()){
+      const topic=item.learningObjective.trim().replace(/[\r\n]+/gu," ").slice(0,150) || "抽查";
+      if(Object.hasOwn(Object.prototype,topic))continue;
+      const id=createHash("sha256").update(JSON.stringify([deps.runId??deps.userMessage,index,item.questionId,topic])).digest("hex");
+      if(attempts.some(a=>a.id===id))continue;
+      attempts.push({id,topic,grade:item.grading});
+      const wrong=item.grading==="incorrect", pending=item.grading==="pending_model";
+      const issue="抽查答错，换一道题复习"+topic;
+      state=applyUpdate(state,{topic,hasMeaningfulChange:true,masteryDelta:pending?0:wrong?-10:5,
+        status:wrong?"reviewing":undefined,
+        unresolvedQuestionsAdded:pending?["待讲评："+topic]:wrong?[issue]:[],
+        unresolvedQuestionsResolved:!wrong&&!pending?[issue]:[]});
+      changed=true;
+    }
+    return changed?{...state,attempts:attempts.slice(-512)}:undefined;
+  },!!deps.quizEvidence?.length);
+  if(!changed)return;
 
   // 提取进度增量（不阻塞主流程）
   scheduleAsync(() =>
@@ -70,14 +89,33 @@ async function updateProgressAsync(deps: LearnPostTurnDeps, workspace: ObsidianW
 
   if (!update || !update.hasMeaningfulChange) return;
 
-  // 2. 加载现有进度
-  const progress = await loadProgress(workspace);
+  // A late model reply can suggest another exercise. It cannot re-grade or erase a local result.
+  await commitProgress(deps.workspaceRoot,workspace,progress=>{
+    if(!deps.quizEvidence?.length)return applyUpdate(progress,update);
+    if(!update.nextStep || progress.currentTopic!==deps.quizEvidence.at(-1)?.learningObjective)return;
+    return {...progress,nextStep:update.nextStep};
+  });
+}
 
-  // 3. 应用更新
-  const updated = applyUpdate(progress, update);
-
-  // 4. 保存
-  await saveProgress(updated, workspace);
+const pendingWrites=new Map<string,Promise<unknown>>();
+async function commitProgress(root:string,workspace:ObsidianWorkspaceService,
+  reduce:(state:LearnProgress)=>LearnProgress|undefined, save=true) {
+  const key=path.resolve(root);
+  const task=Promise.resolve(pendingWrites.get(key)).catch(()=>{}).then(async()=>{
+    await ensureProgressFile(workspace);
+    if(!save)return true;
+    for(let n=0;n<3;n++){
+      const original=await loadProgress(workspace);
+      if(!original.sourceHash)continue;
+      const next=reduce(original);
+      if(!next)return false;
+      if(await saveProgress(next,workspace))return true;
+    }
+    throw Error("PROGRESS_WRITE_CONFLICT");
+  });
+  pendingWrites.set(key,task);
+  try{return await task;}catch{console.warn("[LearnProgress] 未能保存学习进度");return false;}
+  finally{if(pendingWrites.get(key)===task)pendingWrites.delete(key);}
 }
 
 /**

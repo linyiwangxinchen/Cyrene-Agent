@@ -43,6 +43,7 @@ export interface HarnessRunMetadata extends HarnessRunMetadataBase {
   workContract?: WorkTaskContract;
   workPhase?: WorkPhaseState;
   workEvidence?: WorkEvidence[];
+  workEvidenceIncomplete?: boolean;
 }
 export interface LegacyHarnessRunSession extends HarnessRunMetadataBase {
   schemaVersion: typeof LEGACY_SCHEMA_VERSION;
@@ -97,6 +98,9 @@ export class HarnessRunStore {
     const record = await this.database.call<HarnessRunSession>("runs.create", input, this.now());
     this.records.set(record.runId, record);
     return structuredClone(record);
+  }
+  async previousWork(conversationId:string,runId:string):Promise<HarnessRunMetadata|undefined>{
+    return this.database.call<HarnessRunMetadata|undefined>("runs.previousWork",conversationId,runId);
   }
   get(runId: string): HarnessRunSession | null {
     return structuredClone(this.records.get(runId) ?? null);

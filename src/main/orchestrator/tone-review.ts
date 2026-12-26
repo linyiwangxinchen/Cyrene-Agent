@@ -113,7 +113,23 @@ function protectedLiterals(text: string): string[] {
     .map(match => match[0]).sort();
 }
 
+/** Style review may rephrase a sentence, but must not reassign a proposal,
+ * turn an unperformed action into a result or invent agreement. */
+function protectedClaims(text:string):string[]{
+  const claims=new Set<string>();
+  for(const sentence of text.split(/[。！？!?；;\n]/u)){
+    for(const m of sentence.matchAll(/(咱们|我们|你们|你|我|他|她|人家)(?:自己|当时|先|最先|原来|刚才|一起|曾经){0,3}(?:提(?:的|出|议|过)|想(?:的|出)|建议|答应|同意|承诺|决定)/gu))
+      claims.add("author:"+m[1]);
+    for(const m of sentence.matchAll(/(没(?:有)?|尚未|未曾|还未|从未|尚不曾|计划|准备|打算|想要|还想|想先|已经|刚刚|刚|确实|真的)?(?:实际|真正|亲自)?(测|录|发给|发出|寄|跑|上传|提交|购买|约好|看过|听过|完成|验证|答应|同意)(?:试|量|制|完)?(了|过|好|到|成功)?/gu)){
+      if(m[1] || m[3])claims.add(m[2]+(/^(?:没|尚|未|从未)/u.test(m[1]??"")?"-":
+        /^(?:计划|准备|打算|想|还想)/u.test(m[1]??"")?"?":"+"));
+    }
+  }
+  return [...claims].sort();
+}
+
 function validRewrite(draft: string, rewrite: string): boolean {
+  if(JSON.stringify(protectedClaims(draft))!==JSON.stringify(protectedClaims(rewrite)))return false;
   if (!rewrite || isStructuredText(rewrite) || /<\/?(?:think|thinking|analysis|tool_call|invoke)\b|\[tool_call\]|(?:^|\n)\s*(?:检查结果|改写(?:后|正文)|语气复核结果)\s*[:：]/iu.test(rewrite)) return false;
   return JSON.stringify(protectedLiterals(draft)) === JSON.stringify(protectedLiterals(rewrite));
 }

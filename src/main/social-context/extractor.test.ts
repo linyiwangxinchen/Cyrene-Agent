@@ -3,6 +3,8 @@ import {
   buildSocialExtractionPrompt,
   parseAndValidateSocialExtraction,
 } from "./extractor";
+import { createSocialAtomStore } from "./store";
+import { buildPersonMemoryContext } from "./context";
 import type { SocialAtom, SocialExtractionInput } from "./types";
 
 const NOW = Date.parse("2026-07-24T00:00:00Z");
@@ -218,4 +220,49 @@ describe("social extraction validation", () => {
       rejectedCount: 2,
     });
   });
+});
+
+it("keeps a correction across extraction, application and later unrelated chats without overwriting other subjects",()=>{
+  const previous=oldAtom({content:"出差去青岛", evidenceQuote:"下周出差去青岛"});
+  const other=oldAtom({id:"other"});
+  const source=input({userTurn:{id:"u",text:"不是青岛，是烟台。",role:"user"},retrievedAtoms:[previous,other]});
+  const item={operation:"supersede",type:"long_term",content:"出差去烟台",evidenceQuote:"烟台",evidenceTurnId:"u",supersedesAtomId:previous.id,expiresAt:null};
+  const validate=(patch={})=>parseAndValidateSocialExtraction(JSON.stringify({operations:[{...item,...patch}]}),source);
+  for(const patch of [{evidenceQuote:"青岛"},{content:"出差去青岛"},{supersedesAtomId:"other"},
+    {evidenceTurnId:"assistant-2",evidenceQuote:"那周末一起聊聊杭州",type:"open_loop"}])
+    expect(validate(patch).rejectedCount).toBe(1);
+  const store=createSocialAtomStore();
+  store.replaceForTest([previous,other]);
+  const valid=validate();
+  expect(valid.operations[0]).toMatchObject({atom:{evidenceQuote:source.userTurn.text,evidenceRole:"user"}});
+  store.applyOperations("chat-a",valid.operations,NOW);
+  const active=store.listActive("chat-a",NOW+80000000);
+  expect(active.map(a=>a.content).sort()).toEqual(["出差去烟台","用户住在上海"].sort());
+  const msg=buildPersonMemoryContext(active.map(a=>({...a,quoteOnly:true})),"上次出差呢",{now:NOW+80000000,timezone:"Asia/Shanghai"});
+  expect(msg.contextBlock).toContain("更正原话").toContain("不是青岛，是烟台。");
+});
+
+it("scopes an elliptical correction to one sourced claim, never just a city",()=>{
+ const home=oldAtom({id:"home",content:"爸妈住在青岛",evidenceQuote:"我爸妈住在青岛"});
+ const trip=oldAtom({id:"trip",content:"出差去青岛",evidenceQuote:"我明天去青岛出差"});
+ const source=input({userTurn:{id:"u",text:"不是青岛，是烟台。",role:"user"},retrievedAtoms:[home,trip]});
+ const validate=(id:string,context=source)=>parseAndValidateSocialExtraction(JSON.stringify({operations:[{
+   operation:"supersede",type:"long_term",content:"出差去烟台",evidenceQuote:"烟台",evidenceTurnId:"u",supersedesAtomId:id
+ }]}),context);
+ expect(validate("home").operations).toHaveLength(0);
+ expect(validate("trip").operations).toHaveLength(0);
+ const anchored={...source,correctionTargetId:trip.id};
+ expect(validate("home",anchored).operations).toHaveLength(0);
+ expect(validate("trip",anchored).operations).toHaveLength(1);
+ const visible=buildPersonMemoryContext([home,trip],"我爸妈住在哪儿？",{now:NOW,timezone:"Asia/Shanghai",rejectedTerms:["青岛"]});
+ expect(visible.contextBlock).toContain(home.content);
+ expect(visible.contextBlock).not.toContain(trip.content);
+ const old=oldAtom({id:"old",content:"高中在青岛",evidenceQuote:"高中在青岛"});
+ const same={now:NOW,timezone:"Asia/Shanghai",rejectedTerms:["青岛"],correctionQuery:"不是青岛，是烟台。"};
+ const selected=buildPersonMemoryContext([old,home,trip],"那出差呢？",{
+   ...same,correctionAnchors:new Map([["青岛",trip.evidenceQuote]])});
+ expect(selected.correctionTargetId).toBe("trip");
+ expect(selected.contextBlock).not.toContain(trip.content);
+ expect(selected.contextBlock).toContain(home.content).toContain(old.content);
+ expect(buildPersonMemoryContext([old,home,trip],"烟台",same).correctionTargetId).toBeNull();
 });

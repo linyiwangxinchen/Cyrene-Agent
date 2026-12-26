@@ -1,4 +1,6 @@
 import { withConversationDatabase } from "../../test-utils/conversation-storage";
+import { startWork, continueWork } from "../orchestrator/harness/work-series";
+import type { HarnessRunMetadata } from "../orchestrator/harness/run-store";
 import { ExecutionLedger } from "../orchestrator/execution-ledger";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -13,6 +15,22 @@ describe("conversation SQLite transactions", () => {
   beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'cyrene-sqlite-')); client = new ConversationDatabaseClient(root); });
   afterEach(async () => { await client.close(); fs.rmSync(root, { recursive: true, force: true }); });
   const user = (text = 'hello') => ({ id: 'user:u1:r1', kind: 'user', turnId: 'u1', revision: 1, at: 1, payload: { text } });
+  it("reopens a task after a restart only when the original request remains in the visible conversation", async () => {
+    const goal="修复设置页，跑全量测试，先别发版";
+    const first=startWork({goal,contractId:"ct1",runId:"r1",conversationId:"c1",mode:"code"});
+    await client.call("transcript.append","c1",user(goal));
+    await client.call("runs.create",{conversationId:"c1",runId:"r1",workContract:first});
+    await client.call("runs.terminal","r1","failed");
+    await client.close();
+    const prior=await client.call<HarnessRunMetadata>("runs.previousWork","c1","r2");
+    expect(prior?.workContract?.goal).toEqual(goal);
+    const fresh=startWork({goal:"继续修复",contractId:"ct2",runId:"r2",conversationId:"c1",mode:"code"});
+    expect(continueWork(fresh,prior)).toMatchObject({goal,series:{root:"r1",attempt:2}});
+    expect(await client.call("runs.previousWork","other","r2")).toBeUndefined();
+    await client.call("runs.create",{conversationId:"c1",runId:"lost",workContract:{...first,runId:"lost",goal:"已撤回"}});
+    await client.call("runs.terminal","lost","completed");
+    expect(await client.call("runs.previousWork","c1","r3")).toBeUndefined();
+  });
   it.each(["keep_user", "replace_user"] as const)("rejects a stale %s without hiding a committed proactive message or reserving a run", async (disposition) => {
     const session = await client.call<{ id: string }>('chats.createSession', { mode: 'chat', purpose: 'proactive-chat' });
     const id = session.id;

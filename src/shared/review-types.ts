@@ -34,6 +34,14 @@ export interface WorkDeliveryConfirmation {
 export interface MessageReview {
   /** 气泡使用文件级摘要，打开文件检查器才读取完整 hunks。 */
   snapshot: ReviewSnapshot | null;
+  work?: {
+    attempt:number;
+    status:string;
+    checks:Record<string,string>;
+    outstanding:string[];
+    inspectionOnly?:boolean;
+    previous?:Record<string,string>;
+  };
   delivery?: { status: "pending"; contractId: string; expectedRevision: number } | { status: "confirmed" };
 }
 

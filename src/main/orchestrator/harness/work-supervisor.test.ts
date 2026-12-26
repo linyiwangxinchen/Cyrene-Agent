@@ -117,6 +117,18 @@ function file(name: string, target: string): WorkReceipt {
   };
 }
 describe("验证收据", () => {
+  it("separates distinct commands and directories in the live progress indicator",()=>{
+    const receipts=new WorkReceipts();
+    receipts.observe(shell("pnpm test",{exitCode:1}));
+    receipts.observe(shell("pnpm test -- unit"));
+    expect(receipts.summary().checks).toEqual([{kind:"test",state:"failed"}]);
+    receipts.observe(shell("pnpm test"));
+    receipts.observe(shell("pnpm test",{cwd:"/a",exitCode:1}));
+    receipts.observe(shell("pnpm test",{cwd:"/b"}));
+    expect(receipts.summary().checks).toEqual([{kind:"test",state:"failed"}]);
+    receipts.observe(shell("pnpm test",{cwd:"/a"}));
+    expect(receipts.summary().checks).toEqual([{kind:"test",state:"passed"}]);
+  });
   it("相同路径在最新修改后读过才计入，后续改动使原检查失效", () => {
     const log = new WorkReceipts(process.cwd());
     log.observe(file("read_file", "private.json"));
