@@ -92,6 +92,8 @@ button[aria-expanded="true"] > .cy-tool-chevron { transform: rotate(180deg); }
   color: var(--rb-text-secondary);
 }
 .cy-tool-row__files {
+  /* Only real links should intercept clicks on the underlying row toggle. */
+  pointer-events: none;
   grid-area: 1 / 2 / 2 / 3;
   z-index: 1;
   display: flex;
@@ -99,6 +101,7 @@ button[aria-expanded="true"] > .cy-tool-chevron { transform: rotate(180deg); }
   gap: 4px;
   overflow: hidden;
 }
+.cy-tool-row__files > button { pointer-events: auto; }
 .cy-tool-row__files > :only-child { margin-inline-end: auto; }
 .cy-tool-row__toggle .cy-tool-state { grid-column: 3; justify-self: end; }
 .cy-tool-row__toggle .cy-tool-time { grid-column: 4; }

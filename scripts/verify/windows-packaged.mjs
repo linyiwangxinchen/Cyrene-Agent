@@ -176,10 +176,61 @@ async function verifyComposerPaste(page) {
   await page.setViewportSize(original);
   results.push('Long CRLF and single-line paste, caret, send button and undo at 960 × 540');
 }
+// Replay a saved conversation in the disposable profile. No tool is executed.
+async function seedToolHistory() {
+  const dir = path.join(paths.data, 'cyrene-chats');
+  await mkdir(path.join(dir, 'sessions'), { recursive: true });
+  const at = Date.now();
+  const meta = {
+    mode: 'work', id: 'check-tool-history', title: '检查执行记录', identityId: null,
+    createdAt: at, updatedAt: at + 1, messageCount: 2,
+  };
+  const toolExecutions = [
+    { name: 'read_file', status: 'success', durationMs: 424, argsText: '{"path":"src/main.py"}' },
+    { name: 'list_directory', status: 'success', durationMs: 308, argsText: '{"path":"tests"}' },
+    { name: 'run_shell', status: 'error', durationMs: 1420, argsText: '{"command":"pytest"}' },
+    { name: 'write_file', status: 'error', outcome: 'unknown', argsText: '{"path":"src/main.py"}' },
+    { name: 'run_shell', status: 'error', outcome: 'not_executed', argsText: '{"command":"pytest"}' },
+  ].map((call, index) => ({ ...call, id: 'call-' + index, seq: index + 1 }));
+  await writeFile(path.join(dir, 'index.json'), JSON.stringify([meta]));
+  await writeFile(path.join(dir, 'sessions', meta.id + '.json'), JSON.stringify({
+    ...meta, schemaVersion: 1, messages: [
+      { role: 'user', id: 'question', at, content: '检查测试结果。' },
+      { role: 'model', id: 'response', at: at + 1, content: '请确认文件内容。', toolExecutions },
+    ],
+  }));
+}
+
+async function verifyToolHistory(page) {
+  const original = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  if (await page.evaluate(() => localStorage.getItem('cyrene-react-last-mode')) !== 'work') {
+    await page.getByText('Work', { exact: true }).first().click();
+  }
+  const heading = page.locator('.cy-tool-executions__heading').first();
+  await heading.waitFor({ timeout: 10000 });
+  assert.equal(await heading.getAttribute('aria-expanded'), 'false');
+  await heading.click();
+  const rows = page.locator('.cy-tool-row');
+  await rows.last().waitFor();
+  assert.deepEqual(await rows.evaluateAll(items => items.map(row => row.dataset.state)),
+    ['success', 'success', 'failure', 'unknown', 'not_executed']);
+  const uncertain = rows.nth(3);
+  // The empty area after the file link must pass the pointer through to the row.
+  await uncertain.locator('.cy-tool-row__toggle').click({ timeout: 5000 });
+  await uncertain.locator('.cy-tool-details__warning').waitFor({ timeout: 5000 });
+  assert.match(await uncertain.locator('.cy-tool-details__args pre').innerText(), /src\/main\.py/);
+  await heading.click();
+  assert.equal(await heading.getAttribute('aria-expanded'), 'false');
+  await page.setViewportSize(original);
+  results.push('Saved tool history, file row hit testing and uncertain outcome warning');
+}
+
 try {
   const cli = execFileSync(path.join(unpacked, 'Cyrene.exe'), [path.join(unpacked, 'resources', 'app.asar', 'dist', 'cli', 'index.js'), 'config', '--help'], { env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true, encoding: 'utf8', timeout: 15_000 });
   assert.match(cli, /init/); assert.match(cli, /validate/); assert.match(cli, /apply/);
   results.push('CLI configuration commands from the packaged ASAR');
+  await seedToolHistory();
   const page = await start();
   const view = await page.evaluate(() => window.companion.getWorld());
   assert.equal(view.amphoreus.name, '翁法罗斯');
@@ -203,6 +254,7 @@ try {
   assert.ok(Buffer.byteLength(JSON.stringify(unchanged)) < 500);
   results.push('No simulated history and small unchanged-update response');
   await verifyComposerPaste(page);
+  await verifyToolHistory(page);
   await writeFile(path.join(root, 'workspace-text.txt'), await page.locator('body').innerText());
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '翁法罗斯', exact: true }).click();
