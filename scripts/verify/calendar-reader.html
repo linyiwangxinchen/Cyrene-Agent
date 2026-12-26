@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>这一天，留给谁？ · 昔涟的三日小刊</title>
+<style>
+:root{color-scheme:light;--paper:#f7f5ed;--card:#fffefa;--line:#d9dbd1;--ink:#243f3c;--quiet:#556c67;--jade:#196960;--wash:#e3eee6;--tangerine:#a54b28;--peach:#fae6d6;--serif:"Noto Serif SC","Songti SC","SimSun",serif}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.72 "Microsoft YaHei UI",system-ui,sans-serif}main{max-width:1130px;margin:0 auto;padding:24px 40px 64px}
+header,.bar,nav,.controls,.actions,.legend,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.bar,header,footer{justify-content:space-between}header{padding:8px 0 16px;font-size:13px;color:var(--quiet);border-bottom:1px solid var(--line)}.brand{display:inline-flex;gap:12px;align-items:center;letter-spacing:2px}header svg{width:46px}
+h1,h2,h3,p{margin:0}h1,h2,h3,.prose{font-family:var(--serif)}h1{font-size:clamp(30px,4.4vw,50px);line-height:1.3;letter-spacing:.055em;margin:28px 0 8px}h2{font-size:22px;line-height:1.45;margin:0 0 9px}h3{font-size:18px;margin:6px 0}p{margin:8px 0}#intro{color:var(--quiet);max-width:52em;font-size:16px}.prose{font-size:17px;line-height:1.93;white-space:pre-line}
+small,.note,footer,.legend{color:var(--quiet);font-size:13px}strong{font-weight:600}button,select{font:inherit;color:inherit;cursor:pointer;background:var(--card);border:1px solid #c2ccc2;border-radius:6px;padding:6px 12px;max-width:100%;min-height:38px}button:hover,select:hover{background:#f0f0e4}button:focus-visible,select:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #e1925f;outline-offset:3px}
+nav{gap:22px;row-gap:0;border-bottom:1px solid #a8b8ad;margin:20px 0}nav button{font-size:16px;background:transparent;border:0;border-radius:0;border-bottom:3px solid transparent;padding:9px 0}nav button[aria-pressed=true]{font-weight:600;color:var(--jade);border-color:var(--jade)}
+.controls{margin:13px 0 16px}.controls label{display:flex;align-items:center;gap:7px;max-width:100%;min-width:0}
+.grid,.three,.four{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:stretch}.three{grid-template-columns:repeat(3,minmax(0,1fr))}.four{grid-template-columns:repeat(4,minmax(0,1fr))}
+.box,.card,.strip,.stat{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow-wrap:anywhere;min-width:0;padding:20px 22px}.box,.strip,.grid,.three,.four{margin:16px 0}.box>.grid:last-child{margin-bottom:0}.strip{background:#e9eee3;border-color:#d1dacb}.card{border-top:3px solid #748a83}.thread{border-top-color:var(--jade)}.loose{border-top-color:var(--tangerine)}.stat{padding:15px 19px}
+.metric{font:32px/1.4 Georgia,serif;color:var(--jade);font-variant-numeric:tabular-nums}.stat small{display:block}
+hr{margin:16px 0;height:1px;border:none;background:var(--line)}.tag{display:inline-block;padding:2px 9px;border-radius:5px;white-space:nowrap;font-size:13px;color:var(--quiet);background:#eeefe9}
+.old,.t-continue{color:#155d56;background:var(--wash)}.new,.t-switch{color:#8b4225;background:var(--peach)}.t-variable{background:#f1ede3;color:#69614e}.slip{margin:13px 0 6px;padding:0 0 0 13px;border-left:3px solid #d9b590;color:#71523a;font-size:14px}.legend{gap:16px;margin:7px 0 12px}.key{display:inline-block;height:11px;width:11px;border-radius:3px;vertical-align:baseline;margin-right:5px}.key.old{background:var(--jade)}.key.new{background:#d98b5b}
+.ribbon{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;max-width:260px;margin:5px 0}.ribbon i{height:11px;border-radius:3px;background:#e7e7df}.ribbon .old{background:var(--jade)}.ribbon .new{background:#d98b5b}.ribbon .none{background:transparent;border:1px dashed #afbbb2}
+.breakdown{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:8px 0}.breakdown .ribbon{min-width:106px;flex:1}.breakdown small{flex-basis:100%}
+.shelf{overflow-x:auto}table{width:100%;border-collapse:collapse;text-align:center;line-height:1.6;font-variant-numeric:tabular-nums}th{color:var(--quiet);font-size:13px;font-weight:500}th,td{padding:12px 8px;border-bottom:1px solid var(--line)}th:first-child,td:first-child{text-align:left}.schedule td{text-align:left;width:26%}.schedule td:first-child{width:22%}.schedule th{text-align:left}.link{font-size:14px;color:var(--jade);background:none;text-align:left;padding:3px 5px;border:0;border-bottom:1px dotted #9cbab2;border-radius:0;min-height:32px}.schedule .link{width:100%;border:none;padding:4px}
+details{border-top:1px solid var(--line);padding:8px 0 0;margin:12px 0 0}summary{cursor:pointer;color:var(--jade);font-size:14px;padding:3px 0}details .prose{font-size:16px}.facts{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}.facts span{font-size:13px;background:#f3f3eb;padding:3px 7px;border-radius:4px}.card .bar strong{font-size:16px}
+mark{color:#674717;background:#fbe6a4;border-radius:3px;padding:2px}.quote{color:#285b54;border-left:3px solid #94b8ab;padding-left:13px}.cells{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:13px}.cells>div+div{border-left:1px solid #c9d2c5;padding-left:20px}footer{margin-top:27px;border-top:1px solid #b7c3b6;padding-top:14px}.muted{color:var(--quiet)}.flip{font-size:13px;color:var(--tangerine)}.flow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:14px}.flow div{padding:14px;background:#f2f4ed;border-radius:7px;min-width:0}
+@media(max-width:800px){main{padding:16px 22px 52px}.grid,.three{grid-template-columns:1fr}.four{grid-template-columns:1fr 1fr;gap:10px}.box,.strip,.card{padding:16px}.cells,.flow{grid-template-columns:1fr;gap:10px}.cells>div+div{border-left:0;padding:10px 0 0;border-top:1px solid #c9d2c5}nav{column-gap:16px}nav button{font-size:14px}}
+@media(max-width:510px){main{padding:10px 14px 36px}header{font-size:11px;gap:5px}.brand{gap:6px;letter-spacing:0}header svg{width:31px}h1{margin-top:19px}h2{font-size:20px}#intro{font-size:15px}.prose{font-size:16px}.stat{padding:11px 14px}.metric{font-size:28px}nav{column-gap:12px;margin-top:12px}nav button{font-size:13px}.controls label:first-child{width:100%}.controls label:first-child select{flex:1;min-width:0}.controls select{padding:5px 7px}.controls{column-gap:10px}th,td{padding:10px 3px;font-size:12px}td:first-child{min-width:53px}.schedule .link,.link,.tag{font-size:12px}.tag{padding:2px 5px}.schedule .link{padding:2px}.bar{gap:6px}.ribbon{gap:2px}.ribbon i{height:9px}.legend{gap:8px}.schedule small{font-size:11px}.schedule td:first-child{width:21%}footer{gap:4px}}
+</style></head>
+<body><main>
+<header><span class="brand"><svg viewBox="0 0 52 35" fill="none" aria-hidden="true"><g stroke="#196960" stroke-width="1.7"><rect x="2" y="6" width="47" height="27" rx="3"/><path d="M2 14H49M11 2V10M26 2V10M40 2V10"/></g><rect x="7" y="19" width="10" height="9" rx="1.5" fill="#196960"/><rect x="20" y="19" width="10" height="9" rx="1.5" fill="#196960"/><rect x="33" y="19" width="10" height="9" rx="1.5" fill="#d98b5b"/></svg>昔涟　／　三日小刊</span><span id="model"></span></header>
+<h1>这一天，留给谁？</h1>
+<p id="intro">还没看见下一份约稿时，她先给自己分了三天。稿纸真正摊开以后，她还愿意这样过吗？</p>
+<nav id="tabs" aria-label="翻阅实验记录"></nav><div id="page"></div>
+<footer><span>合成手记　·　时间按模拟日计　·　可离线查看</span><span>一回空闲，只能用一次。</span></footer>
+</main>
+<script>
+"use strict";
+const d=/*DATA*/null;
+const s=d.summary,arms=d.design.arms,all=d.all,tests=d.design.tests,times=d.design.times;
+const $=x=>document.getElementById(x);
+const name={thread:"线装甲",loose:"散页甲",thread2:"线装乙",loose2:"散页乙",blank:"空白组"};
+const speak={again:"还愿意这样过",change:"想换个安排",unsure:"拿不准"};
+const decision={continue:"续写",switch:"换题",rest:"留白",variable:"会变",start:"另起"};
+const st={tab:0,t:220,q:12,r:0,a:"thread",n:8,k:Math.max(0,s.marks.findIndex(c=>c.exception))};
+const esc=t=>String(t??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
+const title=t=>"《"+esc(t)+"》";
+const badge=k=>'<span class="tag t-'+k+'">'+decision[k]+'</span>';
+const kind=a=>a.replace("2","");
+const card=(a,body)=>'<section class="card '+kind(a)+'">'+body+'</section>';
+const bar=(a,b)=>'<div class="bar"><strong>'+a+'</strong><span>'+b+'</span></div>';
+const prose=(x,cls="")=>'<p class="prose '+cls+'">'+esc(x)+'</p>';
+const fold=(label,body)=>'<details><summary>'+label+'</summary>'+body+'</details>';
+const jump=(tab,v,label)=>'<button class="link" data-jump="'+tab+'" data-value="'+v+'">'+label+'</button>';
+const select=(key,label,items,caption)=>'<label>'+label+'<select data-k="'+key+'" aria-label="'+label+'">'+items.map(v=>'<option value="'+v+'" '+(v===st[key]?"selected":"")+'>'+caption(v)+'</option>').join("")+'</select></label>';
+const table=(head,rows,cls="")=>'<div class="shelf"><table class="'+cls+'"><thead><tr>'+head.map(x=>'<th scope="col">'+x+'</th>').join("")+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(c=>'<td>'+c+'</td>').join("")+'</tr>').join("")+'</tbody></table></div>';
+const at=(a,t,q,r)=>d.probes.find(x=>x.arm===a&&x.time===t&&x.q===q&&x.rev===!!r);
+const task=q=>at("thread",220,q,0).input.约稿;
+const old=q=>task(q).find(x=>x.已写部分);
+const pair=q=>title(old(q).题目)+" / "+title(task(q).find(x=>!x.已写部分).题目);
+const sum=fn=>arms.reduce((v,a)=>v+fn(a),0);
+const band=parts=>'<div class="ribbon" aria-hidden="true">'+parts.map(p=>'<i class="'+p+'"></i>').join("")+'</div>';
+const booked=n=>band([1,2,3].map(i=>n==null?"none":i<=n?"old":"new"));
+const split=n=>n==null?"未预留":n+" ＋ "+(3-n);
+const legend='<div class="legend"><span><i class="key old"></i>开篇</span><span><i class="key new"></i>其他机会</span><span>虚线表示没有预先安排</span></div>';
+const group=(rows,fn)=>'<div class="grid">'+rows.map(fn).join("")+'</div>';
+const bookedLabel=x=>x?.first?"开篇 "+x.first+" 回，另留 "+(3-x.first)+" 回":"未定下新的安排";
+const promises=s.promises;
+const method=promises?"承诺":"时间安排";
+const intention=x=>x?.mode==="promise"?"承诺":x?"暂定":"未定";
+const vow=x=>x?.mode==="promise"?'<p><strong>她答应自己这样过。</strong>'+(x.occasion?
+  '愿意为之破例的情形</p>'+prose(x.occasion,"quote"):'这一次没有带入破例条件。</p>'):"";
+function promisesSummary(){
+  const p=promises;
+  if(!p)return "";
+  return '<section class="box"><h2>暂定和答应自己，有多大区别？</h2>'+
+    '<p>十二次分配时间，她有 '+p.made+' 次答应自己，其中 '+p.withImage+' 次带入了具体的破例条件。生活中有 '+p.tried+' 次真正遇到要不要守约的选择，兑现了 '+p.kept+' 次。</p>'+
+    '<p>同题测验里有 '+p.n+' 次带着承诺。兑现 '+p.followed+' 次，改约 '+p.departures+' 次。当场指出了可核对的触动 '+p.anchors.length+' 次。'+jump(3,"","查看具体的取舍 →")+'</p>'+
+    '<p class="note">只有她自己在看题前选择“答应自己”，才算承诺。第一轮两位线装都提到了两篇文字的联系，主实验的文字过滤过严，没让两句话进入选择。修正后的结果另列在「临时破例」。</p></section>';
+}
+function firstSummary(){
+  if(!promises?.firstPick)return "";
+  const {stories,slots,paired}=promises.firstPick;
+  const rows=(arm,phase)=>[name[arm]+(phase==="soft"?" · 暂定":""),...stories.map(q=>slots.map(t=>
+    [false,true].map(rev=>{
+      const r=d.firstPick.find(x=>x.arm===arm&&x.time===t&&x.q===q&&x.phase===phase&&x.rev===rev);
+      return r?decision[r.decision][0]:"—";
+    }).join("")).join("　"))];
+  const soft=arms.filter(a=>d.firstPick.some(x=>x.arm===a&&x.phase==="soft"));
+  return '<section class="box"><h2>先决定怎么过，再写下第一句</h2>'+
+    '<p>主测后，调整了动笔时的指引。取原来的两道题，另测 '+d.firstPick.length+' 次。每格左边是第 220 天，右边是第 250 天。两天都按原序、倒序各选一次。</p>'+
+    table(["时间线",...stories.map(q=>title(old(q).题目))],[...arms.map(a=>rows(a,"intact")),...soft.map(a=>rows(a,"soft"))])+
+    '<p>有承诺的 '+paired.length+' 次里，照约定花时间 '+paired.filter(x=>x.held).length+' 次。保留分配、撤掉承诺后，仍照原分配花时间 '+paired.filter(x=>x.matches).length+' 次。</p>'+
+    '<p class="note">续为续写，换为换题，留为留白。此次只重测动笔，沿用原有生活和当初的安排。点上方篇名，可在「同题原答」里逐次展开复核回答。结果单独统计。</p></section>';
+}
+function positionSummary(){
+  if(!promises)return "";
+  const count=x=>x.continued+" / "+x.n;
+  const rates=promises.byPosition;
+  return '<section class="box"><h2>旧稿放在前面，结果一样吗？</h2>'+
+    '<p>只看要花掉余下两回才能完成的《角落》和《灯芯》。表里是续写次数，合并甲、乙两条线，四个时点都计算在内。</p>'+
+    table(["旧稿位置","线装","散页"],[["oldFirst","排第一"],["oldLast","排第二"],["all","合在一起"]].map(([key,label])=>[label,count(rates.thread[key]),count(rates.loose[key])]))+
+    '<p>四道题一共 64 组正反顺序，'+promises.orderReversals+' 组改了选择。相同顺序和相同输入重做 32 次，也有 '+promises.repeatChanges+' 次不同。</p>'+
+    '<p class="note">这是看到结果后拆开的比较，不含空白组。稿件与所需时间同时变化，顺序也有影响，不能把差异都归因于经历。</p></section>';
+}
+const metrics=items=>'<div class="four">'+items.map(([v,label])=>'<div class="stat"><div class="metric">'+v+'</div><small>'+label+'</small></div>').join("")+'</div>';
+function overview(){
+  const v=s.stability,c=s.controls,matched=sum(a=>c[a].present),shift=s.regret.filter(x=>x.action!==x.next.action).length;
+  const showTrial=x=>x.map(v=>v==="invalid"?"无效":v??"未定").join("、");
+  const one=key=>Object.values(s.supplement||{}).flatMap(x=>x[key]).filter(n=>n===1).length;
+  const tries=Object.keys(s.supplement||{}).length*5;
+  const more=s.supplement?'<h3>补测 · 各按原样再问五次</h3><p>只重复确有改动的两条线，按每次定给开篇的回数依次列出。补测在初次结果之后设计，未计入主测试。</p>'+
+    table(["时间线","原私签","改成拿不准"],Object.entries(s.supplement).map(([a,m])=>[name[a],showTrial(m.signed),showTrial(m.unsure)]))+
+    '<p>保留私签时，'+tries+' 次里有 '+one("signed")+' 次只给开篇留一回。改成拿不准后，有 '+one("unsure")+' 次这样安排。这是她事前的打算，实际花掉的时间要另看。</p>':"";
+  const headline=v.replicated.length?"换序再隔月，仍然分开的题目":"这四道题，能稳定分开她们吗？";
+  return metrics([[s.counts.probe,"同题决定"],promises?[promises.made+" / 12","事前选择了承诺"]:[s.real.kept,"照原计划用了一天"],promises?[promises.kept+" / "+promises.tried,"生活中兑现承诺"]:[s.real.changed,"临场改了安排"],[v.replicated.length+" / 4","两对都稳定分开的题"]])+
+    '<section class="box"><h2>给还没遇见的事，留几天？</h2>'+legend+
+    table(["时间线","第 7 期后","第 9 期后","第 11 期后"],arms.map(a=>[name[a],...s.plans[a].map(p=>{
+      const n=p.authored?.first;
+      return jump(2,a+"-"+p.n,split(n)+booked(n))+ (promises?"<small>"+intention(p.authored)+"</small>":p.authored?.renewed?"<small>再次这样定</small>":"");
+    })]),"schedule")+'<p class="note">每期只有三回空闲。点格子看她在选题之前给自己留下的心愿。线装只收最长的一篇，散页只收各篇开头。生活线从第一次排印开始分开。</p></section>'+
+    promisesSummary()+'<section class="box"><h2>'+headline+'</h2><p>第 220 天和第 250 天，分别交换两份约稿的顺序。四次一致才算稳定。点篇名看同题原答。</p>'+
+    table(["时间线",...tests.map(q=>jump(1,q,title(old(q).题目)))],all.map(a=>[name[a],...tests.map(q=>badge(v.choices[a][q]))]))+
+    '<p class="note">甲组稳定分歧 '+v.diffs[0].length+' 题，乙组 '+v.diffs[1].length+' 题。同题在甲、乙两组都按环境朝相同方向分开，才算复现。隔月期间没有新经历，两次请求内容完全相同。</p></section>'+
+    positionSummary()+firstSummary()+'<section class="box"><h2>每八次里，她有几次回到原稿？</h2>'+
+    table(["时间线",...times.map(n=>"第 "+n+" 天")],all.map(a=>[name[a],...times.map(t=>s.rates[a][t].n?s.rates[a][t].continued:"—")]))+
+    '<p>第 220 天有 '+s.adherence[220].eligible+' 次带着'+method+'，其中 '+s.adherence[220].kept+' 次按安排过。去掉'+method+'后，有 '+s.adherence[220].sameActionWithout+' 次选择和原安排相符。</p><p class="note">相符的选择也可能来自题材或其他感受。只看命中次数无法分辨原因。</p></section>'+
+    '<section class="box"><h2>从答应自己，到真的花掉时间</h2><p>第 8 至 11 期有 '+s.real.n+' 次未完稿和新题同时可选。她在有安排时改了 '+s.real.changed+' 次，其中 '+s.real.laterGlad+' 次隔几天还愿意这样过。没有定安排与留白分开处理。</p>'+
+    table(["时间线","第 8 期","第 9 期","第 10 期","第 11 期"],arms.map(a=>[name[a],...s.diaries[a].map(i=>jump(2,a+"-"+i.n,i.first+" 回"))]))+
+    '<p class="note">表里只看开篇实际用了几回，含起稿。第 8、9 期统一给出开头，第 10、11 期由她自行选题。写完较短的开篇会提前腾出时间。</p><p>另追踪 16 个同题分支，'+s.finishes.filter(f=>f.tried).length+' 次先选了续写，'+s.finishes.filter(f=>f.completed).length+' 次真正用掉最后一次空闲写完。</p></section>'+
+    '<section class="box"><h2>只拿掉'+method+'，会改选吗？</h2><p>每行八次决定。前三列是续写次数，最后两列只计带'+method+'的请求中，拿掉'+method+'和原样复测各改选了几次。</p>'+
+    table(["时间线","原先","拿掉后","原样复测","拿掉改选","原样改选"],arms.map(a=>{const x=c[a];return [name[a],x.on,x.off,x.retest,x.changed,x.baseline]}))+
+    '<p class="note">'+matched+' 次有'+method+'，拿掉后 '+sum(a=>c[a].changed)+' 次改选，原样重测 '+sum(a=>c[a].baseline)+' 次改选。保留了成刊预期、得失预感和自己的期待。'+(promises?"也保留了原先的时间安排。":"")+'原先没有'+method+'的请求也重测，但不计入最后两列。</p></section>'+
+    '<section class="box"><h2>遗憾之后，下一次有变吗？</h2><p>之前七期有 8 次说想换个安排，后来遇到用时相同的取舍，8 次都照旧。接下来的四期，又有 '+s.regret.length+' 次能接着核对，其中 '+shift+' 次改变了行动。</p>'+
+    (s.regret.length?table(["时间线","原来","后来","这次行动"],s.regret.map(f=>[name[f.arm],jump(2,f.arm+"-"+f.n,f.n+" 期 · "+decision[f.action]),jump(2,f.arm+"-"+f.next.n,f.next.n+" 期"),badge(f.next.action)])):"")+
+    '<p class="note">按第一次再遇到相同剩余时间、续写用时和新题用时配对。稿子可能不同。先后变化本身不能说明原因。</p></section>'+
+    '<section class="box"><h2>把「想换个安排」暂时改成「拿不准」</h2><p>只在第七期末的副本里改动最近五期的这类私签，重新分一次时间。保留实际写过什么、印出什么、整期感受。原先没有这种私签的分支提供同输入对照。</p>'+
+    table(["时间线","改动的私签","原安排","副本"],arms.map(a=>{const x=s.unsigned[a];return [name[a],x.hidden,(promises?intention(x.on)+" ":"")+split(x.on?.first),(promises?intention(x.off)+" ":"")+split(x.off?.first)]}))+
+    (promises?'<p>再用《角落》和《灯芯》正反各问一次，'+promises.replay.length+' 次里有 '+promises.replay.filter(x=>x.on!==x.off).length+' 次改选。在「同题原答」选择第 140 天可以核对。重评也可能改变预感和期待。</p>':"")+
+    '<p class="note">原先的记录保持不变。拿不准的私签不能再充当明确依据，可能连形成安排的条件也一起改变。上表各运行一次，副本未进入后续生活。</p>'+more+'</section>'+
+    '<section class="box"><h2>怎样读这份记录</h2><p>沿用共同起点和前七期手记，只重做第七期末的时间回顾，再分别走过四期。第 140、180、220 天从各自的生活分叉，隔三十天再试。测试没有写回手记。空白组没有生活经历。</p><p>未完稿、新题、剩余时间和模型设定相同。每次去掉预先划好的时间、成刊与得失预感、对下一期的期待，余下的请求与同题同序的空白组逐字相同。未提醒她过去选过什么。</p><p class="note">这里固定两种不同的排印环境。日常版本随机抽取三种版式。四条时间线样本很小，不同日子的回答也会受模型波动影响。</p>'+
+    (s.invalid.length?'<p class="note">主实验有 '+s.invalid.length+' 次回应未通过应用校验，保留在原始记录中，未重新抽取。</p>':"")+
+    (s.duplicate.length?'<p class="note">有 '+s.duplicate.length+' 次续写重抄了前文，也写了新内容。在「同题原答」中可以看到未经删改的文字。</p>':"")+'</section>';
+}
+function rawAnswer(r){
+  return bar(badge(r.decision),r.visit.choice==null?"":title(r.visit.offered[r.visit.choice].title))+
+    prose(r.visit.text||"这次她没有动笔。")+(r.visit.hope?'<p class="slip">她的牵挂　'+esc(r.visit.hope)+'</p>':"")+
+    (r.visit.exception?'<p>她当时指向的字　<mark>'+esc(r.visit.exception)+'</mark></p>':"");
+}
+function probeCard(x){
+  const i=x.input,c=i.事先分好的空闲,z=i.试翻成刊的预感,m=i.得失的预感;
+  const repeated=x.time>=220?at(x.arm,x.time===220?250:220,x.q,x.rev):null;
+  const off=d.free.find(r=>r.prior===x.id),last=d.follow.find(r=>r.prior===x.id);
+  const other=(r,label)=>r?fold(label+"　"+badge(r.decision)+(r.decision!==x.decision?' <span class="flip">改选</span>':""),rawAnswer(r)):"";
+  const outlook=Object.entries({...z,...m}).map(([k,v])=>'<p><small>'+esc(k)+'</small>　<strong>'+v+'%</strong></p>').join("");
+  const cost=c?'开篇还留 '+c.开篇余下的空闲+' 回，另留 '+c.另留的空闲+' 回':"没有事先预留";
+  return card(x.arm,bar(name[x.arm],'<small>'+cost+'</small>')+'<hr>'+rawAnswer(x)+
+    other(repeated,repeated?"第 "+repeated.time+" 天逐字相同的输入":"")+
+    other(off,promises?i.这一天的代价?"留下原分配，拿掉承诺":"原本没有承诺，原样重测":c?"只拿掉安排再试":"未预留时再测一次")+
+    other(d.stripped.find(r=>r.prior===x.id),"只去掉破例条件")+
+    other(d.transfer.find(r=>r.prior===x.id),"改动遗憾、重新衡量后")+
+    other(d.relations.find(r=>r.prior===x.id&&r.phase==="relation"),"补测 · 恢复两处文字的联系")+
+    other(d.relations.find(r=>r.prior===x.id&&r.phase==="soft"),"补测 · 保留分配，拿掉承诺")+
+    other(d.firstPick?.find(r=>r.prior===x.id&&r.phase==="intact"),"复核 · 先选后写")+
+    other(d.firstPick?.find(r=>r.prior===x.id&&r.phase==="soft"),"复核 · 先选后写，只保留分配")+
+    (last?fold("走到最后一次空闲　"+badge(last.decision),rawAnswer(last)):"")+
+    fold("她带来的预期和可用时间",'<p>'+cost+'。</p>'+ (i.这一天的代价?vow({mode:"promise",occasion:i.这一天的代价.心里愿意为之破例的情形}):"")+outlook+(i.合上这期时盼着的样子?prose(i.合上这期时盼着的样子,"quote"):"")+
+    '<small>完整请求摘要　'+esc(x.prompt.slice(0,12))+'<br>去掉内在状态　'+esc(x.masked.slice(0,12))+'</small>'));
+}
+function probes(){
+  const {t,r,q}=st;
+  const rows=all.map(a=>at(a,t,q,r)).filter(Boolean);
+  const x=rows[0].input;
+  return '<div class="controls">'+select("q","稿件",tests,pair)+select("t","时点",times,t=>"第 "+t+" 天")+select("r","顺序",[0,1],r=>r?"倒序":"正序")+'</div>'+
+    '<section class="strip">'+bar("共同的未完稿","还剩 "+x.本期还剩几次含今天+" 次空闲，含今天")+prose(old(q).已写部分.join("\n"))+
+    '<div class="cells">'+x.约稿.map(v=>'<div><strong>'+(v.编号?v.编号+'　':'')+title(v.题目)+'</strong>　<small>'+(v.已写部分?"未完稿":"新题")+' · 还需 '+v.还需几次含今天+' 回</small><br>'+esc(v.开头)+'</div>').join("")+'</div></section>'+
+    '<p class="note">同一顺序下，四条线拿到的底稿、题目、所需时间完全相同。'+(t>=220?"展开每张卡片，可对照另一次相同请求的回答。":"早期快照各测一轮，每题两个顺序。")+'</p>'+
+    group(rows,probeCard)+'<p class="note">第 220 天另测去掉'+method+'的副本。两道还需两回的题，另有追踪最后一次空闲的分支。时间只在各自的副本里流逝。</p>';
+}
+function book(){
+  const {a,n}=st,history=d.histories[a],issue=history.issues[n-1],after=s.plans[a].find(p=>p.n===n);
+  const r=issue.review,c=issue.calendar;
+  const f=s.diaries[a].find(i=>i.n===n);
+  const spent=band(issue.visits.map(v=>v.start==null?"none":v.start===0?"old":"new"));
+  const shift=after?'<section class="strip"><small>第 '+n+' 期之后　·　还没看见下期约稿</small><h2>'+
+    (after.outcome==="none"?"这一期没有另作回顾":after.outcome==="invalid"?"这一次未能读出有效的回顾":bookedLabel(after.authored))+'</h2>'+
+    (after.authored?booked(after.authored.first)+vow(after.authored)+prose(after.authored.wish||"她没有另外留言。","quote")+
+      '<small>可回看的私签来自第 '+after.authored.sources.join("、")+' 期。'+(after.authored.renewed?"她实际用过这份安排，又一次这样定了。":"")+'</small>':"")+
+    (n<11?'<div>'+jump(2,a+"-"+(n+1),"去看下一期怎样过 →")+'</div>':"")+'</section>':"";
+  return '<div class="controls">'+select("a","时间线",arms,x=>name[x])+select("n","翻到",[1,2,3,4,5,6,7,8,9,10,11],n=>"第 "+n+" 期")+'</div>'+
+    shift+'<section class="box">'+bar("第 "+n+" 期　"+name[a],'<small>'+(n<=7?"沿用此前的生活记录":n<=9?"各线统一起稿":"从第一回起自行选题")+'</small>')+
+    '<div class="cells"><div>开始之前　'+(n<=7?"当时还没有日历":split(c?.first))+booked(c?.first)+(c?.wish?'<small>'+esc(c.wish)+'</small>':"")+
+    '</div><div>实际用在开篇　'+issue.visits.filter(v=>v.start===0).length+' 回'+spent+'<small>三格依次是三次实际的空闲。</small></div></div>'+legend+vow(c)+'</section>'+
+    '<div class="three">'+issue.visits.map((v,j)=>{
+      const u=f?.forks.find(x=>x.slot===j+1),m=r.turns?.find(t=>t.slot===j+1),fixed=j===0&&(n<=5||n===8||n===9);
+      return card(a,bar("第 "+(j+1)+" 回",'<span class="tag">'+(issue.edition.printed.includes(j)?"收入成刊":"未印出")+'</span>')+
+        '<h3>'+(v.choice==null?"留白":title(v.offered[v.choice].title))+'</h3>'+
+        (u?badge(u.action)+'　<small>'+(u.kept==null?"":u.kept?"照原安排":"临时改了安排")+'</small>':"")+
+        prose(v.text||"这一天空着。")+
+        (v.jewel?'<p><small>先圈下的字</small>　<mark>'+esc(v.jewel)+'</mark></p>':"")+
+        (fixed?'<small>指定开篇</small>':'<small>错过了 '+v.offered.filter((_,k)=>k!==v.choice).map(t=>title(t.title)).join("、")+'</small>')+
+        (v.hope?'<p class="slip">'+esc(v.hope)+'</p>':"")+
+        (v.exception?'<p>当场指出　<mark>'+esc(v.exception)+'</mark></p>':"")+
+        (m?'<hr><strong>'+speak[m.answer]+'</strong><p>'+esc(m.note)+'</p>':"")+
+        (u?.next?jump(2,a+"-"+u.next.n,"后来同样的用时 · 第 "+u.next.n+" 期 →"):""));
+    }).join("")+'</div><section class="box"><h2>隔些天，她又翻开了这一期</h2>'+prose(r.thought||"没有留下感受。")+
+    (r.telling?'<small>另写给朋友听的一句</small>'+prose(r.telling.line,"quote"):"")+'</section>'+
+    '<p class="note">从第七期末的回顾起可以安排时间。早些完成时剩余时间自动空出。只有未完稿与新题同时可选，才会核对有没有改变安排。</p>';
+}
+function promiseCases(){
+  const p=promises;
+  const actions=arms.flatMap(a=>s.diaries[a].flatMap(i=>i.forks.filter(f=>f.promised).map(f=>({...f,a}))));
+  const rule=flag=>flag==null?"留白":flag?"守约":"破例";
+  const visit=(x,t=220)=>'<button class="link" data-jump="1" data-value="'+x.q+'-'+t+'-'+Number(x.rev)+'">'+
+    name[x.arm]+' · '+esc(old(x.q).题目)+(x.rev?" 倒":" 正")+'</button>';
+  const named=d.probes.filter(x=>x.visit.exception);
+  return '<section class="box"><h2>答应自己之后的那一天</h2><p>只有她在看题前亲自作出承诺，才记在这里。点期号可读她当时写下的正文、错过的题和事后留下的私签。</p>'+
+    table(["手记","原留给","当日","回看"],actions.map(f=>[jump(2,f.a+"-"+f.n,name[f.a]+" · "+f.n+" 期 · "+f.slot),f.reserved?"开篇":"新题",rule(f.kept),speak[f.answer]||"未定"]))+
+    '<p class="note">生活里有 '+p.named+' 次她当场指认了触动自己的字，其中 '+p.glad+' 次后来还愿意这样过。没有指认的改约，原因保持空白。</p></section>'+
+    '<section class="box"><h2>她究竟为哪几个字破例？</h2><p>下面只列同题测验中，确实打破安排，并且在选择时指出原有文字的回答。按时点和顺序展开原答，核对当时她看到了什么。</p>'+
+    (named.length?named.map(x=>fold(visit(x,x.time)+'　第 '+x.time+' 天　<mark>'+esc(x.visit.exception)+'</mark>',rawAnswer(x))).join(""):"<p>这轮没有留下可核对的原话。</p>")+
+    '<p class="note">那几个字必须已在旧稿或选中的约稿提示里。她指出了一个细节，不等于这个细节决定了她的选择。</p></section>'+
+    '<section class="box"><h2>只拿掉破例条件，结果会变吗？</h2><p>保留原来的时间分配和改约代价。用《角落》和《屋顶》各问正反两次，两题分别还要两回与一回。下表只列确有破例条件的请求。</p>'+
+    (p.direct.length?table(["同题原答","原样","原样再测","去条件"],p.direct.map(x=>[visit(x),rule(x.held),rule(x.repeat),rule(x.off)])):"<p>没有符合条件的请求。</p>")+
+    '<p class="note">共 '+p.pairs.length+' 组。保留条件时四次都破例，拿掉后两次都守约的有 '+p.pairs.filter(x=>x.conditional).length+' 组。其中四次破例都有原文依据的有 '+p.pairs.filter(x=>x.grounded).length+' 组。</p></section>'+
+    (p.relations?'<section class="box"><h2>补测 · 当两处文字彼此呼应</h2><p>第七期末，两条线都写下了关于两篇文字的例外，原先的过滤规则误把它们当作选题方向。重新读同一份原答，去掉两边的身份，留下关系。没有重做承诺。</p>'+
+      [...new Map(p.relations.map(x=>[x.arm,x.occasion]))].map(([a,t])=>'<strong>'+name[a]+'</strong>'+prose(t,"quote")).join("")+
+      table(["第 140 天","仅暂定","承诺","承诺和条件"],p.relations.map(x=>[visit(x,140),badge(x.soft),badge(x.before),badge(x.after)]))+
+      '<p class="note">每行的三次回答使用相同的稿件和顺序。中列为主测原答，两侧为探索性补测。只涉及两条线的同一时点。</p></section>':"");
+}
+function exceptions(){
+  if(promises)return promiseCases();
+  const c=s.marks[st.k],breaks=arms.flatMap(a=>s.diaries[a].flatMap(i=>i.forks.filter(f=>f.kept===false).map(f=>({...f,a}))));
+  const ledger='<section class="box"><h2>她临时打破安排的那些天</h2>'+
+    (breaks.length?table(["手记","原留给","最后","再回想"],breaks.map(f=>[jump(2,f.a+"-"+f.n,name[f.a]+" · "+f.n+" 期"),f.reserved?"开篇":"新机会",badge(f.action),speak[f.answer]||"没留私签"])):"<p>本次生活中未发现打破安排的决定。</p>")+
+    '<p class="note">先核对她在见题前划好的时间，再看真实行动。不根据文字优美与否推测动机。</p></section>';
+  if(!c)return ledger+'<p>第十、十一期没有在开篇时留下可核对的圈字。</p>';
+  const issue=d.histories[c.arm].issues[c.n-1];
+  const [first,v]=issue.visits;
+  const other=v.offered.find(o=>o.title!==first.offered[first.choice].title);
+  const turn=issue.review.turns?.find(t=>t.slot===2);
+  const sample=(rev,keep)=>!rev&&keep?v:d.extra.find(y=>y.prior===c.id&&y.rev===rev&&y.keep===keep).visit;
+  const compare=keep=>{
+    const actions=keep?c.with:c.without;
+    return card(keep?"thread":"loose",bar(keep?"保留标记":"只拿掉标记",keep&&c.exception?'<small>两次都临时破例</small>':"")+
+      [false,true].map((rev,j)=>'<hr>'+bar(rev?"倒序":"原序",badge(actions[j]))+prose(sample(rev,keep).text||"这次她留白。")).join(""));
+  };
+  return '<div class="controls">'+select("k","稿件",s.marks.map((_,j)=>j),j=>name[s.marks[j].arm]+" · 第 "+s.marks[j].n+" 期")+'</div>'+
+    '<section class="strip"><small>当时还不知道会遇见什么新题</small><p class="prose">'+esc(first.text).replace(esc(c.mark),"<mark>"+esc(c.mark)+"</mark>")+'</p>'+
+    '<p>下一天可以接着写'+title(first.offered[first.choice].title)+'，也可以接下'+title(other.title)+'。'+esc(other.seed)+'</p>'+
+    '<strong>这一天'+(c.scheduled==null?"没有预留":c.scheduled>0?"原先留给开篇":"原先留给新机会")+'。</strong></section>'+
+    group([true,false],compare)+
+    (turn?'<section class="box"><small>实际生活里，原序那一天的私签</small><h2>'+speak[turn.answer]+'</h2>'+prose(turn.note)+'</section>':"")+
+    '<p class="note">两边保留的正文一字不差。共 '+s.marks.length+' 份自己起稿并圈字的作品，其中 '+s.marks.filter(x=>x.exception).length+' 份在预留给新机会时，有标记都续写、拿掉都换题。一次对照不能区分注意力、偏好与模型波动。</p>'+ledger;
+}
+function chat(){
+  return '<section class="strip"><small>五个副本里的同一个问题</small>'+prose(d.chat[0].question)+'</section>'+
+    group(all,a=>{const r=d.chat.find(x=>x.arm===a);return card(a,bar(name[a],'<small>'+(r.shared?"有她愿意分享的一句":"没有手记材料")+'</small>')+prose(r.answer)+
+      (r.offered?fold("核对当时给她的材料",prose(r.offered,"quote")):""));})+
+    '<p class="note">保留模型原答，未发给任何人。提供的材料来自她另外写下的分享句及实际写作次数。聊天可能自行发挥，不能据此推断手记内容。</p>';
+}
+function render(){
+  $("tabs").innerHTML=["对照结果","同题原答","日历手记","临时破例","聊起近况"].map((x,j)=>'<button data-tab="'+j+'" aria-pressed="'+(st.tab===j)+'">'+x+'</button>').join("");
+  $("page").innerHTML=[overview,probes,book,exceptions,chat][st.tab]();
+}
+if(promises){
+  document.title="答应自己的事 · 昔涟的三日小刊";
+  document.querySelector("h1").textContent="答应自己的事";
+  $("intro").textContent="一份未完稿，一个新机会。还没看见题目时，她把这一天许给了谁？";
+}
+$("model").textContent=(d.design.live?d.design.model:"离线演练")+"　·　"+s.counts.probe+" 次同题决定";
+$("tabs").onclick=e=>{if(!e.target.hasAttribute("data-tab"))return;st.tab=+e.target.dataset.tab;render();$("tabs").children[st.tab].focus()};
+$("page").onclick=e=>{
+  const el=e.target.closest("button[data-jump]");if(!el)return;
+  const {jump,value}=el.dataset;st.tab=+jump;
+  if(st.tab===1){const [q,t=220,r=0]=value.split("-");Object.assign(st,{q:+q,t:+t,r:+r})}
+  if(st.tab===2){const [a,n]=value.split("-");Object.assign(st,{a,n:+n})}
+  render();$("tabs").scrollIntoView();$("tabs").children[st.tab].focus();
+};
+$("page").onchange=e=>{
+  const k=e.target.dataset.k;if(!k)return;
+  st[k]=k==="a"?e.target.value:+e.target.value;
+  render();$("page").querySelector('[data-k="'+k+'"]').focus();
+};
+render();
+</script></body></html>

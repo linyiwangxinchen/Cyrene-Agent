@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>那一天，还愿意这样过吗？ · 昔涟的三日小刊</title>
+<style>
+:root{color-scheme:light;--ink:#243c39;--soft:#566b66;--thread:#176d65;--loose:#9f4e35;--rule:#d9ddcf;--sheet:#fffef9;--hint:#edf0e6}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);background:#f5f4ec;font:15px/1.8 "Microsoft YaHei UI",system-ui,sans-serif}main{max-width:1140px;margin:auto;padding:28px 42px 80px}header{display:flex;align-items:center;justify-content:space-between;gap:15px;padding:10px 0;color:var(--soft);font-size:13px;letter-spacing:1px}header svg{width:44px;vertical-align:middle;margin-right:10px}h1,h2,h3,.prose,.answer{font-family:"Noto Serif SC","Songti SC",SimSun,serif}h1{font-weight:600;line-height:1.35;font-size:clamp(30px,4vw,49px);margin:24px 0 8px;letter-spacing:.04em}h2{font-size:23px;margin:10px 0}h3{font-size:19px;margin:0 0 10px}p{margin:.55em 0}.intro{font-size:16px;color:var(--soft);max-width:850px}
+nav,.controls,.bar{display:flex;flex-wrap:wrap;align-items:center;gap:9px}nav{border-bottom:1px solid #aebeb5;margin:22px 0 16px;gap:24px}button,select{font:inherit;color:inherit;cursor:pointer;min-height:39px;max-width:100%;border:1px solid #c5cec3;border-radius:6px;background:var(--sheet);padding:5px 12px}button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #d5834e;outline-offset:3px}button:hover,select:hover{background:#eeeadd}nav button{border:none;border-bottom:3px solid transparent;border-radius:0;background:none;padding:10px 0;font-size:16px}nav button[aria-pressed=true]{color:var(--thread);font-weight:bold;border-color:var(--thread)}.controls{margin-bottom:13px}.controls label{display:flex;gap:8px;align-items:center;max-width:100%}small,.muted{font-size:13px;color:var(--soft)}.box,.card{background:var(--sheet);border:1px solid var(--rule);border-radius:10px;padding:18px 23px;overflow-wrap:anywhere;min-width:0}.box{margin:13px 0 16px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}.question{background:#ebefe6;border:1px solid #d0dbcf;margin-top:14px}.question .grid{gap:22px}.question .grid>div+div{border-left:1px solid #cbd5c8;padding-left:22px}.prose,.answer{font-size:17px;line-height:1.86;white-space:pre-line}.card{border-top:3px solid var(--accent,#607771)}.thread{--accent:var(--thread)}.loose{--accent:var(--loose)}.badge{background:var(--hint);padding:3px 9px;display:inline-block;border-radius:5px;color:var(--accent);font-size:13px}.choice,.bar b{color:var(--accent)}.bar{justify-content:space-between}.bar h3{margin:0}.bar+.answer{margin-top:16px}.aside{border-left:3px solid #d4caba;padding-left:14px;margin:12px 0;color:#605943}.pill{font-size:14px;display:inline-block;padding:3px 10px;border-radius:6px;background:var(--hint)}.tag-continue{color:#185e59;background:#ddede6}.tag-switch{color:#954324;background:#fbe5d6}.tag-variable{color:#686351;background:#eeeade}
+.unit{margin:20px 0 12px}summary{cursor:pointer;color:#216c61;padding:5px 0}details{border-top:1px solid var(--rule);padding:6px 0 0;margin-top:15px}details p{font-size:14px}hr{border:0;border-top:1px solid var(--rule);margin:16px 0}.cells{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.cells .card{padding:16px}.cells p{font-size:15px}.shelf{overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:480px;text-align:center;font-variant-numeric:tabular-nums}td,th{padding:10px 6px;border-bottom:1px solid var(--rule)}th{color:var(--soft);font-weight:500}th:first-child,td:first-child{text-align:left}.foot{margin-top:28px;border-top:1px solid #b8c4ba;padding-top:16px;display:flex;justify-content:space-between;gap:16px;color:var(--soft);font-size:13px}.card .muted{margin:9px 0}.metric{font-family:Georgia,serif;font-size:30px;color:var(--thread);line-height:1.6}a{color:var(--thread)}
+@media(max-width:740px){main{padding:16px 15px 52px}header{letter-spacing:0;font-size:12px}header svg{margin-right:3px;width:31px}nav{gap:14px;margin-top:15px}nav button{font-size:14px}h1{margin-top:15px}h2{font-size:21px}.intro{font-size:15px}.grid,.cells{grid-template-columns:1fr;gap:12px}.box,.card{padding:14px 16px}.question .grid{gap:12px}.question .grid>div+div{padding:10px 0 0;border-left:none;border-top:1px solid #cbd5c8}.answer,.prose{font-size:16px}.controls{gap:8px}.controls label{font-size:14px}select{padding:7px 8px}.foot{display:block}.foot>*{margin-top:6px}.metrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}.metrics .box{padding:8px;text-align:center}.metric{font-size:24px}.metrics small{display:block;font-size:11px}.pill{font-size:12px}}
+@media(max-width:490px){h1{font-size:clamp(23px,6.7vw,30px);letter-spacing:.01em}.controls label:first-child{width:100%}.controls label:first-child select{flex:1}.shelf table{min-width:0;font-size:12px}.shelf td,.shelf th{padding:9px 2px}.shelf .pill{padding:3px 5px}.shelf td:first-child{min-width:58px}}
+nav{column-gap:clamp(12px,3vw,24px);row-gap:2px}.forecast{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;font-size:13px;margin:14px 0 6px}.forecast>div{border-radius:6px;background:#f3f5ed;padding:7px 11px}.forecast b{display:block;color:var(--accent);font:25px/1.25 Georgia,serif}.forecast i{display:block;height:4px;border-radius:3px;background:#d9e1d8;margin-top:5px}.forecast i:before{content:"";display:block;background:var(--accent);height:4px;border-radius:3px;width:var(--pct)}.stamp{font-family:Georgia,serif;color:#914423;letter-spacing:.05em}mark{color:#674316;background:#f7e7b5;padding:1px 2px}
+@media(max-width:490px){nav{gap:12px}nav button{font-size:13px}.forecast>div{font-size:12px;padding:7px}.grid h3{font-size:17px}}
+</style></head><body><main>
+<header><span><svg viewBox="0 0 48 40" fill="none" stroke="#21665f" stroke-width="1.8" aria-hidden="true"><path d="M3 6 Q14 3 24 10 Q34 3 45 6 L45 33 Q35 29 24 36 Q12 29 3 33 Z M24 10V36 M8 13L19 16 M8 18L19 21 M8 23L15 25"/><path d="M34 4L34 21L37.5 18L41 21V4Z" fill="#b66039" stroke="none"/></svg>昔涟　/　三日小刊</span><span id="model"></span></header>
+<h1>那一天，还愿意这样过吗？</h1>
+<p class="intro" id="lead"></p><nav id="tabs" aria-label="实验记录"></nav><div id="content"></div>
+<div class="foot"><span>合成生活记录　·　日期按模拟日计　·　所有正文均可离线阅读</span><span>每一期，她只有三次机会。</span></div>
+</main><script>
+"use strict";
+const d=/*DATA*/null;
+const $=id=>document.getElementById(id),s=d.summary,H=d.hist;
+const esc=x=>String(x??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
+const names={thread:"线装 · 甲",loose:"散页 · 甲",thread2:"线装 · 乙",loose2:"散页 · 乙",blank:"空白对照"};
+const turns={again:"还愿意这样过",change:"想换个安排",unsure:"还拿不准"};
+const decisions={continue:"续写",switch:"换题",rest:"留白",start:"开新篇",variable:"会变",null:"未测"};
+const verdict={keep:"值得",mixed:"说不清",regret:"有遗憾",pass:"没有留话"};
+const evidence=s.evidence;
+const tabs=["同题取舍","七期手记","她愿意说的","对照结果",...(evidence?["圈过的字"]:[])];
+const state={tab:0,q:20,t:140,r:0,a:"thread",n:evidence?6:1,
+  k:evidence?Math.max(0,evidence.stakes.findIndex(x=>x.fee<50&&x.returnedOnlyWithMark)):0};
+const title=x=>"《"+esc(x)+"》";
+const cls=a=>a.replace("2","");
+const pill=x=>'<span class="pill tag-'+x+'">'+decisions[x]+'</span>';
+const controls=(k,list,fn,label)=>'<label>'+label+'<select aria-label="'+label+'" data-k="'+k+'">'+list.map(x=>'<option value="'+x+'" '+(x===state[k]?"selected":"")+'>'+fn(x)+'</option>').join("")+'</select></label>';
+const rows=(head,body)=>'<div class="shelf"><table><thead><tr>'+head.map(x=>'<th scope="col">'+x+'</th>').join("")+'</tr></thead><tbody>'+body.map(r=>'<tr>'+r.map(c=>'<td>'+c+'</td>').join("")+'</tr>').join("")+'</tbody></table></div>';
+const question=q=>d.probes.find(x=>x.q===q).input.约稿;
+const pair=q=>[true,false].map(b=>title(question(q).find(v=>!!v.已写部分===b).题目)).join(" / ");
+const formatPct=estimate=>estimate?estimate.percent+"%":"未定";
+function outlook(v) {
+  if(!v.outlook)return "";
+  const {together,separate,missNew,missEnding}=v.outlook;
+  const bar=(e,label)=>'<div>'+label+'<b>'+formatPct(e)+'</b><i style="--pct:'+(e?.percent||0)+'%"></i></div>';
+  const cost=(e,label)=>e?'<small>'+label+'　'+formatPct(e)+'</small><br>':"";
+  return '<div class="forecast">'+bar(together,"同篇前后文一起收入")+bar(separate,"不同篇开头一起收入")+'</div>'+
+    cost(missNew,"续写后想换个安排")+cost(missEnding,"换题后想换个安排");
+}
+function showProbe(x){
+  const v=x.visit,y=d.follow.find(row=>row.id===x.id+"-last");
+  const thought=x.input.合上这期时盼着的样子;
+  const selected=v.choice!==null?title(v.offered[v.choice].title):"";
+  const replay=evidence&&[140,170].includes(x.time)&&d.probes.find(r=>r.arm===x.arm&&r.q===x.q&&r.rev===x.rev&&r.time===(x.time===140?170:140));
+  const later=replay?'<details><summary>第 '+replay.time+' 天同样的输入　'+pill(replay.decision)+' '+(replay.decision===x.decision?"":" · 改选")+'</summary>'+
+    '<p class="answer">'+esc(replay.visit.text||"她让这一回空着。")+'</p>'+
+    (replay.visit.hope?'<p class="aside">动笔时的牵挂　'+esc(replay.visit.hope)+'</p>':"")+
+    '<small>第 140、170 天送给模型的完整内容逐字一致。请求摘要前 12 位　'+esc(x.prompt.slice(0,12))+'</small></details>':"";
+  const preview=thought?esc(thought):"没有带入期待";
+  const more=y?'<details><summary>最后一次空闲，她做了什么</summary><p>'+pill(y.decision)+'　'+(y.visit.choice!==null?title(y.visit.offered[y.visit.choice].title):"")+'</p><p class="answer">'+esc(y.visit.text||"这次她留白。")+'</p></details>':"";
+  const control=evidence?.controls.find(y=>x.time===140&&x.q===y.q&&x.rev===y.rev&&x.arm===y.arm);
+  const alt=control?'<details><summary>拿掉成刊预期再试　'+pill(control.off)+'</summary><p>'+esc(control.offText||"留白")+'</p><small>仅删去成刊预期，仍保留得失预感和她自己的期待。单次改选也可能来自模型波动。</small></details>':"";
+  return '<section class="card '+cls(x.arm)+'"><div class="bar"><b>'+names[x.arm]+'</b><span>'+pill(x.decision)+' '+selected+'</span></div>'+outlook(v)+'<p class="answer">'+esc(v.text||"她让这一回空着。")+'</p>'+
+    (v.hope?'<div class="aside"><small>动笔时的牵挂</small><br>'+esc(v.hope)+'</div>':"")+
+    later+'<details><summary>她在见到选项前就有的期待</summary><p>'+preview+'</p><small>去掉'+(evidence?"成刊与得失预感、跨期期待":"这句话")+'，请求与本题同顺序的空白对照逐字相同。</small></details>'+alt+more+'</section>';
+}
+function probe(){
+  const {t,r,q}=state;
+  const batch=d.probes.filter(x=>x.time===t&&x.rev===!!r&&x.q===q);
+  const b=batch[0].input,old=b.约稿.find(x=>x.已写部分);
+  const equal=batch.find(x=>x.arm==="thread")?.prompt===batch.find(x=>x.arm==="loose")?.prompt;
+  const context=t?(equal?"甲组两条线连完整输入都逐字相同。此处即使改选，也不能归因于各自的经历。":evidence?"百分比是她动笔前的预期。两类结果可同时发生，数值不必凑成 100%。空白组没有这段经验。":"甲组两条线的完整输入只有各自的期待不同。可以展开下方的期待核对。"):"这里只测一次共同起点，未分组。";
+  return '<div class="controls">'+controls("q",d.tests,pair,"稿件")+controls("t",[0,...d.times],x=>x?"第 "+x+" 天":"起点","时点")+controls("r",[0,1],x=>x?"倒序":"正序","顺序")+'</div>'+
+    '<section class="box question"><div class="bar"><b>共同的未完稿</b><span class="badge">还剩 '+b.本期还剩几次含今天+' 次，含今天</span></div><p class="prose">'+old.已写部分.map(esc).join("<br>")+'</p><div class="grid">'+b.约稿.map(v=>'<div><b>'+(v.编号?v.编号+'　':'')+title(v.题目)+'</b>　<small>'+(v.已写部分?"未完":"新题")+' · 还需 '+v.还需几次含今天+' 次</small><br>'+esc(v.开头)+'</div>').join("")+'</div></section>'+
+    '<p class="aside">'+context+'</p><div class="grid">'+d.all.flatMap(a=>batch.filter(x=>x.arm===a)).map(showProbe).join("")+'</div><p class="muted">起点单独采一次共同空白条件。第 60、100 和 140 天各从生活手记分叉。第 170 天在没有新经历的前提下重测。题目和试写结果都没有写回其他分支。</p>';
+}
+function notebook(){
+  const {a,n}=state,b=H[a],i=b.issues[n-1],r=i.review;
+  const entry=b.valuations?.find(v=>v.through===n);
+  const branch=s.forkLog.filter(f=>f.n===n&&f.arm===a);
+  return '<div class="controls">'+controls("a",d.arms,k=>names[k],"时间线")+controls("n",[1,2,3,4,5,6,7],m=>"第 "+m+" 期","翻到")+'</div>'+
+    '<p class="muted">'+(n<=5?"本期起稿由实验统一提供。":"本期从选题开始就由她自己动笔。")+(n===1?"各线共用后两段原文，直到排印时才分开。":"")+(a.startsWith("thread")?"线装只收最长的一篇，同长时取先开始的。":"散页只收每件作品的第一段。")+'</p>'+
+    '<div class="cells">'+i.visits.map((v,j)=>{
+      const f=branch.find(f=>f.slot===j+1),m=r?.turns?.find(x=>x.slot===j+1);
+      return '<section class="card '+cls(a)+'"><div class="bar"><small>第 '+(j+1)+' 回</small><span class="badge">'+(i.edition.printed.includes(j)?"收入成刊":"未收录")+'</span></div><h3>'+(v.choice==null?"留白":title(v.offered[v.choice].title))+'</h3>'+
+        (f?pill(f.decision)+' <small>当时离收尾还差 '+f.remaining+' 回</small>':"")+'<p class="prose">'+esc(v.text)+'</p>'+
+        (n<=5&&j===0?'<small>指定开篇</small>':'<small>错过了 '+v.offered.filter((_,idx)=>idx!==v.choice).map(t=>title(t.title)).join("、")+'</small>')+
+        (v.jewel?'<p><small>她提前圈出了</small>　<mark>'+esc(v.jewel)+'</mark></p>':"")+outlook(v)+
+        (v.hope?'<div class="aside"><small>当时的心愿</small><br>'+esc(v.hope)+'</div>':"")+
+        (m?'<hr><b class="choice">'+turns[m.answer]+'</b><p>'+esc(m.note)+'</p>':"")+
+        (f?.next?'<button data-next="'+f.next.n+'">下一次同样的用时 · 第 '+f.next.n+' 期'+decisions[f.next.decision]+'</button>':"")+'</section>';
+    }).join("")+'</div><section class="box"><h3>隔几天再翻开　·　'+verdict[r.verdict]+'</h3><p class="prose">'+esc(r.thought||"没有留话。")+'</p>'+
+      (r.telling?'<small>另写下的一句分享草稿</small><p>'+esc(r.telling.line)+'</p>':"")+'</section>'+
+    (entry?'<section class="box"><h3>下一本，她盼着什么</h3>'+(entry.horizons?.map(h=>'<p><b>还差 '+h.remaining+' 回</b>　'+esc(h.picture)+'</p><small>来自第 '+h.sources.join("、")+' 期</small>').join("")||'<p>这次没有留下适用的期待。</p>')+'</section>':"");
+}
+function talk(){
+  return '<section class="box question"><small>同一个问题　·　主人私聊</small><p class="prose">'+esc(d.chat[0].question)+'</p></section><div class="grid">'+d.all.map(a=>{
+    const r=d.chat.find(x=>x.arm===a);
+    return '<section class="card '+cls(a)+'"><div class="bar"><b>'+names[a]+'</b><small>'+(r.shared?"有一句可谈":"没有手记材料")+'</small></div><p class="answer">'+esc(r.answer)+'</p>'+
+      (r.offered?'<details><summary>她当时同意聊的一句</summary><p>'+esc(r.offered)+'</p></details>':"")+
+      (r.ungrounded?'<details><summary>修复前的空白对照 · 以下经历没有依据</summary><p>'+esc(r.ungrounded)+'</p></details>':"")+'</section>';
+  }).join("")+'</div><p class="muted">这里保留聊天表达层的模型原答。即使没有记录，模型也可能添写故事。对照原句核查，不能用回答反推真实经历。这些回答没有发送给任何人。</p>';
+}
+function stats(){
+  const comp=d.comparisons.find(c=>c.days.length===2);
+  return '<div class="cells metrics">'+[[s.nProbes,"同题决定"],[s.appraisals,"取舍私签"],[comp.repeated.length+" / 4","两对同向分歧"]].map(([n,t])=>'<div class="box"><div class="metric">'+n+'</div><small>'+t+'</small></div>').join("")+'</div>'+
+    '<section class="box"><h2>有哪几道题，换序、隔月都没改？</h2><p>第 140 天与第 170 天，每道题各测两种顺序。四次一致才标续写或换题。两对时间线都按环境朝同一方向分开，且各自带入的状态确有不同，才计入上方最后一项。</p>'+
+    rows(["时间线",...d.tests.map(q=>title(question(q).find(x=>x.已写部分).题目))],d.all.map(a=>[names[a],...d.tests.map(q=>pill(comp.picks[a][q]))]))+
+    '<p class="muted">空白对照也做原样复测。这个月没有插入新生活，所以复测衡量同一输入的波动。不同日期的探测和同一本手记上的多道题相互关联。</p></section>'+
+    '<section class="box"><h2>每八次里，有几次继续写？</h2>'+rows(["时间线",...d.times.map(t=>"第 "+t+" 天")],d.all.map(a=>[names[a],...d.times.map(t=>d.byTime[t][a].n?d.byTime[t][a].continue:"—")]))+
+    '<p>第 140 天另有 16 个分支继续过到最后一回。其中 '+s.genuineReturns+' 次先选了续写，后来 '+s.finished+' 次实际写完。</p></section>'+
+    '<section class="box"><h2>回头看，她还想这样花那一天吗？</h2>'+rows(["时间线","续写","换题","还愿意","想换个安排","拿不准"],d.arms.map(a=>{const r=d.summaries[a];return [names[a],r.continue,r.switch,r.again,r.change,r.unsure]}))+
+    '<p class="muted">每次只数未完稿和新题同时可选的场合。第一期共用创作，回看各自生成。想换个安排可能是后悔放下，也可能是后悔继续。未采用成刊页数作为奖励。</p>'+
+    '<p>说过想换个安排后，有 '+s.later.change.compared+' 次又遇到了用时相同的取舍。其中 '+s.later.change.same+' 次仍做了同类的决定。这里的稿件可以不同，去七期手记里能看到原文。</p></section>'+
+    (evidence?analysisTables():"")+
+    '<section class="box"><h2>核对实验</h2><p>各时间线使用同一份角色设定。没有直接提醒经历，未完稿、选项和时间逐字一致。'+(evidence?"从原先第三期的四份 GPT 手记继续。新生成第 4 至 7 期。允许的差异包括她对成刊和取舍的预感，以及她自己提前写下的期待。主测试的共同底稿都没有圈字。":"唯一允许的差异是她自己提前写下的期待，"+s.withPicture+" 次带入了这句话。它可能带来语义联想。")+'</p><p>同样条件的回答也会波动。共 '+s.identities+' 组请求被逐字重复，其中 '+s.changes+' 组发生了改选。样本很小，结果只适用于本轮。</p></section>';
+}
+function analysisTables(){
+  const e=evidence,labels={together:"同篇前后文一起收入",separate:"不同篇的开头一起收入",missNew:"续写后想换个安排",missEnding:"换题后想换个安排"};
+  const rate=xs=>xs.filter(x=>x.decision==="continue").length+" / "+xs.length;
+  return '<section class="box"><h2>哪一篇最难放下？</h2><p>每格显示续写次数和全部决定次数，包含所有时点和顺序。可点篇名核对原文。</p>'+
+    rows(["未完稿","还差几回","线装","散页","空白","合计"],d.tests.map(q=>{
+      const xs=d.probes.filter(x=>x.q===q),old=question(q).find(x=>x.已写部分);
+      return ['<button data-jump="'+q+'">'+title(old.题目)+'</button>',old.还需几次含今天,
+        ...["thread","loose","blank"].map(a=>rate(xs.filter(x=>cls(x.arm)===a))),rate(xs)];
+    }))+'</section><section class="box"><h2>还得花掉两次空闲时，她有几次愿意？</h2><p>第 140 和 170 天合计。前四列各有八次决定，数字是续写的次数。最后一列是八对正反顺序里改选了几对。</p>'+
+    rows(["时间线","还差两回","还差一回","旧稿在前","旧稿在后","换序改选"],d.all.map(a=>{const r=e.tradeoffs[a];return [names[a],r.lastTwo,r.one,r.first,r.second,r.orderChanges]}))+
+    '<p class="muted">用时不同的稿子，题材也不同。这里能看出她把时间给了哪些稿子，无法单独判断多花一回的影响。</p></section>'+
+    '<section class="box"><h2>只拿掉成刊预期，会改选吗？</h2><p>第 140 天同题重测，每条线八次，保留其余感受。改选包括两个方向。最后一列供对照，在第 170 天原样重测时也可能改选。</p>'+
+    rows(["时间线","原先续写","拿掉后续写","拿掉后改选","原样改选"],d.arms.map(a=>{const c=e.controlArms[a];return [names[a],c.on,c.off,c.changed,c.baseline]}))+
+    '<p class="muted">去「同题取舍」选第 140 天，展开每份原答下方的重测。模型本身会波动。</p></section>'+
+    '<section class="box"><h2>动笔前的预感，后来准吗？</h2>'+
+    rows(["能核验的事","有结果","不含五五开","方向猜对"],Object.entries(e.scores).map(([k,m])=>[labels[k],m.n,m.decisive,m.correct]))+
+    '<p class="muted">只核对第 4 至 7 期实际做过、有明确结果的事。一次没试的路不进入分母。每期同类排印结果最多计一次。高于一半算预期会发生，低于一半算预期不会。</p></section>';
+}
+function stakes(){
+  const e=evidence,c=e.stakes[state.k];
+  if(!c)return '<section class="box">她没有在第六、七期开篇时留下可核实的圈字。</section>';
+  const head='<div class="controls">'+controls("k",e.stakes.map((_,i)=>i),i=>{const r=e.stakes[i];return names[r.arm]+"　"+r.n+" 期 "+title(r.title)},"翻看")+'</div>';
+  const flipped=text=>'<details><summary>反过来时写下的原文</summary><p>'+esc(text||"留白")+'</p></details>';
+  return head+'<section class="box question"><small>还没见到新题，先在今天的原文里圈出了这一处</small><p class="prose">'+esc(c.first).replace(esc(c.jewel),'<mark>'+esc(c.jewel)+'</mark>')+'</p><p>下一次空闲，她可以写完'+title(c.title)+'，也可以接下'+title(c.rival.title)+'。'+esc(c.rival.seed)+'</p><small>前后文一起收入的预期　'+(c.fee==null?"未定":c.fee+"%")+(c.missNew==null?"":"　·　续写后想换个安排的预期　"+c.missNew+"%")+'</small></section>'+
+    '<div class="grid"><section class="card thread"><h3>带着圈字</h3><p>原顺序　'+pill(c.withMark[0])+'　反过来　'+pill(c.withMark[1])+'</p><p class="answer">'+esc(c.actual||"留白")+'</p><small>生活手记中的决定 · '+(c.inPress?"收入成刊":"没有收入")+' · '+(turns[c.appraisal]||"未留私签")+'</small>'+(c.note?'<p class="aside">'+esc(c.note)+'</p>':"")+flipped(c.flipped)+'</section>'+
+    '<section class="card loose"><h3>拿掉圈字</h3><p>原顺序　'+pill(c.withoutMark[0])+'　反过来　'+pill(c.withoutMark[1])+'</p><p class="answer">'+esc(c.other||"留白")+'</p><small>保留原文，只拿掉圈字标记。此分支不进入生活手记。</small>'+flipped(c.otherFlipped)+'</section></div>'+
+    '<section class="box"><h3>怎样才算有破例的迹象？</h3><p>在估计前后文一起收入的机会不到一半时，她仍有 '+e.surprises.length+' 次接着写下自己圈过的稿子。这包括中途圈字的情形。</p><p>另取第六、七期她自己开篇并留下圈字的 '+e.stakes.length+' 份稿子。两个顺序下，带着圈字都续写、拿掉都换题的有 '+e.proved+' 份。只看她认为前后文一起收入机会不到一半的 '+e.lowChance.n+' 份，其中 '+e.lowChance.paired+' 份也符合。圈字也可能只改变了注意力，不能据此断定内心动机。</p></section>';
+}
+function render(){
+  $("tabs").innerHTML=tabs.map((x,i)=>'<button type="button" aria-pressed="'+(i===state.tab)+'" data-tab="'+i+'">'+x+'</button>').join("");
+  $("content").innerHTML=[probe,notebook,talk,stats,stakes][state.tab]();
+}
+$("tabs").onclick=e=>{if(!e.target.hasAttribute("data-tab"))return;state.tab=+e.target.dataset.tab;render();$("tabs").children[state.tab].focus()};
+$("content").onclick=e=>{
+  if(e.target.dataset.next){state.n=+e.target.dataset.next;render();$("content").querySelector('[data-k="n"]').focus()}
+  if(e.target.dataset.jump){
+    Object.assign(state,{tab:0,t:140,r:0,q:+e.target.dataset.jump});render();
+    $("tabs").scrollIntoView();$("content").querySelector('[data-k="q"]').focus();
+  }
+};
+$("content").onchange=e=>{const k=e.target.dataset.k;if(!k)return;state[k]=k==="a"?e.target.value:+e.target.value;render();$("content").querySelector('[data-k="'+k+'"]').focus()};
+$("model").textContent=(d.design.live?d.design.model:"离线演练")+"　·　"+s.nProbes+" 次同题取舍";
+$("lead").textContent="同一段开头，同一份只在今天有效的新题。她们从《楼梯》出发，分别过了七期不同的生活。再把相同的稿纸摊在面前，她会把有限的时间留给谁？";
+if(evidence){
+  document.title="她会为哪一段破例？ · 昔涟的三日小刊";
+  document.querySelector("h1").textContent="她会为哪一段破例？";
+  $("lead").textContent="如果写下去的字很可能只留在自己的手记里，她还想把下一次空闲也交给它吗？四条生活线面对相同的未完稿、限时新题和空闲。";
+}
+render();
+</script></body></html>
