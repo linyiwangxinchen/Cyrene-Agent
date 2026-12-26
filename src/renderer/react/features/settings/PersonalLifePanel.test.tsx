@@ -48,6 +48,44 @@ afterEach(async()=>{
   document.body.innerHTML="";vi.restoreAllMocks();vi.unstubAllGlobals();
 });
 
+it("jumps to the evidence edition even in the current work, and pauses learning without removing the notebook",async()=>{
+  get.mockImplementation(async open=>open?{...view,works:[work],readings:[],
+    tendencies:view.policy.learnFromChoices===false?undefined:[{kind:"speech",support:4,contrary:1,
+      latest:work.createdAt,examples:[{workId:work.id,editionId:"a"}]}]}:{...view});
+  change.mockImplementation(async()=>{
+    view={...view,policy:{...view.policy,learnFromChoices:false}};
+    return {view};
+  });
+  await show();
+  expect(panel.textContent).not.toContain("用引语收尾");
+  await click("查看手记与材料");
+  expect(panel.textContent).toContain("用引语收尾");
+  expect(panel.textContent).toContain("改过的版本。");
+  await click("日落以前 · 第 1 版");
+  expect(panel.textContent).toContain("原稿写在这里。");
+  await fill("还没写完");
+  await click(byName("下一版"));
+  await click("日落以前 · 第 1 版");
+  expect(panel.querySelector("textarea")?.value).toBe("还没写完");
+  await click(byName("从自主选择中积累偏好"));
+  expect(change).toHaveBeenCalledWith({type:"configure",revision:12,patch:{learnFromChoices:false}});
+  expect(panel.textContent).not.toContain("用引语收尾");
+  expect(panel.textContent).toContain("原稿写在这里。");
+});
+
+it("keeps the private question behind the notebook and opens its exact source",async()=>{
+  get.mockImplementation(async open=>open?{...view,works:[work],readings:[],
+    inquiry:{at:work.createdAt,question:"有人会记得这条路上有多少个台阶吗？",from:[{workId:work.id,editionId:"a"}]}}:{...view});
+  await show();
+  expect(panel.textContent).not.toContain("多少个台阶");
+  await click("查看手记与材料");
+  expect(panel.textContent).toContain("多少个台阶");
+  await click("日落以前 · 第 1 版");
+  expect(panel.textContent).toContain("原稿写在这里。");
+  await click("合上手记");
+  expect(panel.textContent).not.toContain("多少个台阶");
+});
+
 it("shows the same flattened paper as the measurement and keeps covered marks out of the image",async()=>{
   work.editions[1]={...work.editions[1],kind:"sketch",creation:{type:"sketch",paper:"#ffffff",
     marks:[["oval",0,0,5,5,"#F59180"],["box",0,0,5,5,"#303050"]]}};
@@ -237,4 +275,84 @@ it("shows the real grid and stops audio on closing the notebook",async()=>{
   expect(stop.mock.calls[1][0]-start.mock.calls[0][0]).toBeCloseTo(2);
   await click("合上手记");
   expect(close).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the pond private while closed and shows the exact earlier state on request",async()=>{
+  const first={id:"g1",at:work.createdAt,aim:"只留给她自己的一圈",intention:"起头的一朵",pond:Array(9).fill(null)};
+  const second={...first,id:"g2",at:work.createdAt+10,intention:"后来的一朵",pond:[{color:"杏",age:0},...Array(8).fill(null)]};
+  get.mockImplementation(async open=>open?{...view,hasGarden:true,works:[],readings:[],
+    garden:{visits:[first,second],outlooks:[],dispositions:[{at:work.createdAt+20,line:"新的理解",from:[]}]}}:{...view,hasGarden:true});
+  await show();
+  expect(panel.textContent).not.toContain(first.aim);
+  await click("查看手记与材料");
+  expect(panel.textContent).toContain(second.intention);
+  expect(panel.textContent).toContain("新的理解");
+  expect(panel.querySelector(".cy-life__pond")?.getAttribute("aria-label")).toContain("1杏余6");
+  await click("上一次");
+  expect(panel.textContent).toContain(first.intention);
+  expect(panel.querySelector(".cy-life__pond")?.getAttribute("aria-label")).toContain("1空");
+  await click("合上手记");
+  expect(panel.textContent).not.toContain(first.aim);
+  await click(byName("潮汐花圃"));
+  expect(change).toHaveBeenCalledWith({revision:12,type:"configure",patch:{tideGarden:false}});
+});
+
+it("opens the private press separately, distinguishes a sunk draft from the printed page, and pauses it",async()=>{
+  const a={title:"月亮",seed:"许多天以后的月亮",cost:2 as const},b={title:"星星",seed:"今天的星星",cost:1 as const};
+  const at=work.createdAt;
+  get.mockImplementation(async open=>open?{...view,hasPress:true,works:[],readings:[],
+    press:{insights:[],valuations:[{at:at+9*86400000,through:4,sources:[],
+        horizons:[{remaining:1,sources:[4],picture:"月亮落在最后一页的杯底。"}]}],issues:[{number:4,
+        calendar:{at:at-2*86400000,through:3,first:1,sources:[1,2],wish:"想留一天看看还会遇到什么。",mode:"promise",occasion:"落下的东西有了归处"},visits:[
+      {at,offered:[a,b],choice:0,start:0,text:"从窗台上掉下来了一枚月亮。",jewel:"一枚月亮"},
+        {at:at+86400000,offered:[a,b],choice:0,start:0,text:"第二天月亮又爬回了窗台。",hope:"希望它见到星星。",exception:"掉下来",
+        spark:{words:"今天的星星",guess:"stay",side:"switch"},trust:{continue:{hits:3,sources:[1,2,3],percent:80}},
+        outlook:{together:{percent:25,hits:0,sources:[1,2]},missNew:{percent:50,hits:1,sources:[1,2]}}},
+      {at:at+172800000,offered:[a,b],choice:null}],edition:{binding:"loose",printed:[0]},
+      review:{at:at+4*86400000,verdict:"keep",turns:[{slot:2,answer:"change",concern:"missed",note:"也想看看星星的那一面。",feeling:"fade"}]}}]}}:
+    {...view,workCount:0,hasPress:true});
+  await show();
+  expect(panel.textContent).not.toContain("月亮又爬回");
+  await click("查看手记与材料");
+  expect(panel.textContent).toContain("收入成刊");
+  expect(panel.textContent).toContain("只留原稿");
+  expect(panel.textContent).toContain("接着写 1 次");
+  expect(panel.textContent).toContain("月亮又爬回");
+  expect(panel.textContent).toContain("希望它见到星星");
+  expect(panel.textContent).toContain("想换个安排");
+  expect(panel.textContent).toContain("动笔前的预感");
+  expect(panel.textContent).toContain("第一眼停在《星星》");
+  expect(panel.textContent).toContain("第一眼与后来");
+  expect(panel.textContent).toContain("还看不出她能否分辨哪一种心动会淡去");
+  expect(panel.textContent).toContain("以为还会惦记。她选了另一篇。隔些天再看，已经淡了");
+  expect(panel.textContent).toContain("那时，她有多信自己的判断");
+  expect(panel.textContent).toContain("80%");
+  expect(panel.textContent).toContain("她圈出了「一枚月亮」");
+    expect(panel.textContent).toContain("她临时改了安排");
+    expect(panel.textContent).toContain("想留一天看看还会遇到什么");
+    expect(panel.textContent).toContain("开篇用了 2 回");
+    expect(panel.textContent).toContain("原来留的时间，后来怎么花了");
+      expect(panel.textContent).toContain("落下的东西有了归处");
+      expect(panel.textContent).toContain("让她破例的是「掉下来」");
+      expect(panel.textContent).toContain("兑现了 0 回");
+    expect(panel.textContent).toContain("0 回照原样过，1 回改了主意");
+    expect(panel.textContent).toContain("1 回她想重新安排");
+  expect(panel.textContent).toContain("这天仍接着写了");
+  expect(panel.textContent).toContain("没有同时读到");
+  expect(panel.textContent).toContain("25%");
+  expect(panel.textContent).toContain("也想看看星星的那一面");
+  expect(panel.textContent).toContain("月亮落在最后一页");
+  await click("合上手记");
+  expect(panel.textContent).not.toContain("月亮又爬回");
+  expect(panel.textContent).not.toContain("想换个安排");
+  expect(panel.textContent).not.toContain("动笔前的预感");
+  expect(panel.textContent).not.toContain("第一眼停在");
+  expect(panel.textContent).not.toContain("第一眼与后来");
+  expect(panel.textContent).not.toContain("那时，她有多信自己的判断");
+    expect(panel.textContent).not.toContain("想留一天看看还会遇到什么");
+    expect(panel.textContent).not.toContain("原来留的时间，后来怎么花了");
+    expect(panel.textContent).not.toContain("落下的东西有了归处");
+  expect(panel.textContent).not.toContain("月亮落在最后一页");
+  await click(byName("三日小刊"));
+  expect(change).toHaveBeenCalledWith({revision:12,type:"configure",patch:{littlePress:false}});
 });

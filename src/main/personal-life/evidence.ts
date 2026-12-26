@@ -4,6 +4,7 @@ import type { RelationshipLogEntry } from "../relationship/relationship-log-core
 import { collectContinuity, type ContinuityRequest } from "../relationship/continuity/view";
 import { declinedSubject, type OpenDesk, type LifeCue } from "./chat";
 import { trustedWork } from "./policy";
+import { phrasing } from "./phrasing";
 import type { LifeStore } from "./store";
 import { CONVERSATION_RECALL_WINDOW, DAY, HOUR, deferral, hardStop, ordinaryLine, problemSolving, quiet, shortPause, type SharedTurn } from "../relationship/continuity/shared";
 import type { DeskData } from "./store";
@@ -157,6 +158,11 @@ export async function authorizedDesk(store:LifeStore, request:ContinuityRequest,
   if(!request.localOnly)await verifyEarlier(data,request.now,authority,entries,valid,room);
   if(!store.isCurrent(data.revision))return;
   const items:LifeCue[]=[];
+  const sourceKeys=new Map<string,Set<string>>();
+  const visible=new Map<string,string>();
+  const parents=new Map<string,string>();
+  const independentText=new Set<string>();
+  const choices=new Map<string,NonNullable<(typeof data.items)[number]["influence"]>>();
   const eligible=(work:{room?:string;sources:string[]})=>!work.room ||
     !request.localOnly && data.policy.includeConversations && work.room===room && trustedWork(work,valid);
   const local=turns.filter(t=>t.conversation===request.conversationId);
@@ -188,6 +194,11 @@ export async function authorizedDesk(store:LifeStore, request:ContinuityRequest,
   for(const w of data.items) {
     if(w.cue.at>request.now || !eligible(w) || refused.has(w.workId) || w.parentId && refused.has(w.parentId) ||
       w.sources.some(key=>key.startsWith("note:") && refused.has(key.slice(5))))continue;
+    if(w.room)sourceKeys.set(w.cue.id,new Set(w.sources));
+    visible.set(w.workId,w.cue.id);
+    if(w.parentId)parents.set(w.cue.id,w.parentId);
+    if(w.independentText && w.cue.self)independentText.add(w.cue.id);
+    if(w.influence && w.cue.self)choices.set(w.cue.id,w.influence);
     items.push(structuredClone(w.cue));
   }
   const margins=storyRecall && !request.localOnly ?
@@ -196,6 +207,26 @@ export async function authorizedDesk(store:LifeStore, request:ContinuityRequest,
     items.some(c=>c.self && c.offer && request.now-c.at>=HOUR && request.now-c.at<2*DAY)
     ? await earlierContactGate(request,entries,authority):undefined;
   if(!store.isCurrent(data.revision))return;
+  const rhythm=!request.localOnly && data.policy.automatic && data.policy.learnFromChoices!==false?
+    phrasing(items,refused.has("tide-garden")?[]:data.rhythm??[],request.now):undefined;
+  const feeling=!request.localOnly && !refused.has("tide-garden") && data.feeling &&
+    data.feeling.at<=request.now && request.now-data.feeling.at<=(data.feeling.lasting?120:90)*DAY?data.feeling.line:undefined;
   return {conversation:request.conversationId,automatic:data.policy.automatic,items:items.sort((a,b)=>b.at-a.at),margins,verifiedEarlierContact,
+    ...(feeling?{feeling}:{}),...(rhythm?{rhythm}:{}),
+    // Only the current authorized pair may be read back. No new journal of the user's words.
+    // Scope and revision are checked once for the whole desk, not via a database open per piece.
+    independentText:id=>independentText.has(id),
+    influenceOf:page=>{
+      const link=choices.get(page);
+      if(!link || !store.isCurrent(data.revision))return;
+      const source=items.find(c=>c.id===link.from && c.self && !!c.creation);
+      return source ? {source,choice:link.choice} : undefined;
+    },
+    originalOf:page=>store.isCurrent(data.revision)?visible.get(parents.get(page)??""):undefined,
+    sourceTurns:page=>{
+      const keys=sourceKeys.get(page);
+      if(!keys || !store.isCurrent(data.revision))return [];
+      return local.filter(t=>t.at>=(data.conversationsFrom??Infinity) && keys.has(proof(t)) && appropriate(t)).slice(-2);
+    },
     current:()=>store.isCurrent(data.revision)};
 }

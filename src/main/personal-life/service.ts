@@ -1,3 +1,5 @@
+import { present } from "./inquiry";
+import { tasteOf } from "./taste";
 import { randomUUID } from "node:crypto";
 import type { LifeDeskCommand, LifeDeskResult, LifeDeskView, LifeInvitation, LifeOutcome } from "../../shared/personal-life";
 import type { ChatMessage } from "../orchestrator/vendors/types";
@@ -11,7 +13,11 @@ export interface LifeHost {
   quietEnough?(): boolean;
   runtime(): LifeRuntime;
   evidence(data: DeskData, now: number): Promise<LifeEvidence>;
+  lessons?():Promise<import("./activity").ReadingPractice[]>;
   soul(): string;
+  /** Optional deterministic environment in isolated simulations. */
+  binding?(): import("../../shared/little-press").Binding;
+  tide?(): import("../../shared/tide-garden").Tide;
   generate(messages: ChatMessage[], signal: AbortSignal, epoch:string): Promise<string>;
   /** This projection carries no draft, topic, quote, conversation or recipient. */
   changed?(event:{ at:number; revision:number; outcome:LifeOutcome }):void;
@@ -57,7 +63,11 @@ export class PersonalLife {
         return true;
       }) ?? this.store.read();
     }
-    return {...inspect(data,runtime,false), readings:data.readings,
+    const tendencies=data.policy.learnFromChoices===false?[]:tasteOf(data.works,runtime.now).weights.map(w=>w.view);
+    const inquiry=present(data,runtime.now)?.inquiry;
+    return {...inspect(data,runtime,false), readings:data.readings,...(inquiry?{inquiry}:{}),...(tendencies.length?{tendencies}:{}),
+      ...(data.press?{press:data.press}:{}),
+      ...(data.garden?{garden:data.garden}:{}),
       works:data.works.filter(w=>(!w.room || !authority.unknown) && trustedWork(w,authority.valid)).sort((a,b)=>b.changedAt-a.changedAt).map(forOwner)};
   }
 
@@ -122,18 +132,22 @@ export class PersonalLife {
       if(cancelled() || !access.current() || !stillAllowed(fresh,runtime,initial.policy,manual)) {
         return {error:"stale",view:await this.view()};
       }
-      const options={...runtime,at:runtime.now,soul:this.host.soul()};
+      const lessons=initial.policy.studyReading && !invitation && initial.steps%5===3?
+        await this.host.lessons?.().catch(()=>[]):undefined;
+      const lesson=lessons?.length?lessons[(initial.offset+Math.floor(initial.steps/5))%lessons.length]:undefined;
+      const options={...runtime,at:runtime.now,soul:this.host.soul(),lesson,manual};
       const plan=invitation===undefined?prepareActivity(initial,access,options):prepareInvitation(initial,access,options,invitation);
       if(!plan)return {error:"missing",view:await this.view()};
       // A new book or a reply to a shared original always needs a new slot. Never
       // pay to obtain an edit that cannot be saved, or recycle somebody else's page.
-      if(initial.works.length>=MAX_WORKS && (!plan.works.length || plan.echo))
+      if(initial.works.length>=MAX_WORKS && !plan.reflection && !plan.perspective && !plan.garden && !plan.press && (!plan.works.length || plan.echo))
         return {error:"capacity",view:await this.view()};
       const reserved=this.store.update(row=>{
         if (row.revision!==initial.revision || inspect(row,fresh,manual).blocked)return false;
         const {day}=localClock(fresh);
         row.attempts=row.attempts.filter(t=>t.day===day || fresh.now-t.at<2*86_400_000).slice(-95);
         row.attempts.push({at:fresh.now,day});
+        if(row.inquiry && fresh.now-row.inquiry.at>=45*86_400_000)delete row.inquiry;
         row.inFlight={at:fresh.now,id};
         row.steps++;
         if(!access.unknown) row.works=row.works.filter(w=>trustedWork(w,access.valid));
@@ -149,13 +163,27 @@ export class PersonalLife {
       if(cancelled())throw new Error("CANCELLED");
       const decision=parseDecision(response,plan);
       const check=plan.room?await this.access(reserved,this.host.runtime().now):access;
+      const lessonCurrent=!plan.lesson || (await this.host.lessons?.().catch(()=>[]))?.some(l=>l.key===plan.lesson?.key);
       const now=this.host.runtime();
-      const permitted=!cancelled() && stillAllowed(now,runtime,reserved.policy,manual) && access.current() && check.current()
+      const permitted=!!lessonCurrent && !cancelled() && stillAllowed(now,runtime,reserved.policy,manual) && access.current() && check.current()
         && (!plan.room || !check.unknown && plan.sources.every(ref=>ref.startsWith("note:") || check.valid.has(ref))
           && plan.works.every(w=>trustedWork(w,check.valid)));
       const saved=this.store.update(row=>{
         if(row.revision!==lease || row.inFlight?.id!==id)return false;
-        if(permitted)outcome=decision?applyDecision(row,plan,decision,now.now):"invalid";
+        if(permitted){
+          outcome=decision?applyDecision(row,plan,decision,now.now,this.host.tide,this.host.binding):"invalid";
+          // A malformed answer should not consume every future visit with the same material.
+            // Close an unreadable reflection without inventing an opinion or
+            // spending a writing slot. The attempt still reports "invalid".
+            if (!decision && plan.press && plan.press.kind!=="write") {
+              applyDecision(row,plan,{kind:"rest"},now.now);
+            }
+          if(plan.garden?.plan.kind==="reflect" && !decision && row.garden)row.garden.passedAt=now.now;
+          if(plan.reflection && !decision){
+            row.ponderedAt=now.now;
+            if(plan.reflection.distill)delete row.inquiry;
+          }
+        }
         if(plan.room && !check.unknown && check.current())row.works=row.works.filter(w=>trustedWork(w,check.valid));
         row.last={at:now.now,outcome};
         delete row.inFlight;

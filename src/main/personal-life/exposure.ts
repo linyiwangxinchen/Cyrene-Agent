@@ -24,6 +24,8 @@ export function protectEarlierPages(page:LifeEdition, title:string|undefined, in
     if(work.editions[0]?.reach==="private")privateText.push(work.title);
     for(const p of work.editions){
       if(p.next)privateText.push(p.next);
+      if(p.question)privateText.push(p.question);
+      if(p.influence)privateText.push(p.influence.reason);
       if(p.method)privateText.push(p.method);
       if(p.by==="owner" || p.reach==="private")privateText.push(p.note);
       if((p.reach==="private" || p.bodyPrivate) && p.creation){
@@ -57,7 +59,8 @@ export function shareableFinding(pages: LifeEdition[],version:number){
   if(c.type!=="pattern" && c.type!=="score" && c.type!=="draw" && c.type!=="sketch")return true;
   const peers=pages.slice(0,version-1).filter(p=>p.creation?.type===c.type);
   const previous=peers.at(-1);
-  if(!previous || previous.reach==="private" || previous.bodyPrivate)return false;
+  if(!previous)return !!subject.prediction && subject.checkedEdition===subject.id;
+  if(previous.reach==="private" || previous.bodyPrivate)return false;
   if(c.type==="sketch")return true;
   const duplicate=peers.find(p=>p.creation && sameResult(c,p.creation));
   return !duplicate || duplicate.reach!=="private" && !duplicate.bodyPrivate;

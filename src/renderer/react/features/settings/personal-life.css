@@ -26,6 +26,10 @@
   color: var(--rb-text-secondary); font-size: 13px;
 }
 .cy-life summary { cursor: pointer; padding-block: 4px; }
+.cy-life__garden-view { display:flex; flex-wrap:wrap; align-items:center; gap:16px; line-height:1.65; }
+.cy-life__garden-view > div { flex:1 1 180px; min-width:0; }
+.cy-life__pond { width:min(100%, 232px); height:auto; margin-inline:auto; display:block; }
+.cy-life__garden p { margin-block:6px; line-height:1.7; }
 .cy-life details[open] > summary { margin-bottom: 12px; }
 .cy-life__time .ant-input-number { width: 100%; }
 .cy-life__notebook, .cy-life__work, .cy-life__notebook > details {
@@ -49,3 +53,9 @@
 .cy-life__swatches i { display:inline-block; width:10px; height:10px; margin-inline-end:5px; border:1px solid var(--rb-border-default); border-radius: 50%; }
 .cy-life .ant-btn { white-space: normal; height: auto; min-height: 30px; }
 .cy-life .ant-btn > span { overflow-wrap: anywhere; }
+.cy-life__folio { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr)); }
+.cy-life__folio section { display:flex; flex-direction:column; gap:8px; padding:14px; border:1px solid var(--rb-border-default); border-radius:12px; line-height:1.7; }
+.cy-life__folio section[data-kept="true"] { background:color-mix(in srgb, #429884 9%, transparent); }
+.cy-life__folio section > div { white-space:pre-wrap; }
+.cy-life__folio section > details { margin-top:auto; font-size:13px; }
+.cy-life__folio p { margin:4px 0; }

@@ -622,3 +622,36 @@ describe("回看、添笔、迁移与撤回",()=>{
     expect(focus.has("海水") && focus.has("月历")).toBe(true);
   });
 });
+
+it("scores only her own predeclared guesses, on actual material and its exact edition",()=>{
+  const d=blankDesk();
+  const draft=commit(d,{...write,text:"鱼  🐟。",guess:{metric:"length",value:4,result:500}});
+  expect(draft.observation?.text).toContain("猜 4，实际 3，差 1");
+  expect(projectDesk(d).items[0].cue.observed?.text).toEqual(draft.observation?.text);
+  const other=commit(d,{...write,work:1,text:"另起一行",guess:{metric:"first",value:1}});
+  expect(other.observation).toBeUndefined();
+  expect(projectDesk(d).items[0].cue.observed).toBeUndefined();
+  const art=commit(d,{action:"pattern",title:"窄带",palette:["#000000","#ffffff"],seed:"11000100",rule:0,
+    note:"试一下",reach:"talk",guess:{metric:"ink",value:5}});
+  expect(art.observation?.text).toContain("猜 5，实际 3，差 2");
+  expect(projectDesk(d).items.find(row=>row.cue.id===art.id)?.cue.observed?.text).toEqual(art.observation?.text);
+  art.bodyPrivate=true;
+  expect(projectDesk(d).items.find(row=>row.cue.id===art.id)?.cue.observed).toBeUndefined();
+});
+
+it("keeps each dated guess beside its own computed count and stops at a withheld attempt",()=>{
+  const d=blankDesk();
+  const draft={action:"pattern",title:"窄带",palette:["#000000","#ffffff"],seed:"11000100",rule:0,note:"再试一遍",reach:"talk"};
+  for(const value of [9,4,3]){
+    // A random blank desk may offer this same pattern as an encounter.
+    // Exercise an actual revision instead of overriding that plan's visible works.
+    const p=seek(d,p=>!p.encounter && p.works.length===d.works.length);
+    commit(d,{...draft,...(d.works.length?{work:1}:{}),guess:{metric:"ink",value}},p);
+  }
+  const page=()=>projectDesk(d).items[0].cue;
+  expect(page().trials?.map(t=>[t.guess,t.result])).toEqual([[9,3],[4,3],[3,3]]);
+  expect(describeLifePage(page(),now+2*DAY)).toMatch(/2 天前.*当时猜":9.*昨天.*当时猜":4.*今天.*当时猜":3/u);
+  d.works[0].editions[1].reach="private";
+  expect(page().trials).toBeUndefined();
+  expect(page().observed).toBeUndefined();
+});

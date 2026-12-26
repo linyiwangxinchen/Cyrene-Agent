@@ -50,6 +50,8 @@ export function inspect(data:DeskData|DeskStatus, runtime: LifeRuntime, manual: 
   return { revision:data.revision, policy:{...policy}, model:runtime.model, today, running, blocked,manualBlocked,
     storyRecall:runtime.storyRecall===true,
     workCount:"works" in data?data.works.length:data.workCount,
+    ...(("works" in data?data.press:data.hasPress)?{hasPress:true}:{}),
+    ...(("works" in data?data.garden:data.hasGarden)?{hasGarden:true}:{}),
     readingCount:"readings" in data?data.readings.length:data.readingCount,
     last:data.inFlight && !running?{at:data.inFlight.at,outcome:"interrupted"}:data.last,
     ...(until && until>now?{waitingUntil:until}:{}) };

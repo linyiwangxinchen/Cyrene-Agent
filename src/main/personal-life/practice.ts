@@ -39,7 +39,8 @@ export function dependencies(works:StoredWork[],id:string){
     const editions=new Set(works.filter(w=>affected.has(w.id)).flatMap(w=>w.editions.map(e=>e.id)));
     for(const w of works){
       if(w.sources.some(key=>affected.has(key) || key.startsWith("note:") && affected.has(key.slice(5))) ||
-        w.editions.some(e=>e.trial && e.trial.response!=="declined" && editions.has(e.trial.from)))affected.add(w.id);
+        w.editions.some(e=>e.trial && e.trial.response!=="declined" && editions.has(e.trial.from) ||
+           e.influence && e.influence.choice!=="leave" && editions.has(e.influence.from) || e.studySource && editions.has(e.studySource)))affected.add(w.id);
     }
   }
   return affected;

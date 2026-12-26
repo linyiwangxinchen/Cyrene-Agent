@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
-  DEFAULT_LIFE_POLICY, LIFE_LIMITS, type LifePolicy, type LifeReading, type LifeWork, type LifeOutcome,
+  DEFAULT_LIFE_POLICY, LIFE_LIMITS, type LifePolicy, type LifeInquiry, type LifeReading, type LifeWork, type LifeOutcome,
 } from "../../shared/personal-life";
 
 export { digest } from "./source";
@@ -38,6 +38,10 @@ export interface DeskData {
   /** Same-room pointers. Dropped as soon as the last dependent work is removed. */
   references?: LifeSourceRef[];
   works: StoredWork[];
+  inquiry?: LifeInquiry;
+  press?: import("../../shared/little-press").PressBook;
+  garden?: import("../../shared/tide-garden").TideGarden;
+  ponderedAt?: number;
   readings: LifeReading[];
   /** These survive clear/delete, preventing retries and resets from minting a new budget. */
   attempts: { at: number; day: string }[];
@@ -52,7 +56,11 @@ export function blankDesk(): DeskData {
 export function validPolicy(value: unknown): value is LifePolicy {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const p = value as LifePolicy;
-  return Object.keys(p).length === Object.keys(DEFAULT_LIFE_POLICY).length &&
+  return Object.keys(p).every(k=>k==="studyReading" || k==="learnFromChoices" || k==="tideGarden" || k==="littlePress" || Object.hasOwn(DEFAULT_LIFE_POLICY,k)) &&
+    (!Object.hasOwn(p,"littlePress") || typeof p.littlePress==="boolean") &&
+    (!Object.hasOwn(p,"tideGarden") || typeof p.tideGarden==="boolean") &&
+    (!Object.hasOwn(p,"learnFromChoices") || typeof p.learnFromChoices==="boolean") &&
+    (!Object.hasOwn(p,"studyReading") || typeof p.studyReading==="boolean") &&
     [p.enabled, p.automatic, p.includeConversations].every(v => typeof v === "boolean") &&
     Number.isInteger(p.dailyCalls) && p.dailyCalls >= 1 && p.dailyCalls <= 24 &&
     Number.isInteger(p.intervalMinutes) && p.intervalMinutes >= 15 && p.intervalMinutes <= 1440 &&
@@ -191,6 +199,7 @@ export class LifeStore {
     this.update(data => {
       if (which === "all") {
         data.works = []; data.readings = [];
+        delete data.inquiry;delete data.ponderedAt;delete data.garden;delete data.press;
         data.policy.automatic=false;
         if (reset) data.policy = { ...DEFAULT_LIFE_POLICY };
         if (data.policy.includeConversations) data.conversationsFrom = Date.now();

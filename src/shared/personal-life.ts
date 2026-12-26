@@ -6,6 +6,13 @@ export interface LifePolicy {
   automatic: boolean;
   /** Previously accepted, local private pairs only. No channel, group or Work data. */
   includeConversations: boolean;
+  /** Optional, disabled on existing desks. Built-in public examples only. */
+  studyReading?:boolean;
+  /** Pause learning and use without throwing away the notebook. */
+  learnFromChoices?:boolean;
+  /** Uses existing autonomous slots. Never enables autonomous activity by itself. */
+  tideGarden?:boolean;
+  littlePress?:boolean;
   dailyCalls: number;
   intervalMinutes: number;
   startHour: number;
@@ -41,10 +48,26 @@ export interface LifeEdition {
   creation?: LifeCreation;
   /** Independent result, first available after she has tried the material. */
   observation?: { label:string; text:string };
+  /** A number chosen before the deterministic result. Never accept a reported outcome. */
+  prediction?: { metric:"ink"|"first"|"length"; value:number };
   /** The page being checked. The observing visit may be later. */
   checkedEdition?: string;
   /** A tentative technique from looking back at her own work. Never a persona instruction. */
   method?: string;
+  /** Private open question, never an instruction or a public claim. */
+  question?:string;
+  /** Set by the host on the saved edition. A retained alternative is not a new independent vote. */
+  autonomy?: "free" | "authored" | "arranged" | "retained" | "considered";
+  /** Only recorded when she could continue an existing work or voluntarily start something else. */
+  opportunity?: "continue" | "new";
+  /** She acted on one of two open works. Stores no rejected title, motive or private state. */
+  tookUp?:true;
+  /** One optional reread. Never authority to publish the work. */
+  revisitLater?:true;
+  studySource?:string;
+  exercise?:"bili-garden"|"tieba-garden";
+  /** A choice recorded with a separate artifact. The reason stays in the notebook. */
+  influence?:{from:string;choice:"keep"|"adapt"|"leave";reason:string};
   trial?: { from:string; response:"used" | "changed" | "declined" };
   /** Earliest passive return to this work. Does not schedule any job or authorize another call. */
   setAsideUntil?: number;
@@ -105,6 +128,30 @@ export function scoreFacts(melody:string){
 export type LifeOutcome = "saved" | "look" | "rest" | "invalid" | "failed" | "interrupted" | "unchanged" | "capacity";
 export type LifeBlocked = "disabled" | "automatic_off" | "privacy" | "memory" | "busy" | "locked" |
   "battery" | "quiet" | "waiting" | "budget" | "no_model" | "unavailable" | "capacity";
+/** Evidence counts, never an absolute character trait. Available only in the open notebook. */
+export type LifePreferenceKind = "speech" | "narration" | "lines" | "paragraphs" | "trim" | "expand" | "words" | "images" | "dialogue" | "indirect" | "return" | "begin";
+export const expressionLabel:Record<LifePreferenceKind,string>={
+  speech:"用引语收尾",narration:"用引号外的句子收尾",lines:"把文字分成短行",paragraphs:"把文字写成长段",
+  dialogue:"写进直接引语",indirect:"不用直接引语",return:"选了手边的旧稿接着做",begin:"看过旧稿仍想另起一件",
+  trim:"回头改稿时删短",expand:"回头改稿时扩写",words:"隔天又回来写字",images:"隔天又回来画图",
+};
+
+export type LifePreference = {
+  kind: LifePreferenceKind;
+  support: number;
+  contrary: number;
+  latest: number;
+  examples: {workId:string; editionId:string}[];
+};
+/** Private and revocable. Never included in chat or the status projection. */
+export type LifeInquiry={
+  at:number;
+  question:string;
+  /** Only this decontextualized thought can enter a future choice. */
+  focus?:string;
+  focusedAt?:number;
+  from:{workId:string;editionId:string}[];
+};
 export interface LifeDeskView {
   revision: number;
   policy: LifePolicy;
@@ -117,9 +164,15 @@ export interface LifeDeskView {
   manualBlocked?: LifeBlocked;
   last?: { at: number; outcome: LifeOutcome };
   workCount: number;
+  hasGarden?:boolean;
+  hasPress?:boolean;
   readingCount: number;
   /** Deliberate access only. The normal settings view contains no free text from the desk. */
   works?: LifeWork[];
+  tendencies?:LifePreference[];
+  inquiry?:LifeInquiry;
+  press?:import("./little-press").PressBook;
+  garden?:import("./tide-garden").TideGarden;
   readings?: LifeReading[];
 }
 export type LifeDeskCommand = { revision: number } & (
@@ -130,6 +183,8 @@ export type LifeDeskCommand = { revision: number } & (
   | { type: "reply"; workId: string; editionId: string; text: string }
   | { type: "withdraw"; workId: string }
   | { type: "remove"; id: string }
+  | { type: "clear_press" }
+  | { type: "clear_garden" }
   | { type: "clear" }
 );
 export interface LifeDeskResult {

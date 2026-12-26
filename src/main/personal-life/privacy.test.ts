@@ -206,6 +206,15 @@ it("separates an actual response to an authored page from later small talk, incl
   expect(child.origin).toBe("conversation");
   expect(child.room).toBeTruthy();
   const visible=(await s.view()).desk?.items??[];
+  const desk=(await s.view()).desk!;
+  const branch=visible.find(e=>!e.self)!;
+  expect(desk.sourceTurns?.(branch.id).map(t=>t.user)).toEqual(["最近在做什么呀","我倒想让最后一道门朝屋里开。"]);
+  expect(desk.sourceTurns?.(visible.find(e=>e.self)!.id)).toEqual([]);
+  expect((await s.view({conversationId:"other"})).desk?.sourceTurns?.(branch.id)).toEqual([]);
+  const attribution=await s.cue("《拱门的背面》让门朝屋里开，这是谁提的？");
+  expect(attribution).toContain("我倒想让最后一道门朝屋里开").toContain("海里有一扇窗");
+  expect(await s.cue("我想看《拱门的背面》的第一稿")).toContain("第十二个拱门朝向海上");
+  expect(await s.cue("《拱门的背面》是谁提的？",{conversationId:"other"})).not.toContain("我倒想让");
   const original=describePage(visible.find(e=>e.self)!,s.controls.now);
   const alternative=describePage(visible.find(e=>!e.self)!,s.controls.now);
   expect(original).toContain("我自己起头");
@@ -224,6 +233,7 @@ it("separates an actual response to an authored page from later small talk, incl
   expect(s.rel.lifeStore.read().works[0]).toEqual(before);
   await s.configure(true,false);
   expect(s.rel.lifeStore.read().works).toEqual([before]);
+  expect(desk.sourceTurns?.(branch.id)).toEqual([]);
 });
 
 it.each([
@@ -593,4 +603,12 @@ it("exposes a strictly local offer only to the existing verified proactive check
   expect(continuityOpportunity(input)).toBeUndefined();
   expect(await s.cue()).not.toContain("拱门");
   expect((await s.service.view(true)).works![0].withdrawn).toBe(true);
+});
+
+it("selects actual writing on a named date even if there is a newer unrelated page",async()=>{
+ const s=await scenario();
+ await s.step(write());
+ s.controls.now+=DAY;
+ expect(await s.cue("你昨天写了什么？")).toContain("拱门的背面");
+ expect(await s.cue("昨天有写东西吗？")).toContain("拱门的背面");
 });

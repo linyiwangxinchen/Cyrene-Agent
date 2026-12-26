@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
+import { PressNotebook } from "./PressNotebook";
+import { GardenNotebook } from "./GardenNotebook";
 import { Button, Input, Select, Tag } from "antd";
 import type { LifeDeskCommand, LifeDeskView, LifeEdition, LifeWork } from "../../../../shared/personal-life";
 import { LifeCreationView, SketchChanges } from "./LifeCreationView";
-import { LIFE_LIMITS } from "../../../../shared/personal-life";
+import { expressionLabel, LIFE_LIMITS } from "../../../../shared/personal-life";
 
 type WithoutRevision<T> = T extends unknown ? Omit<T,"revision"> : never;
 export type DeskAction = WithoutRevision<LifeDeskCommand>;
@@ -22,10 +24,10 @@ type Props={
   canInvite:boolean;
 };
 
-function Pages({work,change,requestConfirmation,disabled,enabled,canInvite,all,go,initial,atLimit}:{
-  work:LifeWork;all:LifeWork[];go:(id:string,edition?:string)=>void;initial?:string;atLimit:boolean;
+function Pages({work,change,requestConfirmation,disabled,enabled,canInvite,all,go,chosen,atLimit}:{
+  work:LifeWork;all:LifeWork[];go:(id:string,edition?:string)=>void;chosen?:string;atLimit:boolean;
 }&Props) {
-  const [chosen,setChosen]=useState<string|undefined>(initial);
+  const setChosen=(edition?:string)=>go(work.id,edition);
   const [drafts,setDrafts]=useState<Record<string,string>>({});
   const pages=work.editions;
   const full=pages.length>=LIFE_LIMITS.editions;
@@ -36,6 +38,7 @@ function Pages({work,change,requestConfirmation,disabled,enabled,canInvite,all,g
   const from=pages.findIndex(p=>p.id===page.basedOn);
   const checked=pages.findIndex(p=>p.id===page.checkedEdition);
   const source=page.trial && all.find(w=>w.editions.some(e=>e.id===page.trial?.from));
+  const earlier=page.influence && all.find(w=>w.editions.some(e=>e.id===page.influence?.from));
   const technique=source?.editions.find(e=>e.id===page.trial?.from)?.method;
   const margin=work.rereading;
   const parent=margin && all.find(w=>w.id===margin.workId);
@@ -91,6 +94,16 @@ function Pages({work,change,requestConfirmation,disabled,enabled,canInvite,all,g
     {page.observation && <div className="cy-life__prose"><strong>{page.observation.label}</strong>
       {checked>=0 && <small> · 核对第 {checked+1} 版</small>}
       <div>{page.observation.text}</div></div>}
+    {page.exercise && <small>私下试笔 · {page.exercise==="tieba-garden"?"贴吧公开帖":"B 站文字材料"}里的接话方式</small>}
+    {page.autonomy==="considered" && <small>这次她心里还有个没想完的问题。选的是她自己交回的这一稿，手记不会拿它反复印证旧偏好。</small>}
+    {page.autonomy==="retained" && <small>她留下两份都可以的写法，本地手记从中保留了这一版。它不会再给偏好增加权重。</small>}
+    {page.autonomy==="arranged" && <small>以往的选择影响了这次翻到的内容，这次不重复计入偏好。</small>}
+    {page.question && <div className="cy-life__prose"><strong>留给自己的问题</strong><p>{page.question}</p></div>}
+    {page.influence && earlier && <div className="cy-life__note">
+      <strong>{{keep:"沿用",adapt:"换个做法",leave:"这次放下"}[page.influence.choice]}</strong>
+      <p>{page.influence.reason}</p>
+      <Button size="small" type="link" onClick={()=>go(earlier.id,page.influence?.from)}>回看当时的《{earlier.title}》</Button>
+    </div>}
     {page.next && <p>还没试过 · {page.next}</p>}
     {page.method && <p>想在别处试试看 · {page.method}</p>}
     {page.trial && source && technique && <div className="cy-life__note">
@@ -98,10 +111,10 @@ function Pages({work,change,requestConfirmation,disabled,enabled,canInvite,all,g
       <Button size="small" type="link" onClick={()=>go(source.id,page.trial?.from)}>回看《{source.title}》</Button>
     </div>}
     {full && !work.withdrawn && <small>这件手记已满 {LIFE_LIMITS.editions} 版，仍可查看和导出。</small>}
-    {enabled && !margin && !work.withdrawn && page.by==="her" && !replyFull && <div className="cy-life__group">
+    {enabled && !page.exercise && !margin && !work.withdrawn && page.by==="her" && !replyFull && <div className="cy-life__group">
       <Input.TextArea value={reply} onChange={e=>{
         const value=e.target.value;
-        go(work.id);setChosen(page.id);setDrafts(old=>({...old,[page.id]:value}));
+        setChosen(page.id);setDrafts(old=>({...old,[page.id]:value}));
       }} disabled={disabled} aria-label="添一笔" maxLength={800}
         placeholder="给这一版添一句，原稿仍会保留" autoSize={{minRows:2,maxRows:5}}/>
       <div className="cy-life__bar">
@@ -114,7 +127,7 @@ function Pages({work,change,requestConfirmation,disabled,enabled,canInvite,all,g
       </div>
     </div>}
     <div className="cy-life__bar">
-      {enabled && !work.withdrawn && !full && <Button disabled={!canInvite || !!reply.trim()} onClick={async()=>{
+      {enabled && !page.exercise && !work.withdrawn && !full && <Button disabled={!canInvite || !!reply.trim()} onClick={async()=>{
         if(await change({type:"step",invitation:{workId:work.id,editionId:page.id}}))setChosen(undefined);
       }}>把第 {n+1} 版递给她 · 1 次</Button>}
       {!work.withdrawn && <Button size="small" disabled={disabled} onClick={()=>requestConfirmation({type:"withdraw",workId:work.id},
@@ -138,7 +151,7 @@ export function LifeNotebook({view,...props}:Props&{view:LifeDeskView}){
   useEffect(()=>{if(selected && selected!==active?.id)setSelected(undefined);},[active?.id,selected]);
   function download(){
     try {
-      const blob=new Blob([JSON.stringify({exportedAt:new Date().toISOString(),works,readings},null,2)],{type:"application/json"});
+      const blob=new Blob([JSON.stringify({exportedAt:new Date().toISOString(),works,readings,garden:view.garden,press:view.press},null,2)],{type:"application/json"});
       const href=URL.createObjectURL(blob);
       const a=document.createElement("a");
       a.href=href;a.download="昔涟的手记-"+new Date().toISOString().slice(0,10)+".json";a.click();
@@ -148,18 +161,53 @@ export function LifeNotebook({view,...props}:Props&{view:LifeDeskView}){
   return <div className="cy-life__notebook">
     <div className="cy-life__bar">
       <h4>她留下的东西</h4>
-      <Button size="small" disabled={props.disabled || !works.length && !readings.length} onClick={download}>导出全部可见版本与材料</Button>
+      <Button size="small" disabled={props.disabled || !works.length && !readings.length && !view.garden && !view.press} onClick={download}>导出全部可见版本与材料</Button>
     </div>
     {error && <p role="alert">导出失败，请检查下载权限。</p>}
     {view.workCount>works.length && <p>部分私聊来源暂时无法核验，相关内容已隐藏。</p>}
     {atLimit && <p role="status">已有 {LIFE_LIMITS.works} 件手记。可以接着改未满的手记，暂时不能另起一件或另存添笔。你可以先导出，再决定是否整理。</p>}
+    {view.press && <PressNotebook book={view.press} disabled={props.disabled}
+      paused={!view.policy.automatic || !view.policy.enabled || view.policy.learnFromChoices===false || view.policy.littlePress===false}
+      clear={()=>props.requestConfirmation({type:"clear_press"},"清除全部小刊、未完原稿、错过的约稿和回看感受。已有聊天保留，不退回独处次数。")}/>}
+    {view.garden && <GardenNotebook garden={view.garden} disabled={props.disabled}
+      paused={!view.policy.automatic || !view.policy.enabled || view.policy.learnFromChoices===false || view.policy.tideGarden===false}
+      clear={()=>props.requestConfirmation({type:"clear_garden"},"清除所有泊位、花圃经历和由此产生的看法。已发送的消息和独立作品会保留。不会退回已用额度。")}/>}
+    {view.inquiry && <details>
+      <summary>她还在琢磨的事 · {dateLabel(view.inquiry.at)}</summary>
+      <p className="cy-life__prose">{view.inquiry.question}</p>
+      {view.inquiry.focus?<><strong>隔了一阵，还牵挂的是</strong><p className="cy-life__prose">{view.inquiry.focus}</p></>:
+        <p>她先把这件事放一放。过几天再想，也可以就此放下。</p>}
+      <p>只有隔了一阵还牵挂的部分才可能影响她在两件新作之间的取舍。这里的话不进入聊天。收起或删除任一来源会让它失效。</p>
+      <div className="cy-life__bar">{view.inquiry.from.map(ref=>{
+        const source=works.find(w=>w.id===ref.workId);
+        const index=source?.editions.findIndex(e=>e.id===ref.editionId)??-1;
+        return source && index>=0 && <Button key={ref.editionId} size="small" onClick={()=>go(source.id,ref.editionId)}>
+          {source.title} · 第 {index+1} 版
+        </Button>;
+      })}</div>
+    </details>}
+    {!!view.tendencies?.length && <details>
+      <summary>近来反复做过的选择 · {view.tendencies.length}</summary>
+      <p>每种习惯至少在三个不同的日子出现过。每件按最近能看出这一点的版本计一次，时间越久分量越轻。这里包括私稿，聊天只能参考她愿意谈的作品。</p>
+      {view.tendencies.map(t=><div key={t.kind} className="cy-life__prose">
+        <strong>{expressionLabel[t.kind]}</strong>
+        <p>在 {t.support} 件作品里这样做过{t.contrary ? "，也有 "+t.contrary+" 件选了相反的做法" : ""}。</p>
+        <div className="cy-life__bar">{t.examples.map(e=>{
+          const source=works.find(w=>w.id===e.workId);
+          const edition=source?.editions.findIndex(p=>p.id===e.editionId)??-1;
+          return source && edition>=0 && <Button key={e.editionId} size="small" onClick={()=>go(source.id,e.editionId)}>
+            {source.title} · 第 {edition+1} 版
+          </Button>;
+        })}</div>
+      </div>)}
+    </details>}
     {active ? <>
       <Select aria-label="选择手记" showSearch={{optionFilterProp:"label"}} value={active.id} onChange={id=>go(id)}
         options={works.map(w=>({value:w.id,label:`${w.title}${w.responseTo?(w.origin==="reader"?" · 添笔另稿 ":" · 私聊另稿 ")+dateLabel(w.createdAt):w.origin==="story" || w.title==="未题名"?" · "+dateLabel(w.createdAt):""} · ${w.editions.length} 版${w.withdrawn?" · 已收起":""}`}))}/>
       {active.origin==="story" ? <details key={active.id}>
         <summary>{dateLabel(active.changedAt)} · 重读往事，展开可能含原著剧透</summary>
-        <Pages work={active} all={works} go={go} initial={target} atLimit={atLimit} {...props} canInvite={props.canInvite && !!view.storyRecall}/>
-      </details> : <Pages key={active.id} work={active} all={works} go={go} initial={target} atLimit={atLimit} {...props}/>}
+        <Pages work={active} all={works} go={go} chosen={target} atLimit={atLimit} {...props} canInvite={props.canInvite && !!view.storyRecall}/>
+      </details> : <Pages key={active.id} work={active} all={works} go={go} chosen={target} atLimit={atLimit} {...props}/>}
     </> : <p>这里还是空的。她可以只休息，也可以从任何一个念头开始。</p>}
     {(props.enabled || !!readings.length) && <details>
       <summary>{props.enabled?"给她放一段可读的文字":"管理阅读材料"} · {readings.length}/{LIFE_LIMITS.readings}</summary>

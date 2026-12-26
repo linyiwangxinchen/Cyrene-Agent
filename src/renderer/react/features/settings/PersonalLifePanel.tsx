@@ -70,7 +70,7 @@ export function PersonalLifePanel({revision}:{revision:number}){
     const conceal=()=>{
       if(document.hidden){
         opened.current=false;++token.current;
-        setView(v=>v && {...v,works:undefined,readings:undefined});
+        setView(v=>v && {...v,works:undefined,readings:undefined,tendencies:undefined,inquiry:undefined,garden:undefined,press:undefined});
         setConfirmation(undefined);
       }else void refresh();
     };
@@ -137,6 +137,21 @@ export function PersonalLifePanel({revision}:{revision:number}){
         <label>允许空闲时自动进行<Switch aria-label="允许空闲时自动进行" checked={policy.automatic}
           disabled={disabled || locked && !policy.automatic} onChange={automatic=>configure({automatic})}/></label>
         <p>程序运行并空闲至少 5 分钟时才尝试。锁屏、休眠和使用电池时暂停。关机期间不补写。</p>
+        <label>从自主选择中积累偏好<Switch aria-label="从自主选择中积累偏好" checked={policy.learnFromChoices!==false}
+          disabled={disabled || locked && policy.learnFromChoices===false} onChange={learnFromChoices=>configure({learnFromChoices})}/></label>
+        <p>她会偶尔回看自己的创作。隔几天还在意的问题，可能影响她接着做哪一件。这两次活动各用一次现有额度。平日的选择也会影响翻阅和双稿取舍。关闭会清掉当前问题，暂停积累和使用偏好，保留原稿。</p>
+        <label>三日小刊<Switch aria-label="三日小刊" checked={policy.littlePress!==false}
+          disabled={disabled || locked && policy.littlePress===false} onChange={littlePress=>configure({littlePress})}/></label>
+        <p>随自动独处和偏好积累运行。每期用三次不同日子的机会，续写就会错过新题。原稿私藏，排印后能回看得失。写作和回看都用现有额度。暂停保留记录。</p>
+        <label>潮汐花圃<Switch aria-label="潮汐花圃" checked={policy.tideGarden!==false}
+          disabled={disabled || locked && policy.tideGarden===false} onChange={tideGarden=>configure({tideGarden})}/></label>
+        <p>随自动独处和偏好积累一起运行，沿用现有次数。她能照料虚拟浮花，回看结果，重新考虑自己的打算。只有她愿意聊的新感受才可能进入本人私聊。暂停会保留花圃，可在手记中单独清除。</p>
+        <label>用阅读中学到的接法试笔<Switch aria-label="阅读试笔" checked={policy.studyReading===true}
+          disabled={disabled || locked && !policy.studyReading} onChange={studyReading=>requestConfirmation(
+            {type:"configure",patch:{studyReading}},studyReading?
+            "开启后，偶尔把内置贴吧公开帖、B站字幕或评论中已经学到的接话方式交给独处模型。只用整理过的观察，不带入原帖或私聊。试笔仅留在这里。":
+            "关闭会清理这些单独的试笔，不影响其他作品或插件资料。")}/></label>
+        <p>仅在插件开启表达学习且仍有对应资料时使用。试笔不主动发送，也不增加调用预算。</p>
         <label>允许带入开启后的小段私聊<Switch aria-label="带入开启后的私聊" checked={policy.includeConversations}
           disabled={disabled || locked && !policy.includeConversations} onChange={includeConversations=>{
             const action:DeskAction={type:"configure",patch:{includeConversations}};
@@ -152,13 +167,13 @@ export function PersonalLifePanel({revision}:{revision:number}){
     <div className="cy-life__bar">
       {busy ? <Button danger disabled={pending==="stop"} onClick={()=>void change({type:"stop"})}>停止这次</Button> :
         policy.enabled && <Button type="primary" disabled={!manualReady} onClick={()=>void change({type:"step"})}>给她一点时间 · 1 次</Button>}
-      {(policy.enabled || !!view.workCount || !!view.readingCount) && <Button disabled={locked} onClick={()=>{
-        if(full){opened.current=false;++token.current;setView({...view,works:undefined,readings:undefined});}
+      {(policy.enabled || !!view.workCount || !!view.readingCount || view.hasGarden || view.hasPress) && <Button disabled={locked} onClick={()=>{
+        if(full){opened.current=false;++token.current;setView({...view,works:undefined,readings:undefined,tendencies:undefined,inquiry:undefined,garden:undefined,press:undefined});}
         else void refresh(true);
       }}>{full?"合上手记":"查看手记与材料"}</Button>}
       <Button type="text" onClick={()=>{setIssue("");void refresh();}}>刷新</Button>
-      {!!(view.workCount+view.readingCount) && <Button type="text" danger disabled={disabled}
-        onClick={()=>requestConfirmation({type:"clear"},"删除所有手记、旧版本、添笔和阅读材料，停止自动活动。当天已使用的次数和原始聊天保留。")}>清空</Button>}
+      {(!!(view.workCount+view.readingCount) || view.hasGarden || view.hasPress) && <Button type="text" danger disabled={disabled}
+        onClick={()=>requestConfirmation({type:"clear"},"删除所有手记、小刊、花圃、旧版本、添笔和阅读材料，停止自动活动。当天已使用的次数和原始聊天保留。")}>清空</Button>}
     </div>
     {full && <>
       <p>这里是设备主人的管理视图，包含她选择不在聊天里讲的版本。合上后不再显示正文。</p>
