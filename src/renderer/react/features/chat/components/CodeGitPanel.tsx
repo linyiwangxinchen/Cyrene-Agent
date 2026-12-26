@@ -3,7 +3,7 @@ import { Input, Modal } from "antd";
 import { useTranslation } from "../../../i18n";
 import type { CodeGitChangedPayload, CodeGitStatus } from "../../../../../shared/code-git-types";
 import type { TodoState } from "../../../../../shared/todo-types";
-import workingPngUrl from "../../../assets/status-moods/工作中.png?url";
+import workingPngUrl from "../../../assets/status-moods/工作中.webp?url";
 import { buildGitStatusCopy } from "./code-git-presentation";
 import { useFloatingCard } from "./floating-card";
 import { createCodeGitRefreshController, type CodeGitRefreshController } from "./code-git-refresh";

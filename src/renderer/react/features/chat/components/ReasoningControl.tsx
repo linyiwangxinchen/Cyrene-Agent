@@ -1,3 +1,4 @@
+import { useTranslation } from "../../../i18n";
 import { Popover, Segmented } from "antd";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
@@ -8,7 +9,7 @@ import {
 import { GEMINI_LEGACY_FLASH_CUTOVER_UTC, type ReasoningEffort, type ReasoningPreference } from "../../../../../shared/reasoning";
 import { resolveConfiguredReasoningCapability, type ManualReasoningConfig } from "../../../../../shared/manual-reasoning";
 import { ReasoningEffortSlider } from "./ReasoningEffortSlider";
-import thinkingIconUrl from "../../../assets/status-moods/思考强度.png?url";
+import thinkingIconUrl from "../../../assets/status-moods/思考强度.webp?url";
 
 interface ReasoningState {
   providerKey: string;
@@ -150,7 +151,8 @@ export function ReasoningControl({ sessionId, modelProfileId, model }: { session
     };
   }, [sessionId, modelProfileId, model]);
 
-  const label = `thinking · ${view ? (view.disabled ? view.statusText : preferenceLabel(view.activePreference)) : "载入中"}`;
+  const { t } = useTranslation();
+  const setting = view ? (view.disabled ? view.statusText : preferenceLabel(view.activePreference)) : "载入中";
   const sliderItems = view?.items.filter((item) => item.preference.mode === "off"
     || (item.preference.mode === "on" && !item.preference.proMode)) ?? [];
   const auxiliaryItems = view?.items.filter((item) => item.preference.proMode) ?? [];
@@ -237,9 +239,9 @@ export function ReasoningControl({ sessionId, modelProfileId, model }: { session
       }}
       rootClassName="cy-composer-menu-popover cy-reasoning-popover"
     >
-      <button type="button" className="cy-composer__agent-button cy-reasoning-control" disabled={!view || view.disabled}>
+      <button type="button" className="cy-composer__agent-button cy-reasoning-control" aria-label={`thinking · ${setting}`} disabled={!view || view.disabled}>
         <img className="cy-reasoning-icon" src={thinkingIconUrl} alt="" />
-        <span>{label}</span>
+        <span><span className="cy-composer__option-label">thinking · </span><span className="cy-reasoning-short">{t("reasoning.shortLabel")} · </span>{setting}</span>
         <ChevronIcon />
       </button>
     </Popover>

@@ -11,6 +11,7 @@ import type {
   TaskDelegationDisplayRecord,
   ToolExecutionRecord,
 } from "../../../../../../shared/chat-types";
+import { isToolTime, toolResultPresentation } from "../../../../../../shared/tool-presentation";
 import type { GeneratedImageAttachment } from "../../../../../../shared/generated-image";
 import { isContextUsageSnapshot, type ContextUsageSnapshot } from "../../../../../../shared/context-usage";
 import { isCacheDiagnostic, type CacheDiagnostic } from "../../../../../../shared/cache-diagnostic";
@@ -821,6 +822,9 @@ export class AgentRunController {
           name: definedPatch.name ?? t("chatPage.toolCallFallbackName"),
           ...(definedPatch.displayName !== undefined ? { displayName: definedPatch.displayName } : {}),
           status: definedPatch.status ?? "running",
+          ...(definedPatch.startedAt !== undefined ? { startedAt: definedPatch.startedAt } : {}),
+          ...(definedPatch.durationMs !== undefined ? { durationMs: definedPatch.durationMs } : {}),
+          ...(definedPatch.outcome !== undefined ? { outcome: definedPatch.outcome } : {}),
           ...(definedPatch.result !== undefined ? { result: definedPatch.result } : {}),
           ...(definedPatch.argsText !== undefined ? { argsText: definedPatch.argsText } : {}),
           ...(definedPatch.changes !== undefined ? { changes: definedPatch.changes } : {}),
@@ -1404,6 +1408,7 @@ export class AgentRunController {
         name: event.toolCallName ?? t("chatPage.toolCallFallbackName"),
         displayName: event.toolCallDisplayName,
         status: "running",
+        startedAt: isToolTime(event.timestamp) ? event.timestamp : Date.now(),
         roundId: this.activeRoundId,
       });
       this.deps.host.patchMessage(this.input.sessionId, this.input.assistantId, {
@@ -1424,7 +1429,7 @@ export class AgentRunController {
       this.updateRunTool(event.toolCallId, { argsText: currentArgs + event.delta, roundId: this.activeRoundId });
     } else if (event.type === "TOOL_CALL_RESULT" && event.toolCallId) {
       this.updateRunTool(event.toolCallId, {
-        status: event.status === "failed" ? "error" : "success",
+        ...toolResultPresentation(event.status, event.rawEvent),
         result: (event.content ?? "").slice(0, 4000),
         changes: event.changes,
       });
@@ -1519,7 +1524,9 @@ export class AgentRunController {
     } else if (event.type === "CUSTOM" && event.name === "cyrene.choice") {
       const interaction = normalizeChoiceInteraction(event.value);
       if (interaction) {
-        this.deps.host.setInteraction(this.input.sessionId, interaction);
+        const repeatWarning = this.toolExecutions.some(tool =>
+          tool.name === "confirm_uncertain_effect" && tool.status === "running");
+        this.deps.host.setInteraction(this.input.sessionId, repeatWarning ? { ...interaction, repeatWarning } : interaction);
         this.deps.host.patchMessage(this.input.sessionId, this.input.assistantId, { runStage: { kind: "waiting_user" } });
         void this.checkpointRun("waiting_user", true);
       }

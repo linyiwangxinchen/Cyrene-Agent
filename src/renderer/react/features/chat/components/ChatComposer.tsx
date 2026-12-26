@@ -25,10 +25,10 @@ import { PlanModeToggle } from "./PlanModeToggle";
 import { ModelSelector } from "./ModelSelector";
 import { PendingQueueDock, type PendingQueueDockItem } from "./PendingQueueDock";
 import { ConversationReferencePicker, type ConversationReferenceChoice } from "./ConversationReferencePicker";
-import chatWelcomeUrl from "../../../assets/welcome/chat.png?url";
-import codeWelcomeUrl from "../../../assets/welcome/code.png?url";
-import learnWelcomeUrl from "../../../assets/welcome/learn.png?url";
-import workWelcomeUrl from "../../../assets/welcome/work.png?url";
+import chatWelcomeUrl from "../../../assets/welcome/chat.webp?url";
+import codeWelcomeUrl from "../../../assets/welcome/code.webp?url";
+import learnWelcomeUrl from "../../../assets/welcome/learn.webp?url";
+import workWelcomeUrl from "../../../assets/welcome/work.webp?url";
 import { FileIcon, hasFileIconMapping } from "./file-icon";
 import { vscodeIconForFile } from "./vscodeFileIcon";
 import { revealCaret, revealPastedCaret, watchComposerWidth } from "./composer-caret";
@@ -238,14 +238,14 @@ function StickerPicker({ onChoose }: { onChoose: (id: string) => void }) {
                 setOpen(false);
               }}
             >
-              <img src={stickerUrl(sticker.src)} alt={sticker.description ?? sticker.id} draggable={false} />
+              <img loading="lazy" decoding="async" src={stickerUrl(sticker.src)} alt={sticker.description ?? sticker.id} draggable={false} />
             </button>
           ))}
         </div>
       )}
     >
       <button type="button" className="cy-composer__icon-button cy-composer__sticker-button" aria-label={t("composer.stickerPicker")} title={t("composer.stickerPicker")}>
-        <img src={resolveAsset("icons/sticker-picker.png")} alt="" aria-hidden="true" draggable={false} />
+        <img src={resolveAsset("icons/sticker-picker.webp")} alt="" aria-hidden="true" draggable={false} />
       </button>
     </Popover>
   );
@@ -806,39 +806,108 @@ export function ChatComposer({
           if (!submitValue.trim()) return;
           onSubmit(submitValue);
         }}
-        suffix={(_, { components }) => (
-          <>
-            {/* 保持发送键挂载。切换停止键时卸载最后一个 antd Button 会重写全局主题变量，
-                触发包括整篇回答在内的样式重算。运行中仅停止、插话和入队可用。 */}
-            <components.SendButton
-              disabled={senderBusy ? true : undefined}
-              style={senderBusy ? { display: "none" } : undefined}
-            />
-            {senderBusy && (
-              <div className="cy-composer__running-actions">
-                {canSteer && (
-                  <button type="button" className="cy-composer__steer" disabled={!canSendDraft}
-                    title={t("composer.steerHint")} aria-keyshortcuts="Enter"
-                    onClick={() => onSteerMessage(value)}>
-                    <MessageSquareText size={16} aria-hidden="true" />
-                    <span>{t("composer.steer")}</span>
-                  </button>
-                )}
-                {onQueueMessage && mode !== "chat" && (
-                  <button type="button" className="cy-composer__queue" disabled={!canSendDraft}
-                    aria-label={t("composer.queueSend")} title={canSteer ? t("composer.queueShortcut") : t("composer.queueSend")}
-                    aria-keyshortcuts={canSteer ? "Control+Enter Meta+Enter" : "Enter"}
-                    onClick={() => onQueueMessage(value)}>
-                    <ListPlus size={18} aria-hidden="true" />
-                  </button>
-                )}
-                <components.LoadingButton
-                  title={t("composer.stopRun")}
-                  aria-label={t("composer.stopRun")}
+        suffix={false}
+        footer={(_, { components }) => (
+          <div className="cy-composer__footer">
+            <div className="cy-composer__prefix-actions">
+              <button
+                type="button"
+                className="cy-composer__icon-button"
+                aria-label={t("composer.uploadFile")}
+                title={t("composer.uploadFile")}
+                disabled={attachmentBusy}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Plus size={20} aria-hidden="true" />
+              </button>
+              {(typeof window === "undefined" || !window.__cyreneWeb) && <button
+                type="button"
+                className="cy-composer__icon-button"
+                aria-label={t("composer.screenshot")}
+                title={t("composer.screenshotShortcut")}
+                onClick={onScreenshot}
+              >
+                <ScanLine size={20} aria-hidden="true" />
+              </button>}
+              {supportsStickers && <StickerPicker onChoose={onChooseSticker} />}
+              {selectConversationReference && <ConversationReferencePicker
+                key={conversationId ?? "new"}
+                conversationId={conversationId}
+                disabled={restoringSession}
+                selected={selectedConversationReference}
+                onSelect={selectConversationReference}
+              />}
+            </div>
+            <div className="cy-composer__options">
+              {supportsWorkFiles && workspaceSelectable && (
+                <WorkspaceFolderButton
+                  icon={<FolderOpen />}
+                  label={workspaceName ?? (docked ? t("composer.workspaceFolder") : t("composer.workspaceEnter"))}
+                  ariaLabel={t("composer.workspaceChoose")}
+                  recentProjects={recentProjects}
+                  onOpenRecentProjects={onOpenRecentProjects}
+                  onSelectRecentProject={onSelectRecentProject}
+                  onChooseWorkspace={onChooseWorkspace}
                 />
+              )}
+              {supportsObsidianLibrary && workspaceSelectable && (
+                <WorkspaceFolderButton
+                  icon={<BookOpen />}
+                  label={workspaceName ?? t("composer.obsidianLibrary")}
+                  ariaLabel={t("composer.obsidianChoose")}
+                  recentProjects={recentProjects}
+                  onOpenRecentProjects={onOpenRecentProjects}
+                  onSelectRecentProject={onSelectRecentProject}
+                  onChooseWorkspace={onChooseWorkspace}
+                />
+              )}
+              {supportsPlanToggle && conversationId && (
+                <PlanModeToggle conversationId={conversationId} workspaceRoot={workspaceRoot} />
+              )}
+              {supportsPermission && (
+                <PermissionControl />
+              )}
+              {supportsStyle && <StyleControl />}
+              {onSelectModelProfile && <ModelSelector hasSession={Boolean(conversationId)} activeProfileId={activeModelProfileId} sessionModel={activeSessionModel} onSelect={onSelectModelProfile} onSelectModel={onSelectSessionModel} />}
+              <ReasoningControl sessionId={conversationId} modelProfileId={activeModelProfileId} model={activeSessionModel} />
+            </div>
+            <div className="cy-composer__submit">
+              <ContextUsageRing usage={contextUsage} sessionId={conversationId} busy={modelBusy} onCompactPhaseChange={onCompactPhaseChange} />
+              <div className="ant-sender-actions-list">
+                {/* 保持发送键挂载。切换停止键时卸载最后一个 antd Button 会重写全局主题变量，
+                    触发包括整篇回答在内的样式重算。运行中仅停止、插话和入队可用。 */}
+                <components.SendButton
+                  aria-label={t("composer.send")}
+                  disabled={senderBusy ? true : undefined}
+                  style={senderBusy ? { display: "none" } : undefined}
+                />
+                {senderBusy && (
+                  <div className="cy-composer__running-actions">
+                    {canSteer && (
+                      <button type="button" className="cy-composer__steer" disabled={!canSendDraft}
+                        title={t("composer.steerHint")} aria-keyshortcuts="Enter"
+                        onClick={() => onSteerMessage(value)}>
+                        <MessageSquareText size={16} aria-hidden="true" />
+                        <span>{t("composer.steer")}</span>
+                      </button>
+                    )}
+                    {onQueueMessage && mode !== "chat" && (
+                      <button type="button" className="cy-composer__queue" disabled={!canSendDraft}
+                        aria-label={t("composer.queueSend")} title={canSteer ? t("composer.queueShortcut") : t("composer.queueSend")}
+                        aria-keyshortcuts={canSteer ? "Control+Enter Meta+Enter" : "Enter"}
+                        onClick={() => onQueueMessage(value)}>
+                        <ListPlus size={18} aria-hidden="true" />
+                      </button>
+                    )}
+                    <components.LoadingButton
+                      title={t("composer.stopRun")}
+                      aria-label={t("composer.stopRun")}
+                    />
+                  </div>
+                )}
               </div>
-            )}
-          </>
+            </div>
+          </div>
         )}
         header={hasComposerHeader ? (
           <div className="cy-composer__attachments" aria-label={t("composer.attachmentsLabel")}>
@@ -872,82 +941,15 @@ export function ChatComposer({
             ))}
             {selectedStickers.map(({ id, occurrence, sticker }) => (
               <div className="cy-composer__attachment cy-composer__attachment--sticker" key={`${id}-${occurrence}`}>
-                <img src={stickerUrl(sticker.src)} alt={sticker.description ?? t("composer.stickerSelected")} draggable={false} />
+                <img loading="lazy" decoding="async" src={stickerUrl(sticker.src)} alt={sticker.description ?? t("composer.stickerSelected")} draggable={false} />
                 <button type="button" aria-label={t("composer.removeSticker")} onClick={() => removeSelectedSticker(id, occurrence)}>×</button>
               </div>
             ))}
           </div>
         ) : undefined}
-        prefix={
-          <div className="cy-composer__prefix-actions">
-            <button
-              type="button"
-              className="cy-composer__icon-button"
-              aria-label={t("composer.uploadFile")}
-              title={t("composer.uploadFile")}
-              disabled={attachmentBusy}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <Plus size={20} aria-hidden="true" />
-            </button>
-            {(typeof window === "undefined" || !window.__cyreneWeb) && <button
-              type="button"
-              className="cy-composer__icon-button"
-              aria-label={t("composer.screenshot")}
-              title={t("composer.screenshotShortcut")}
-              onClick={onScreenshot}
-            >
-              <ScanLine size={20} aria-hidden="true" />
-            </button>}
-            {supportsStickers && <StickerPicker onChoose={onChooseSticker} />}
-            {selectConversationReference && <ConversationReferencePicker
-              key={conversationId ?? "new"}
-              conversationId={conversationId}
-              disabled={restoringSession}
-              selected={selectedConversationReference}
-              onSelect={selectConversationReference}
-            />}
-          </div>
-        }
         />
         )}
         </Suggestion>
-        <div className="cy-composer__footer">
-        {supportsWorkFiles && workspaceSelectable && (
-          <WorkspaceFolderButton
-            icon={<FolderOpen />}
-            label={workspaceName ?? (docked ? t("composer.workspaceFolder") : t("composer.workspaceEnter"))}
-            ariaLabel={t("composer.workspaceChoose")}
-            recentProjects={recentProjects}
-            onOpenRecentProjects={onOpenRecentProjects}
-            onSelectRecentProject={onSelectRecentProject}
-            onChooseWorkspace={onChooseWorkspace}
-          />
-        )}
-        {supportsObsidianLibrary && workspaceSelectable && (
-          <WorkspaceFolderButton
-            icon={<BookOpen />}
-            label={workspaceName ?? t("composer.obsidianLibrary")}
-            ariaLabel={t("composer.obsidianChoose")}
-            recentProjects={recentProjects}
-            onOpenRecentProjects={onOpenRecentProjects}
-            onSelectRecentProject={onSelectRecentProject}
-            onChooseWorkspace={onChooseWorkspace}
-          />
-        )}
-        {supportsPlanToggle && conversationId && (
-          <PlanModeToggle conversationId={conversationId} workspaceRoot={workspaceRoot} />
-        )}
-        {supportsPlanToggle && conversationId && <span className="cy-composer__footer-separator" />}
-        {supportsPermission && (
-          <PermissionControl />
-        )}
-        {supportsStyle && <StyleControl />}
-        {onSelectModelProfile && <ModelSelector hasSession={Boolean(conversationId)} activeProfileId={activeModelProfileId} sessionModel={activeSessionModel} onSelect={onSelectModelProfile} onSelectModel={onSelectSessionModel} />}
-        <span className="cy-composer__footer-spacer" />
-        <ContextUsageRing usage={contextUsage} sessionId={conversationId} busy={modelBusy} onCompactPhaseChange={onCompactPhaseChange} />
-        <ReasoningControl sessionId={conversationId} modelProfileId={activeModelProfileId} model={activeSessionModel} />
-        </div>
       </div>
     </div>
   );

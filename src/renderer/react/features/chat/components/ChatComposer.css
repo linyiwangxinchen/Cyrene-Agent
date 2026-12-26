@@ -52,10 +52,7 @@
   flex-shrink: 0;
   width: 100%;
   flex-direction: column;
-  overflow: hidden;
   border-radius: 22px;
-  background: var(--rb-surface-elevated);
-  box-shadow: var(--rb-shadow-bubble-neutral);
 }
 
 .cy-composer-stack.is-centered .cy-composer-shell {
@@ -85,7 +82,7 @@
 .cy-composer.ant-sender {
   position: relative;
   z-index: 1;
-  border: 1px solid var(--rb-border-subtle);
+  border: 1px solid var(--rb-border-default);
   border-radius: 22px;
   background: var(--rb-surface-elevated);
   box-shadow: var(--rb-shadow-bubble-neutral);
@@ -100,8 +97,8 @@
 }
 
 .cy-composer.ant-sender:focus-within {
-  border-color: rgba(255, 91, 138, 0.32);
-  box-shadow: var(--rb-shadow-control-focus);
+  border-color: var(--rb-rose-border);
+  box-shadow: var(--rb-rose-shadow);
 }
 
 .cy-skill-suggestion.ant-cascader {
@@ -190,9 +187,9 @@
 }
 
 .cy-composer .ant-sender-content {
-  min-height: 100px;
-  padding: 16px 16px 9px;
-  align-items: flex-end;
+  min-height: 84px;
+  padding: 12px 18px 4px;
+  align-items: flex-start;
 }
 
 .cy-composer .ant-sender-input {
@@ -206,6 +203,8 @@
 
 .cy-composer textarea.ant-sender-input {
   min-width: 0;
+  text-align: start;
+  padding-inline: 0;
   overflow-wrap: anywhere;
   tab-size: 4;
 }
@@ -226,40 +225,30 @@
 
 /* 右侧预览打开后可用宽度取决于聊天栏，不能按整窗宽度判断。 */
 @container composer (max-width: 540px) {
-  .cy-composer .ant-sender-content {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    row-gap: 4px;
-    padding-block-start: 10px;
-  }
-
-  .cy-composer textarea.ant-sender-input {
-    grid-column: 1 / -1;
-    grid-row: 1;
-    width: 100%;
-    max-height: 5lh;
-  }
+  .cy-composer .ant-sender-content { padding: 8px 14px 2px; min-height: 70px; }
+  .cy-composer textarea.ant-sender-input { max-height: 5lh; }
 }
 
 .cy-composer .ant-sender-input::placeholder {
   color: var(--rb-text-disabled);
 }
 
-.cy-composer .ant-sender-actions-list {
-  align-self: flex-end;
-}
+.cy-composer .ant-sender-footer { padding: 0; }
+.cy-composer .ant-sender-actions-list { display: flex; align-items: center; }
 
 .cy-composer .ant-sender-actions-btn {
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  color: var(--rb-text-on-accent);
-  background: var(--rb-accent);
+  color: var(--rb-primary-ink);
+  background: var(--rb-control-gradient);
+  box-shadow: var(--rb-rose-shadow);
 }
 
 .cy-composer .ant-sender-actions-btn:disabled {
-  color: var(--rb-text-disabled);
+  color: var(--rb-text-secondary);
   background: var(--rb-surface-hover);
+  box-shadow: none;
 }
 
 .cy-composer__running-actions {
@@ -737,17 +726,38 @@
 }
 
 .cy-composer__footer {
-  display: flex;
-  flex-wrap: wrap;
-  position: relative;
-  z-index: 0;
-  min-height: 55px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "tools options submit";
   align-items: center;
-  gap: 2px 8px;
-  margin-top: -14px;
-  padding: 14px 15px 4px;
+  gap: 8px;
+  padding: 8px 12px 10px;
+  border-top: var(--rb-frost-border);
+  border-radius: 0 0 21px 21px;
+  background: linear-gradient(transparent, var(--rb-violet-mist));
 }
-
+.cy-composer__footer .cy-composer__prefix-actions { grid-area: tools; min-width: 0; }
+.cy-composer__options {
+  grid-area: options;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+}
+.cy-composer__submit { grid-area: submit; display: flex; gap: 8px; align-items: center; justify-self: end; }
+.cy-composer__options > button {
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: var(--rb-frost-border);
+  background: var(--rb-well);
+  box-shadow: var(--rb-inset-highlight);
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+.cy-composer__options > button:hover { background: var(--rb-surface-hover); border-color: var(--rb-rose-border); }
+.cy-composer__options .cy-reasoning-control { margin-inline-start: auto; }
+.cy-composer__footer button:focus-visible { outline: 2px solid var(--rb-border-focus); outline-offset: 1px; }
 
 .cy-composer__footer-button,
 .cy-composer__agent-button {
@@ -785,7 +795,7 @@
   letter-spacing: .04em;
 }
 
-.cy-composer__footer svg,
+.cy-composer__footer-button svg,
 .cy-composer__agent-button svg {
   width: 16px;
   height: 16px;
@@ -803,16 +813,41 @@
   height: 13px;
 }
 
-.cy-composer__footer-separator {
-  width: 1px;
-  height: 16px;
-  margin: 0 2px;
-  background: var(--rb-border-default);
+/* Keep all selectors on one line beside the conversation tools when possible.
+   Compact docks give the entire selector group its own row. */
+@container composer (max-width: 730px) {
+  .cy-composer__footer {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "tools submit" "options options";
+    padding: 6px 10px 10px;
+    gap: 6px;
+  }
+  .cy-composer__options > button { justify-content: center; flex: 1 1 auto; }
 }
-
-/* 弹性空白：把右侧控件组（上下文环/思考控制）推到 footer 最右端。 */
-.cy-composer__footer-spacer {
-  flex: 1;
+.cy-reasoning-short { display: none; }
+@container composer (max-width: 550px) {
+  .cy-reasoning-short { display: inline; }
+  .cy-composer__options .cy-reasoning-icon { display: none; }
+  .cy-composer__options { gap: 4px; }
+  .cy-composer__options > button { padding-inline: 6px; gap: 4px; min-height: 38px; }
+  .cy-composer__option-label { display: none; }
+  .cy-composer__options:has(> button:nth-of-type(4)) { flex-wrap: wrap; }
+  .cy-composer__options:has(> button:nth-of-type(4)) > button { flex: 1 1 45%; }
+  .cy-composer__options:has(> button:nth-of-type(5)) > button { flex: 1 1 30%; }
+  .cy-composer__submit { gap: 4px; }
+  .cy-composer__footer .cy-composer__icon-button { width: 35px; height: 38px; }
+  .cy-composer__footer:has(.cy-composer__running-actions) .cy-composer__prefix-actions button > span { display: none; }
+}
+@container composer (max-width: 376px) {
+  .cy-composer__options button > svg:last-child { display: none; }
+  .cy-composer__footer .cy-composer__icon-button { width: 32px; }
+  .cy-composer__footer .cy-composer__prefix-actions { gap: 1px; }
+  .cy-composer__options > button img { width: 16px; height: 16px; }
+}
+@container composer (max-width: 325px) {
+  .cy-composer__footer { padding-inline: 7px; }
+  .cy-composer__options > button img { display: none; }
+  .cy-composer__footer:has(.cy-composer__running-actions) .cy-composer__steer { padding-inline: 5px; }
 }
 
 .cy-model-selector__menu { min-width: 210px; display: grid; gap: 4px; }

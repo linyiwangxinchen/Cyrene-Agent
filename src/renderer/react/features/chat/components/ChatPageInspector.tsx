@@ -1,8 +1,8 @@
 import { WorkspacePreviewContent, type WorkspacePreview } from "./WorkspacePreview";
 // ChatPageInspector — 把 ChatPage 的标签状态组装成 RightInspector 的标签列表。
-// 标签固定顺序：文件树（files）→ 文件预览（file:<路径>）→ Diff（diff:<run>:<路径>）→ 计划（plan:<会话>）。
+// 标签固定顺序：文件树（files）→ 执行追踪（trace）→ 文件预览（file:<路径>）→ Diff（diff:<run>:<路径>）→ 计划（plan:<会话>）。
 
-import { Bot, ClipboardList, FileText, FolderOpen, Globe } from "lucide-react";
+import { Activity, Bot, ClipboardList, FileText, FolderOpen, Globe } from "lucide-react";
 import { useTranslation } from "../../../i18n";
 import { FileTreePanel, FilePreviewContent } from "./FileTreePanel";
 import {
@@ -11,11 +11,14 @@ import {
   DEMO_FILE_PREVIEW_REL_PATH,
 } from "./demoFilePreview";
 import { PlanContent, planTabDotClass, planTabLabel, type PlanReviewPhase } from "./PlanReviewPanel";
-import { ReviewDiffContent } from "./ReviewInspector";
+import { FileLinkContext } from "./FileLinkContext";
+import { ReviewDiffContent, ExecutionTrace, type TraceData } from "./ReviewInspector";
 import { RightInspector, type InspectorTab } from "./RightInspector";
 import { TaskSessionInspector } from "./TaskSessionInspector";
-import { BrowserPanel } from "./BrowserPanel";
+import { lazy, Suspense } from "react";
 import { vscodeIconForFile } from "./vscodeFileIcon";
+
+const BrowserPanel = lazy(() => import("./BrowserPanel").then(m => ({ default: m.BrowserPanel })));
 
 /** 从路径取文件名做标签标题（兼容 / 与 \ 分隔） */
 function fileBaseName(filePath: string): string {
@@ -59,6 +62,7 @@ export interface ChatPageInspectorProps {
   sessionId?: string;
   /** 工作区根路径（未绑定时为空，文件树显示引导态） */
   workspaceRoot?: string;
+  trace?: TraceData;
   filesTabOpen: boolean;
   browserTabOpen: boolean;
   /** 文件树标签被钉住（面板里还有其它标签时不可关） */
@@ -82,6 +86,7 @@ export function ChatPageInspector({
   preview,
   sessionId,
   workspaceRoot,
+  trace,
   filesTabOpen,
   browserTabOpen,
   filesTabPinned,
@@ -119,7 +124,9 @@ export function ChatPageInspector({
       id: "browser",
       label: t("browserPanel.title"),
       icon: <Globe size={15} strokeWidth={1.8} />,
-      content: <BrowserPanel active={activeTabId === "browser" || (activeTabId === null && tabs.length === 0)} />,
+        content: <Suspense fallback={<div className="cy-panel-placeholder" role="status" aria-busy="true" />}>
+          <BrowserPanel active={activeTabId === "browser" || (activeTabId === null && tabs.length === 0)} />
+        </Suspense>,
     });
   }
 
@@ -136,6 +143,18 @@ export function ChatPageInspector({
           workspaceRoot={workspaceRoot}
           onOpenFile={onOpenFile}
         />
+      ),
+    });
+  }
+  if (trace && sessionId) {
+    tabs.push({
+      id: "trace",
+      label: t("toolTimeline.trace"),
+      icon: <Activity size={15} strokeWidth={1.8} />,
+      content: (
+        <FileLinkContext.Provider value={{ sessionId, workspaceRoot, openFile: onOpenFile }}>
+          <ExecutionTrace key={trace.messageId} {...trace} />
+        </FileLinkContext.Provider>
       ),
     });
   }

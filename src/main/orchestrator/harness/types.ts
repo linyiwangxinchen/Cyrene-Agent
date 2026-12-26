@@ -184,7 +184,7 @@ export type HarnessEvent =
   | { type: "tool_retry"; toolCallId: string; retryNumber: number; maxRetries: number }
   | { type: "tool_start"; toolCallId: string; toolName: string; args: Record<string, unknown>; displayName?: string }
   | ({ type: "tool_output"; toolCallId: string } & import("../tools/registry/tool-context").ShellOutputUpdate)
-  | { type: "tool_end"; toolCallId: string; outcome: ToolCallOutcome; preview: string; changes?: ToolFileChange[] }
+  | { type: "tool_end"; toolCallId: string; toolName?: string; outcome: ToolCallOutcome; preview: string; durationMs?: number; changes?: ToolFileChange[] }
   | { type: "mail_draft_card"; toolCallId: string; data: Record<string, unknown> }
   | { type: "todo_update"; items: TodoItem[] }
   | { type: "context_usage"; snapshot: ContextUsageSnapshot }

@@ -7,7 +7,8 @@ let senderProps: Record<string, unknown> | undefined;
 vi.mock("@ant-design/x", () => ({
   Sender: (props: Record<string, unknown>) => {
     senderProps = props;
-    return null;
+    const footer = props.footer as (node: null, ctx: unknown) => React.ReactNode;
+    return footer(null, { components: { SendButton: () => null, LoadingButton: () => null } });
   },
   Suggestion: ({ children }: { children: (props: { onTrigger: () => void; onKeyDown: () => void; open: boolean }) => unknown }) =>
     children({ onTrigger: () => undefined, onKeyDown: () => undefined, open: false }),
@@ -107,10 +108,8 @@ describe("ChatComposer Code sticker policy", () => {
   };
 
   it("hides the sticker picker in Code mode but keeps it in Work mode", () => {
-    renderToStaticMarkup(createElement(ChatComposer, { ...baseProps, mode: "code" }));
-    const codeHtml = renderToStaticMarkup(senderProps?.prefix as React.ReactElement);
-    renderToStaticMarkup(createElement(ChatComposer, { ...baseProps, mode: "work" }));
-    const workHtml = renderToStaticMarkup(senderProps?.prefix as React.ReactElement);
+    const codeHtml = renderToStaticMarkup(createElement(ChatComposer, { ...baseProps, mode: "code" }));
+    const workHtml = renderToStaticMarkup(createElement(ChatComposer, { ...baseProps, mode: "work" }));
 
     expect(codeHtml).not.toContain('aria-label="表情包"');
     expect(workHtml).toContain('aria-label="表情包"');

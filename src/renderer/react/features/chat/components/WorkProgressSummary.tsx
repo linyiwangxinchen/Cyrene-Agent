@@ -1,3 +1,4 @@
+import { Activity } from "lucide-react";
 import { useTranslation } from "../../../i18n";
 import type { WorkProgress } from "../../../../../shared/work-progress";
 
@@ -15,6 +16,7 @@ export function WorkProgressSummary({ progress: p, expanded, active }: Props) {
   if (!expanded && !changed && !intervention && !checks.length && !p.uncertain) return null;
   return (
     <div className="cy-work-progress" role="group" aria-label={t("workProgress.summary")} title={t("workProgress.help")}>
+      <span className="cy-work-progress__heading"><Activity size={15} aria-hidden="true" />{t("runDisplay.progress")}</span>
       {intervention && <strong role="status">{t("workProgress." + intervention)}</strong>}
       {expanded && <span>{t("workProgress.count", { rounds: p.rounds, calls: p.calls })}</span>}
       {changed && <span>{t("workProgress.changed", { prefix: p.overflow ? "≥ " : "", count: p.changed })}</span>}

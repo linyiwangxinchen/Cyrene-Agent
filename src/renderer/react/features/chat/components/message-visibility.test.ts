@@ -99,14 +99,24 @@ describe("assistantRenderStages", () => {
       ["assistant-keys", "assistant"],
     ]);
 
-    const standalone = createMessageItems([message], []);
+    const folded = createMessageItems([message], []);
+    expect(folded.map(item => item.key)).toEqual(["assistant-keys-tool-read-1", "assistant-keys"]);
+    expect(folded[0].extraInfo).toMatchObject({ tools: [{ id: "read-1" }, { id: "edit-1" }] });
+    expect(createMessageItems([{
+      ...message,
+      toolExecutions: [...message.toolExecutions!, { id: "next", name: "Read", status: "running" }],
+    }], []).map(item => item.key)).toEqual(folded.map(item => item.key));
+
+    // Distinct rounds still have their own keys when the message has no activity card.
+    const separate = { ...message, toolExecutions: message.toolExecutions!.map(tool => ({ ...tool, roundId: tool.id })) };
+    const standalone = createMessageItems([separate], []);
     expect(standalone.map((item) => [item.key, item.role])).toEqual([
       ["assistant-keys-tool-read-1", "tool"],
       ["assistant-keys-tool-edit-1", "tool"],
       ["assistant-keys", "assistant"],
     ]);
     expect(new Set(standalone.map((item) => item.key)).size).toBe(standalone.length);
-    expect(createMessageItems([{ ...message, content: "检查完成，已更新" }], []).map((item) => item.key))
+    expect(createMessageItems([{ ...separate, content: "检查完成，已更新" }], []).map((item) => item.key))
       .toEqual(standalone.map((item) => item.key));
   });
 

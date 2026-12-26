@@ -3,7 +3,7 @@ import React, { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { AskUserPanel, PlanApprovalPanel } from "./InteractionPanel";
+import { AskUserPanel, PermissionPanel, PlanApprovalPanel } from "./InteractionPanel";
 import type { AskUserInteraction } from "./run-presentation";
 
 // 面板结构测试不覆盖 Markdown/LaTeX 渲染细节；真实渲染链在 node 测试环境
@@ -205,10 +205,13 @@ describe("PlanApprovalPanel", () => {
     }],
   };
 
-  it("renders three flat decision buttons without the revise textarea up front", () => {
+  it("renders one primary approval and two alternatives without the revise textarea up front", () => {
     const html = renderToStaticMarkup(createElement(PlanApprovalPanel, { interaction: planInteraction }));
 
-    // 三档平级主按钮就位；输入框未展开（点"需要修改"后原地展开）
+    const card = document.createElement("div");
+    card.innerHTML = html;
+    expect(card.querySelectorAll("button.is-primary")).toHaveLength(1);
+    expect(card.querySelector("button.is-primary")?.textContent).toBe("批准");
     expect(html).toContain("批准");
     expect(html).toContain("需要修改");
     expect(html).toContain("不批准");
@@ -216,5 +219,45 @@ describe("PlanApprovalPanel", () => {
     // 审批卡没有"忽略/跳过"逃生口：三档就是全部出口
     expect(html).not.toContain("忽略");
     expect(html).not.toContain("跳过");
+  });
+});
+
+describe("sensitive decisions", () => {
+  it("shows complete command and paths as plain text without granting on render", async () => {
+    const mount = document.createElement("div");
+    document.body.append(mount);
+    const root = createRoot(mount);
+    roots.push(root);
+    const onDecision = vi.fn();
+    const command = "echo '<img src=invalid>'\nnode test.mjs";
+    const targetPath = "/repo/" + "long/".repeat(60) + "file.txt";
+    await act(async () => root.render(createElement(PermissionPanel, {
+      interaction: { kind: "permission", id: "p", summary: "运行命令", toolName: "run_shell",
+        targetPath, workingDirectory: "/repo/work", command },
+      onDecision,
+    })));
+    expect(mount.querySelector("[data-warning] pre")?.textContent).toBe(command);
+    expect(mount.querySelector("img")).toBeNull();
+    expect(mount.textContent).toContain(targetPath);
+    expect(mount.textContent).toContain("/repo/work");
+    expect(onDecision).not.toHaveBeenCalled();
+    act(() => mount.querySelector<HTMLButtonElement>(".cy-interaction-panel__actions button")!.click());
+    expect(onDecision).toHaveBeenCalledExactlyOnceWith(false);
+    act(() => mount.querySelector<HTMLButtonElement>("button.is-primary")!.click());
+    expect(onDecision).toHaveBeenLastCalledWith(true);
+  });
+
+  it("warns about uncertain side effects without interpreting the option IDs", () => {
+    const html = renderAsk({
+      kind: "ask", id: "repeat", runId: "run", revision: 1, responseKind: "submission",
+      repeatWarning: true, question: "确认？", options: [], intro: "<em>请核实</em>",
+      questions: [{ id: "q1", question: "确认？", options: [
+        { id: "opaque-a", label: "保留现场" }, { id: "opaque-b", label: "再试一次" }],
+        allowCustomInput: false }],
+    });
+    expect(html).toContain("重复执行前请确认");
+    expect(html).toContain("&lt;em&gt;");
+    expect(html).toContain("保留现场");
+    expect(html).toContain("再试一次");
   });
 });

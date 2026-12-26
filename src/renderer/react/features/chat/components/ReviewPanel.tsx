@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "../../../i18n";
 import type { MessageReview, ReviewFileChange, ReviewRestoreOutcome, ReviewSnapshot } from "../../../../../shared/review-types";
-import reminderIconUrl from "../../../assets/status-moods/提醒.png?url";
+import reminderIconUrl from "../../../assets/status-moods/提醒.webp?url";
 import { useWorkspaceFileMenu } from "./WorkspaceFileActions";
 import "./ReviewPanel.css";
 

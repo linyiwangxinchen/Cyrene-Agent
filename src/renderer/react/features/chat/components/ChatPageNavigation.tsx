@@ -8,6 +8,7 @@ import { ModeSwitch } from "../../../components/ui/ModeSwitch";
 import { MomentsModeButton } from "../../../components/ui/MomentsModeButton";
 import { NewTaskButton } from "../../../components/ui/NewTaskButton";
 import { ScheduledTasksModeButton } from "../../../components/ui/ScheduledTasksModeButton";
+import { WorkspaceAccount } from "../../../app/WorkspaceAccount";
 import { SettingsButton } from "../../../components/ui/SettingsButton";
 import { SidebarToggle } from "../../../components/ui/SidebarToggle";
 import { UserAvatar } from "../../../components/ui/UserAvatar";
@@ -112,6 +113,7 @@ export const ChatPageNavigation = React.memo(function ChatPageNavigation({
           {!hasOpenPanel && <ModeSwitch value={mode} onChange={onModeChange} />}
         </div>
         <div className="cy-page-windows">
+          <WorkspaceAccount />
           <WindowControls onMinimize={onMinimize} onMaximize={onMaximize} onClose={onCloseWindow} />
         </div>
       </header>

@@ -2,13 +2,13 @@ import { Popover } from "antd";
 import { useEffect, useState } from "react";
 import { useTranslation } from "../../../i18n";
 import { normalizeStyleId, type StyleId } from "../../../../../shared/style-sampling";
-import nativeIconUrl from "../../../assets/status-moods/原生.png?url";
-import gentleIconUrl from "../../../assets/status-moods/温柔.png?url";
-import livelyIconUrl from "../../../assets/status-moods/元气.png?url";
-import healingIconUrl from "../../../assets/status-moods/治愈.png?url";
-import focusedIconUrl from "../../../assets/status-moods/知性.png?url";
-import sweetIconUrl from "../../../assets/status-moods/撒娇.png?url";
-import customIconUrl from "../../../assets/status-moods/自定义.png?url";
+import nativeIconUrl from "../../../assets/status-moods/原生.webp?url";
+import gentleIconUrl from "../../../assets/status-moods/温柔.webp?url";
+import livelyIconUrl from "../../../assets/status-moods/元气.webp?url";
+import healingIconUrl from "../../../assets/status-moods/治愈.webp?url";
+import focusedIconUrl from "../../../assets/status-moods/知性.webp?url";
+import sweetIconUrl from "../../../assets/status-moods/撒娇.webp?url";
+import customIconUrl from "../../../assets/status-moods/自定义.webp?url";
 
 // 只存 i18n key 与风格 id（id 是存储值不能改；t() 不能出现在模块顶层常量里），
 // 展示文案在组件内求值。
@@ -86,7 +86,7 @@ export function StyleControl() {
     >
       <button type="button" className="cy-composer__agent-button cy-style-control">
         <img className="cy-style-icon" src={current.iconUrl} alt="" />
-        <span>style · {t(current.labelKey)}</span>
+        <span><span className="cy-composer__option-label">style · </span>{t(current.labelKey)}</span>
         <ChevronIcon />
       </button>
     </Popover>

@@ -283,7 +283,8 @@ async function runAskUserRound(
   input.onEvent?.({
     type: "tool_end",
     toolCallId: primaryAsk.id,
-    outcome: askResult.outcome === "success" ? "success" : "failure",
+    outcome: askResult.outcome,
+    ...(askStartedAt !== undefined && askResult.outcome !== "not_executed" ? { durationMs: Math.max(0, Date.now() - askStartedAt) } : {}),
     preview: askResult.message.slice(0, 200),
   });
   const askMessage = toolResultMessage(primaryAsk, askResult);
@@ -385,10 +386,13 @@ async function commitToolResult(
   const sensitiveOutput = tool?.sensitiveOutput === true;
   const modelMessage = toolResultMessage(call, result);
   const message = sensitiveOutput ? sensitiveTranscriptToolResult(call, result) : modelMessage;
+  const startedAt = run.toolCallStartedAt.get(call.id);
   input.onEvent?.({
     type: "tool_end",
     toolCallId: call.id,
+    toolName: call.name,
     outcome: result.outcome,
+    ...(startedAt !== undefined && result.outcome !== "not_executed" ? { durationMs: Math.max(0, Date.now() - startedAt) } : {}),
     preview: (result.activityPreview ?? result.preview ?? result.message).slice(0, 200),
     // Diff Review 卡片证据走独立字段，不受 preview 截断影响
     changes: sensitiveOutput ? undefined : extractFileChangesFromOutput(result.output),
@@ -414,7 +418,6 @@ async function commitToolResult(
       : result.outcome === "not_executed" ? "not_executed" : "committed",
   });
   // 模型可见结果已确定：发布只读完成事件（正常执行有耗时；合成 not_executed 无）
-  const startedAt = run.toolCallStartedAt.get(call.id);
   run.toolCallStartedAt.delete(call.id);
   notifyToolFinished(run, call, result.outcome, startedAt);
   const receipt: WorkReceipt = {

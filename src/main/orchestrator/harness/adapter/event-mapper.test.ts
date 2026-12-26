@@ -23,6 +23,19 @@ describe("harness event mapper", () => {
     expect(sent[1]).toMatchObject({ type: "TOOL_CALL_END", runId: "run-1" });
   });
 
+  it.each(["unknown", "not_executed", "failure"] as const)("keeps %s distinct without changing legacy failure status", outcome => {
+    const [result] = capture({
+      type: "tool_end", toolCallId: "shell", toolName: "run_shell", outcome,
+      preview: '{"outcome":"success"}',
+      ...(outcome !== "not_executed" ? { durationMs: 403 } : {}),
+    });
+    expect(result).toMatchObject({ type: "TOOL_CALL_RESULT", status: "failed" });
+    expect(result?.rawEvent).toEqual({
+      type: "tool_end", outcome, toolName: "run_shell",
+      ...(outcome !== "not_executed" ? { durationMs: 403 } : {}),
+    });
+  });
+
   it("routes a command output chunk to its tool call in the current run", () => {
     expect(capture({
       type: "tool_output",

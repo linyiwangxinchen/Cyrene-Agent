@@ -57,7 +57,7 @@ export function parseLearnRunActiveError(message: string): string | undefined {
 }
 
 export function permissionInteraction(request: PermissionApprovalRequest): ComposerInteraction {
-  const target = [request.args.path, request.args.filePath]
+  const target = [request.args.path, request.args.filePath, request.args.file_path, request.args.filename, request.args.targetPath]
     .find((value): value is string => typeof value === "string" && value.trim().length > 0);
   return {
     kind: "permission",
@@ -65,6 +65,9 @@ export function permissionInteraction(request: PermissionApprovalRequest): Compo
     toolName: request.toolName || request.toolId,
     summary: describePermissionRequest(request),
     targetPath: target,
+    command: typeof request.args.command === "string" ? request.args.command : undefined,
+    workingDirectory: [request.args.cwd, request.args.workingDirectory, request.args.working_directory]
+      .find((value): value is string => typeof value === "string" && value.trim().length > 0),
   };
 }
 

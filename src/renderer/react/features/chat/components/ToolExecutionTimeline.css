@@ -1,0 +1,160 @@
+.cy-tool-executions {
+  container: calls / inline-size;
+  min-width: 0;
+  width: 100%;
+  margin-block: 4px;
+  border: var(--rb-frost-border);
+  border-radius: 16px;
+  background: var(--rb-panel-glass);
+  color: var(--rb-text-primary);
+  box-shadow: var(--rb-shadow-bubble-neutral);
+  font: 13px/1.5 var(--rb-font-sans);
+}
+.cy-tool-executions__heading,
+.cy-tool-row__toggle {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 12px;
+  gap: 8px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  font: inherit;
+  cursor: pointer;
+}
+.cy-tool-executions__heading { min-height: 44px; }
+.cy-tool-executions__heading > svg:first-child { color: var(--rb-rose-ink); }
+.cy-tool-executions__heading > :is(strong, svg), .cy-tool-chevron { flex: none; }
+.cy-tool-executions__heading[aria-expanded="true"] { border-bottom: var(--rb-frost-border); border-radius: 14px 14px 0 0; }
+.cy-tool-executions__heading:hover, .cy-tool-row__toggle:hover { background: var(--rb-surface-hover); }
+.cy-tool-executions button:focus-visible, .cy-tool-details pre:focus-visible { outline: 2px solid var(--rb-border-focus); outline-offset: -2px; }
+.cy-tool-chevron { color: var(--rb-text-secondary); transition: transform 160ms ease; }
+button[aria-expanded="true"] > .cy-tool-chevron { transform: rotate(180deg); }
+.cy-tool-count, .cy-tool-time {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--rb-text-secondary);
+  white-space: nowrap;
+}
+.cy-tool-count { min-width: 22px; background: var(--rb-surface-hover); color: var(--rb-rose-ink); border-radius: 8px; text-align: center; }
+.cy-tool-counts { min-width: 0; margin-left: auto; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px; }
+.cy-tool-last, .cy-tool-row__name, .cy-tool-row__toggle > code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cy-tool-last { color: var(--rb-text-secondary); }
+.cy-tool-executions > ol { margin: 0; padding: 4px 6px; list-style: none; }
+.cy-tool-row { position: relative; padding-inline-start: 18px; }
+.cy-tool-row:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  top: 20px;
+  left: 9px;
+  bottom: -20px;
+  border-left: 1px solid var(--rb-border-default);
+}
+.cy-tool-row::after {
+  content: "";
+  position: absolute;
+  top: 16px;
+  left: 5px;
+  width: 9px;
+  height: 9px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--tool-tone);
+  box-shadow: 0 0 0 3px var(--rb-surface-elevated);
+}
+.cy-tool-row__summary {
+  position: relative;
+  display: grid;
+  grid-template-columns: fit-content(34%) minmax(0, 1fr) auto auto 14px;
+  align-items: center;
+  gap: 8px;
+}
+.cy-tool-row__toggle {
+  display: grid;
+  grid-area: 1 / 1 / 2 / -1;
+  grid-template-columns: subgrid;
+  min-height: 40px;
+  padding: 5px 8px;
+}
+.cy-tool-row__name { font-weight: 550; }
+.cy-tool-row__toggle > code {
+  padding: 3px 6px;
+  font: 12px/1.45 var(--rb-font-mono);
+  color: var(--rb-text-secondary);
+}
+.cy-tool-row__files {
+  grid-area: 1 / 2 / 2 / 3;
+  z-index: 1;
+  display: flex;
+  min-width: 0;
+  gap: 4px;
+  overflow: hidden;
+}
+.cy-tool-row__files > :only-child { margin-inline-end: auto; }
+.cy-tool-row__toggle .cy-tool-state { grid-column: 3; justify-self: end; }
+.cy-tool-row__toggle .cy-tool-time { grid-column: 4; }
+.cy-tool-row__toggle .cy-tool-chevron { grid-column: 5; }
+.cy-tool-executions [data-state="running"] { --tool-tone: var(--rb-accent); }
+.cy-tool-executions [data-state="success"] { --tool-tone: var(--rb-success); }
+.cy-tool-executions [data-state="failure"] { --tool-tone: var(--rb-danger); }
+.cy-tool-executions [data-state="unknown"] { --tool-tone: var(--rb-warning); }
+.cy-tool-executions [data-state="not_executed"] { --tool-tone: var(--rb-text-disabled); }
+.cy-tool-state {
+  white-space: nowrap;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--tool-tone) 17%, transparent);
+  background: color-mix(in srgb, var(--tool-tone) 12%, var(--rb-surface-elevated));
+  color: color-mix(in srgb, var(--tool-tone) 49%, var(--rb-text-primary));
+  font: 600 11.5px/1.4 var(--rb-font-sans);
+  font-variant-numeric: tabular-nums;
+}
+.cy-tool-row[data-state="running"] .cy-tool-row__toggle { background: var(--rb-ambient); }
+.cy-tool-row[data-state="running"]::after { animation: cy-tool-pulse 1.9s ease-in-out infinite; }
+@keyframes cy-tool-pulse {
+  0%, 100% { box-shadow: 0 0 0 2px var(--rb-surface-elevated), 0 0 0 3px var(--rb-ambient); }
+  50% { box-shadow: 0 0 0 2px var(--rb-surface-elevated), 0 0 0 6px var(--rb-ambient), var(--rb-glow-pink); }
+}
+.cy-tool-details { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 6px 8px 12px; }
+.cy-tool-details p { margin: 0; font-size: 13px; color: var(--rb-text-secondary); overflow-wrap: anywhere; }
+.cy-tool-details .cy-tool-details__warning { color: color-mix(in srgb, var(--rb-warning) 50%, var(--rb-text-primary)); }
+.cy-tool-details__args strong { font-size: 12px; font-weight: 500; color: var(--rb-text-secondary); }
+.cy-tool-details__args pre {
+  margin: 5px 0 0;
+  padding: 10px 12px;
+  max-height: min(260px, 40vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: var(--rb-frost-border);
+  border-radius: 12px;
+  background: var(--rb-well);
+  color: var(--rb-text-primary);
+  font: 12px/1.6 var(--rb-font-mono);
+}
+@container calls (max-width: 375px) {
+  .cy-tool-row__summary { grid-template-columns: minmax(0, 1fr) 0 auto auto 14px; gap: 4px; }
+  .cy-tool-row__toggle { gap: 4px; min-height: 44px; }
+  .cy-tool-row__toggle > code { grid-area: 2 / 1 / 3 / -1; padding: 0; }
+  .cy-tool-row__files { grid-area: 2 / 1 / 3 / -1; padding: 0 8px 3px; }
+  .cy-tool-executions__heading { flex-wrap: wrap; gap: 6px; }
+  .cy-tool-executions__heading .cy-tool-chevron { margin-left: auto; }
+  .cy-tool-last { display: none; }
+  .cy-tool-counts { order: 2; width: 100%; justify-content: flex-start; }
+  .cy-tool-state { padding-inline: 6px; }
+  .cy-tool-details { padding-inline: 2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cy-tool-row[data-state="running"]::after { animation: none; }
+  .cy-tool-chevron { transition: none; }
+}

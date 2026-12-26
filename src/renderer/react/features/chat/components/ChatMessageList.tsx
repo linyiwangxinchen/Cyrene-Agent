@@ -1,4 +1,4 @@
-import { Bubble, Think, ThoughtChain, type BubbleItemType } from "@ant-design/x";
+import { Bubble, Think, type BubbleItemType } from "@ant-design/x";
 import { Component, createContext, createElement, lazy, memo, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ErrorInfo, type KeyboardEvent, type ReactNode } from "react";
 import type { LiveMessageText } from "./live-message-text";
 import { t, useTranslation } from "../../../i18n";
@@ -6,7 +6,7 @@ import { normalizeModelMarkdown } from "./markdown-normalize";
 import { isUnfencedSource } from "./user-message-text";
 import { resolveAsset } from "../../../../../shared/renderer-base";
 import { useCyreneAvatar } from "../../../hooks/useCyreneAvatar";
-import type { AgentRoundRecord, ChatMessage, ChatMessageChannelSource, ConversationMode, ProcessMessageRecord, ReasoningBlock, RunActivityRecord, TaskDelegationDisplayRecord, ToolExecutionRecord, ToolFileChange } from "../../../../../shared/chat-types";
+import type { AgentRoundRecord, ChatMessage, ChatMessageChannelSource, ConversationMode, ProcessMessageRecord, ReasoningBlock, RunActivityRecord, TaskDelegationDisplayRecord, ToolExecutionRecord } from "../../../../../shared/chat-types";
 import type { CompanionReference } from "../../../../../shared/companion-references";
 import { AssistantCompanionReferences } from "./AssistantCompanionReferences";
 import type { ContextUsageSnapshot } from "../../../../../shared/context-usage";
@@ -16,12 +16,12 @@ import type { MailDraftCardData } from "../../../../../shared/mail-draft-card";
 import type { WorkProgress } from "../../../../../shared/work-progress";
 import { WorkProgressSummary } from "./WorkProgressSummary";
 import type { ModelRetryStatus } from "../../../../../shared/model-retry";
-import thinkingMoodUrl from "../../../assets/status-moods/思考中.png?url";
-import completedThinkingMoodUrl from "../../../assets/status-moods/提醒.png?url";
-import workingMoodUrl from "../../../assets/status-moods/工作中.png?url";
-import interruptedMoodUrl from "../../../assets/status-moods/已中断.png?url";
-import processedMoodUrl from "../../../assets/status-moods/已处理.png?url";
-import connectingMoodUrl from "../../../assets/status-moods/连接中.png?url";
+import thinkingMoodUrl from "../../../assets/status-moods/思考中.webp?url";
+import completedThinkingMoodUrl from "../../../assets/status-moods/提醒.webp?url";
+import workingMoodUrl from "../../../assets/status-moods/工作中.webp?url";
+import interruptedMoodUrl from "../../../assets/status-moods/已中断.webp?url";
+import processedMoodUrl from "../../../assets/status-moods/已处理.webp?url";
+import connectingMoodUrl from "../../../assets/status-moods/连接中.webp?url";
 import type { CharacterStatusMood } from "../../../character-status-moods";
 import { useUserAvatar } from "../../../hooks/useUserAvatar";
 import {
@@ -34,18 +34,17 @@ import { RunStageIndicator } from "./RunStageIndicator";
 import { TaskPlanCard } from "./TaskPlanCard";
 import type { AgentRunStage, TaskPlanPresentation } from "./run-presentation";
 import { CopyButton } from "./CopyButton";
-import { CommandTerminal, ToolOutputTerminal } from "./CommandTerminal";
+import { useRunClock } from "./useRunClock";
+import { ToolExecutionContent } from "./ToolExecutionTimeline";
+export { ToolFileLink, AskUserQaContent } from "./ToolExecutionTimeline";
 import { TtsButton } from "./TtsButton";
 import { stopTtsPlayback } from "./tts-playback";
 import { LastTurnActionButton } from "./LastTurnActionButton";
 import { resolveRevisableLastTurn } from "./last-turn-actions";
 import { extractMessageStickerId, stripMessageStickerMarkers } from "./message-sticker";
-import { buildAskUserQa, buildFlatRunTimeline, countRoundChangedFiles, describeToolExecution, resolveAgentRoundTitle } from "./agent-rounds";
+import { groupRunTimeline, countRoundChangedFiles, resolveAgentRoundTitle } from "./agent-rounds";
 import { TaskDelegationRow } from "./TaskDelegationRow";
-import { extractFileChanges, FileChangeCard } from "./FileChangeCard";
 import { FileLinkContext, type FileLinkEnv } from "./FileLinkContext";
-import { FileIcon } from "./file-icon";
-import { relativePathInsideWorkspace } from "./file-link";
 import { ReviewPanel } from "./ReviewPanel";
 import { reportChatPerfRender } from "./chat-perf-probe";
 import { Archive, ScanLine } from "lucide-react";
@@ -358,7 +357,7 @@ function AssistantContent({
       {channelSource && <ChannelSourceLabel source={channelSource} direction="outgoing" />}
       {text && <MarkdownContent content={text} streaming={streaming} />}
       <GeneratedImageAttachments attachments={generatedImages} />
-      {stickerUrl && <img className="cy-message__sticker" src={stickerUrl} alt={t("messageList.assistantStickerAlt")} draggable={false} />}
+      {stickerUrl && <img loading="lazy" decoding="async" className="cy-message__sticker" src={stickerUrl} alt={t("messageList.assistantStickerAlt")} draggable={false} />}
     </div>
   );
 }
@@ -528,17 +527,6 @@ function ReasoningContent({
   );
 }
 
-function useRunActivityNow(processing: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!processing) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
-    return () => window.clearInterval(timer);
-  }, [processing]);
-  return now;
-}
-
 function RunActivityReasoningBlock({ block }: { block: ReasoningBlock }) {
   const streaming = Boolean(block.streaming);
   // 与纯聊天模式保持一致：思考块默认折叠（含流式生成期间），仅用户点击后展开
@@ -631,7 +619,7 @@ function AgentRoundGroup({
           {reasoningBlocks.filter((block) => block.content.trim()).map((block) => (
             <RunActivityReasoningBlock block={block} key={block.id} />
           ))}
-          {tools.length > 0 && <ToolExecutionContent tools={tools} />}
+          {tools.length > 0 && <ToolExecutionContent tools={tools} interrupted={!running} />}
         </div>
       )}
     </section>
@@ -673,30 +661,7 @@ export function RunActivityDetail({
   onOpenTaskInspector?: (delegation: TaskDelegationDisplayRecord) => void;
 }) {
   const { t } = useTranslation();
-  if (live) {
-    // 运行中统一平铺时间线：推理、过程正文、工具卡、任务委派按 seq 交错连续显示，
-    // 不出现每轮的折叠头部——终态才做一次分界归类
-    const entries = buildFlatRunTimeline({ processMessages, reasoningBlocks, tools, taskDelegations });
-    const timeline = entries.flatMap((entry) => {
-      if (entry.kind === "process" && entry.process?.content.trim()) {
-        return [<FlatTimelineProcess message={entry.process} key={entry.key} />];
-      }
-      if (entry.kind === "reasoning" && entry.reasoning?.content.trim()) {
-        return [<RunActivityReasoningBlock block={entry.reasoning} key={entry.key} />];
-      }
-      if (entry.kind === "tool" && entry.tool) {
-        return [<ToolExecutionContent key={entry.key} tools={[entry.tool]} />];
-      }
-      if (entry.kind === "task" && entry.task) {
-        return [<TaskDelegationRow delegation={entry.task} key={entry.key} onOpen={onOpenTaskInspector} />];
-      }
-      return [];
-    });
-    return timeline.length
-      ? <div className="cy-run-activity__detail">{timeline}</div>
-      : <div className="cy-run-activity__empty">{t("messageList.organizingReply")}</div>;
-  }
-  if (agentRounds.length > 0) {
+  if (!live && agentRounds.length > 0) {
     const visibleRounds = agentRounds.filter((round) =>
       processMessages.some((message) => message.roundId === round.id && message.content.trim())
       || reasoningBlocks.some((block) => block.roundId === round.id && block.content.trim())
@@ -723,36 +688,17 @@ export function RunActivityDetail({
     );
   }
   const timeline: ReactNode[] = [];
-  taskDelegations.forEach((delegation) => {
-    timeline.push(<TaskDelegationRow delegation={delegation} key={`task-${delegation.invocationId}`} onOpen={onOpenTaskInspector} />);
-  });
-  for (let index = 0; index <= tools.length; index += 1) {
-    processMessages
-      .filter((message) => (message.afterToolCount ?? 0) === index)
-      .forEach((message) => {
-        if (!message.content.trim()) return;
-        timeline.push(
-          <div className="cy-run-activity__process" key={`process-${message.id}`}>
-            {message.interrupted && (
-              <div className="cy-run-activity__process-label">{t("messageList.interruptedCandidate")}</div>
-            )}
-            <MarkdownContent content={message.content} />
-          </div>,
-        );
-      });
-    reasoningBlocks
-      .filter((block) => (block.afterToolCount ?? 0) === index)
-      .forEach((block) => {
-        if (!block.content.trim()) return;
-        timeline.push(
-          <RunActivityReasoningBlock
-            key={`reasoning-${block.id}`}
-            block={block}
-          />,
-        );
-      });
-    if (index < tools.length) {
-      timeline.push(<ToolExecutionContent key={`tool-${tools[index].id}`} tools={[tools[index]]} />);
+  for (const entry of groupRunTimeline({ processMessages, reasoningBlocks, tools, taskDelegations })) {
+    if (entry.kind === "tools") {
+      timeline.push(<ToolExecutionContent key={entry.key} tools={entry.tools} interrupted={interrupted} />);
+      continue;
+    }
+    if (entry.kind === "process" && entry.process?.content.trim()) {
+      timeline.push(<FlatTimelineProcess message={entry.process} key={entry.key} />);
+    } else if (entry.kind === "reasoning" && entry.reasoning?.content.trim()) {
+      timeline.push(<RunActivityReasoningBlock block={entry.reasoning} key={entry.key} />);
+    } else if (entry.kind === "task" && entry.task) {
+      timeline.push(<TaskDelegationRow delegation={entry.task} key={entry.key} onOpen={onOpenTaskInspector} />);
     }
   }
   return timeline.length
@@ -800,7 +746,7 @@ function RunActivityContent({
   const { t } = useTranslation();
   const workingArt = useCharacterMoodUrl("工作中");
   const processedArt = useCharacterMoodUrl("已处理");
-  const now = useRunActivityNow(activity.completedAt === undefined);
+  const now = useRunClock(activity.completedAt === undefined);
   const snapshot = resolveRunActivitySnapshot(activity, now);
   const wasProcessingRef = useRef(snapshot.processing);
   useEffect(() => {
@@ -849,7 +795,7 @@ function RunActivityContent({
             processMessages={processMessages}
             taskDelegations={taskDelegations}
             tools={tools}
-            interrupted={Boolean(activity.keepExpanded && activity.completedAt !== undefined)}
+            interrupted={activity.completedAt !== undefined}
             onOpenTaskInspector={onOpenTaskInspector}
           />
           <div className="cy-run-activity__divider" />
@@ -857,127 +803,6 @@ function RunActivityContent({
       )}
     </section>
   );
-}
-
-/** 工具摘要里的文件入口复用正文文件链接环境，预览读取当前完整文件。 */
-export function ToolFileLink({ filePath, changes }: { filePath: string; changes?: ToolFileChange[] }) {
-  const { workspaceRoot, openFile } = useContext(FileLinkContext);
-  const normalizedPath = filePath.replaceAll("\\", "/");
-  const fileName = normalizedPath.split("/").pop() ?? filePath;
-  const relPath = workspaceRoot
-    ? /^(?:[A-Za-z]:\/|\/)/.test(normalizedPath)
-      ? relativePathInsideWorkspace(normalizedPath, workspaceRoot)
-      : normalizedPath.replace(/^\.\//, "")
-    : null;
-  const pathKey = (path: string) => {
-    const normalized = path.replaceAll("\\", "/");
-    const relative = (workspaceRoot ? relativePathInsideWorkspace(normalized, workspaceRoot) : null) ?? normalized;
-    const key = relative.replace(/^\.\//, "");
-    return /^(?:[A-Za-z]:|[\\/]{2})/.test(workspaceRoot ?? normalized) ? key.toLowerCase() : key;
-  };
-  const change = changes?.find((item) => pathKey(item.file) === pathKey(filePath));
-  const content = (
-    <>
-      <FileIcon fileName={fileName} className="cy-file-link__icon" />
-      <span className="cy-file-link__text">{fileName}</span>
-      {change && (change.insertions > 0 || change.deletions > 0) && (
-        <span className="cy-tool-executions__file-stats">
-          {change.insertions > 0 && <span className="is-add">+{change.insertions}</span>}
-          {change.deletions > 0 && <span className="is-remove">-{change.deletions}</span>}
-        </span>
-      )}
-    </>
-  );
-  if (!relPath || !openFile) {
-    return <span className="cy-file-link cy-tool-executions__file is-unavailable" title={filePath}>{content}</span>;
-  }
-  return (
-    <button
-      type="button"
-      className="cy-file-link cy-tool-executions__file"
-      title={filePath}
-      onClick={(event) => { event.stopPropagation(); openFile(relPath); }}
-    >
-      {content}
-    </button>
-  );
-}
-
-function ToolExecutionContent({ tools }: { tools: ToolExecutionRecord[] }) {
-  const { t } = useTranslation();
-  return (
-    <section className="cy-tool-executions" aria-label={t("messageList.toolExecutionsAria")}>
-      {/* 工具卡一律默认折叠：只露标题和状态，输出细节由用户点开查看 */}
-      <ThoughtChain
-        rootClassName="cy-tool-executions__chain"
-        line="dashed"
-        items={tools.map((tool) => {
-          const presentation = describeToolExecution(tool);
-          const changes = tool.changes ?? (tool.result ? extractFileChanges(tool.result) ?? undefined : undefined);
-          return {
-            key: tool.id,
-            title: presentation.label,
-            description: (
-              <span className="cy-tool-executions__description">
-                <span className="cy-tool-executions__status">{presentation.statusText}</span>
-                {presentation.filePaths
-                  ? presentation.filePaths.map((filePath) => <ToolFileLink key={filePath} filePath={filePath} changes={changes} />)
-                  : presentation.detail && <code className="cy-tool-executions__detail" title={presentation.detail}>{presentation.detail}</code>}
-              </span>
-            ),
-            status: tool.status === "running" ? "loading" : tool.status === "error" ? "error" : "success",
-            blink: tool.status === "running",
-            collapsible: tool.name === "run_shell" || Boolean(tool.result || tool.changes),
-            content: tool.name === "run_shell"
-              ? <CommandTerminal tool={tool} />
-              : (tool.result || tool.changes)
-                ? <ToolResultContent tool={tool} result={tool.result} changes={tool.changes} />
-                : undefined,
-          };
-        })}
-      />
-    </section>
-  );
-}
-
-/** 工具折叠详情中的编号问答。 */
-export function AskUserQaContent({ rows }: { rows: string[] }) {
-  return (
-    <ol className="cy-ask-user-qa">
-      {rows.map((row, index) => {
-        const separator = row.indexOf("→");
-        const question = separator >= 0 ? row.slice(0, separator).trim() : row;
-        const answer = separator >= 0 ? row.slice(separator + 1).trim() : "";
-        return (
-          <li className="cy-ask-user-qa__row" key={`${index}-${row}`}>
-            <div className="cy-ask-user-qa__question">
-              <span className="cy-ask-user-qa__label">Q:</span>
-              <span>{question}</span>
-            </div>
-            <div className="cy-ask-user-qa__answer">
-              <span className="cy-ask-user-qa__label">A:</span>
-              <span>{answer}</span>
-            </div>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-/** 工具结果展示：ask_user 渲染问答配对；优先用事件携带的结构化 changes 渲染 Diff Review 卡片；否则尝试解析完整 result JSON；最后原样展示 */
-function ToolResultContent({ tool, result, changes }: { tool: ToolExecutionRecord; result?: string; changes?: ToolFileChange[] }) {
-  if (tool.name === "ask_user") {
-    const rows = buildAskUserQa(tool);
-    if (rows.length > 0) return <AskUserQaContent rows={rows} />;
-  }
-  if (changes && changes.length > 0) return <FileChangeCard changes={changes} />;
-  if (result) {
-    const parsed = extractFileChanges(result);
-    if (parsed) return <FileChangeCard changes={parsed} />;
-    return <ToolOutputTerminal tool={tool} result={result} />;
-  }
-  return null;
 }
 
 function attachmentStatus(attachment: ChatMessageAttachment): string | undefined {
@@ -1047,7 +872,7 @@ function UserContent({
       {content && (showSource
         ? <pre className="cy-message__user-source"><code>{content}</code></pre>
         : <MarkdownContent content={content} />)}
-      {stickerUrl && <img className="cy-message__sticker" src={stickerUrl} alt={t("messageList.userStickerAlt")} draggable={false} />}
+      {stickerUrl && <img loading="lazy" decoding="async" className="cy-message__sticker" src={stickerUrl} alt={t("messageList.userStickerAlt")} draggable={false} />}
     </div>
   );
 }
@@ -1101,7 +926,7 @@ function AssistantMessageAvatar() {
   const context = useContext(CharacterMoodContext);
   const avatar = context.avatar;
   return (
-    <img
+    <img loading="lazy" decoding="async"
       className={`cy-message-avatar__image${avatar?.sprite ? " cy-message-avatar__image--sprite" : ""}`}
       src={avatar?.src ?? cyreneAvatarUrl}
       alt={avatar?.alt ?? t("messageList.cyreneAvatarAlt")}
@@ -1112,7 +937,7 @@ function AssistantMessageAvatar() {
 
 function UserMessageAvatar({ src, alt, sprite }: { src: string | null; alt?: string; sprite?: boolean }) {
   const { t } = useTranslation();
-  if (src) return <img className={`cy-message-avatar__image${sprite ? " cy-message-avatar__image--sprite" : ""}`} src={src} alt={alt ?? t("messageList.userAvatarAlt")} draggable={false} />;
+  if (src) return <img loading="lazy" decoding="async" className={`cy-message-avatar__image${sprite ? " cy-message-avatar__image--sprite" : ""}`} src={src} alt={alt ?? t("messageList.userAvatarAlt")} draggable={false} />;
   return <span className="cy-message-avatar__user" aria-label={t("messageList.userAvatarAlt")} />;
 }
 
@@ -1301,8 +1126,8 @@ function createRoles(
     variant: "borderless" as const,
     avatar: null,
     rootClassName: "cy-message cy-message--tool",
-    contentRender: (_content: string, info: { extraInfo?: { tools?: ToolExecutionRecord[] } }) => (
-      info.extraInfo?.tools?.length ? <ToolExecutionContent tools={info.extraInfo.tools} /> : null
+    contentRender: (_content: string, info: { extraInfo?: { tools?: ToolExecutionRecord[]; interrupted?: boolean } }) => (
+      info.extraInfo?.tools?.length ? <ToolExecutionContent tools={info.extraInfo.tools} interrupted={info.extraInfo.interrupted} /> : null
     ),
   },
   provider_error: {
@@ -1423,7 +1248,7 @@ function convertMessage(message: ChatMessageItem, enabledStickers: readonly Enab
   const processing = activity?.completedAt === undefined;
   let activityVisible = false;
   const appendActivity = (
-    details: Parameters<typeof buildFlatRunTimeline>[0],
+    details: Parameters<typeof groupRunTimeline>[0],
     key: string,
     continuation = Boolean(display?.continuation),
   ) => {
@@ -1464,14 +1289,14 @@ function convertMessage(message: ChatMessageItem, enabledStickers: readonly Enab
       appendActivity(details, `${message.id}-activity`);
     }
   } else {
-    for (let index = 0; index <= tools.length; index += 1) {
-      reasoningBlocks.filter((block) => (block.afterToolCount ?? 0) === index).forEach(appendReasoning);
-      if (index === tools.length) continue;
+    for (const entry of groupRunTimeline({ reasoningBlocks, tools, processMessages: [], taskDelegations: [] })) {
+      if (entry.kind === "reasoning" && entry.reasoning) appendReasoning(entry.reasoning);
+      if (entry.kind !== "tools") continue;
       assistantItems.push({
-        key: `${message.id}-tool-${tools[index].id}`,
+        key: `${message.id}-tool-${entry.tools[0].id}`,
         role: "tool",
         content: "",
-        extraInfo: { tools: [tools[index]] },
+        extraInfo: { tools: entry.tools, interrupted: !message.streaming && !message.loading },
       });
     }
   }

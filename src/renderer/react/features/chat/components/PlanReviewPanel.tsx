@@ -4,6 +4,7 @@
 // 与模型回复的 md 渲染保持完全一致；阶段色点与提示由 RightInspector 顶部 tab 提供。
 // 入口 chip（PlanReviewEntry）由 Code Todo 卡片承载，点击打开右侧面板。
 
+import { ClipboardCheck, ListChecks } from "lucide-react";
 import { t, useTranslation } from "../../../i18n";
 import { MarkdownContent } from "./ChatMessageList";
 
@@ -44,7 +45,10 @@ export function PlanContent({
   const { t } = useTranslation();
   return (
     <div className="cy-plan-content">
-      <p className="cy-plan-content__note">{t(PHASE_NOTE_KEYS[phase])}</p>
+      <p className="cy-plan-content__note" data-phase={phase}>
+        {phase === "review" ? <ClipboardCheck size={17} /> : <ListChecks size={17} />}
+        {t(PHASE_NOTE_KEYS[phase])}
+      </p>
       <div className="cy-plan-content__body">
         <MarkdownContent content={content} />
       </div>

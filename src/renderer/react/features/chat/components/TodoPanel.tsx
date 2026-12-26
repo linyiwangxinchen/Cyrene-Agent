@@ -1,8 +1,9 @@
 import { memo, useMemo, type RefObject } from "react";
+import { ArrowRight, Check, Circle, ListChecks } from "lucide-react";
 import { useTranslation } from "../../../i18n";
 import type { TodoState } from "../../../../../shared/todo-types";
-import workTodoPngUrl from "../../../assets/status-moods/提醒.png?url";
-import learnTodoPngUrl from "../../../assets/status-moods/学习.png?url";
+import workTodoPngUrl from "../../../assets/status-moods/提醒.webp?url";
+import learnTodoPngUrl from "../../../assets/status-moods/学习.webp?url";
 import { useFloatingCard } from "./floating-card";
 import "./TodoPanel.css";
 
@@ -21,30 +22,6 @@ const MODE_LABEL_KEYS: Record<TodoPanelProps["mode"], string> = {
   learn: "todo.modeLearn",
 };
 
-function EmptyCircleIcon() {
-  return (
-    <svg className="cy-todo__bullet" viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="12" cy="12" r="8" fill="none" stroke="#FF5B8A" strokeWidth="2" />
-    </svg>
-  );
-}
-
-function CheckedCircleIcon() {
-  return (
-    <svg className="cy-todo__bullet" viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="12" cy="12" r="10" fill="#FF5B8A" />
-      <path
-        d="M7 12l3 3 5-6"
-        stroke="#fff"
-        strokeWidth="2.2"
-        fill="none"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
 function ToggleIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -60,7 +37,7 @@ function ModeCapsule({ mode }: { mode: TodoPanelProps["mode"] }) {
   const { t } = useTranslation();
   return (
     <div className="cy-todo__mode-capsule">
-      <span className="cy-todo__mode-dot" aria-hidden="true" />
+      <ListChecks size={16} aria-hidden="true" />
       <span className="cy-todo__mode-label">{t(MODE_LABEL_KEYS[mode])}</span>
     </div>
   );
@@ -111,7 +88,7 @@ export const TodoPanel = memo(function TodoPanel({ state, mode, containerRef, co
         </div>
 
         <div className="cy-todo__hero">
-          <img className="cy-todo__mascot" src={mode === "learn" ? learnTodoPngUrl : workTodoPngUrl} alt={t("todo.mascotAlt")} />
+          <img decoding="async" className="cy-todo__mascot" src={mode === "learn" ? learnTodoPngUrl : workTodoPngUrl} alt={t("todo.mascotAlt")} />
           <div className="cy-todo__hero-text">
             <div className="cy-todo__hero-title">{t("todo.currentTasks")}</div>
             <div className="cy-todo__hero-sub">
@@ -126,20 +103,23 @@ export const TodoPanel = memo(function TodoPanel({ state, mode, containerRef, co
           {total === 0 ? (
             <li className="cy-todo__item cy-todo__item--empty">
               <span className="cy-todo__status" aria-hidden="true">
-                <EmptyCircleIcon />
+                <Circle size={12} />
               </span>
               <span className="cy-todo__content">{t("todo.empty")}</span>
             </li>
           ) : (
             todos.map((todo) => {
               const isCompleted = todo.status === "completed";
+              const active = todo.status === "in_progress";
+              const Marker = isCompleted ? Check : active ? ArrowRight : Circle;
               return (
                 <li
                   key={todo.id}
-                  className={`cy-todo__item ${isCompleted ? "cy-todo__item--completed" : ""}`}
+                  aria-current={active ? "step" : undefined}
+                  className={`cy-todo__item ${isCompleted ? "cy-todo__item--completed" : active ? "cy-todo__item--running" : ""}`}
                 >
                   <span className="cy-todo__status" aria-hidden="true">
-                    {isCompleted ? <CheckedCircleIcon /> : <EmptyCircleIcon />}
+                    <Marker size={isCompleted || active ? 16 : 12} />
                   </span>
                   <span className="cy-todo__content">{todo.content}</span>
                 </li>
@@ -154,6 +134,7 @@ export const TodoPanel = memo(function TodoPanel({ state, mode, containerRef, co
           <div
             className="cy-todo__progress"
             role="progressbar"
+            aria-label={t("runDisplay.steps", { done: completed, total })}
             aria-valuenow={progress}
             aria-valuemin={0}
             aria-valuemax={100}

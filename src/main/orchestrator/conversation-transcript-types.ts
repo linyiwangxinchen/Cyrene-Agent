@@ -17,6 +17,7 @@ import type {
 } from "../../shared/chat-types";
 import type { SideEffectKind, TodoItem, ToolCallOutcome, UncertainEffect } from "./harness/types";
 import type { ChatMessage as CanonicalChatMessage } from "./vendors/types";
+import { isToolTime } from "../../shared/tool-presentation";
 import { parseWorkProgress } from "../../shared/work-progress";
 import { isContextUsageSnapshot } from "../../shared/context-usage";
 import { isCompanionReferenceList, type HistorySourcePointer } from "../../shared/companion-references";
@@ -186,9 +187,12 @@ function isTaskDelegation(value: unknown): boolean {
 }
 
 function isToolExecution(value: unknown): boolean {
-  return isRecord(value) && hasOnlyKeys(value, ["id", "name", "displayName", "status", "result", "argsText", "roundId", "changes", "seq", "terminalOutput", "terminalOutputTruncated"]) &&
+  return isRecord(value) && hasOnlyKeys(value, ["id", "name", "displayName", "status", "outcome", "startedAt", "durationMs", "result", "argsText", "roundId", "changes", "seq", "terminalOutput", "terminalOutputTruncated"]) &&
     typeof value.id === "string" && typeof value.name === "string" &&
     ["running", "success", "error"].includes(value.status as string) &&
+    optionalField(value, "outcome", (field) => value.status === "error" && (field === "unknown" || field === "not_executed")) &&
+    optionalField(value, "startedAt", isToolTime) &&
+    optionalField(value, "durationMs", (field) => value.status !== "running" && value.outcome !== "not_executed" && isToolTime(field)) &&
     optionalField(value, "displayName", (field) => typeof field === "string") &&
     optionalField(value, "result", (field) => typeof field === "string") &&
     optionalField(value, "argsText", (field) => typeof field === "string") &&

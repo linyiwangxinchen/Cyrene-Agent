@@ -109,6 +109,7 @@ export function sendHarnessEventAsAgui(
     case "tool_start": {
       send({
         type: EventType.TOOL_CALL_START,
+        timestamp: Date.now(),
         toolCallId: event.toolCallId,
         toolCallName: event.toolName,
         toolCallDisplayName: event.displayName,
@@ -134,6 +135,14 @@ export function sendHarnessEventAsAgui(
         changes: event.changes,
         role: "tool",
         status: event.outcome === "success" ? "success" : "failed",
+        // AG-UI's existing rawEvent carries only display evidence. Never
+        // forward the original invocation, its private arguments or output.
+        rawEvent: {
+          type: "tool_end",
+          outcome: event.outcome,
+          ...(event.toolName ? { toolName: event.toolName } : {}),
+          ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
+        },
         threadId,
         runId,
       } as BaseEvent);

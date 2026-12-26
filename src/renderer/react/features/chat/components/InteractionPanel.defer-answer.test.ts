@@ -200,9 +200,9 @@ describe("AskUserPanel 暂不回答", () => {
     expect(host.querySelectorAll(".cy-plan-approval__decisions button")).toHaveLength(3);
   });
 
-  it.each(localizedDeferAnswers)("$locale 界面显示并提交对应语言的暂不回答内容", ({ locale, label, text }) => {
+  it.each(localizedDeferAnswers)("$locale 界面显示并提交对应语言的暂不回答内容", async ({ locale, label, text }) => {
     render();
-    act(() => setUiLocale(locale));
+    await act(async () => setUiLocale(locale));
     click(button(label));
     expect(customInput().value).toBe(text);
     expect(onAnswer).not.toHaveBeenCalled();
@@ -213,15 +213,15 @@ describe("AskUserPanel 暂不回答", () => {
     });
   });
 
-  it("切换界面语言不会覆盖已写入或经用户编辑的回答草稿", () => {
+  it("切换界面语言不会覆盖已写入或经用户编辑的回答草稿", async () => {
     render();
     click(button("暂不回答"));
-    act(() => setUiLocale("en"));
+    await act(async () => setUiLocale("en"));
     expect(host.textContent).toContain("Skip for now");
     expect(customInput().value).toBe(deferredText);
 
     input("I will provide more details later.");
-    act(() => setUiLocale("ja-JP"));
+    await act(async () => setUiLocale("ja-JP"));
     expect(host.textContent).toContain("今は回答しない");
     expect(customInput().value).toBe("I will provide more details later.");
     click(submitButton());
@@ -232,7 +232,7 @@ describe("AskUserPanel 暂不回答", () => {
   });
 
   it.each(localizedDeferSubmissions)("$locale 真实发布、DOM 提交和工具回包保留暂不回答内容（全部暂不回答=$deferAll）", async ({ locale, label, text, deferAll }) => {
-    act(() => setUiLocale(locale));
+    await act(async () => setUiLocale(locale));
     const result = await executeAskUser({
       id: "tool-1", name: "ask_user",
       arguments: JSON.stringify({ questions: [

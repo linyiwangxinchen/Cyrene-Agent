@@ -497,6 +497,34 @@ describe("AgentRunController", () => {
     expect(final.toolExecutions?.find((tool) => tool.id === "other-b")?.terminalOutput).toBeUndefined();
   });
 
+  it("preserves uncertain and pre-dispatch results and warns while a repeat is pending", async () => {
+    const api = createFakeApi({ success: true, runId: "run-1" });
+    const store = createFakeStore();
+    const { host } = createRecordingHost();
+    const { promise } = launch(createInput(), { api, store, host, registries: createRegistries() });
+    await flush();
+    api.emit(RUN_STARTED_EVENT);
+    api.emit({ type: "TOOL_CALL_START", runId: "run-1", toolCallId: "a", toolCallName: "run_shell", timestamp: 540 });
+    api.emit({ type: "TOOL_CALL_RESULT", runId: "run-1", toolCallId: "a", status: "failed",
+      rawEvent: { type: "tool_end", outcome: "unknown", durationMs: 905 }, content: '{"outcome":"success"}' });
+    api.emit({ type: "TOOL_CALL_RESULT", runId: "run-1", toolCallId: "b", status: "failed",
+      rawEvent: { type: "tool_end", outcome: "not_executed", toolName: "write_file" }, content: "stopped" });
+    api.emit({ type: "TOOL_CALL_START", runId: "run-1", toolCallId: "c", toolCallName: "confirm_uncertain_effect" });
+    api.emit({ type: "CUSTOM", name: "cyrene.choice", runId: "run-1", value: {
+      interactionId: "ix", runId: "run-1", revision: 1,
+      questions: [{ id: "q1", prompt: "重复执行？", customInput: { enabled: true } }],
+    } });
+    expect(host.setInteraction).toHaveBeenCalledWith("session-1", expect.objectContaining({ repeatWarning: true }));
+    api.emit({ type: "RUN_FINISHED", runId: "run-1", result: { status: "cancelled" } });
+    await promise;
+    const final = host.patchMessage.mock.calls.at(-1)?.[2];
+    expect(final?.toolExecutions).toMatchObject([
+      { id: "a", startedAt: 540, durationMs: 905, status: "error", outcome: "unknown" },
+      { id: "b", name: "write_file", status: "error", outcome: "not_executed" },
+      { id: "c" },
+    ]);
+  });
+
   it("awaits the presentation checkpoint before reporting run persistence", async () => {
     const api = createFakeApi({ success: true, runId: "run-1" });
     const store = createFakeStore();

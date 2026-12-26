@@ -57,14 +57,14 @@ export function CommandTerminal({ tool }: { tool: ToolExecutionRecord }) {
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
   }, [output]);
 
-  const status = running
+  const status = tool.outcome ? t(`toolTimeline.${tool.outcome}`) : running
     ? t("messageList.commandRunning")
     : tool.status === "error"
       ? t("messageList.commandFailed")
       : legacy.background
         ? t("messageList.commandBackground")
         : t("messageList.commandCompleted");
-  const statusText = !running && legacy.exitCode !== undefined
+  const statusText = !running && !tool.outcome && legacy.exitCode !== undefined
     ? `${status} · ${t("messageList.commandExitCode")} ${legacy.exitCode}`
     : status;
 
@@ -99,14 +99,16 @@ function formatToolResult(result: string): string {
 export function ToolOutputTerminal({ tool, result }: { tool: ToolExecutionRecord; result: string }) {
   const { t } = useTranslation();
   const scrollerRef = useRef<HTMLDivElement>(null);
-  const output = formatToolResult(result);
+  const previewLimit = 1600;
+  const formatted = formatToolResult(result);
+  const output = formatted.length > previewLimit ? formatted.slice(0, previewLimit) + "…\n" + t("toolTimeline.truncated") : formatted;
 
   useEffect(() => {
     const scroller = scrollerRef.current;
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
   }, [output]);
 
-  const status = tool.status === "running"
+  const status = tool.outcome ? t(`toolTimeline.${tool.outcome}`) : tool.status === "running"
     ? t("messageList.commandRunning")
     : tool.status === "error"
       ? t("messageList.commandFailed")

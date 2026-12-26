@@ -6,7 +6,7 @@
 import { Popover, Segmented } from "antd";
 import { useEffect, useState } from "react";
 import { useTranslation } from "../../../i18n";
-import reminderIconUrl from "../../../assets/status-moods/提醒.png?url";
+import reminderIconUrl from "../../../assets/status-moods/提醒.webp?url";
 import "./PlanModeToggle.css";
 
 interface PlanApi {

@@ -1,7 +1,8 @@
 import type { WebContents } from "electron";
 import { IPC } from "../../shared/ipc-channels";
 import type { PluginPromptMode, PluginTurnStatus } from "../../plugins/api";
-import type { ChatMessage } from "../../shared/chat-types";
+import { isToolTime, toolResultPresentation } from "../../shared/tool-presentation";
+import type { ChatMessage, ToolExecutionRecord } from "../../shared/chat-types";
 import { AgentRuntimeError } from "../orchestrator/agent-runtime-error";
 import { withConversationRun } from "../orchestrator/conversation-run-guard";
 import { CyreneAgent, type CyreneRunOptions } from "../orchestrator/cyrene-agent";
@@ -116,13 +117,7 @@ export function createSchedulerRunner(deps: RunnerDeps) {
     const noticeId = `scheduler-notice-${historyId}`;
     const replyId = `scheduler-reply-${historyId}`;
     const noticeText = `定时任务「${task.title}」已触发`;
-    const schedulerToolExecutions: Array<{
-      id: string;
-      name: string;
-      displayName?: string;
-      status: "running" | "success" | "error";
-      result?: string;
-    }> = [];
+    const schedulerToolExecutions: ToolExecutionRecord[] = [];
     let deferredRunFinished: Record<string, unknown> | undefined;
     let startedEventSent = false;
     let failureEventSent = false;
@@ -320,13 +315,16 @@ export function createSchedulerRunner(deps: RunnerDeps) {
                 name: typeof event.toolCallName === "string" ? event.toolCallName : "工具",
                 ...(typeof event.toolCallDisplayName === "string" ? { displayName: event.toolCallDisplayName } : {}),
                 status: "running",
+                ...(isToolTime(event.timestamp) ? { startedAt: event.timestamp } : {}),
               });
             } else if (event.type === "TOOL_CALL_RESULT" && event.toolCallId) {
               const toolCallId = typeof event.toolCallId === "string" ? event.toolCallId : "";
               const tool = schedulerToolExecutions.find((item) => item.id === toolCallId);
-              if (tool) {
-                tool.status = event.status === "failed" ? "error" : "success";
-                tool.result = (typeof event.content === "string" ? event.content : "").slice(0, 4000);
+              const presentation = toolResultPresentation(event.status, event.rawEvent);
+              const result = (typeof event.content === "string" ? event.content : "").slice(0, 4000);
+              if (tool) Object.assign(tool, presentation, { result });
+              else if (toolCallId && presentation.name) {
+                schedulerToolExecutions.push({ ...presentation, id: toolCallId, name: presentation.name, result });
               }
             }
             const outboundEvent = {

@@ -10,8 +10,12 @@ import { useEffect, useRef } from "react";
 import type { ChatMessageItem } from "../components/ChatMessageList";
 import type { ChatMessage } from "../../../../../shared/chat-types";
 
+import { isToolTime, toolResultPresentation } from "../../../../../shared/tool-presentation";
+
 /** 主进程 scheduler-runner 转发的事件（AG-UI 事件 + schedulerRunId 标记）。 */
 interface SchedulerStreamEvent {
+  timestamp?: number;
+  rawEvent?: unknown;
   type?: string;
   name?: string;
   value?: unknown;
@@ -143,7 +147,8 @@ export function useSchedulerEvents(deps: UseSchedulerEventsDeps): void {
           if (!event.toolCallId) return;
           state.tools = [
             ...(state.tools ?? []),
-            { id: event.toolCallId, name: event.toolCallName ?? "工具", displayName: event.toolCallDisplayName, status: "running" },
+            { id: event.toolCallId, name: event.toolCallName ?? "工具", displayName: event.toolCallDisplayName, status: "running",
+              ...(isToolTime(event.timestamp) ? { startedAt: event.timestamp } : {}) },
           ];
           depsRef.current.patchMessage(state.sessionId, state.replyId, {
             toolExecutions: [...state.tools],
@@ -154,15 +159,12 @@ export function useSchedulerEvents(deps: UseSchedulerEventsDeps): void {
         }
         case "TOOL_CALL_RESULT": {
           if (!event.toolCallId) return;
-          state.tools = (state.tools ?? []).map((tool) => (
-            tool.id === event.toolCallId
-              ? {
-                ...tool,
-                status: event.status === "failed" ? "error" : "success",
-                result: (event.content ?? "").slice(0, 4000),
-              }
-              : tool
-          ));
+          const presentation = toolResultPresentation(event.status, event.rawEvent);
+          const result = (event.content ?? "").slice(0, 4000);
+          const tools = state.tools ?? [];
+          state.tools = presentation.name && !tools.some(tool => tool.id === event.toolCallId)
+            ? [...tools, { ...presentation, id: event.toolCallId, name: presentation.name, result }]
+            : tools.map(tool => tool.id === event.toolCallId ? { ...tool, ...presentation, result } : tool);
           depsRef.current.patchMessage(state.sessionId, state.replyId, { toolExecutions: [...state.tools] });
           return;
         }

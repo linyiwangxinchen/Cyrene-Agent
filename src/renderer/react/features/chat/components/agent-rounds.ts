@@ -257,9 +257,16 @@ export function resolveAgentRoundTitle(
   tools: readonly ToolExecutionRecord[],
   interrupted = false,
 ): string {
-  const failures = tools.filter((tool) => tool.status === "error").length;
+  const failures = tools.filter(tool => tool.status === "error" && !tool.outcome).length;
+  const unknown = tools.filter(tool => tool.outcome === "unknown" || (tool.status === "running" && (interrupted || round.status !== "running"))).length;
+  const skipped = tools.filter(tool => tool.outcome === "not_executed").length;
+  const exceptions = [
+    ...(failures ? [t("agentRounds.failureCount", { count: failures })] : []),
+    ...(unknown ? [t("toolTimeline.unknownCount", { count: unknown })] : []),
+    ...(skipped ? [t("toolTimeline.skippedCount", { count: skipped })] : []),
+  ];
   if (interrupted) {
-    return [t("agentRounds.interruptedTitle"), ...(failures ? [t("agentRounds.failureCount", { count: failures })] : [])].join(" · ");
+    return [t("agentRounds.interruptedTitle"), ...exceptions].join(" · ");
   }
   if (round.status === "running") {
     const current = [...tools].reverse().find((tool) => tool.status === "running");
@@ -268,7 +275,7 @@ export function resolveAgentRoundTitle(
       : t("agentRounds.runningThinking");
   }
   const facts = completedSummary(tools);
-  if (failures) facts.push(t("agentRounds.failureCount", { count: failures }));
+  facts.push(...exceptions);
   return [t("agentRounds.completedTitle"), ...facts].join(" · ");
 }
 
@@ -347,4 +354,21 @@ export function buildAskUserQa(tool: ToolExecutionRecord): string[] {
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line.includes("→"));
+}
+
+/** Keep narration and round boundaries in place when folding adjacent tool calls. */
+export function groupRunTimeline(input: FlatRunTimelineInput) {
+  type Group = FlatRunTimelineEntry | { kind: "tools"; key: string; tools: ToolExecutionRecord[] };
+  const groups: Group[] = [];
+  for (const entry of buildFlatRunTimeline(input)) {
+    const last = groups.at(-1);
+    if (entry.kind !== "tool" || !entry.tool) {
+      groups.push(entry);
+    } else if (last?.kind === "tools" && last.tools[0].roundId === entry.tool.roundId) {
+      last.tools.push(entry.tool);
+    } else {
+      groups.push({ kind: "tools", key: "tools-" + entry.tool.id, tools: [entry.tool] });
+    }
+  }
+  return groups;
 }

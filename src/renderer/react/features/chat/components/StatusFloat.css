@@ -8,7 +8,8 @@
 
 .cy-status-float__item {
   position: absolute;
-  opacity: 0.55;
+  opacity: .42;
+  filter: drop-shadow(0 4px 8px var(--rb-ambient));
   transform-origin: center center;
   pointer-events: none;
 }
@@ -18,7 +19,7 @@
   width: 100%;
   height: auto;
   animation: cy-status-float ease-in-out infinite;
-  will-change: transform;
+  object-fit: contain;
 }
 
 @keyframes cy-status-float {
@@ -28,4 +29,8 @@
   50% {
     transform: translateY(-10px);
   }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cy-status-float__item img { animation: none; }
 }

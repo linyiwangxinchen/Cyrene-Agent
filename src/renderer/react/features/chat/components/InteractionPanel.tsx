@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, ClipboardCheck, ShieldAlert, Terminal } from "lucide-react";
 import { useTranslation } from "../../../i18n";
 import {
   buildAskSubmission,
@@ -20,16 +20,15 @@ import type {
 } from "../../../../../shared/pop-quiz";
 import { MarkdownContent } from "./ChatMessageList";
 import "./RunExperience.css";
-import moodWarmUrl from "../../../assets/status-moods/温柔.png?url";
-import moodCompanyUrl from "../../../assets/status-moods/陪伴中.png?url";
-import moodSpoiledUrl from "../../../assets/status-moods/撒娇.png?url";
-import moodLearnUrl from "../../../assets/status-moods/学习.png?url";
+import moodWarmUrl from "../../../assets/status-moods/温柔.webp?url";
+import moodCompanyUrl from "../../../assets/status-moods/陪伴中.webp?url";
+import moodLearnUrl from "../../../assets/status-moods/学习.webp?url";
 
-function PanelShell({ children, title, onCollapse }: { children: ReactNode; title: string; onCollapse?: () => void }) {
+function PanelShell({ children, title, onCollapse, warning }: { children: ReactNode; title: string; onCollapse?: () => void; warning?: boolean }) {
   const { t } = useTranslation();
   return (
-    <section className="cy-interaction-panel" aria-label={title}>
-      <button
+    <section className="cy-interaction-panel" aria-label={title} data-warning={warning || undefined}>
+      {onCollapse && <button
         type="button"
         className="cy-interaction-panel__collapse"
         aria-label={t("interaction.collapseCard")}
@@ -37,7 +36,7 @@ function PanelShell({ children, title, onCollapse }: { children: ReactNode; titl
         onClick={onCollapse}
       >
         <ChevronDown size={16} aria-hidden="true" />
-      </button>
+      </button>}
       {children}
     </section>
   );
@@ -140,10 +139,13 @@ export function AskUserPanel({
   };
 
   return (
-    <PanelShell title={t("interaction.askingTitle")} onCollapse={onCollapse}>
-      <img src={moodWarmUrl} className="cy-interaction-panel__mood-bottom-left" alt="" />
+    <PanelShell title={t("interaction.askingTitle")} onCollapse={onCollapse} warning={interaction.repeatWarning}>
+      {!interaction.repeatWarning && <img src={moodWarmUrl} className="cy-interaction-panel__mood-bottom-left" alt="" />}
       <div className="cy-interaction-panel__heading">
-        <span className="cy-interaction-panel__status"><img src={moodCompanyUrl} alt="" />{t("interaction.askingTitle")}</span>
+        <span className="cy-interaction-panel__status">
+          {interaction.repeatWarning ? <><ShieldAlert size={18} aria-hidden="true" />{t("runDisplay.uncertain")}</> :
+            <><img src={moodCompanyUrl} alt="" />{t("interaction.askingTitle")}</>}
+        </span>
         {questions.length > 1 && (
           <nav className="cy-interaction-panel__pager" aria-label={t("interaction.pagerAria")}>
             <button type="button" aria-label={t("interaction.prevQuestion")} disabled={disabled || page === 0} onClick={() => setPage((value) => Math.max(0, value - 1))}>‹</button>
@@ -154,7 +156,7 @@ export function AskUserPanel({
       </div>
       {interaction.intro && (
         <div className="cy-interaction-panel__intro">
-          <MarkdownContent content={interaction.intro} />
+          {interaction.repeatWarning ? interaction.intro : <MarkdownContent content={interaction.intro} />}
         </div>
       )}
       <div className="cy-interaction-panel__question">
@@ -294,30 +296,23 @@ export function PlanApprovalPanel({
   };
 
   return (
-    <PanelShell title={t("interaction.planApprovalTitle")} onCollapse={onCollapse}>
+    <PanelShell title={t("interaction.planApprovalTitle")} onCollapse={onCollapse} warning>
       <div className="cy-interaction-panel__heading">
-        <span className="cy-interaction-panel__status"><img src={moodCompanyUrl} alt="" />{t("interaction.planApprovalTitle")}</span>
+        <span className="cy-interaction-panel__status"><ClipboardCheck size={18} aria-hidden="true" />{t("interaction.planApprovalTitle")}</span>
       </div>
       <div className="cy-interaction-panel__intro">
         <MarkdownContent content={t("interaction.planApprovalIntro")} />
       </div>
       <div className="cy-plan-approval__decisions">
-        <button type="button" className="is-primary" disabled={disabled} onClick={() => submitDecision("approve")}>
-          {t("interaction.planApprovalApprove")}
+        <button type="button" disabled={disabled} onClick={() => submitDecision("reject")}>
+          {t("interaction.planApprovalReject")}
         </button>
-        <button
-          type="button"
-          className="is-primary"
-          disabled={disabled}
-          onClick={() => {
-            setErrorText(null);
-            setReviseOpen(true);
-          }}
-        >
+        <button type="button" disabled={disabled} aria-expanded={reviseOpen}
+          onClick={() => { setErrorText(null); setReviseOpen((open) => !open); }}>
           {t("interaction.planApprovalRevise")}
         </button>
-        <button type="button" className="is-primary" disabled={disabled} onClick={() => submitDecision("reject")}>
-          {t("interaction.planApprovalReject")}
+        <button type="button" className="is-primary" disabled={disabled || reviseOpen} onClick={() => submitDecision("approve")}>
+          {t("interaction.planApprovalApprove")}
         </button>
       </div>
       {reviseOpen && (
@@ -365,16 +360,22 @@ export function PermissionPanel({
 }) {
   const { t } = useTranslation();
   return (
-    <PanelShell title={t("interaction.permissionTitle")} onCollapse={onCollapse}>
-      <img src={moodWarmUrl} className="cy-interaction-panel__mood-bottom-left" alt="" />
+    <PanelShell title={t("interaction.permissionTitle")} warning onCollapse={onCollapse}>
       <div className="cy-interaction-panel__heading">
-        <span className="cy-interaction-panel__status"><img src={moodSpoiledUrl} alt="" />{t("interaction.permissionTitle")}</span>
+        <span className="cy-interaction-panel__status">
+          <ShieldAlert size={18} aria-hidden="true" />{t("interaction.permissionTitle")}
+        </span>
+        <code>{interaction.toolName}</code>
       </div>
       <p className="cy-interaction-panel__question">{interaction.summary}</p>
       <dl className="cy-interaction-panel__metadata">
         {interaction.workspaceName && <><dt>{t("interaction.workspaceLabel")}</dt><dd>{interaction.workspaceName}</dd></>}
-        {interaction.targetPath && <><dt>{t("interaction.targetLabel")}</dt><dd title={interaction.targetPath}>{interaction.targetPath}</dd></>}
+        {interaction.workingDirectory && <><dt>{t("runDisplay.location")}</dt><dd><code dir="ltr">{interaction.workingDirectory}</code></dd></>}
+        {interaction.targetPath && <><dt>{t("runDisplay.target")}</dt><dd><code dir="ltr">{interaction.targetPath}</code></dd></>}
       </dl>
+      {interaction.command && <pre className="cy-interaction-panel__command" tabIndex={0} aria-label={t("runDisplay.command")}>
+        <Terminal size={16} aria-hidden="true" /><code dir="ltr">{interaction.command}</code>
+      </pre>}
       <div className="cy-interaction-panel__actions">
         <button type="button" disabled={disabled} onClick={() => onDecision?.(false)}>{t("interaction.deny")}</button>
         <button type="button" className="is-primary" disabled={disabled} onClick={() => onDecision?.(true)}>{t("interaction.allow")}</button>

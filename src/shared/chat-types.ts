@@ -44,6 +44,10 @@ export interface ToolExecutionRecord {
   /** 注册表中文展示名（如「播放歌曲」）；新记录由主进程事件携带，历史记录缺失时前端回退 i18n 映射或原始 ID。 */
   displayName?: string;
   status: "running" | "success" | "error";
+  /** Optional display evidence. The original status remains readable by older renderers. */
+  outcome?: "unknown" | "not_executed";
+  startedAt?: number;
+  durationMs?: number;
   result?: string;
   /** 运行中收到、并随聊天记录保存的命令输出尾窗。 */
   terminalOutput?: string;

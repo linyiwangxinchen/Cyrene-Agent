@@ -1,6 +1,6 @@
 import { WorkspacePreviewContext, type WorkspacePreview } from "../components/WorkspacePreview";
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { Globe, MessageSquareText } from "lucide-react";
+import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Activity, Globe, MessageSquareText } from "lucide-react";
 import { useTranslation } from "../../../i18n";
 import { DownOutlined } from "@ant-design/icons";
 import { Group, Panel, Separator, useDefaultLayout } from "react-resizable-panels";
@@ -14,9 +14,7 @@ import { collectNewlyUnreadSessionIds } from "../components/session-unread";
 import { ComposerSlot } from "../components/ComposerSlot";
 import { trimUserMessage } from "../components/user-message-text";
 import { TodoPanel } from "../components/TodoPanel";
-import { CodeGitPanel } from "../components/CodeGitPanel";
 import type { PlanReviewPhase } from "../components/PlanReviewPanel";
-import { ChatPageInspector } from "../components/ChatPageInspector";
 import {
   normalizePopQuizCard,
   shouldDismissAsk,
@@ -126,6 +124,8 @@ export {
 };
 
 // 空列表固定引用：sessionsByMode[mode] 未加载时避免每次渲染产生新数组穿透导航 memo
+const CodeGitPanel = lazy(() => import("../components/CodeGitPanel").then(m => ({ default: m.CodeGitPanel })));
+const ChatPageInspector = lazy(() => import("../components/ChatPageInspector").then(m => ({ default: m.ChatPageInspector })));
 const EMPTY_SESSIONS: ChatSessionMeta[] = [];
 
 // 会话列表内容浅比较：run 结束等触发的重复刷新内容未变时保持原引用，
@@ -207,6 +207,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
   /** 右侧面板已打开的文件预览标签，ID 规范 file:<相对路径> */
   const [fileTabs, setFileTabs] = useState<{ id: string; relPath: string; line?: number; lineSeq?: number }[]>([]);
   /** 工作区文件树标签是否打开（ID 固定为 files） */
+  const [traceSessionId, setTraceSessionId] = useState<string>();
   const [filesTabOpen, setFilesTabOpen] = useState(false);
   const [browserTabOpen, setBrowserTabOpen] = useState(() => localStorage.getItem("cyrene.browser-panel.open") === "1");
   /** 右侧面板当前激活的标签 ID（files / file:... / diff:... / plan:...），null 时面板取第一个标签 */
@@ -1961,12 +1962,20 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
     ?? messages.findLast((message) => message.contextUsage)?.contextUsage;
   const activePlan = mode === "code" && activeSessionId ? planReviewBySession[activeSessionId] : null;
 
+  const traceMessage = activeSessionId
+    ? visibleMessages.findLast(message => message.role === "assistant" && message.toolExecutions?.length)
+    : undefined;
+  const traceOpen = Boolean(traceMessage && traceSessionId === activeSessionId);
+  const traceLive = isCurrentScopeRunning && traceMessage === visibleMessages.findLast(message => message.role === "assistant")
+    && traceMessage?.runActivity?.completedAt === undefined;
+
   // ── 右侧面板标签管理 ──
   // 会话隔离：切换会话时清空工作区相关标签，避免把 A 会话的文件带进 B 会话
   useEffect(() => {
     setDiffTabs([]);
     setTaskTabs([]);
     setFileTabs([]);
+    setTraceSessionId(undefined);
     setFilesTabOpen(false);
     setActiveTabId(null);
   }, [activeSessionId]);
@@ -1999,6 +2008,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
 
   /** 打开/激活文件树标签 */
   const openFilesTab = () => {
+    if (traceMessage) setTraceSessionId(activeSessionId);
     setFilesTabOpen(true);
     setActiveTabId("files");
   };
@@ -2028,6 +2038,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
   /** 收起右侧面板：关闭全部标签（再次点击开关可重新展开文件树） */
   const collapseInspector = () => {
     setPreview(null);
+    setTraceSessionId(undefined);
     setFilesTabOpen(false);
     setBrowserTabOpen(false);
     setFileTabs([]);
@@ -2064,11 +2075,12 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
   /** 计划标签 ID：会话内唯一（计划内容始终跟随当前会话） */
   const planTabId = `plan:${activeSessionId ?? "session"}`;
 
-  /** 右侧面板标签固定顺序：图片/图表预览 → 浏览器 → 文件树 → 文件预览 → Diff → 子任务 → 计划 */
+  /** 右侧面板标签固定顺序：图片/图表预览 → 浏览器 → 文件树 → 执行追踪 → 文件预览 → Diff → 子任务 → 计划 */
   const inspectorTabIds = [
     ...(preview ? ["preview"] : []),
     ...(browserTabOpen ? ["browser"] : []),
     ...(filesTabOpen ? ["files"] : []),
+    ...(traceOpen ? ["trace"] : []),
     ...fileTabs.map((tab) => tab.id),
     ...diffTabs.map((tab) => tab.id),
     ...taskTabs.map((tab) => tab.id),
@@ -2095,6 +2107,8 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
     const remaining = inspectorTabIds.filter((tabId) => tabId !== id);
     if (id === "preview") {
       setPreview(null);
+    } else if (id === "trace") {
+      setTraceSessionId(undefined);
     } else if (id === "files") {
       setFilesTabOpen(false);
     } else if (id === "browser") {
@@ -2266,6 +2280,21 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
                 <span className="cy-inspector-toggle-divider" aria-hidden="true" />
               </>
             )}
+            {traceMessage && (
+              <button
+                type="button"
+                className="cy-inspector-browser-toggle"
+                title={t("toolTimeline.trace")}
+                aria-label={t("toolTimeline.trace")}
+                aria-pressed={traceOpen && activeTabId === "trace"}
+                onClick={() => {
+                  setTraceSessionId(activeSessionId);
+                  setActiveTabId("trace");
+                }}
+              >
+                <Activity size={17} strokeWidth={1.8} />
+              </button>
+            )}
             <button
               type="button"
               className="cy-inspector-browser-toggle"
@@ -2306,7 +2335,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
           />
         )}
         {mode === "code" && activeSessionId && (
-          <CodeGitPanel
+          <Suspense fallback={null}><CodeGitPanel
             compact={compactTaskPanel}
             sessionId={activeSessionId}
             projectName={workspaceNames.code}
@@ -2317,7 +2346,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
               setPlanDrawerOpen(true);
               setActiveTabId(planTabId);
             }}
-          />
+          /></Suspense>
         )}
         <RunRecoveryNotices
           sessionTakeover={sessionTakeover}
@@ -2531,10 +2560,14 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
           <>
             <Separator className="cy-dock-separator" />
             <Panel id="inspector" defaultSize="45%" minSize={320} maxSize="70%" className="cy-dock-body">
+              <Suspense fallback={<div className="cy-panel-placeholder" role="status" aria-busy="true" />}>
               <ChatPageInspector
                 preview={preview}
                 sessionId={activeSessionId}
                 workspaceRoot={activeSession?.workspaceBinding?.workspaceRoot}
+                trace={traceOpen && traceMessage?.toolExecutions ? {
+                  messageId: traceMessage.id, tools: traceMessage.toolExecutions, interrupted: !traceLive,
+                } : undefined}
                 filesTabOpen={filesTabOpen}
                 browserTabOpen={browserTabOpen}
                 filesTabPinned={filesTabPinned}
@@ -2550,6 +2583,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
                 onOpenFile={openFileTab}
                 preferredAddress={preferredAddress}
               />
+              </Suspense>
             </Panel>
           </>
         )}

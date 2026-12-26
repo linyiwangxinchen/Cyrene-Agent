@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, ArrowRight, BookOpen, Globe, LoaderCircle, MousePointerClick, Plus, RotateCw, Square, X } from "lucide-react";
+import { resolveAsset } from "../../../../../shared/renderer-base";
+import { ArrowLeft, ArrowRight, Link2, BookOpen, Globe, LoaderCircle, MousePointerClick, Plus, RotateCw, Square, X } from "lucide-react";
 import { useTranslation } from "../../../i18n";
 import { Tabs, TabsList, TabsTrigger } from "../../../components/ui/tabs";
 import type { BrowserPanelState, BrowserPanelTabState } from "../../../../../shared/browser-panel-types";
@@ -36,6 +37,7 @@ function BrowserTabIcon({ favicon, kind }: { favicon?: string; kind: "web" | "ex
 
 export function BrowserPanel({ active }: { active: boolean }) {
   const { t } = useTranslation();
+  const addressRef = useRef<HTMLInputElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const lastAddressKeyRef = useRef("");
   const [state, setState] = useState(EMPTY_STATE);
@@ -53,7 +55,7 @@ export function BrowserPanel({ active }: { active: boolean }) {
       const addressKey = `${next.activeTabId}\n${activeTab?.url ?? ""}`;
       if (addressKey !== lastAddressKeyRef.current) {
         lastAddressKeyRef.current = addressKey;
-        setAddress(activeTab?.url ?? "");
+        setAddress(activeTab?.url === "about:blank" ? "" : activeTab?.url ?? "");
       }
     });
     void api.getState().then((next) => {
@@ -63,18 +65,19 @@ export function BrowserPanel({ active }: { active: boolean }) {
         const addressKey = `${next.activeTabId}\n${activeTab?.url ?? ""}`;
         if (addressKey !== lastAddressKeyRef.current) {
           lastAddressKeyRef.current = addressKey;
-          setAddress(activeTab?.url ?? "");
+          setAddress(activeTab?.url === "about:blank" ? "" : activeTab?.url ?? "");
         }
       }
     });
     return () => {
       mounted = false;
       unsubscribe();
-      void api.setBounds(null);
     };
   }, []);
 
   useLayoutEffect(() => {
+    // Only Electron embeds a native view. Web draws its frame into the DOM.
+    if (window.__cyreneWeb) return;
     const api = window.browserPanel;
     const host = hostRef.current;
     if (!api || !host || !active) {
@@ -129,6 +132,7 @@ export function BrowserPanel({ active }: { active: boolean }) {
   }
 
   const activeTab = state.tabs.find((tab) => tab.id === state.activeTabId) ?? EMPTY_TAB;
+  const blank = !activeTab.url || activeTab.url === "about:blank";
   const activeTriggerId = activeTab.id ? `cy-browser-tab-${activeTab.id}` : undefined;
   const pageError = activeTab.error === "load_failed"
     ? t("browserPanel.errors.loadFailed")
@@ -203,12 +207,13 @@ export function BrowserPanel({ active }: { active: boolean }) {
               aria-label={state.elementPickerActive ? t("browserPanel.cancelElementPicker") : t("browserPanel.pickElement")}
               aria-pressed={state.elementPickerActive === true}
               title={state.elementPickerActive ? t("browserPanel.cancelElementPicker") : t("browserPanel.pickElement")}
-              disabled={!activeTab.url || activeTab.loading}
+              disabled={blank || activeTab.loading}
               onClick={() => void (state.elementPickerActive
                 ? window.browserPanel?.cancelElementPicker()
                 : window.browserPanel?.startElementPicker())}
             ><MousePointerClick size={15} /></button>
             <input
+              ref={addressRef}
               className="cy-browser-panel__address"
               aria-label={t("browserPanel.address")}
               value={address}
@@ -229,8 +234,25 @@ export function BrowserPanel({ active }: { active: boolean }) {
           {pageError && <div className="cy-browser-panel__error" role="status"><span>{pageError}</span>{activeTab.crashed && <button type="button" onClick={() => void window.browserPanel?.reload()}>{t("browserPanel.reload")}</button>}</div>}
           {commandError && <div className="cy-browser-panel__error" role="alert">{commandError}<button type="button" aria-label={t("common.close")} onClick={() => setCommandError("")}><X size={13} /></button></div>}
           <div className="cy-browser-panel__webview" ref={hostRef}>
-            {(window as any).__cyreneWeb && activeTab.url && <WebBrowserViewport url={activeTab.url} tabId={activeTab.id} kind={activeTab.kind} active={active} />}
-            {!activeTab.url && <div className="cy-browser-panel__empty">{t("browserPanel.emptyHint")}</div>}
+            {blank ? (
+              <div className="cy-browser-panel__empty">
+                <div className="cy-browser-panel__guide">
+                  <span aria-hidden="true" style={{ maskImage: `url("${resolveAsset("icons/cyrene-avatar-line.svg")}")` }} />
+                  <strong>{t("browserPanel.emptyTitle")}</strong>
+                  <p>{t("browserPanel.emptyHint")}</p>
+                  <div>
+                    <button type="button" onClick={() => { addressRef.current?.focus(); addressRef.current?.select(); }}>
+                      <Link2 size={15} />{t("browserPanel.enterAddress")}
+                    </button>
+                    <button type="button" onClick={() => void window.browserPanel?.newTab()}>
+                      <Plus size={15} />{t("browserPanel.newTab")}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : window.__cyreneWeb && (
+              <WebBrowserViewport key={`${activeTab.id}:${activeTab.url}`} url={activeTab.url} tabId={activeTab.id} kind={activeTab.kind} active={active} />
+            )}
           </div>
         </div>
       </Tabs>

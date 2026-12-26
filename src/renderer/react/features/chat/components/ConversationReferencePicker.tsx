@@ -89,7 +89,7 @@ export function ConversationReferencePicker({ conversationId, disabled, selected
 
   return (
     <>
-      <button type="button" className="cy-composer__footer-button" aria-haspopup="dialog" aria-expanded={open} disabled={disabled}
+      <button type="button" className="cy-composer__footer-button" aria-label={label} title={label} aria-haspopup="dialog" aria-expanded={open} disabled={disabled}
         onClick={() => { setQuery(""); setLimit(PAGE_SIZE); setSessions(null); setFailed(false); setActionError(""); setChecking(false); setOpen(true); }}>
         <MessageSquareText size={16} aria-hidden="true" />
         <span>{label}</span>

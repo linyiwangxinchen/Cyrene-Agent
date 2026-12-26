@@ -16,7 +16,7 @@ import type { ContextUsageCategoryKey, ContextUsageSnapshot } from "../../../../
 import { resolveAsset } from "../../../../../shared/renderer-base";
 import "./ContextUsageRing.css";
 
-const RING_SIZE = 20;
+const RING_SIZE = 34;
 const RING_STROKE = 3;
 const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
 /** 导出供单测断言弧长比例；圆环几何的唯一事实源。 */
@@ -61,14 +61,14 @@ export function contextUsageCategoryMeta(): Record<ContextUsageCategoryKey, { la
  *  拟人提示为用户可见文案，同上按调用时求值。 */
 export function contextUsageMoodMeta(): Record<ContextUsageRingTone, { src: string; text: string }> {
   return {
-    normal: { src: resolveAsset("context-usage/normal.png"), text: t("contextRing.moodNormal") },
-    warm: { src: resolveAsset("context-usage/warm.png"), text: t("contextRing.moodWarm") },
-    alert: { src: resolveAsset("context-usage/alert.png"), text: t("contextRing.moodAlert") },
+    normal: { src: resolveAsset("context-usage/normal.webp"), text: t("contextRing.moodNormal") },
+    warm: { src: resolveAsset("context-usage/warm.webp"), text: t("contextRing.moodWarm") },
+    alert: { src: resolveAsset("context-usage/alert.webp"), text: t("contextRing.moodAlert") },
   };
 }
 
 /** 压缩小人：悬停小人图时 crossfade 显示，点击触发主动压缩。 */
-export const CONTEXT_USAGE_COMPACT_SRC = resolveAsset("context-usage/compact.png");
+export const CONTEXT_USAGE_COMPACT_SRC = resolveAsset("context-usage/compact.webp");
 
 /** 数字格式：>=1000 显示 12.3k（>=100k 取整），否则原值。 */
 export function formatTokenCount(value: number): string {
@@ -255,6 +255,7 @@ export function ContextUsageRing({ usage, sessionId, busy, onCompactPhaseChange 
       <button
         type="button"
         className={`cy-context-usage-ring is-${tone}`}
+        aria-expanded={open}
         aria-label={title}
         title={title}
         onClick={() => setOpen(!open)}
@@ -282,6 +283,7 @@ export function ContextUsageRing({ usage, sessionId, busy, onCompactPhaseChange 
             />
           )}
         </svg>
+        <span aria-hidden="true">{percentText ?? "–"}</span>
       </button>
     </Popover>
   );

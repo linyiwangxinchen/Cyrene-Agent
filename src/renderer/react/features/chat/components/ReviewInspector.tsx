@@ -10,7 +10,26 @@ import type { ReviewFileChange, ReviewLine, ReviewSnapshot } from "../../../../.
 import { isWorkspaceMedia, isWorkspaceOffice } from "../../../../../shared/workspace-files-types";
 import { FilePreviewContent } from "./FileTreePanel";
 import { workspacePreviewPath, WorkspaceFileActions } from "./WorkspaceFileActions";
+import type { ToolExecutionRecord } from "../../../../../shared/chat-types";
+import { ToolExecutionContent } from "./ToolExecutionTimeline";
 import "./ReviewInspector.css";
+
+export type TraceData = {
+  messageId: string;
+  tools: ToolExecutionRecord[];
+  interrupted: boolean;
+};
+
+/** Share the transcript records and display rules, including late updates to running calls. */
+export function ExecutionTrace({ tools, interrupted }: TraceData) {
+  const { t } = useTranslation();
+  return (
+    <section className="cy-review-trace" aria-label={t("toolTimeline.trace")} tabIndex={0}>
+      <h3>{t("toolTimeline.latest")}</h3>
+      <ToolExecutionContent tools={tools} interrupted={interrupted} defaultExpanded />
+    </section>
+  );
+}
 
 // 只存 i18n key（t() 不能出现在模块顶层常量里），展示文案在组件内求值。
 const KIND_LABEL_KEYS: Record<ReviewFileChange["kind"], string> = {

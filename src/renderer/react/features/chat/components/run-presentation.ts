@@ -32,6 +32,8 @@ export interface TaskPlanPresentation {
 export interface AskUserInteraction {
   kind: "ask";
   id: string;
+  /** Presentation only. The runtime owns and validates the opaque choices. */
+  repeatWarning?: boolean;
   source?: "agent";
   runId?: string;
   revision?: number;
@@ -83,6 +85,8 @@ export interface PermissionInteraction {
   summary: string;
   workspaceName?: string;
   targetPath?: string;
+  command?: string;
+  workingDirectory?: string;
 }
 
 export interface PopQuizInteraction {

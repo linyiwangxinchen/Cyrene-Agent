@@ -83,7 +83,7 @@ it.each([
     expect(isCompanionReferenceList([{ ...reference, direction: "invented" }])).toBe(false);
     expect(isCompanionReferenceList([{ ...reference, context: "invented" }])).toBe(false);
     expect(isCompanionReferenceList([{ ...reference, situation: "invented" }])).toBe(false);
-    await act(async () => { setUiLocale(locale); root.render(<AssistantCompanionReferences references={[reference,
+    await act(async () => { await setUiLocale(locale); root.render(<AssistantCompanionReferences references={[reference,
       { kind: "preference", topic: "length", conversationId: "legacy-source" },
     ]} />); });
     expect(host.querySelectorAll("li")[0].textContent).toContain(more);

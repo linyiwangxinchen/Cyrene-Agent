@@ -394,6 +394,16 @@ describe("interactive tool results stay in tool details", () => {
     });
   });
 
+  it("folds adjacent historical calls but keeps narration and new rounds in place", () => {
+    const items = createMessageItems([{
+      id: "legacy", role: "assistant", content: "",
+      reasoningBlocks: [{ id: "pause", content: "再查一遍", afterToolCount: 2 }],
+      toolExecutions: ["a", "b", "c", "d"].map(id => ({ ...answeredAsk, id, roundId: id === "d" ? "2" : "1" })),
+    }], []);
+    expect(items.map(item => item.role)).toEqual(["tool", "reasoning", "tool", "tool"]);
+    expect(items[0].extraInfo).toMatchObject({ tools: [{ id: "a" }, { id: "b" }], interrupted: true });
+  });
+
   it("keeps answered questions in a tool card for older messages without run activity", () => {
     const items = createMessageItems([{
       id: "legacy", role: "assistant", content: "", toolExecutions: [answeredAsk],
@@ -584,8 +594,8 @@ describe("function-calling round presentation", () => {
     expect(html).toContain("cy-reasoning-status-art is-thinking");
     const thinkingArt = html.match(/cy-reasoning-status-art is-thinking[^>]*><img src="([^"]+)"/)?.[1];
     const completedArt = html.match(/cy-reasoning-status-art is-complete[^>]*><img src="([^"]+)"/)?.[1];
-    expect(thinkingArt).toContain(encodeURIComponent("思考中.png"));
-    expect(completedArt).toContain(encodeURIComponent("提醒.png"));
+    expect(thinkingArt).toContain(encodeURIComponent("思考中.webp"));
+    expect(completedArt).toContain(encodeURIComponent("提醒.webp"));
     expect(html).toContain("昔涟已完成 · 浏览 1 个目录");
     expect(html).toContain("昔涟正在读取文件");
     expect(html).toContain("先看项目结构");

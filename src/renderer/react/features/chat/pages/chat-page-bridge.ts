@@ -139,6 +139,8 @@ export interface SidebarApi {
 }
 
 export interface AguiEvent {
+  timestamp?: number;
+  rawEvent?: unknown;
   code?: string;
   type?: string;
   runId?: string;

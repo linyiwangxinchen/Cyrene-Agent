@@ -1,9 +1,9 @@
 import { useMemo } from "react";
 import { useTranslation } from "../../../i18n";
-import 离线 from "../../../assets/status-float/离线.png";
-import 聆听中 from "../../../assets/status-float/聆听中.png";
-import 陪伴中 from "../../../assets/status-float/陪伴中.png";
-import 提醒 from "../../../assets/status-float/提醒.png";
+import 离线 from "../../../assets/status-float/离线.webp";
+import 聆听中 from "../../../assets/status-float/聆听中.webp";
+import 陪伴中 from "../../../assets/status-float/陪伴中.webp";
+import 提醒 from "../../../assets/status-float/提醒.webp";
 
 interface FloatItem {
   src: string;
@@ -38,10 +38,10 @@ export function StatusFloat() {
         ...img,
         top: baseTops[index] + randomRange(-3, 3),
         left: isRight ? 54 + randomRange(-2, 2) : 8 + randomRange(-2, 2),
-        rotate: randomRange(-90, 90),
+        rotate: randomRange(-16, 16),
         size: Math.round(randomRange(58, 64)),
         delay: randomRange(0, 4),
-        duration: randomRange(3, 6),
+        duration: randomRange(5, 8),
       };
     });
   }, []);
@@ -60,7 +60,7 @@ export function StatusFloat() {
           }}
         >
           <img
-            src={item.src}
+            loading="lazy" decoding="async" src={item.src}
             alt={t(item.altKey)}
             style={{
               animationDelay: `${item.delay}s`,
