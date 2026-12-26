@@ -51,7 +51,7 @@ export async function compareUnprompted(soul:string,call:Request,record:(row:Rec
       const text=await call(key+"/"+name+"/desk",{messages:plan.messages,stream:true,maxTokens:2550}).catch(()=>"");
       const action=text?parseDecision(text,plan):undefined;
       if(!action)return {kind:text?"invalid":"failed"};
-      if(action.kind==="rest" || action.kind==="look")return {kind:action.kind};
+      if(!("note" in action))return {kind:action.kind};
       const words=[action.note,action.next,action.creation?.type==="text"?action.creation.text:""].filter(Boolean).join("\n");
       const marks=topics.filter(([,re])=>re.test(words)).map(([name])=>name);
       if(action.kind==="score" && !marks.includes("曲谱"))marks.push("曲谱");
