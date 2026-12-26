@@ -1,5 +1,6 @@
 import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
+import { brotliCompressSync, gzipSync } from "node:zlib";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -12,7 +13,7 @@ afterEach(async () => {
   await Promise.all(temporaryDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
 });
 
-async function startFixture(): Promise<{ handle: WebServerHandle; base: string; dataDir: string }> {
+async function startFixture(): Promise<{ handle: WebServerHandle; base: string; dataDir: string; staticRoot: string }> {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "cyrene-web-"));
   const staticRoot = await mkdtemp(path.join(os.tmpdir(), "cyrene-web-static-"));
   temporaryDirectories.push(dataDir, staticRoot);
@@ -32,12 +33,80 @@ async function startFixture(): Promise<{ handle: WebServerHandle; base: string; 
   await new Promise<void>((resolve) => handle.server.listen(0, "127.0.0.1", resolve));
   const address = handle.server.address();
   if (!address || typeof address === "string") throw new Error("fixture server did not bind a TCP port");
-  return { handle, base: `http://127.0.0.1:${address.port}`, dataDir };
+  return { handle, base: `http://127.0.0.1:${address.port}`, dataDir, staticRoot };
 }
 
 async function closeFixture(handle: WebServerHandle): Promise<void> {
   await handle.close();
 }
+
+describe("Web static file delivery", () => {
+  it("negotiates sidecars, keeps the original MIME and scopes validators to the selected encoding", async () => {
+    const { handle, base, staticRoot } = await startFixture();
+    try {
+      const file = path.join(staticRoot, "assets", "app-12345678.js");
+      const source = "console.log('昔涟');\n".repeat(200);
+      const br = brotliCompressSync(source);
+      const gz = gzipSync(source);
+      await mkdir(path.dirname(file));
+      await writeFile(file, source);
+      await writeFile(file + ".br", br);
+      await writeFile(file + ".gz", gz);
+      const read = (accept: string, extra = {}, method = "GET") => fetch(base + "/assets/app-12345678.js", {
+        method, headers: { "Accept-Encoding": accept, ...extra },
+      });
+      const compressed = await read("gzip, br");
+      expect(compressed.headers.get("content-encoding")).toBe("br");
+      expect(compressed.headers.get("content-type")).toMatch(/javascript/);
+      expect(compressed.headers.get("content-length")).toBe(String(br.length));
+      expect(compressed.headers.get("vary")).toBe("Accept-Encoding");
+      expect(compressed.headers.get("cache-control")).toContain("immutable");
+      expect(await compressed.text()).toBe(source);
+      const etag = compressed.headers.get("etag")!;
+      const cached = await read("br", { "If-None-Match": '"old", W/' + etag });
+      expect(cached.status).toBe(304);
+      expect(cached.headers.get("etag")).toBe(etag);
+      expect(cached.headers.get("vary")).toBe("Accept-Encoding");
+      const gzip = await read("BR;q=0.4, gzip;q=1", { "If-None-Match": etag });
+      expect(gzip.headers.get("content-encoding")).toBe("gzip");
+      expect(gzip.headers.get("content-length")).toBe(String(gz.length));
+      expect(gzip.headers.get("etag")).not.toBe(etag);
+      expect(await gzip.text()).toBe(source);
+      const plain = await read("br;q=0,gzip;q=0,*;q=1", { "If-None-Match": etag });
+      expect(plain.headers.get("content-encoding")).toBeNull();
+      expect(plain.headers.get("vary")).toBe("Accept-Encoding");
+      expect(plain.headers.get("etag")).not.toBe(etag);
+      expect(await plain.text()).toBe(source);
+      expect((await read("*;q=0")).status).toBe(406);
+      const head = await read("gzip", {}, "HEAD");
+      expect(head.headers.get("content-length")).toBe(String(gz.length));
+      expect(await head.text()).toBe("");
+      await rm(file + ".br");
+      expect((await read("br,gzip")).headers.get("content-encoding")).toBe("gzip");
+      expect((await read("br, identity;q=0")).status).toBe(406);
+      expect((await fetch(base + "/assets/app-12345678.js.gz")).status).toBe(404);
+    } finally { await closeFixture(handle); }
+  });
+
+  it("revalidates SPA entry, caches stable images for one day and leaves APIs private", async () => {
+    const { handle, base, staticRoot } = await startFixture();
+    try {
+      await mkdir(path.join(staticRoot, "avatars"));
+      await writeFile(path.join(staticRoot, "avatars/cyrene-avatar.webp"), "avatar");
+      const avatar = await fetch(base + "/avatars/cyrene-avatar.webp");
+      expect(avatar.headers.get("cache-control")).toBe("public, max-age=86400, stale-while-revalidate=604800");
+      expect(avatar.headers.get("content-type")).toBe("image/webp");
+      await writeFile(path.join(staticRoot, "web/index.html.gz"), gzipSync("<main id=cyrene-web-root></main>"));
+      const page = await fetch(base + "/workspace", { headers: { "Accept-Encoding": "gzip" } });
+      expect(page.headers.get("cache-control")).toBe("no-cache");
+      expect(page.headers.get("content-encoding")).toBe("gzip");
+      expect(await page.text()).toContain("cyrene-web-root");
+      const status = await fetch(base + "/api/auth/status");
+      expect(status.headers.get("cache-control")).not.toContain("public");
+      expect(status.headers.get("content-encoding")).toBeNull();
+    } finally { await closeFixture(handle); }
+  });
+});
 
 describe("legacy web data migration regression", () => {
   it("uses a default-deny Web IPC allowlist", () => {

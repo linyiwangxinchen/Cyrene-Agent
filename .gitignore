@@ -262,6 +262,9 @@ dist/renderer/cyrene-welcome.png
 /dist/renderer/learn-exam.html
 
 # Linux Web local state and releases; never publish credentials.
+/dist/renderer/**/*.br
+/dist/renderer/**/*.gz
+/dist/renderer/**/*.webp
 key.txt
 .browsers/
 /web-release-*/

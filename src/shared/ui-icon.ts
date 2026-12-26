@@ -1,6 +1,6 @@
 export const UI_ICON_PRESETS = [
-  { id: "cyrene-pink", label: "绮梦", fileName: "cyrene-pink.png", previewPath: "../icons/cyrene-pink.png" },
-  { id: "cyrene-sun", label: "晴光", fileName: "cyrene-sun.png", previewPath: "../icons/cyrene-sun.png" },
+  { id: "cyrene-pink", label: "绮梦", fileName: "cyrene-pink.png", previewPath: "../icons/cyrene-pink.webp" },
+  { id: "cyrene-sun", label: "晴光", fileName: "cyrene-sun.png", previewPath: "../icons/cyrene-sun.webp" },
 ] as const;
 
 export type UiIcon = typeof UI_ICON_PRESETS[number]["id"];

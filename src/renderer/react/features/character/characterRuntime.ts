@@ -1,21 +1,21 @@
 // 角色运行态（状态 / 心情）的共享定义：类型、图标资源与文案 key。
 // 枚举字面量与主进程 src/main/runtime-state.ts 保持一致，渲染端只读不写。
-import 陪伴中图标 from "../../assets/status-moods/陪伴中.png";
-import 思考中图标 from "../../assets/status-moods/思考中.png";
-import 工作中图标 from "../../assets/status-moods/工作中.png";
-import 聆听中图标 from "../../assets/status-moods/聆听中.png";
-import 提醒中图标 from "../../assets/status-moods/提醒.png";
-import 离线图标 from "../../assets/status-moods/离线.png";
+import 陪伴中图标 from "../../assets/status-moods/陪伴中.webp";
+import 思考中图标 from "../../assets/status-moods/思考中.webp";
+import 工作中图标 from "../../assets/status-moods/工作中.webp";
+import 聆听中图标 from "../../assets/status-moods/聆听中.webp";
+import 提醒中图标 from "../../assets/status-moods/提醒.webp";
+import 离线图标 from "../../assets/status-moods/离线.webp";
 
-import 平静图标 from "../../assets/status-moods/平静.png";
-import 开心图标 from "../../assets/status-moods/开心.png";
-import 温柔图标 from "../../assets/status-moods/温柔.png";
-import 激动图标 from "../../assets/status-moods/激动.png";
-import 撒娇图标 from "../../assets/status-moods/撒娇.png";
-import 担心图标 from "../../assets/status-moods/担心.png";
-import 难过图标 from "../../assets/status-moods/难过.png";
-import 感动图标 from "../../assets/status-moods/感动.png";
-import 害羞图标 from "../../assets/status-moods/害羞.png";
+import 平静图标 from "../../assets/status-moods/平静.webp";
+import 开心图标 from "../../assets/status-moods/开心.webp";
+import 温柔图标 from "../../assets/status-moods/温柔.webp";
+import 激动图标 from "../../assets/status-moods/激动.webp";
+import 撒娇图标 from "../../assets/status-moods/撒娇.webp";
+import 担心图标 from "../../assets/status-moods/担心.webp";
+import 难过图标 from "../../assets/status-moods/难过.webp";
+import 感动图标 from "../../assets/status-moods/感动.webp";
+import 害羞图标 from "../../assets/status-moods/害羞.webp";
 
 export type RuntimeStatus = "陪伴中" | "思考中" | "工作中" | "聆听中" | "提醒中" | "离线";
 export type RuntimeFeeling = "平静" | "开心" | "温柔" | "激动" | "撒娇" | "担心" | "难过" | "感动" | "害羞";

@@ -24,6 +24,9 @@ asarUnpack:
 electronDist: node_modules/electron/dist
 files:
   - dist/**/*
+  # The native renderer uses file:// and never negotiates HTTP encodings.
+  - "!dist/renderer/**/*.br"
+  - "!dist/renderer/**/*.gz"
   - "!dist/components/**/*"
   # 这些是本地性能测试、旧构建备份和模拟器产物，正式应用不依赖。
   - "!dist/perf-normal{,/**/*}"

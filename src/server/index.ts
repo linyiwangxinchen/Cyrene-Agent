@@ -26,6 +26,7 @@ import { normalizeReasoningPreference, resolveReasoningModel } from "../shared/r
 import { resolveVendorRuntimeSettings } from "../main/orchestrator/vendors/runtime-settings";
 import { WebPersonaRuntime } from "./web-persona-runtime";
 import { SharedCoreClient } from "./shared-core-client";
+import { staticCacheControl, staticRepresentation } from "./static-representation";
 import { createReadinessProbe } from "./readiness";
 import { inlinePluginPanelAssets } from "./plugin-panel-document";
 import { createReadStream } from "node:fs";
@@ -371,67 +372,58 @@ async function serveStatic(
     return false;
   }
   const candidate = path.resolve(root, relative);
-  if (candidate !== root && !candidate.startsWith(`${root}${path.sep}`)) return false;
+  if (!pathWithin(root, candidate)) return false;
+  // Sidecars are representations of a public file, never separate routes.
+  if (/\.(?:br|gz)$/i.test(relative)) {
+    writeJson(response, 404, { error: "ASSET_NOT_FOUND" });
+    return true;
+  }
 
   let filePath = candidate;
-  try {
-    if ((await stat(filePath)).isDirectory()) filePath = path.join(filePath, "index.html");
-  } catch {
-    if (path.extname(relative)) { writeJson(response, 404, { error: "ASSET_NOT_FOUND" }); return true; }
+  let info = await stat(filePath).catch(() => undefined);
+  if (info?.isDirectory()) {
+    filePath = path.join(filePath, "index.html");
+    info = await stat(filePath).catch(() => undefined);
+  }
+  if (!info?.isFile()) {
+    if (path.extname(relative)) {
+      writeJson(response, 404, { error: "ASSET_NOT_FOUND" });
+      return true;
+    }
     filePath = entry;
+    info = await stat(entry).catch(() => undefined);
+    if (!info?.isFile()) return false;
   }
-  try {
-    const info = await stat(filePath);
-    if (!info.isFile()) throw new Error("STATIC_FILE_REQUIRED");
-    const cacheControl = filePath === entry || !/[.-][a-zA-Z0-9_-]{8,}\.[^.]+$/.test(path.basename(filePath))
-      ? "no-cache"
-      : "public, max-age=31536000, immutable";
-    // The SPA entry is deliberately revalidated so deployments take effect
-    // immediately, while hashed assets stay edge-cacheable for a year. An
-    // entity tag makes the revalidation cheap over a high-latency tunnel:
-    // Cloudflare can turn repeated index requests into a small 304 exchange
-    // without transferring the HTML again.
-    const etag = `"${info.size.toString(16)}-${Math.trunc(info.mtimeMs).toString(16)}"`;
-    const lastModified = info.mtime.toUTCString();
-    const ifNoneMatch = headerValue(request.headers["if-none-match"]);
-    const ifModifiedSince = headerValue(request.headers["if-modified-since"]);
-    const modifiedAtSecond = Math.floor(info.mtimeMs / 1000) * 1000;
-    const notModified = ifNoneMatch === etag || ifNoneMatch === "*"
-      || (!ifNoneMatch && Boolean(ifModifiedSince) && Date.parse(ifModifiedSince || "") >= modifiedAtSecond);
-    if (notModified) {
-      response.writeHead(304, { "Cache-Control": cacheControl, ETag: etag, "Last-Modified": lastModified });
-      response.end();
-      return true;
-    }
-    response.writeHead(200, {
-      "Content-Type": contentType(filePath),
-      "Cache-Control": cacheControl,
-      ETag: etag,
-      "Last-Modified": lastModified,
-      "Content-Length": String(info.size),
-    });
-    await pipeline(createReadStream(filePath), response);
+  const selected = await staticRepresentation(filePath, info, request.headers["accept-encoding"]);
+  response.setHeader("Vary", "Accept-Encoding");
+  if (!selected) {
+    response.writeHead(406);
+    response.end();
     return true;
-  } catch {
-    if (response.headersSent || response.destroyed) return true;
-    if (path.extname(relative)) { writeJson(response, 404, { error: "ASSET_NOT_FOUND" }); return true; }
-    if (filePath === entry) return false;
-    try {
-      const info = await stat(entry);
-      response.writeHead(200, {
-        "Content-Type": "text/html; charset=utf-8",
-        "Cache-Control": "no-cache",
-        ETag: `"${info.size.toString(16)}-${Math.trunc(info.mtimeMs).toString(16)}"`,
-        "Last-Modified": info.mtime.toUTCString(),
-        "Content-Length": String(info.size),
-      });
-      await pipeline(createReadStream(entry), response);
-      return true;
-    } catch {
-      if (response.headersSent || response.destroyed) return true;
-      return false;
-    }
   }
+  const { info: sent, encoding } = selected;
+  const suffix = encoding === "identity" ? "" : "-" + encoding;
+  const etag = `"${sent.size.toString(16)}-${Math.trunc(sent.mtimeMs).toString(16)}${suffix}"`;
+  response.setHeader("Cache-Control", staticCacheControl(root, filePath));
+  response.setHeader("ETag", etag);
+  response.setHeader("Last-Modified", sent.mtime.toUTCString());
+  if (encoding !== "identity") response.setHeader("Content-Encoding", encoding);
+  const ifNoneMatch = request.headers["if-none-match"];
+  const ifModifiedSince = request.headers["if-modified-since"];
+  const notModified = ifNoneMatch
+    ? ifNoneMatch.split(",").some(tag => tag.trim() === "*" || tag.trim().replace(/^W\//, "") === etag)
+    : ifModifiedSince && Date.parse(ifModifiedSince) >= Math.floor(sent.mtimeMs / 1000) * 1000;
+  if (notModified) {
+    response.writeHead(304);
+    response.end();
+    return true;
+  }
+  response.writeHead(200, { "Content-Type": contentType(filePath), "Content-Length": String(sent.size) });
+  if (request.method === "HEAD") response.end();
+  else await pipeline(createReadStream(selected.file), response).catch(error => {
+    if (!response.destroyed) response.destroy(error);
+  });
+  return true;
 }
 
 function sameSecret(actual: string | undefined, expected: string): boolean {
@@ -793,7 +785,7 @@ export function createWebServer(options: WebServerOptions = {}): WebServerHandle
         return;
       }
 
-      if (method === "GET" && !url.pathname.startsWith("/api/") && await serveStatic(response, request, url.pathname, options.staticRoot)) {
+      if ((method === "GET" || method === "HEAD") && !url.pathname.startsWith("/api/") && await serveStatic(response, request, url.pathname, options.staticRoot)) {
         return;
       }
 

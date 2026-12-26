@@ -14,7 +14,7 @@ if (!relative || (!relative.startsWith('..' + path.sep) && relative !== '..' && 
 try { await access(output); throw new Error('Release directory already exists; choose a new directory'); }
 catch (error) { if (error.code !== 'ENOENT') throw error; }
 
-for (const required of ['dist/server/server/index.js', 'dist/headless/core.cjs', 'dist/headless/knowledge-index-worker.js', 'dist/headless/conversation-database-worker.js', 'dist/headless/local-transformer-worker.js', 'dist/plugin-panel', 'dist/renderer/web/index.html', 'dist/renderer/avatars/cyrene-avatar.png', 'prompts/chat_identity.md']) {
+for (const required of ['dist/server/server/index.js', 'dist/headless/core.cjs', 'dist/headless/knowledge-index-worker.js', 'dist/headless/conversation-database-worker.js', 'dist/headless/local-transformer-worker.js', 'dist/plugin-panel', 'dist/renderer/web/index.html', 'dist/renderer/avatars/cyrene-avatar.png', 'dist/renderer/avatars/cyrene-avatar.webp', 'dist/renderer/web/index.html.br', 'dist/renderer/web/index.html.gz', 'prompts/chat_identity.md']) {
   await access(path.join(root, required));
 }
 // Product assets under dist/renderer are source files in the upstream repository.
@@ -31,6 +31,9 @@ for (const rel of sources) {
 for (const rel of ['deploy', 'dist/server', 'dist/headless', 'dist/plugin-panel', 'dist/plugins', 'dist/renderer']) {
   await cp(path.join(root, rel), path.join(output, rel), {
     recursive: true,
+    // Copy order is unspecified. Retain source mtimes so a fresh compressed
+    // representation can never look older than the sibling it was built from.
+    preserveTimestamps: rel === 'dist/renderer',
     filter: file => !file.endsWith('.map') && !/\.test\.(?:js|cjs|mjs)$/.test(file),
   });
 }

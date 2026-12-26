@@ -1,4 +1,4 @@
-import newIconUrl from "../../assets/new.png?url";
+import newIconUrl from "../../assets/new.webp?url";
 import { useTranslation } from "../../i18n";
 
 interface NewTaskButtonProps {

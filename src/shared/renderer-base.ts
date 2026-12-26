@@ -8,6 +8,9 @@
  *   然后拼路径。dev 模式和子目录窗口都能正确解析。
  */
 
+import stickerThumbnails from "../renderer/sticker-thumbnails.json";
+
+const webpStickers = new Set(stickerThumbnails.map(name => "stickers/" + name));
 let cachedBase = "";
 
 function computeRendererBase(): string {
@@ -55,5 +58,5 @@ export function getRendererBase(): string {
  */
 export function resolveAsset(assetPath: string): string {
   const clean = assetPath.replace(/^\/+/, ""); // 去掉前导 /
-  return getRendererBase() + clean;
+  return getRendererBase() + (webpStickers.has(clean) ? clean.replace(/\.(?:png|jpg)$/, ".webp") : clean);
 }

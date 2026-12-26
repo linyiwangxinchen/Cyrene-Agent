@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import momentsIconUrl from "../../assets/moments.png?url";
+import momentsIconUrl from "../../assets/moments.webp?url";
 import { useTranslation } from "../../i18n";
 import type { MomentFeedItem } from "../../../../shared/moments-types";
 import {

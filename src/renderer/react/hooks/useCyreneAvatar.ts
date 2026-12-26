@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import { resolveAsset } from "../../../shared/renderer-base";
 
 export function getDefaultCyreneAvatarUrl(): string {
-  return resolveAsset("avatars/cyrene-avatar.png");
+  return resolveAsset("avatars/cyrene-avatar.webp");
 }
 
 const DEFAULT_AVATAR = getDefaultCyreneAvatarUrl();
