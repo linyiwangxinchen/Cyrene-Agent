@@ -47,6 +47,11 @@ function clampCharacters(text: string, maxChars: number): string {
   return Array.from(text).slice(0, maxChars).join("");
 }
 
+async function assertSafeSummaryDirectory(directory: string): Promise<void> {
+  const stat = await fs.lstat(directory);
+  if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error("SUMMARY_MEMORY_UNSAFE_DIRECTORY");
+}
+
 async function ensureSafeDirectories(root: string, directories: string[]): Promise<string> {
   const absoluteRoot = path.resolve(root);
   await fs.mkdir(absoluteRoot, { recursive: true });
@@ -58,11 +63,17 @@ async function ensureSafeDirectories(root: string, directories: string[]): Promi
       throw new Error("SUMMARY_MEMORY_PATH_OUTSIDE_ROOT");
     }
     try {
-      const stat = await fs.lstat(current);
-      if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error("SUMMARY_MEMORY_UNSAFE_DIRECTORY");
+      await assertSafeSummaryDirectory(current);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      await fs.mkdir(current);
+      try {
+        await fs.mkdir(current);
+      } catch (createError) {
+        // Concurrent first writes can both see ENOENT. Recheck the winner
+        // before descending, including when it is a link or a regular file.
+        if ((createError as NodeJS.ErrnoException).code !== "EEXIST") throw createError;
+      }
+      await assertSafeSummaryDirectory(current);
     }
   }
   return current;
@@ -72,8 +83,7 @@ async function assertSafeSummaryParents(root: string, directories: string[]): Pr
   let current = root;
   for (const segment of ["", ...directories]) {
     current = path.join(current, segment);
-    const stat = await fs.lstat(current);
-    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error("SUMMARY_MEMORY_UNSAFE_DIRECTORY");
+    await assertSafeSummaryDirectory(current);
   }
 }
 

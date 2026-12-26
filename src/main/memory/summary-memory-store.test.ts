@@ -15,6 +15,34 @@ beforeEach(async () => {
 afterEach(async () => { vi.restoreAllMocks(); await fs.rm(root, { recursive: true, force: true }); });
 const failure = (code: string) => Object.assign(new Error("fixture rename error"), { code });
 
+it.each(["directory", "file", "link"] as const)("rechecks a competing %s before creating nested summary directories", async kind => {
+  const shared = path.join(root, "first-write");
+  const nested = path.join(shared, "nested", "session.md");
+  const lstat = fs.lstat.bind(fs);
+  let created = false;
+  // Force another writer to win between the initial ENOENT and mkdir.
+  vi.spyOn(fs, "lstat").mockImplementation((async (value: string) => {
+    if (value !== shared) return lstat(value);
+    if (!created) {
+      created = true;
+      if (kind === "file") await fs.writeFile(shared, "existing", { flag: "wx" });
+      else await fs.mkdir(shared);
+      throw failure("ENOENT");
+    }
+    if (kind === "link") return { isSymbolicLink: () => true, isDirectory: () => true } as Stats;
+    return lstat(value);
+  }) as typeof fs.lstat);
+  const write = writeSummaryFileAtomic(nested, "新摘要", 100, root);
+  if (kind === "directory") {
+    await write;
+    expect(await fs.readFile(nested, "utf8")).toBe("新摘要");
+  } else {
+    await expect(write).rejects.toThrow("SUMMARY_MEMORY_UNSAFE_DIRECTORY");
+    if (kind === "file") expect(await fs.readFile(shared, "utf8")).toBe("existing");
+    else expect(await fs.readdir(shared)).toEqual([]);
+  }
+});
+
 it.each(["EPERM", "EBUSY"])("retries transient %s without removing the committed summary or regenerating content", async code => {
   const rename = fs.rename.bind(fs);
   let attempts = 0;
