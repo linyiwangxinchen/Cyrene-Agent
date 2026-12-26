@@ -44,6 +44,33 @@ afterEach(async () => {
   vi.resetModules();
 });
 
+it("keeps the private network working when the browser believes the Internet is offline", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  try {
+    const ready = client.start();
+    expect(state).not.toHaveBeenCalled();
+    Socket.all[0].open();
+    await ready;
+    window.dispatchEvent(new Event("offline"));
+    expect(client.token).toBe("c1");
+    expect(state).toHaveBeenLastCalledWith("online");
+    Socket.all[0].drop();
+    expect(state).toHaveBeenLastCalledWith("offline");
+    await vi.advanceTimersByTimeAsync(800);
+    Socket.all[1].open(true);
+    expect(client.token).toBe("c2");
+    expect(state).toHaveBeenLastCalledWith("online");
+    const transport = await import("./core-transport");
+    const read = vi.fn().mockImplementation(() => Promise.resolve(Response.json({ ok: true })));
+    vi.stubGlobal("fetch", read);
+    const connect = transport.connectCore();
+    Socket.all[2].open();
+    await connect;
+    await expect(transport.ipcRenderer.invoke(IPC.SETTINGS_GET_GENERAL)).resolves.toEqual({ ok: true });
+    expect(read).toHaveBeenCalledOnce();
+  } finally { online.mockRestore(); }
+});
+
 it("coalesces concurrent reconnects, wakes on online, ignores stale close and duplicate/gapped events", async () => {
   const initial = client.start();
   const first = Socket.all[0];

@@ -109,11 +109,10 @@ export async function coreRequest(operation: string, body: unknown): Promise<any
   const checkpoint = channel === IPC.CTA_PRESENTATION_CHECKPOINT && typeof args?.[0]?.mutationKey === "string" && !!args[0].mutationKey;
   const canRepeat = operation === "invoke" && !!channel && (READ_ONLY.has(channel) || checkpoint);
   const previous = realtime.session;
-  if (previous && navigator.onLine === false && (canRepeat || channel === IPC.CHATS_PENDING_ADJUST)) {
-    await waitUntilOnline();
-    if (previous !== realtime.session) throw new Error("实时会话已更换，请重新检查会话状态。");
-  }
   await connectCore();
+  if (previous && previous !== realtime.session && (canRepeat || channel === IPC.CHATS_PENDING_ADJUST)) {
+    throw new Error("实时会话已更换，请重新检查会话状态。");
+  }
   const isRun = operation === "invoke" && channel === IPC.AGUI_RUN;
   const session = realtime.session;
   const receipt = session && hasTurnReceipt(operation, channel) ? crypto.randomUUID() : undefined;
@@ -227,13 +226,18 @@ export const webUtils = { getPathForFile: () => { throw new Error("请先上传�
 export function stopCoreConnection(): void {
   resetVoiceTransport(); realtime.stop(); running.clear(); finished.clear();
 }
-export async function resumeCoreConnection(): Promise<void> {
+export async function resumeCoreConnection() {
   await realtime.start();
-  await ipcRenderer.invoke("web:system-theme", matchMedia("(prefers-color-scheme: dark)").matches);
-  const [theme, radius] = await Promise.all([ipcRenderer.invoke(IPC.UI_THEME_GET), ipcRenderer.invoke(IPC.UI_THEME_RADIUS_GET)]);
+  const [theme, radius, general, { applyMessageTypography }] = await Promise.all([
+    ipcRenderer.invoke("web:system-theme", matchMedia("(prefers-color-scheme: dark)").matches)
+      .then(() => ipcRenderer.invoke(IPC.UI_THEME_GET)),
+    ipcRenderer.invoke(IPC.UI_THEME_RADIUS_GET),
+    ipcRenderer.invoke(IPC.SETTINGS_GET_GENERAL),
+    import("../ui/message-typography"),
+  ]);
   dispatch(IPC.UI_THEME_CHANGED, theme); dispatch(IPC.UI_THEME_RADIUS_CHANGED, radius);
-  const { applyMessageTypography } = await import("../ui/message-typography");
-  applyMessageTypography((await ipcRenderer.invoke(IPC.SETTINGS_GET_GENERAL)).messageTypography);
+  applyMessageTypography(general.messageTypography);
+  return { theme, radius, general };
 }
 export async function uploadFile(file: File): Promise<string> {
   if (file.size > 12 * 1024 * 1024) throw new Error("单个文件不能超过 12 MB");

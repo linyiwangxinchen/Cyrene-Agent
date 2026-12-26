@@ -15,7 +15,11 @@ export const webAuth = {
     const result = await requestJson<{ username: string }>("/api/auth/login", jsonRequest({ username, password, ...challenge }));
     return result.username;
   },
-  logout: async () => { const { stopCoreConnection } = await import("./core-transport"); stopCoreConnection(); await requestJson("/api/auth/logout", { method: "POST" }); },
+  logout: async () => {
+    const { stopCoreConnection } = await import("./core-transport");
+    await requestJson("/api/auth/logout", { method: "POST" });
+    stopCoreConnection();
+  },
 };
 export async function installWebRuntimeGlobals(): Promise<void> {
   const { installSharedBridge } = await import("./core-transport");

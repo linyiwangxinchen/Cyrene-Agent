@@ -40,17 +40,12 @@ export class RealtimeClient {
     this.attempt = 0;
     void this.connect().catch(() => {});
   };
-  private readonly offline = () => {
-    if (!this.enabled) return;
-    if (this.current) this.retire(this.current, "网络离线");
-    this.onState("offline");
-  };
-
   start(): Promise<void> {
     this.enabled = true;
     this.stopped = false;
     window.addEventListener("online", this.online);
-    window.addEventListener("offline", this.offline);
+    // A private network may have a working route to our server but no
+    // Internet. Only a socket failure or missed heartbeats retire it.
     return this.connect();
   }
 
@@ -62,7 +57,6 @@ export class RealtimeClient {
     clearTimeout(this.graceTimer);
     this.retryTimer = this.graceTimer = undefined;
     window.removeEventListener("online", this.online);
-    window.removeEventListener("offline", this.offline);
     if (this.current) this.retire(this.current, "实时连接已停止", 1000);
     this.resumeKey = "";
     this.sequence = this.attempt = 0;
@@ -77,14 +71,13 @@ export class RealtimeClient {
   private schedule(): void {
     if (!this.enabled || this.retryTimer !== undefined) return;
     this.onState(navigator.onLine === false ? "offline" : "reconnecting");
-    const delay = navigator.onLine === false ? HEARTBEAT_MS
-      : Math.min(12_000, 700 * 2 ** Math.min(this.attempt++, 5)) * (0.75 + Math.random() * 0.25);
+    const delay = Math.min(12_000, 700 * 2 ** Math.min(this.attempt++, 5)) * (0.75 + Math.random() * 0.25);
     this.retryTimer = setTimeout(() => {
       this.retryTimer = undefined;
       if (this.enabled && !this.current) void this.connect().catch(() => {});
     }, delay);
     // A failed WebSocket upgrade hides HTTP 401 from JS. Check the cookie before retrying forever.
-    if (this.attempt === 3 && navigator.onLine !== false) {
+    if (this.attempt === 3) {
       const generation = this.generation;
       void fetch("/api/auth/status", { credentials: "same-origin", cache: "no-store" })
         .then(response => response.ok ? response.json() : null)
@@ -124,7 +117,6 @@ export class RealtimeClient {
 
   async connect(): Promise<void> {
     if (this.stopped) throw new Error("实时连接已停止");
-    if (navigator.onLine === false && !this.current) { this.schedule(); throw new Error("网络离线"); }
     if (this.current) {
       if (this.current.socket.readyState <= WebSocket.OPEN) return this.current.ready;
       this.retire(this.current, "实时连接已关闭");
