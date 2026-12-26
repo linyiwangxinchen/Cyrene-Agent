@@ -26,7 +26,7 @@ describe("KaTeX 渲染与随页面打包的样式契约", () => {
     expect(html).not.toContain("katex-error");
   });
 
-  it.each(["StreamdownMessageContent.css", "LearnExamPanel.css"])("%s 的实际 CSS、字体与渲染器来自相同版本", (filename) => {
+  it.each(["StreamdownMath.css", "LearnExamPanel.css"])("%s 的实际 CSS、字体与渲染器来自相同版本", (filename) => {
     const sourcePath = resolve(dirname(fileURLToPath(import.meta.url)), filename);
     // 从页面真正导入的 CSS 定位资源，不拿顶层依赖声明替代打包时的解析结果。
     const imports = [...readFileSync(sourcePath, "utf8").matchAll(/@import\s+["'](katex\/dist\/[^"']+)["']/g)];

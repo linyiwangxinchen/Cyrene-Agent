@@ -1,15 +1,15 @@
 import { CompanionSettingsPanel } from "./CompanionSettingsPanel";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Alert, Button, Input, Modal, Radio, Spin } from "antd";
 import { BookOpen, Heart, Images } from "lucide-react";
 import type { ModelSettings, SettingsApi } from "../../../settings/shared/types";
 import { useTranslation } from "../../i18n";
 import { SettingsInput, SettingsSlider, SettingsSwitch } from "../../components/ui/SettingsControls";
-import { StickerManagerModal } from "./StickerManagerModal";
 import { Card } from "../../components/ui/Card";
 import { LocalRerankerControls } from "./LocalRerankerControls";
 import { VectorMemoryIndexControls } from "./VectorMemoryIndexControls";
 
+const StickerManagerModal = lazy(() => import("./StickerManagerModal").then(m => ({ default: m.StickerManagerModal })));
 type RuntimeSync = "off" | "local" | "llm";
 type StickerSize = "small" | "standard" | "large";
 type Values = { runtimeSync: RuntimeSync; stickerEnabled: boolean; stickerSize: StickerSize; stickerSimilarityThreshold: number; embeddingDimensions?: number };
@@ -149,6 +149,8 @@ export function CyreneSettingsPanel({ searchTarget }: { searchTarget?: { id: str
       <div className="cy-settings-form-footer"><Button type="primary" loading={saving} onClick={() => void save()}>{t("settingsPage.cyrene.save")}</Button></div>
     </>}
     <Modal className="cy-settings-theme-modal" open={addOpen} title={t("settingsPage.cyrene.addSticker")} okText={t("settingsPage.cyrene.add")} cancelText={t("settingsPage.cyrene.cancel")} okButtonProps={{ loading: addBusy }} onOk={() => void addSticker()} onCancel={() => setAddOpen(false)} destroyOnHidden><div className="cy-cyrene-sticker-form">{addError && <Alert type="error" showIcon title={addError} />}<label><span>{t("settingsPage.cyrene.stickerFile")}</span><div className="cy-cyrene-sticker-file"><Button onClick={() => void pickStickerFile()}>{t("settingsPage.cyrene.chooseFile")}</Button><span>{pickedPath.split(/[\\/]/).pop() || t("settingsPage.cyrene.noFile")}</span></div></label><label><span>{t("settingsPage.cyrene.stickerId")}</span><SettingsInput value={stickerId} onChange={(event) => setStickerId(event.target.value)} /></label><label><span>{t("settingsPage.cyrene.stickerDescriptionField")}</span><SettingsInput value={stickerDescription} onChange={(event) => setStickerDescription(event.target.value)} /></label><label><span>{t("settingsPage.cyrene.stickerPhrases")}</span><Input.TextArea rows={3} value={stickerPhrases} onChange={(event) => setStickerPhrases(event.target.value)} /></label></div></Modal>
-    <StickerManagerModal open={stickerManagerOpen} onClose={() => setStickerManagerOpen(false)} />
+    {stickerManagerOpen && <Suspense fallback={<Spin size="small" />}>
+      <StickerManagerModal open onClose={() => setStickerManagerOpen(false)} />
+    </Suspense>}
   </>;
 }

@@ -8,7 +8,7 @@ import {
 } from "streamdown";
 import type { PluggableList, Plugin } from "unified";
 import React, { isValidElement, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
-import { messageMathPlugin, analyzeCompletedMarkdown, parseMessageBlocks } from "./streamdown-math";
+import { messageMathPlugin, analyzeCompletedMarkdown, hasTypesetMath, parseMessageBlocks } from "./streamdown-math";
 import { renderLongCode } from "./long-code";
 import { createMessageRemendOptions } from "./streamdown-termination";
 import { useTranslation } from "../../../i18n";
@@ -19,7 +19,6 @@ import { FileContextMenu, clampMenuPosition, type FileContextMenuItem } from "./
 import { FileLinkContext } from "./FileLinkContext";
 import { FileIcon, hasFileIconMapping } from "./file-icon";
 import { DEMO_FILE_PREVIEW_REL_PATH } from "./demoFilePreview";
-import { MermaidBlock } from "./MermaidBlock";
 import { SvgCardBlock } from "./SvgCardBlock";
 import { parseFileLinkHref, relativePathInsideWorkspace } from "./file-link";
 import {
@@ -27,6 +26,8 @@ import {
   encodeStreamdownFileLinksInHast,
 } from "./streamdown-file-link";
 import "./StreamdownMessageContent.css";
+
+const MermaidBlock = React.lazy(() => import("./MermaidBlock").then(m => ({ default: m.MermaidBlock })));
 
 interface StreamdownMessageContentProps {
   content: string;
@@ -58,7 +59,7 @@ function StreamdownPre({ children }: { children?: ReactNode }) {
   const incomplete = useIsCodeFenceIncomplete();
   const info = extractCodeBlock(children);
   if (!info) return <pre>{children}</pre>;
-  if (info.lang === "mermaid") return <MermaidBlock code={info.code} streaming={streaming} />;
+  if (info.lang === "mermaid") return <DeferredDiagram code={info.code} streaming={streaming} />;
   if (info.lang === "svg") return <SvgCardBlock code={info.code} streaming={streaming} />;
   return <HighlightedCode lang={info.lang || "text"} code={info.code} incomplete={incomplete} />;
 }
@@ -279,7 +280,7 @@ function WebLinkAnchor({ href, children }: { href: string; children?: ReactNode 
             className="cy-web-link__favicon"
             src={`https://${domain}/favicon.ico`}
             alt=""
-            loading="lazy"
+            loading="lazy" decoding="async"
             onError={() => setIconFailed(true)}
           />
         )}
@@ -377,7 +378,26 @@ function StreamdownAnchor({ href, children }: { href?: string; children?: ReactN
   return <a href={href} target="_blank" rel="noreferrer">{children}</a>;
 }
 
-const messagePlugins = { math: messageMathPlugin };
+function DeferredDiagram({ code, streaming }: { code: string; streaming?: boolean }) {
+  const { t } = useTranslation();
+  const pending = <div className="cy-mermaid cy-mermaid--pending">{t("messageList.mermaidPending")}</div>;
+  return streaming ? pending : <React.Suspense fallback={pending}><MermaidBlock code={code} /></React.Suspense>;
+}
+
+async function loadMath() {
+  const [{ createMathPlugin }] = await Promise.all([import("@streamdown/math"), import("./StreamdownMath.css")]);
+  return { math: { ...createMathPlugin({ singleDollarTextMath: true }), ...messageMathPlugin } };
+}
+
+type MathPlugins = Awaited<ReturnType<typeof loadMath>>;
+let loaded: MathPlugins | undefined;
+let pending: Promise<MathPlugins> | undefined;
+export function preloadMessageMath(): Promise<MathPlugins> {
+  return pending ??= loadMath().then(plugins => (loaded = plugins), error => {
+    pending = undefined;
+    throw error;
+  });
+}
 const chatControls: ControlsConfig = { table: false };
 const messageComponents: Components = {
   a: (props) => <StreamdownAnchor {...props} />,
@@ -410,6 +430,9 @@ const rehypePlugins: PluggableList = [
 export function StreamdownMessageContent({ content, streaming }: StreamdownMessageContentProps) {
   const completed = useMemo(() => streaming ? null : analyzeCompletedMarkdown(content), [content, streaming]);
   const remendOptions = useMemo(createMessageRemendOptions, []);
+  // Once loaded, share the native plugins across streaming block updates.
+  // Until then, the outer Markdown boundary keeps the draft visible.
+  const messagePlugins = loaded ?? (hasTypesetMath(content) ? React.use(preloadMessageMath()) : undefined);
   // 保留已解析块和高亮结果。跨块引用、脚注必须共享整篇文档的定义。
   const useBlockMode = streaming || !completed?.hasReferences;
 

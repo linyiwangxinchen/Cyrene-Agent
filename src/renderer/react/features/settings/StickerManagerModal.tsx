@@ -122,7 +122,7 @@ export function StickerManagerModal({ open, onClose }: { open: boolean; onClose:
             const isOn = item.enabled;
             return (
               <div key={item.id} className={"cy-sticker-modal__card" + (isOn ? "" : " is-off")}>
-                <img
+                <img loading="lazy" decoding="async"
                   src={item.src.startsWith("/stickers/") ? resolveAsset(item.src) : item.src}
                   alt={item.description ?? item.id}
                   draggable={false}

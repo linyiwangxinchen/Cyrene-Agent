@@ -333,7 +333,7 @@ export function FilePreviewContent({
     // Only highlight the rendered preview window. Large files can be close to
     // the read limit; tokenizing the whole file delays syntax colors needlessly.
     const visibleCode = state.content.split("\n").slice(0, PREVIEW_MAX_LINES).join("\n");
-    getSyntaxHighlighter()
+    getSyntaxHighlighter(lang)
       .then((highlighter) => highlighter.codeToTokens(visibleCode, { lang, theme }))
       .then((highlight) => {
         if (!cancelled) setTokens(highlight.tokens);

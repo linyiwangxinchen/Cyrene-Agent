@@ -3,10 +3,9 @@
 // 不能用 "shiki" 主入口的 createHighlighter —— 它默认加载 WASM 引擎，
 // 而聊天窗口的 CSP（script-src 'self'，不含 wasm-unsafe-eval）会拒绝
 // WebAssembly 编译，导致高亮静默失败、代码永远纯文本。
-import { createHighlighterCore, type HighlighterCore } from "shiki/core";
-import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
-import { bundledLanguages, type BundledLanguage } from "shiki/langs";
-import { bundledThemes, type BundledTheme } from "shiki/themes";
+import type { HighlighterCore } from "shiki/core";
+import type { BundledLanguage } from "shiki/langs";
+import type { BundledTheme } from "shiki/themes";
 
 const LIGHT_THEME: BundledTheme = "github-light";
 const DARK_THEME: BundledTheme = "dark-plus";
@@ -27,18 +26,10 @@ const EXT_LANG: Record<string, BundledLanguage> = {
   c: "c", h: "c", cpp: "cpp", hpp: "cpp", cc: "cpp", cxx: "cpp",
 };
 
-let highlighterPromise: Promise<HighlighterCore> | null = null;
-
-export function getSyntaxHighlighter(): Promise<HighlighterCore> {
-  if (!highlighterPromise) {
-    highlighterPromise = createHighlighterCore({
-      themes: [bundledThemes[LIGHT_THEME], bundledThemes[DARK_THEME]],
-      langs: [...new Set(Object.values(EXT_LANG))].map((lang) => bundledLanguages[lang]),
-      // forgiving：个别 TextMate 语法含 oniguruma 特有回溯，容错跳过而不是整体抛错
-      engine: createJavaScriptRegexEngine({ forgiving: true }),
-    });
-  }
-  return highlighterPromise;
+/** File names and icons are visible before any code preview needs a grammar. */
+export async function getSyntaxHighlighter(language: BundledLanguage): Promise<HighlighterCore> {
+  const { loadHighlighter } = await import("./syntax-engine");
+  return loadHighlighter(language, LIGHT_THEME, DARK_THEME);
 }
 
 export function syntaxLanguageForFile(filePath: string): BundledLanguage | undefined {

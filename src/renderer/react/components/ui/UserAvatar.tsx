@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Bug, Check, ChevronRight, Globe, Languages, Megaphone, Package, Palette, UserRound } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import packageJson from "../../../../../package.json";
@@ -12,9 +12,10 @@ import { setUiLocale, useTranslation } from "../../i18n";
 import { normalizeUiLanguage, type UiLanguage } from "../../../../shared/ui-language";
 import { resolveAppUpdateView, resolveVersionTitleKey, WEBSITE_URL } from "../../features/settings/app-update-view";
 import { IssueReportDialog } from "./IssueReportDialog";
-import { NewsDialog } from "./NewsDialog";
 import { UserProfileDialog } from "./UserProfileDialog";
 import "./UserAvatar.css";
+
+const NewsDialog = lazy(() => import("./NewsDialog").then(m => ({ default: m.NewsDialog })));
 
 interface UserAvatarProps {
   label?: string;
@@ -73,12 +74,12 @@ export function UserAvatar({ label }: UserAvatarProps) {
 
   async function selectLanguage(next: UiLanguage) {
     if (next === language) return;
-    setUiLocale(next);
     try {
       if (!window.settings) throw new Error("Settings API unavailable");
+      await setUiLocale(next);
       await window.settings.saveGeneral({ language: next });
     } catch {
-      setUiLocale(language);
+      await setUiLocale(language);
     }
   }
 
@@ -224,14 +225,16 @@ export function UserAvatar({ label }: UserAvatarProps) {
       </DropdownMenu.Root>
       <UserProfileDialog open={profileOpen} onOpenChange={setProfileOpen} avatarUrl={avatarUrl} />
       <IssueReportDialog open={reportOpen} onOpenChange={setReportOpen} />
-      <NewsDialog
-        open={newsOpen}
-        onOpenChange={setNewsOpen}
-        items={news.items}
-        unreadIds={newsUnreadSnapshot}
-        loading={news.loading}
-        failed={news.failed}
-      />
+      {newsOpen && <Suspense fallback={null}>
+        <NewsDialog
+          open={newsOpen}
+          onOpenChange={setNewsOpen}
+          items={news.items}
+          unreadIds={newsUnreadSnapshot}
+          loading={news.loading}
+          failed={news.failed}
+        />
+      </Suspense>}
     </>
   );
 }

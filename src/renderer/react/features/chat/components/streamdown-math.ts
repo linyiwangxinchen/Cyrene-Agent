@@ -1,4 +1,4 @@
-import { createMathPlugin } from "@streamdown/math";
+import remarkMath from "remark-math";
 import type { Extension as FromMarkdownExtension } from "mdast-util-from-markdown";
 import type { InlineMath } from "mdast-util-math";
 import type { Extension, State, Tokenizer } from "micromark-util-types";
@@ -6,8 +6,8 @@ import remarkParse from "remark-parse";
 import { defaultRemarkPlugins, parseMarkdownIntoBlocks } from "streamdown";
 import { unified, type Processor } from "unified";
 
-const dollarMathPlugin = createMathPlugin({ singleDollarTextMath: true });
-const protectionParser = unified().use(remarkParse).use([defaultRemarkPlugins.gfm, dollarMathPlugin.remarkPlugin]);
+const dollarMathOptions = { singleDollarTextMath: true };
+const protectionParser = unified().use(remarkParse).use([defaultRemarkPlugins.gfm]).use(remarkMath, dollarMathOptions);
 
 interface MarkdownNode {
   type: string;
@@ -293,7 +293,14 @@ function remarkBackslashMath(this: Processor) {
 }
 
 function remarkMessageMath(this: Processor) {
-  this.use([dollarMathPlugin.remarkPlugin]).use(remarkBackslashMath);
+  this.use(remarkMath, dollarMathOptions).use(remarkBackslashMath);
 }
 
-export const messageMathPlugin = { ...dollarMathPlugin, remarkPlugin: remarkMessageMath };
+export const messageMathPlugin = { remarkPlugin: remarkMessageMath };
+
+// Use the existing syntax tree to ignore code, escaped delimiters and links.
+// This parser does not import KaTeX or its fonts.
+export function hasTypesetMath(input: string): boolean {
+  if (!input.includes("$") && !input.includes("\\(") && !input.includes("\\[")) return false;
+  return getStreamingMathRanges(input).ranges.some(range => !range.pending);
+}

@@ -22,7 +22,7 @@ import {
 import { getCharacterAvatar } from "../../character-avatars";
 import { resolveAsset } from "../../../../shared/renderer-base";
 import { useCyreneAvatar } from "../../hooks/useCyreneAvatar";
-import momentsIconUrl from "../../assets/moments.png?url";
+import momentsIconUrl from "../../assets/moments.webp?url";
 import "./MomentsPanel.css";
 
 /** 高亮闪烁的驻留时长：跳转定位后短暂点亮目标卡片，帮助视线跟上 */
@@ -153,7 +153,7 @@ export function MomentsPanel() {
       <div className="moments-panel__scroll">
         <div className="moments-panel__inner">
           <header className="moments-panel__header">
-            <img className="moments-panel__heading-icon" src={momentsIconUrl} alt="" />
+            <img loading="lazy" decoding="async" className="moments-panel__heading-icon" src={momentsIconUrl} alt="" />
             <h1 className="moments-panel__title">{t("moments.title")}</h1>
             <span className="moments-panel__subtitle">{t("moments.subtitle")}</span>
             <div className="moments-panel__notice-root" ref={noticeRootRef}>
@@ -234,7 +234,7 @@ function NoticeRow({ notice, onClick }: { notice: MomentNoticeItem; onClick: (no
       className="moments-notice-item"
       onClick={() => onClick(notice)}
     >
-      {avatarUrl && <img className="moments-notice-item__avatar" src={avatarUrl} alt="" draggable={false} />}
+      {avatarUrl && <img loading="lazy" decoding="async" className="moments-notice-item__avatar" src={avatarUrl} alt="" draggable={false} />}
       <span className="moments-notice-item__main">
         <span className="moments-notice-item__text">
           <span className={`moments-notice-item__name${isCyrene ? " is-cyrene" : ""}`}>{displayName}</span>

@@ -4,10 +4,19 @@ import { defaultRemarkPlugins } from "streamdown";
 import { createMathPlugin } from "@streamdown/math";
 import { unified } from "unified";
 import {
-  analyzeCompletedMarkdown, containsBackslashMath, findBackslashMath, getStreamingMathRanges, messageMathPlugin, parseMessageBlocks,
+  analyzeCompletedMarkdown, containsBackslashMath, findBackslashMath, getStreamingMathRanges, hasTypesetMath, messageMathPlugin, parseMessageBlocks,
 } from "./streamdown-math";
 
 const parser = unified().use(remarkParse).use([defaultRemarkPlugins.gfm, messageMathPlugin.remarkPlugin]);
+
+it("only requests typesetting for math nodes, not examples or prices", () => {
+  for (const source of ["今天是 $20", "`$x$`", "~~~js\nlet x = '$x$'\n~~~", "只写了 \\(x"]) {
+    expect(hasTypesetMath(source), source).toBe(false);
+  }
+  for (const source of ["$E=mc^2$", "$$\nx^2\n", "\\(x+y\\)", "\\[a+b\\]"]) {
+    expect(hasTypesetMath(source), source).toBe(true);
+  }
+});
 const nativeParser = unified().use(remarkParse).use([defaultRemarkPlugins.gfm, createMathPlugin({ singleDollarTextMath: true }).remarkPlugin]);
 
 interface Node { type: string; value?: string; children?: Node[] }

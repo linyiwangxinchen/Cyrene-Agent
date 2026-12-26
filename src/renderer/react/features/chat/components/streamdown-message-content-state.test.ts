@@ -39,7 +39,8 @@ let root: Root;
 async function update(content: string, streaming: boolean) {
   // Warm the deferred renderer so the assertion observes the completed
   // Suspense retry rather than its intentional plain-text fallback.
-  await import("./StreamdownMessageContent");
+  const renderer = await import("./StreamdownMessageContent");
+  if (streamdownMath.hasTypesetMath(content)) await renderer.preloadMessageMath();
   await act(async () => {
     root.render(React.createElement(MarkdownContent, { content, streaming }));
     // Markdown is intentionally lazy in the production Web bundle; allow the

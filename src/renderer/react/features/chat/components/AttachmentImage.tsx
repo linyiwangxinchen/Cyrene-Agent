@@ -60,5 +60,5 @@ export function AttachmentImage({ attachment, className, onUnavailable }: {
     readFromDisk();
   }
 
-  return <img className={className} src={src} alt={attachment.name} draggable={false} onError={handleImageError} />;
+  return <img loading="lazy" decoding="async" className={className} src={src} alt={attachment.name} draggable={false} onError={handleImageError} />;
 }

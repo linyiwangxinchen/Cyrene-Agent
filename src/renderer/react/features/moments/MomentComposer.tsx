@@ -278,7 +278,7 @@ export function MomentComposer({ submitting, onPublish }: MomentComposerProps) {
                   }}
                   onMouseEnter={() => setPicker((current) => current && { ...current, activeIndex: index })}
                 >
-                  {avatar && <img className="moments-composer__mention-avatar" src={avatar} alt="" draggable={false} />}
+                  {avatar && <img loading="lazy" decoding="async" className="moments-composer__mention-avatar" src={avatar} alt="" draggable={false} />}
                   <span>{display}</span>
                 </button>
               );
@@ -291,7 +291,7 @@ export function MomentComposer({ submitting, onPublish }: MomentComposerProps) {
         <div className="moments-composer__previews">
           {images.map((image, index) => (
             <div className="moments-composer__preview" key={image.previewUrl}>
-              <img src={image.previewUrl} alt={image.file.name} draggable={false} />
+              <img loading="lazy" decoding="async" src={image.previewUrl} alt={image.file.name} draggable={false} />
               <button
                 type="button"
                 className="moments-composer__preview-remove"

@@ -1,53 +1,66 @@
-/**
- * 聊天主界面（react/）的 i18n 基础设施。
- *
- * - 使用 i18next 核心包（框架无关）：React 组件用 useTranslation hook，
- *   非 React 的纯 ts 模块直接 import { t }。
- * - 资源文件：zh-CN.json（合并式单文件，按域名分节）。
- * - 语言来源：主进程 GeneralSettings.language（即 locale-context 的 uiLocale）。
- *   第一阶段只有中文资源；新增语言时补充 <locale>.json 并在 resources 注册。
- */
-import i18next from "i18next";
+import i18next, { type BackendModule } from "i18next";
 import { useCallback, useSyncExternalStore } from "react";
-import en from "./en.json";
-import jaJP from "./ja-JP.json";
-import zhCN from "./zh-CN.json";
-import { UI_LANGUAGE_FALLBACK } from "../../../shared/ui-language";
+import { normalizeUiLanguage, UI_LANGUAGE_FALLBACK, type UiLanguage } from "../../../shared/ui-language";
 
 export const UI_LOCALE_FALLBACK = UI_LANGUAGE_FALLBACK;
+const translations = {
+  "zh-CN": () => import("./zh-CN.json"),
+  en: () => import("./en.json"),
+  "ja-JP": () => import("./ja-JP.json"),
+};
 
-void i18next.init({
-  lng: UI_LOCALE_FALLBACK,
-  fallbackLng: UI_LOCALE_FALLBACK,
-  resources: {
-    en: { translation: en },
-    "ja-JP": { translation: jaJP },
-    "zh-CN": { translation: zhCN },
+// Loading only the selected dictionary also avoids the implicit ja-JP → ja
+// request. Resource parity is checked independently in resources.test.ts.
+const backend: BackendModule = {
+  type: "backend",
+  init() {},
+  read(language, _namespace, done) {
+    translations[normalizeUiLanguage(language)]()
+      .then(({ default: messages }) => done(null, messages), error => done(error, false));
   },
+};
+
+// Both interactive roots await initUiLocale before mounting. Standalone and
+// server-rendered components have no settings bridge and need Chinese at import.
+const awaitsSettings = typeof document !== "undefined" &&
+  document.querySelector("#cyrene-react-root, #cyrene-web-root") !== null;
+await i18next.use(backend).init({
+  lng: awaitsSettings ? "cimode" : UI_LOCALE_FALLBACK,
+  fallbackLng: false,
+  load: "currentOnly",
+  initAsync: false,
   interpolation: { escapeValue: false },
-  // 缺 key 时回退到 key 本身，便于发现漏抽的文案
-  parseMissingKeyHandler: (key) => key,
+  parseMissingKeyHandler: key => key,
 });
 
-/**
- * 从主进程读取语言设置并应用。
- * 失败（IPC 不可用 / 设置读取异常）时静默保持默认 zh-CN。
- */
-export async function initUiLocale(): Promise<void> {
-  try {
-    const general = await window.chat?.getGeneralSettings?.();
-    const lang = general?.language;
-    if (typeof lang === "string" && lang.trim() && lang !== UI_LOCALE_FALLBACK) {
-      await i18next.changeLanguage(lang.trim());
-    }
-  } catch {
-    // 保持默认语言
+let selection = 0;
+
+export async function setUiLocale(value: string): Promise<void> {
+  if (!value.trim()) return;
+  const language = normalizeUiLanguage(value.trim());
+  const generation = ++selection;
+  // Load before switching so a slow or failed request never replaces the UI
+  // with translation keys. The most recent selection wins, including rollback.
+  if (!i18next.hasResourceBundle(language, "translation")) {
+    const { default: messages } = await translations[language]();
+    if (generation !== selection) return;
+    i18next.addResourceBundle(language, "translation", messages);
   }
+  await i18next.changeLanguage(language);
+  if (generation === selection && typeof document !== "undefined") document.documentElement.lang = language;
 }
 
-/** 运行时切换 UI 语言。 */
-export function setUiLocale(locale: string): void {
-  if (locale.trim()) void i18next.changeLanguage(locale.trim());
+export async function initUiLocale(settings?: { language?: unknown }): Promise<void> {
+  let language: UiLanguage = UI_LOCALE_FALLBACK;
+  try {
+    const general = settings ?? await window.chat?.getGeneralSettings?.();
+    language = normalizeUiLanguage(general?.language);
+  } catch { /* A standalone page may have no settings bridge. */ }
+  try { await setUiLocale(language); }
+  catch (error) {
+    if (language === UI_LOCALE_FALLBACK) throw error;
+    await setUiLocale(UI_LOCALE_FALLBACK);
+  }
 }
 
 /** 供非 React 模块直接使用的翻译函数（语言切换时不会触发重渲染，按调用即时取值）。 */

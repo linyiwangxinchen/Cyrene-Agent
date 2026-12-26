@@ -29,7 +29,10 @@ vi.mock("./SvgCardBlock", () => ({
 
 import { MessageStreamingContext } from "./ChatMessageList";
 import { FileLinkContext } from "./FileLinkContext";
-import { StreamdownMessageContent } from "./StreamdownMessageContent";
+import { preloadMessageMath, StreamdownMessageContent } from "./StreamdownMessageContent";
+
+// Static rendering cannot suspend. Preload the same lazy renderer used by React.
+await preloadMessageMath();
 
 function render(content: string, streaming: boolean, workspaceRoot?: string): string {
   return renderToStaticMarkup(

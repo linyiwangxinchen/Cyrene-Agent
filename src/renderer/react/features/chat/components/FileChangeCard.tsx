@@ -113,7 +113,7 @@ function FileChangeRow({
     let cancelled = false;
     setHighlightedLines(null);
     const code = diffLines.map((line) => line.type === "hunk" ? "" : line.text).join("\n");
-    getSyntaxHighlighter()
+    getSyntaxHighlighter(language)
       .then((highlighter) => highlighter.codeToTokens(code, { lang: language, theme: syntaxThemeForUi(uiTheme) }))
       .then((highlight) => {
         if (!cancelled) setHighlightedLines(highlight.tokens);

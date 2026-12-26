@@ -133,9 +133,9 @@ export function MomentPostCard({
     <article className="moment-card" id={`moment-post-${post.id}`}>
       <div className="moment-card__avatar">
         {post.author === "cyrene" ? (
-          <img src={cyreneAvatarUrl} alt={t("moments.cyreneName")} draggable={false} />
+          <img loading="lazy" decoding="async" src={cyreneAvatarUrl} alt={t("moments.cyreneName")} draggable={false} />
         ) : userAvatarUrl ? (
-          <img src={userAvatarUrl} alt={userDisplayName} draggable={false} />
+          <img loading="lazy" decoding="async" src={userAvatarUrl} alt={userDisplayName} draggable={false} />
         ) : (
           <span className="moment-card__avatar-fallback">{userDisplayName.slice(0, 1)}</span>
         )}
@@ -151,7 +151,7 @@ export function MomentPostCard({
         {post.media.length > 0 && (
           <div className={imageClass}>
             {post.media.map((media) => (
-              <img
+              <img decoding="async"
                 key={media.id}
                 src={browserResourceUrl(media.origin !== "character_asset"
                   ? buildMomentMediaUrl(post.id, media.ref)
