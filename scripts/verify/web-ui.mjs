@@ -154,6 +154,25 @@ await withWeb(async ({ browser, base, setupToken, credentials }) => {
     await page.keyboard.press("Escape");
     await el(".cy-settings-page.is-mobile-nav-open").waitFor({ state: "detached" });
     await el(".cy-web-settings-toggle").click();
+    await page.locator(".cy-settings-nav-item").filter({ hasText: "工具开关" }).first().click();
+    await el(".tool-panel__quick-actions").waitFor();
+    for (const width of [320, mobile.width]) {
+      await page.setViewportSize({ width, height: mobile.height });
+      const layout = await page.evaluate(() => [".tool-panel__quick-actions", ".tool-panel__tabs"].map(selector => {
+        const row = document.querySelector(selector);
+        const hint = row.querySelector(":scope > span").getBoundingClientRect();
+        const actions = Array.from(row.querySelectorAll("button"), button => button.getBoundingClientRect());
+        return {
+          hintRatio: hint.width / row.clientWidth,
+          belowControls: actions.every(b => b.bottom <= hint.top && b.height >= 34),
+          fits: row.scrollWidth <= row.clientWidth + 1,
+        };
+      }));
+      for (const row of layout) {
+        assert(row.fits && row.belowControls && row.hintRatio > 0.8, JSON.stringify({ width, row }));
+      }
+    }
+    await el(".cy-web-settings-toggle").click();
     await el(".cy-settings-back").click();
     await workspace();
     await el(".cy-web-auth__bar button").click();
