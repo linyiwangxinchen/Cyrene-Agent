@@ -124,3 +124,12 @@ describe("跨场景对话学习",()=>{
       {user:"在吗",assistant:"怎么啦？"},{user:"想买个帽子",assistant:"想要什么颜色？"}])).toBe("");
   });
 });
+
+it("allows only revalidated public abstract examples into personal practice",async()=>{
+ const {registry}=setup([taste,{...taste,source:{...taste.source,kind:"forum_authenticated"}}]);
+ const all=await registry.readingLessons!();
+ expect(all.map(x=>x.owner).sort()).toEqual(["bili-garden","tieba-garden"]);
+ expect(JSON.stringify(all)).not.toMatch(/馄饨|鼓手|https/);
+ registry.unregister("tieba-garden","expressions");
+ expect((await registry.readingLessons!()).map(x=>x.owner)).toEqual(["bili-garden"]);
+});

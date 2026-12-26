@@ -70,7 +70,9 @@ test("casual private chat can use a bounded set of recent verified reading obser
 
 test("style accumulates across distinct sources without repeating their quotes or dropping user's corrections", () => {
   const sample = (tid, quote, extra = {}) => ({
-    quote, source: `https://tieba.baidu.com/p/${tid}`, scene: "摄影夜景", ...extra,
+    quote, source: `https://tieba.baidu.com/p/${tid}`, scene: "摄影夜景",
+    origin:{kind:"forum_public"}, lesson:{anchor:"a".repeat(64)},
+    reading:{use:"transfer",signal:quote.slice(0,2),tone:"留白",alternative:"也可能是个巧合"}, ...extra,
   });
   const samples = [
     sample("1", "当晚留了月亮", { style: "acknowledge" }),
@@ -81,6 +83,7 @@ test("style accumulates across distinct sources without repeating their quotes o
     sample("6", "放条鱼在窗台", { style: "playful" }),
   ];
   const conversation = { userText: "想周末去看展，顺便逛小店。" };
+  assert.equal(speakingStyle(samples.map(s=>({...s,reading:undefined})), conversation), "");
   const style = speakingStyle(samples, conversation);
   assert.match(style, /贴吧读帖里积累的接话习惯/);
   assert.match(style, /先顺着对方刚提到的事回应/);

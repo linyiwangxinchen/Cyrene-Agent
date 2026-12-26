@@ -200,6 +200,12 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
           energy:presence.energy,curiosity:presence.curiosity};
       },
       evidence:(data,now)=>owner.lifeEvidence(data,now),
+      lessons:async()=>{
+        const rows=await pluginPromptRegistry.readingLessons?.()??[];
+        return rows.map(({owner,anchor,version,occasion,move,avoid})=>({
+          owner,key:digest(owner,anchor,version,occasion,move,avoid),occasion,move,avoid
+        }));
+      },
       soul:()=>loadPromptFile("soul.md"),
       generate:(messages,signal,epoch)=>{
         const settings=recapSettings();

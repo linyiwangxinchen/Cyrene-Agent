@@ -55,11 +55,17 @@ test("核对回复所属楼层，保留抽象的接法和不适用条件，不�
       assert.match(messages[0].content,/lesson/);
       assert.equal(JSON.parse(messages[1].content).floors[3].turn,3);
       return JSON.stringify({summary:"大家谈到了吃什么",evidence:[quote],expressions:[
-        {quote,scene:"点餐",lesson:{...lesson,...extra},turn}]});
+        {quote,scene:"点餐",lesson:{...lesson,...extra},turn,reading:{
+          signal:"我投",tone:"像举手投票",alternative:"也可能只想喝汤",use:"transfer"}}]});
     }};
     return (await writeReadingNote(llm,{...reading,floors,...opts},true,signal(),222)).samples[0];
   };
-  const [row] = tiebaExpressionEvidence([await sample()],2);
+  const verified = await sample();
+  const [row] = tiebaExpressionEvidence([verified],2);
+  for(const changed of [{reading:undefined},{reading:{use:"transfer"}},{lesson:undefined},
+      {reading:{...verified.reading,signal:"不在原文"}},{origin:{kind:"imported_excerpt"}}]){
+    assert.deepEqual(tiebaExpressionEvidence([{...verified,...changed}],2),[]);
+  }
   assert.equal(row.source.id,"42:reply:500");
   assert.equal(row.lesson.relation,"floor_reply");
   assert.equal(row.lesson.shape.question,true);
@@ -102,9 +108,10 @@ test("format repair uses the same source once, inherits model settings and retai
   assert.equal(note.samples.length, 1);
   assert.equal(note.evidence[0].source, "https://tieba.baidu.com/p/42#post_content_123");
   assert.equal(note.samples[0].at, 1000);
-  const evidence = tiebaExpressionEvidence(note.samples, 500)[0];
-  assert.equal(evidence.delivery, "聊到各自读了多少，顺着进度说一句。");
-  assert.deepEqual(evidence.topics, ["聊读书的节奏"]);
+  assert.equal(note.samples[0].delivery, "聊到各自读了多少，顺着进度说一句。");
+  assert.equal(note.samples[0].scene, "聊读书的节奏");
+  assert.equal(note.samples[0].reading.use, "uncertain");
+  assert.deepEqual(tiebaExpressionEvidence(note.samples, 500), []);
 });
 
 for (const code of ["PLUGIN_LLM_EMPTY", "PLUGIN_LLM_TRUNCATED"]) {

@@ -29,7 +29,7 @@ const listing = ids => ids.map(id => '<a class="j_th_tit" href="/p/' + id + '">�
 const requestedBar = path => new URL(path, "https://tieba.baidu.com").searchParams.get("kw");
 const modelNote = JSON.stringify({ summary: "读完这本书再看看。", evidence: ["慢慢来"], expressions: [] });
 
-test("evidence-backed speaking style persists across reload and follows learning and forget settings", async () => {
+test("imported excerpts survive reload as notes without silently teaching a speaking style", async () => {
   const plugin = fixture({
     generate: async messages => {
       const quote = JSON.parse(messages[1].content).floors[0].body;
@@ -46,13 +46,15 @@ test("evidence-backed speaking style persists across reload and follows learning
   const input = { userText: "周末想着去看展。" };
   const samples = restarted.learnedExpressions();
   assert.deepEqual(samples.map(row => row.style), ["acknowledge", "acknowledge"]);
-  assert.match(speakingStyle(samples, input), /先顺着对方刚提到的事回应/);
+  assert.equal(speakingStyle(samples, input), "");
+  assert.ok(samples.every(s => s.reading?.use === "uncertain"));
   await restarted.invoke("save", { learn: false });
   assert.equal(restarted.learningEnabled(), false);
   assert.equal(speakingStyle(restarted.learnedExpressions(), input), "");
   assert.equal((await restarted.invoke("state")).samples.length, 2);
   await restarted.invoke("save", { learn: true });
-  assert.match(speakingStyle(restarted.learnedExpressions(), input), /先顺着对方刚提到的事回应/);
+  assert.equal(restarted.learnedExpressions().length, 2);
+  assert.equal(speakingStyle(restarted.learnedExpressions(), input), "");
   await restarted.invoke("forget", { id: samples[0].id });
   assert.equal(speakingStyle(plugin.restart().learnedExpressions(), input), "");
 });

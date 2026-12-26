@@ -1,3 +1,4 @@
+import { transferableReply } from "./reading-dialogue.mjs";
 import { allowsCasualTiebaContext, tiebaSourceThread } from "./conversation-context.mjs";
 
 const segmenter = new Intl.Segmenter("zh", { granularity: "word" });
@@ -41,7 +42,7 @@ export function speakingStyle(samples, { userText, conversationCue, isExpression
   let bestScore = 0;
 
   for (const sample of samples.slice().reverse()) {
-    if (sample.reading && sample.reading.use !== "transfer") continue;
+    if (!transferableReply(sample)) continue;
     if (typeof sample.quote !== "string" || !sample.quote || isExpressionBlocked?.(sample.quote)) continue;
     const tid = tiebaSourceThread(sample.source);
     const style = sampleStyle(sample);

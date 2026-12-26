@@ -259,6 +259,16 @@ test("只用一句字幕和自己的想法就能记下，拒绝把简介当成�
   assert.equal(item.summary,item.citations[0].text);
   assert.equal(item.say,undefined);
   assert.equal(store.get("video",BV).reaction,reaction);
+  assert.equal(item.reason, "");
+  const same = saveReport(store,{id:"same",day:"2026-12-24"},{items:[
+    {bvid:BV,citations:[0],reaction,say:reaction}
+  ]},1);
+  assert.equal(same.items[0].reaction, reaction);
+  assert.equal(same.items[0].say, reaction);
+  assert.equal(markdownReport([same]).split(reaction).length,2);
+  assert.throws(()=>saveReport(store,{id:"recap",day:"2026-12-24"},{items:[
+    {bvid:BV,citations:[0],say:"前半段讲浇水，后半段分析盆土湿度。"}
+  ]},1),/只剩字幕/);
   assert.deepEqual(store.list("memory").map(m=>m.text),["我还想查查耐阴的品种。"]);
   assert.ok(markdownReport([report]).indexOf(reaction)<markdownReport([report]).indexOf("片段备查"));
 });

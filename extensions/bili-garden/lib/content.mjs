@@ -58,6 +58,7 @@ function personalLine(value, facts, limit) {
   if (typeof value !== "string" || value.trim().length > limit) return "";
   const line = text(value, limit);
   const key = s => s.normalize("NFKC").replace(/[\p{P}\p{Z}\s]/gu, "");
+  if (/(?:前半(?:段|部[分]?|截)|开头|第一部分|先是|首先)(?:主要)?(?:讲|说|分析|介绍|解释|展示|讨论|列出).{0,65}(?:后半(?:段|部[分]?|截)|第二部分|接(?:着|下来)|随后|然后|最后)(?:又|再|还)?(?:讲|说|分析|介绍|解释|展示|讨论|列出|给出|总结|分享|演示)/su.test(line)) return "";
   if (!line || facts.some(s => typeof s === "string" && key(s) === key(line))) return "";
   if (/^(?:推荐理由|内容[概摘]要|本期|本片|视频简介|核心观点)|(?:这[条个部段]|该)视频(?:主要|讲述|展示|介绍|通过|围绕)|值得(?:一看|推荐)|https?:\/\//iu.test(line)) return "";
   return line;
@@ -79,15 +80,15 @@ export function saveReport(store, run, input, quota) {
     const summary = text(item.summary, 1600) || citations[0].text;
     const facts = [summary, video.title, ...citations.map(c => c.text)];
     const reaction = personalLine(item.reaction, facts, 200);
-    const reason = text(item.reason, 600) || reaction;
-    const spoken = personalLine(item.say, [...facts, item.reason], 150);
-    if (!reaction && !spoken && !item.reason) throw new Error("这条只剩字幕了。请挑一处写下自己的念头，或跳过它。");
+    const reason = text(item.reason, 600);
+    const spoken = personalLine(item.say, reason && reason !== reaction ? [...facts, reason] : facts, 150);
+    if (!reaction && !spoken && !reason) throw new Error("这条只剩字幕了。请挑一处写下自己的念头，或跳过它。");
     return {
       ...video,
       bvid,
       summary,
       reason,
-      reaction: reaction && reaction !== spoken ? reaction : undefined,
+      reaction: reaction || undefined,
       say: spoken || undefined,
       evidenceSource: evidence.source,
       citations,
@@ -149,7 +150,7 @@ export function markdownReport(
             (item) =>
               `### ${escape(item.title)}\n\n[${item.bvid}](https://www.bilibili.com/video/${item.bvid}) · ${escape(item.owner)}\n\n` +
               (item.say ? `**昔涟的话** ${escape(item.say)}\n\n` : "") +
-              (item.reaction ? `${escape(item.reaction)}\n\n` : "") +
+              (item.reaction && item.say !== item.reaction ? `${escape(item.reaction)}\n\n` : "") +
               `**片段备查** ${escape(item.summary)}\n\n` +
               (item.reason && item.reason !== item.reaction ? `${escape(item.reason)}\n\n` : "") +
               (item.evidenceSource === "asr" ? "**内容依据** 本地语音转写，可能有识别误差\n\n" : item.evidenceSource === "subtitle" ? "**内容依据** 视频字幕\n\n" : "") +

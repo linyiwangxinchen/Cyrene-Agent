@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { TIEBA } from "./public-pages.mjs";
-import { dialogueGuide, interpretReply, parentTurn } from "./reading-dialogue.mjs";
+import { dialogueGuide, interpretReply, parentTurn, transferableReply } from "./reading-dialogue.mjs";
 import { recognizedStyle } from "./speaking-style.mjs";
 import { cancellableModelText, parseModelJson } from "./model-json.mjs";
 
@@ -20,7 +20,7 @@ export function tiebaExpressionEvidence(samples, limit) {
   // Interleave threads before limiting so a prolific thread cannot crowd out
   // independent examples. Ambiguous readings stay visible in the notebook.
   const seen = new Map();
-  const eligible = samples.filter(s => !s.reading || s.reading.use === "transfer").map(sample => {
+  const eligible = samples.filter(transferableReply).map(sample => {
     const unit = sample.origin?.unit ?? sample.tid ?? sample.id;
     const rank = seen.get(unit) ?? 0;
     seen.set(unit, rank + 1);
@@ -169,7 +169,7 @@ function parseReadingNote(answer, reading, learn, now) {
       ...(typeof row.delivery === "string" && { delivery: row.delivery.trim().slice(0, 100) }),
       ...(style && { style }),
       ...(lesson && { lesson }),
-      ...(interpretation && { reading: interpretation }),
+      reading: interpretation,
     });
   }
   const voices = new Set();

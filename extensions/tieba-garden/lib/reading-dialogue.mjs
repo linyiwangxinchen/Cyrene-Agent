@@ -48,8 +48,8 @@ export function parentTurn(floors, turn) {
 // interpretation, forum quote or an invented reference as a dialogue lesson.
 export function interpretReply(row, floors, turn, lesson, unsafe) {
   const value = row.reading;
-  if (!value) return;
   const unclear = { use: "uncertain" };
+  if (!value || !Number.isSafeInteger(row.turn) || row.turn !== turn) return unclear;
   const floor = floors[turn];
   const parent = parentTurn(floors, turn);
   const clean = (s, max) => typeof s === "string" && s.trim() && s.length <= max && !unsafe.test(s) ? s.trim() : "";
@@ -63,11 +63,22 @@ export function interpretReply(row, floors, turn, lesson, unsafe) {
   if (other) {
     const excerpt = clean(other.quote, 64);
     if (!Number.isSafeInteger(other.turn) || other.turn === turn || parent < 0 || !excerpt
-      || parentTurn(floors, other.turn) !== parent || !floors[other.turn].body.includes(excerpt)) return unclear;
+      || parentTurn(floors, other.turn) !== parent || floors[other.turn]?.truncated
+      || floors[other.turn]?.origin !== floor?.origin || !floors[other.turn]?.body.includes(excerpt)) return unclear;
     contrastTurn = other.turn;
   }
   const valid = lesson && !floor?.truncated && !floors[parent]?.truncated && !meme && !value.meme
     && !/(?:反讽|嘲讽|阴阳怪气|攻击|辱骂|无法判断|看不出|拿不准)/u.test(tone);
   const use = value.use === "local" || meme ? "local" : value.use === "transfer" && valid ? "transfer" : "uncertain";
   return { use, signal, tone, alternative, ...(meme && { meme }), ...(other && { contrastTurn }) };
+}
+
+/** Stored notebooks predate interpretation. They remain readable. Only a
+ * verified pair with a surviving, explicit reading can influence new chat. */
+export function transferableReply(sample) {
+  const { reading, lesson, quote, origin } = sample;
+  return reading?.use === "transfer" && !reading.meme && !!lesson?.anchor
+    && (origin?.kind === "forum_public" || origin?.kind === "forum_authenticated")
+    && !!reading.signal && typeof quote === "string" && quote.includes(reading.signal)
+    && !!reading.tone && !!reading.alternative && reading.tone !== reading.alternative;
 }

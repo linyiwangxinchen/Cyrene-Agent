@@ -6,6 +6,12 @@ import type {
 } from "./types";
 import { allowsExpressionContext, selectExpressionContext, type ExpressionContextInput, type ExpressionContextSelection } from "./expression-evidence";
 
+import { verifiedLesson } from "./dialogue-learning";
+export interface ReadingLesson {
+  owner:"bili-garden"|"tieba-garden";
+  anchor:string;version:string;occasion:string;move:string;avoid:string;
+}
+
 const PROMPT_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 
 export const PLUGIN_PROMPT_PROVIDER_TIMEOUT_MS = 2_000;
@@ -32,6 +38,7 @@ export interface PluginPromptRegistry {
   build(input: PluginPromptBuildInput, blockedExpressions?: readonly string[], expressionOwners?: readonly string[], history?: ExpressionContextInput["history"], preferences?: ExpressionContextInput["preferences"]): Promise<string>;
   buildExpressionContext(input: ExpressionContextInput): Promise<string>;
   selectExpressionContext(input: ExpressionContextInput): Promise<ExpressionContextSelection | undefined>;
+  readingLessons?():Promise<ReadingLesson[]>;
   hasExpressionProvider(ownerId: string): boolean;
   listExpressions(): import("../shared/memory-graph").ExpressionSample[];
   clear(): void;
@@ -138,6 +145,32 @@ export function createPluginPromptRegistry(): PluginPromptRegistry {
   return {
     buildExpressionContext,
     selectExpressionContext: select,
+    // This endpoint takes no chat, notebook or profile input. Do not hand plugin
+    // quotations, usernames, signed-in posts, instructions or URLs to the desk.
+    async readingLessons(){
+      const out:ReadingLesson[]=[];
+      for(const entry of entries.values()){
+        const owner=entry.ownerId;
+        if(entry.source!=="builtin" || (owner!=="bili-garden" && owner!=="tieba-garden") ||
+           !entry.provider.listExpressionEvidence || entry.signal.aborted || entry.isReady?.()===false)continue;
+        const signal=AbortSignal.any([entry.signal,AbortSignal.timeout(PLUGIN_PROMPT_PROVIDER_TIMEOUT_MS)]);
+        try{
+          const rows=await Promise.race([Promise.resolve(entry.provider.listExpressionEvidence({limit:24,signal})),
+            new Promise<undefined>(resolve=>signal.addEventListener("abort",()=>resolve(undefined),{once:true}))]);
+          if(signal.aborted || !Array.isArray(rows) || entries.get(fullProviderId(owner,entry.provider.id))!==entry || entry.isReady?.()===false)continue;
+          for(const row of rows.slice(0,24)){
+            if(!row?.source || typeof row.quote!=="string" || typeof row.source.unit!=="string" ||
+              typeof row.source.id!=="string" || !row.source.id.startsWith(row.source.unit+":") ||
+              !(owner==="tieba-garden"?row.source.kind==="forum_public":
+                ["video_subtitle","video_transcript","video_comment"].includes(row.source.kind)))continue;
+            const lesson=verifiedLesson(row);
+            if(lesson)out.push({owner,version:row.source.version,anchor:lesson.anchor,
+              occasion:lesson.occasion,move:lesson.move,avoid:lesson.avoid});
+          }
+        }catch{/* An offline or removed provider is not a source. */}
+      }
+      return out;
+    },
     hasExpressionProvider(ownerId) {
       return [...entries.values()].some(entry => entry.ownerId === ownerId && !entry.signal.aborted && (entry.isReady?.() ?? true) && entry.provider.listExpressionEvidence);
     },
