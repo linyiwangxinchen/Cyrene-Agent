@@ -5,6 +5,26 @@ Cyrene-Agent 的版本变更记录。格式参考 [Keep a Changelog](https://kee
 
 > 本文件由 `pnpm run release` 生成，请勿手工编辑；需要调整措辞请改写对应的提交信息。
 
+## [2.0.7](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v2.0.6...v2.0.7) (2026-12-26)
+
+### 新增
+
+* **表达学习:** 结合讨论语境改进阅读手记和主动分享 ([197e3fe](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/197e3fe99b46d043ef583bf785068462c912fa7a))
+* **独处生活:** 让经历与遗憾影响昔涟的取舍和未来安排 ([cd961b5](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/cd961b57ec582ecdbed58a152d1695a89861361b))
+* **对话与执行:** 跨轮次保留对话焦点和任务检查记录 ([4008526](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/400852609a5d5b9cc973b4336635c2734ef6dcc3))
+* **工作区:** 统一深浅主题、网页登录和设置导航 ([c40006d](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/c40006dc049ef6254e69f231352e2a643f54d1da))
+* **执行记录:** 用时间线展示调用结果与审批进度 ([0fda346](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/0fda34642fce085614cb04f4b4c51a85da5bed14))
+
+### 修复
+
+* **局域网:** 依据实际连接结果恢复网页会话 ([46f0953](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/46f09532320ba6c45a00f1dccd52c52aeb4b2985))
+
+### 性能
+
+* **工作区:** 按需加载语言包、图表和文件预览 ([a7a9af4](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/a7a9af4d99f49303d1a824645df89ce66c0c6fe4))
+* **静态资源:** 为网页提供协商压缩与轻量图片 ([b0f1b34](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/b0f1b34365d00fd37b665d29f9d4941beba7e6e2))
+* **首次使用:** 为欢迎页加载轻量插画 ([2e15bda](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/2e15bdae375ab04e01a1763b4803356796b39d3e))
+
 ## [2.0.6](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v2.0.5...v2.0.6) (2026-12-24)
 
 ### 新增
