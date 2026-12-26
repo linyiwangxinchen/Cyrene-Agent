@@ -29,7 +29,6 @@ await writeFile(path.join(root, "channel-recovery", `${createHash("sha256").upda
   parts: [{ status: "sending", updatedAt: Date.now() }],
 }), { mode: 0o600 });
 const logs = [], results = [];
-const invitationTitle = "验收：观星后记一笔";
 let server, socket, token, cookie, base, browser, page;
 async function start() {
   server = createWebServer({ dataDir: root, sharedCore: true, secureCookies: false, setupToken: "companion-fixture-setup", staticRoot: path.resolve("dist/renderer"), logger: { info: x => logs.push(String(x)), warn: x => logs.push(String(x)), error: x => logs.push(String(x)) } });
@@ -139,7 +138,7 @@ try {
       await companionTab("能力与权限");
       await page.getByRole("switch", { name: "暂停新工具调用", exact: true }).click();
       await page.getByRole("button", { name: "保存能力限制", exact: true }).click();
-      await page.getByText("已保存，下次回应会使用当前设置。", { exact: true }).waitFor();
+      await page.getByRole("alert").getByText("已保存。", { exact: true }).waitFor();
       assert.equal((await invoke("companion:get")).permissions.paused, true);
       assert.equal(await page.locator("body").evaluate(e => e.scrollWidth <= e.clientWidth + 1), true);
       await page.screenshot({ path: path.join(evidence, "mobile.png") });
@@ -250,29 +249,36 @@ try {
       await page.locator(".cy-mode-switch").getByText("Chat", { exact: true }).click();
       assert.deepEqual((await invoke("chats:get", fixtureSession.id)).messages, before.messages);
     });
-    await check("Fictional invitations are explicitly confirmed, scoped and withdrawable in mobile Chat", async () => {
+    await check("Mobile story reading saves only explicit focus and leaves the retired simulation disabled", async () => {
+      await page.getByRole("button", { name: "安静共处", exact: true }).waitFor();
+      assert.equal(await page.getByRole("button", { name: "邀昔涟做件小事", exact: true }).count(), 0);
+      const before = await invoke("chats:get", fixtureSession.id);
       const other = await invoke("chats:create", { title: "隔离验收会话", mode: "chat" });
-      await page.getByRole("button", { name: "邀昔涟做件小事", exact: true }).click();
-      const dialog = page.getByRole("dialog", { name: "邀昔涟做件小事", exact: true });
-      await dialog.getByLabel("小事名称", { exact: true }).fill(invitationTitle);
-      await dialog.getByLabel("想邀请她做什么", { exact: true }).fill("在翁法罗斯的观星记录里留下一段感想");
+      const attempt = await invoke("companion:world:suggestion:add", {
+        conversationId: fixtureSession.id, id: "check-retired-invitation", title: "观星后记一笔", intent: "留下一段感想",
+      });
+      assert.deepEqual(attempt, { reason: "unavailable" });
       assert.deepEqual(await invoke("companion:world:suggestions:get", fixtureSession.id), []);
-      await dialog.getByRole("button", { name: "确认邀请", exact: true }).click();
-      await dialog.getByText("已安排", { exact: true }).waitFor();
-      const [invitation] = await invoke("companion:world:suggestions:get", fixtureSession.id);
-      assert.equal(invitation.title, invitationTitle);
-      assert.equal(invitation.status, "planned");
-      assert.equal(invitation.outcome, undefined);
       assert.deepEqual(await invoke("companion:world:suggestions:get", other.id), []);
-      assert.equal(await invoke("companion:world:suggestion:withdraw", other.id, invitation.id), null);
+      assert.equal(await invoke("companion:world:suggestion:withdraw", other.id, "amphoreus:personal:user:" + "0".repeat(32)), null);
+
+      if (await page.locator(".cy-page--chat.is-collapsed").count()) await page.locator(".cy-sidebar-toggle").click();
+      await page.getByRole("button", { name: "设置", exact: true }).click();
+      await page.getByRole("button", { name: "设置导航", exact: true }).click();
+      await page.getByRole("button", { name: "翁法罗斯", exact: true }).click();
+      const reader = page.locator(".cy-story");
+      await reader.locator(".cy-story__index select").selectOption("补录");
+      await reader.locator(".cy-story__page h2").filter({ hasText: "《如我所书》" }).waitFor();
+      assert.equal((await invoke("companion:world:get")).amphoreus.story.focusPage, undefined);
+      await reader.locator('.cy-story__actions button[aria-pressed="false"]').click();
+      await reader.locator('.cy-story__actions button[aria-pressed="true"]').waitFor();
+      const { amphoreus } = await invoke("companion:world:get");
+      assert.equal(amphoreus.story.focusPage, 81);
+      assert.equal(amphoreus.narrativeEnabled, false);
+      assert.deepEqual(amphoreus.activities, []);
+      assert.deepEqual((await invoke("chats:get", fixtureSession.id)).messages, before.messages);
       assert.equal(await page.locator("body").evaluate(element => element.scrollWidth <= element.clientWidth + 1), true);
-      await page.screenshot({ path: path.join(evidence, "world-invitation-mobile.png") });
-      await dialog.getByRole("button", { name: "撤回邀请", exact: true }).click();
-      await dialog.getByText("已中断", { exact: true }).waitFor();
-      const [withdrawn] = await invoke("companion:world:suggestions:get", fixtureSession.id);
-      assert.equal(withdrawn.status, "interrupted");
-      await page.keyboard.press("Escape");
-      await dialog.waitFor({ state: "hidden" });
+      await page.screenshot({ path: path.join(evidence, "story-reader-mobile.png") });
     });
     assert.deepEqual(pageErrors, []);
     await browser.close(); browser = undefined;
@@ -288,8 +294,12 @@ try {
     if (process.argv.includes("--ui")) {
       assert.ok((await invoke("companion:get")).followups.some(item => item.topic === "隔离验收：论文答辩" && item.status === "completed"));
       assert.equal((await invoke("channels:recovery:list")).find(item => item.id === recoveryId)?.status, "completed");
-      assert.ok((await invoke("companion:world:suggestions:get", fixtureSession.id)).some(item =>
-        item.title === invitationTitle && item.status === "interrupted"));
+      const { amphoreus } = await invoke("companion:world:get");
+      assert.equal(amphoreus.story.focusPage, 81);
+      assert.equal(amphoreus.narrativeEnabled, false);
+      assert.deepEqual(await invoke("companion:world:suggestions:get", fixtureSession.id), []);
+      await invoke("companion:world:story-focus", null);
+      assert.equal((await invoke("companion:world:get")).amphoreus.story.focusPage, undefined);
     }
   });
   await writeFile(path.join(evidence, "results.json"), JSON.stringify({ results }, null, 2));
