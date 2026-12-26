@@ -48,7 +48,7 @@ export function WelcomeGate({
               {t("onboarding.posterUnavailable")}
             </div>
           ) : (
-            <img className="cy-onboarding__poster" src={resolveAsset("cyrene-welcome.png")} alt={t("onboarding.posterAlt")} onError={() => setPosterFailed(true)} />
+            <img className="cy-onboarding__poster" src={resolveAsset("cyrene-welcome.webp")} alt={t("onboarding.posterAlt")} onError={() => setPosterFailed(true)} />
           )}
           <div className="cy-onboarding__welcome-copy">
             <p className="cy-onboarding__eyebrow">CYRENE AGENT</p>
