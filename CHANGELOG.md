@@ -5,6 +5,12 @@ Cyrene-Agent 的版本变更记录。格式参考 [Keep a Changelog](https://kee
 
 > 本文件由 `pnpm run release` 生成，请勿手工编辑；需要调整措辞请改写对应的提交信息。
 
+## [2.0.8](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v2.0.7...v2.0.8) (2026-12-27)
+
+### 新增
+
+* **工作台:** 接入昔涟双模桌面操控与生活记忆管理 ([a88fd8a](https://github.com/linyiwangxinchen/Cyrene-Agent/commit/a88fd8a9fb7c7811b2afb8881d4b5bbaf765afbb))
+
 ## [2.0.7](https://github.com/linyiwangxinchen/Cyrene-Agent/compare/v2.0.6...v2.0.7) (2026-12-26)
 
 ### 新增
