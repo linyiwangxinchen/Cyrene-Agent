@@ -1,8 +1,10 @@
+import type { ProfileSelection } from "./profile-selection";
+
 export const approvals = ["send", "delete", "pay"] as const;
 export type ApprovalKind = (typeof approvals)[number];
-export type KalinoPrefs = Record<ApprovalKind, boolean> & {
+export type KalinoPrefs = Record<ApprovalKind, boolean> & ProfileSelection & {
   tools: boolean;
-  source: "cyrene" | "local";
+  source: "cyrene" | "profile" | "local";
   language: "zh" | "en";
   activation: "text" | "voice";
   shortcut: string;

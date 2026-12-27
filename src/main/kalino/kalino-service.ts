@@ -36,7 +36,7 @@ export class KalinoService {
   constructor(
     prefs: KalinoPrefs,
     readonly host: KalinoRuntimeHost,
-    private readonly model: (session?: string) => Endpoint | Promise<Endpoint>,
+    private readonly model: (session: string | undefined, prefs: KalinoPrefs) => Endpoint | Promise<Endpoint>,
     private readonly update: (s: KalinoState) => void,
     private readonly launch: typeof spawn = spawn,
   ) {
@@ -190,7 +190,7 @@ export class KalinoService {
         return this.state.message;
       }
       if (p.source === "local" && !info.configured) throw Error("请先用 Kalino 完成本地模型配置");
-      const endpoint = p.source === "cyrene" ? await this.model(session) : undefined;
+      const endpoint = p.source === "local" ? undefined : await this.model(session, p);
       const args = buildArgs(p, voice, endpoint);
       const file = await this.host.prepare(voice);
       if (this.generation !== token) return "已停止操控";

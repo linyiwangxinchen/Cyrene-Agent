@@ -45,7 +45,53 @@ beforeEach(()=>{
 });
 afterEach(async()=>{
   await act(async()=>root.unmount());
+  delete window.settings;
   document.body.innerHTML="";vi.restoreAllMocks();vi.unstubAllGlobals();
+});
+
+it("独处可单独选纯文字档案、切换具体模型，再恢复默认聊天模型",async()=>{
+  const listModelProfiles=vi.fn(async()=>({profiles:[
+    {id:"light",provider:"独处服务",model:"small",models:["medium","small"],textOnlyModels:["small"],explicitTransport:"responses"},
+    {id:"other",provider:"另一个服务",model:"text",textOnlyModels:["text"],explicitTransport:"anthropic"},
+  ]}));
+  window.settings={listModelProfiles} as never;
+  change.mockImplementation(async cmd=>{
+    if(cmd.type==="configure"){
+      const selected=cmd.patch.modelSelection;
+      view={...view,policy:{...view.policy,...cmd.patch},model:selected==null?"fixture":selected.modelId};
+    }
+    return {view};
+  });
+  await show();
+  expect(listModelProfiles).not.toHaveBeenCalled();
+  await click("指定模型");
+  expect(listModelProfiles).toHaveBeenCalledWith("selection");
+  expect(panel.textContent).toContain("不会改用聊天模型");
+  const choose=async(name:string,value:string)=>act(async()=>{
+    const control=panel.querySelector<HTMLSelectElement>('select[aria-label="'+name+'"]')!;
+    expect(control.disabled).toBe(false);
+    control.value=value;
+    control.dispatchEvent(new Event("change",{bubbles:true}));
+  });
+  await choose("模型档案","light");
+  expect(view.policy.modelSelection).toEqual({profileId:"light",modelId:"small"});
+  expect(panel.textContent).toContain("「small」");
+  await choose("具体模型","medium");
+  expect(view.policy.modelSelection).toEqual({profileId:"light",modelId:"medium"});
+  await choose("模型档案","other");
+  expect(view.policy.modelSelection).toEqual({profileId:"other",modelId:"text"});
+  await click("跟随默认聊天模型");
+  expect(view.policy.modelSelection).toBeNull();
+  expect(panel.textContent).toContain("「fixture」");
+  expect(panel.querySelector('select[aria-label="模型档案"]')).toBeNull();
+});
+
+it("独处运行中锁定档案和具体模型",async()=>{
+  window.settings={listModelProfiles:async()=>({profiles:[{id:"known",provider:"服务",model:"tiny"}]})} as never;
+  view={...view,running:true,policy:{...view.policy,modelSelection:{profileId:"known"}}};
+  await show();
+  expect(button("跟随默认聊天模型").disabled).toBe(true);
+  expect(panel.querySelectorAll(".cy-profile-picker select:disabled")).toHaveLength(2);
 });
 
 it("jumps to the evidence edition even in the current work, and pauses learning without removing the notebook",async()=>{

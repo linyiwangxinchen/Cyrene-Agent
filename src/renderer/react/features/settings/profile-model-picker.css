@@ -1,0 +1,63 @@
+.cy-profile-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 10px 14px;
+  padding: 12px;
+  border: 1px solid var(--rb-border-subtle);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--rb-surface-soft) 78%, var(--rb-accent) 4%);
+}
+.cy-profile-picker label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 6px;
+  color: var(--rb-text-secondary);
+  font: var(--rb-text-small);
+}
+.cy-profile-picker select {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--rb-border-default);
+  color: var(--rb-text-primary);
+  background: var(--rb-surface-elevated);
+  box-shadow: var(--rb-shadow-bubble-neutral);
+  font: inherit;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.cy-profile-picker select:focus-visible {
+  outline: 1px solid var(--rb-border-focus);
+  box-shadow: var(--rb-shadow-control-focus);
+}
+.cy-profile-picker select:disabled {
+  color: var(--rb-text-disabled);
+  cursor: not-allowed;
+}
+.cy-profile-picker__notice {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  font: var(--rb-text-small);
+  color: var(--rb-text-secondary);
+}
+.cy-profile-picker__notice button {
+  background: var(--rb-surface-elevated);
+  border: 1px solid var(--rb-border-default);
+  color: var(--rb-text-primary);
+  border-radius: 9px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cy-profile-picker { animation: cy-profile-open 160ms ease-out; }
+  @keyframes cy-profile-open {
+    from { opacity: 0; transform: translateY(-4px); }
+  }
+}

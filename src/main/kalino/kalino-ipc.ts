@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
 import { IPC } from "../../shared/ipc-channels";
+import { findSelectedModel, isSelectionId } from "../../shared/profile-selection";
 import { approvals, running, type KalinoAction, type KalinoPrefs, type KalinoReply } from "../../shared/kalino";
 import type { IpcScope } from "../application/ipc-scope";
 import { getActiveChatSessionId } from "../chats/chat-ui-ipc";
@@ -11,7 +12,7 @@ import { ConversationJournalService } from "../orchestrator/conversation-journal
 import { getConversationTranscriptStore } from "../orchestrator/conversation-transcript-store";
 import { toolRegistry } from "../orchestrator/tools/registry/tool-registry";
 import { loadGeneralSettings } from "../settings/settings-facade";
-import { loadModelSettings, resolveSessionModelSettings } from "../settings/model-settings";
+import { loadModelSettings, resolveSelectedModel, resolveSessionModelSettings } from "../settings/model-settings";
 import { reactChatWindow } from "../windows/window-state";
 import { KalinoOverlay } from "../windows/kalino-overlay";
 import { KalinoRuntimeHost, isWindowsHost, localRecords, parsePrefs } from "./kalino-runtime";
@@ -50,9 +51,14 @@ export function registerKalino(ipc: IpcScope) {
   const service = new KalinoService(
     prefs,
     host,
-    async (id) => {
+    async (id, prefs) => {
       const settings = loadModelSettings();
-      if (!id) return settings;
+      if (prefs.source === "profile") {
+        const selected = resolveSelectedModel(settings, prefs);
+        if (selected.error) throw Error(selected.error);
+        return selected.settings;
+      }
+      if (!id) return resolveSessionModelSettings(settings, {});
       const session = await getSessionRecord(id);
       if (!session) throw Error("会话已关闭");
       return resolveSessionModelSettings(settings, session);
@@ -188,9 +194,18 @@ export function registerKalino(ipc: IpcScope) {
   async function configure(key: keyof KalinoPrefs, value: unknown) {
     if (configuring || running(state.phase) || state.installing || state.phase === "paused")
       throw Error("请先停止操控");
-    if (!Object.hasOwn(state.prefs, key)) throw Error("未知选项");
-    const next = parsePrefs({ ...state.prefs, [key]: value });
+    if (typeof key !== "string" || !Object.hasOwn(state.prefs, key)) throw Error("未知选项");
+    const next = parsePrefs({
+      ...state.prefs, [key]: value,
+      ...(key === "profileId" ? { modelId: undefined } : {}),
+    });
     if (next[key] !== value) throw Error("请选择有效的设置或快捷键");
+    if (key === "profileId" || key === "modelId") {
+      if (!isSelectionId(value) || next.source !== "profile") throw Error("请先选择指定模型");
+      const match = findSelectedModel(loadModelSettings().modelProfiles ?? [], next);
+      if (match.error) throw Error(match.error);
+      next.modelId = match.model;
+    }
     configuring = true;
     try {
       if ((approvals as readonly string[]).includes(key) && value === false && state.prefs[key] === true) {

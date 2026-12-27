@@ -364,7 +364,9 @@ contextBridge.exposeInMainWorld("cyreneTheme", cyreneThemeApi);
 const settingsApi = {
   getConfig: () => ipcRenderer.invoke(IPC.SETTINGS_GET_CONFIG),
   saveConfig: (config: unknown) => ipcRenderer.invoke(IPC.SETTINGS_SAVE_CONFIG, config),
-  listModelProfiles: () => ipcRenderer.invoke(IPC.SETTINGS_MODEL_PROFILES_LIST),
+  listModelProfiles: (mode?: "selection") => mode === "selection"
+    ? ipcRenderer.invoke(IPC.SETTINGS_MODEL_PROFILES_LIST, mode)
+    : ipcRenderer.invoke(IPC.SETTINGS_MODEL_PROFILES_LIST),
   saveModelProfile: (profile: unknown) => ipcRenderer.invoke(IPC.SETTINGS_MODEL_PROFILE_SAVE, profile),
   deleteModelProfile: (id: string) => ipcRenderer.invoke(IPC.SETTINGS_MODEL_PROFILE_DELETE, id),
   setDefaultModelProfile: (id: string) => ipcRenderer.invoke(IPC.SETTINGS_MODEL_PROFILE_SET_DEFAULT, id),

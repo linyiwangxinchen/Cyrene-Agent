@@ -38,6 +38,44 @@ afterEach(()=>{
 });
 
 describe("独处权限与时间",()=>{
+  it("单独的模型选择跨重启保存，手动和自动独处共用选择，失效时不消耗额度", async()=>{
+    const a=harness();
+    const selection={profileId:"economy",modelId:"small"};
+    const resolve:LifeHost["runtime"]=selected=>({...a.state,model:selected==null?live.model:selected.modelId});
+    a.host.runtime=resolve;
+    expect((await a.configure({enabled:true,automatic:true,modelSelection:{}})).view.manualBlocked).toBe("no_model");
+    expect((await a.service.tick())?.error).toBe("no_model");
+    expect((await a.step()).view.today).toBe(0);
+    expect(a.host.generate).not.toHaveBeenCalled();
+    expect((await a.configure({modelSelection:selection})).view.model).toBe("small");
+    expect((await a.step()).outcome).toBe("saved");
+    expect(vi.mocked(a.host.generate).mock.calls[0][3]).toEqual(selection);
+    const b=harness(a.db.file);
+    b.state.now+=day;
+    b.host.runtime=selected=>({...b.state,model:selected?.modelId});
+    expect((await b.service.tick())?.view.today).toBe(1);
+    expect(vi.mocked(b.host.generate).mock.calls[0][3]).toEqual(selection);
+    b.host.runtime=selected=>({...b.state,model:selected==null?live.model:undefined});
+    expect((await b.step()).error).toBe("no_model");
+    expect((await b.service.tick())?.view.today).toBe(1);
+    expect(b.host.generate).toHaveBeenCalledTimes(1);
+    expect((await b.configure({modelSelection:null})).view.model).toBe(live.model);
+  });
+  it("拒绝在独处设置里夹带连接信息或在请求中途换模型",async()=>{
+    const a=harness();
+    await a.configure();
+    for(const invalid of [{modelId:"alone"},{profileId:"id",apiKey:"hidden"},{profileId:"a",modelId:42},[],new Date()]){
+      expect((await a.configure({modelSelection:invalid as never})).error).toBe("invalid");
+    }
+    let error;
+    a.host.generate=vi.fn(async()=>{
+      error=(await a.configure({modelSelection:{profileId:"another"}})).error;
+      return answer;
+    });
+    expect((await a.step()).outcome).toBe("saved");
+    expect(error).toBe("busy");
+    expect(a.db.controls()?.modelSelection).toBeUndefined();
+  });
   it("does not pay for a visit that has nowhere to write, and never evicts old work",async()=>{
     const a=harness();await a.configure();await a.step();
     const full=a.db.update(d=>{

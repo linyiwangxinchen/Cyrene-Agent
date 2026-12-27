@@ -102,7 +102,8 @@ interface SettingsWindowApi extends Pick<import("./settings/shared/types").Setti
   setPetAlwaysOnTop: (value: boolean) => void;
   setPetVisible: (value: boolean) => void;
   setPetZoom: (value: number) => void;
-  listModelProfiles: () => Promise<{ profiles: Array<{
+  listModelProfiles(mode: "selection"): Promise<{ profiles: import("../shared/profile-selection").ModelChoiceProfile[] }>;
+  listModelProfiles(): Promise<{ profiles: Array<{
     id: string;
     provider: string;
     displayName?: string;

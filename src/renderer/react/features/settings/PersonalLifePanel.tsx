@@ -4,6 +4,7 @@ import type { LifeBlocked, LifeDeskResult, LifeDeskView, LifeOutcome, LifePolicy
 import { LifeNotebook, dateLabel, type DeskAction } from "./LifeNotebook";
 import "./personal-life.css";
 import {DeskStatus, showDesk, setShowDesk} from "./DeskStatus";
+import { ProfileModelPicker } from "./ProfileModelPicker";
 
 const outcomeLabel:Record<LifeOutcome,string>={
   capacity:"这次没有存下，空间已满，自动独处已暂停",
@@ -16,7 +17,7 @@ const stateLabel:Record<LifeBlocked | NonNullable<LifeDeskResult["error"]>,strin
   privacy:"需开启并保存虚构角色小记、记录互动与私聊延续，选择事务助手以外的关系，并解除关系和能力暂停。",
   busy:"有对话或任务正在进行",locked:"设备已锁定或休眠",battery:"使用电池，暂停自动活动",
   waiting:"等待空闲或下一次间隔",quiet:"还没到可用时段",budget:"已达到今天的上限",
-  no_model:"请先配置默认聊天模型",unavailable:"暂时无法读取",capacity:"空间已满，请先整理已有内容",
+  no_model:"请先选择可用的独处模型",unavailable:"暂时无法读取",capacity:"空间已满，请先整理已有内容",
   invalid:"设置或文字无效，请检查长度和内容",stale:"内容已变化，已重新读取。请核对后再操作。",missing:"原来的版本或材料已不可用",
 };
 
@@ -143,7 +144,22 @@ export function PersonalLifePanel({revision}:{revision:number}){
         onChange={closed=>closed?closeEverywhere():void refresh(true)}/></label>
     </div>}
     <p>给她留一处能回来的地方。她可以读点东西、试一试、改主意，也可以什么都不做。手记存在本机，开关即时生效。</p>
-    <p>每次使用默认聊天模型{view.model?"「"+view.model+"」":""}，会把相关版本和材料交给该模型，可能产生费用。独处和主动消息分别控制。</p>
+    <div className="cy-life__model">
+      <div className="cy-life__bar cy-life__heading">
+        <strong>独处模型</strong>
+        <div role="group" aria-label="独处模型" className="cy-life__model-source">
+          <button type="button" aria-pressed={policy.modelSelection==null} disabled={disabled}
+            onClick={()=>{if(policy.modelSelection!=null)configure({modelSelection:null});}}>跟随默认聊天模型</button>
+          <button type="button" aria-pressed={policy.modelSelection!=null} disabled={disabled}
+            onClick={()=>{if(policy.modelSelection==null)configure({modelSelection:{}});}}>指定模型</button>
+        </div>
+      </div>
+      {policy.modelSelection && <ProfileModelPicker value={policy.modelSelection} disabled={disabled}
+        onChange={modelSelection=>configure({modelSelection})}/>}
+      <p>{view.model ? <>手动和自动独处都会把相关版本和材料交给「{view.model}」，可能产生费用。</> :
+        policy.modelSelection ? "选好可用的模型前，独处暂停，不会改用聊天模型。" : "请先配置默认聊天模型，或单独指定独处模型。"}
+        独处和主动消息分别控制。</p>
+    </div>
     <p>开启「私聊时回想原著经历」时，她也能带着后来做的东西重读往事。这些批注只在你问起同一段往事的新看法时才可能谈到。</p>
     {issue && <Alert type="warning" title={issue} closable onClose={()=>setIssue("")}/>}
     <div className="cy-life__status" role="status">

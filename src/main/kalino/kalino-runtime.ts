@@ -17,6 +17,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import path from "node:path";
 import os from "node:os";
+import { isSelectionId } from "../../shared/profile-selection";
 import {
   approvals,
   kalinoDefaults,
@@ -32,11 +33,14 @@ export const isWindowsHost = (platform: string, arch: string, electron?: string)
 const shortcut = /^(?:Ctrl|Alt)(?:\+Shift|\+Alt)?\+(?:[A-Z0-9]|F[1-9]|F1[0-2])$/;
 export function parsePrefs(raw: unknown, language = "zh"): KalinoPrefs {
   const p = (raw && typeof raw === "object" ? raw : {}) as Partial<KalinoPrefs>;
+  const validProfile = isSelectionId(p.profileId) && (p.modelId === undefined || isSelectionId(p.modelId));
   return {
     ...kalinoDefaults,
     language: p.language === "en" || (p.language == null && language.startsWith("en")) ? "en" : "zh",
     activation: p.activation === "voice" ? "voice" : "text",
-    source: p.source === "local" ? "local" : "cyrene",
+    source: p.source === "local" || p.source === "profile" ? p.source : "cyrene",
+    profileId: validProfile ? p.profileId : undefined,
+    modelId: validProfile ? p.modelId : undefined,
     shortcut:
       typeof p.shortcut === "string" && shortcut.test(p.shortcut) && !p.shortcut.startsWith("Alt+Alt")
         ? p.shortcut
@@ -47,7 +51,7 @@ export function parsePrefs(raw: unknown, language = "zh"): KalinoPrefs {
     pay: p.pay !== false,
   };
 }
-export type Endpoint = { baseUrl: string; apiKey: string; model: string; explicitTransport?: string };
+export type Endpoint = { baseUrl: string; apiKey: string; model: string; explicitTransport?: string; multimodal?: boolean };
 export function checkEndpoint(raw: string) {
   let url: URL;
   try {
@@ -71,12 +75,14 @@ export function checkEndpoint(raw: string) {
 export function buildArgs(p: KalinoPrefs, voiceMode: boolean, model?: Endpoint) {
   const args = ["start", "--lang", p.language, "--no-blind", "--no-stream-acts", "--act-most", "1"];
   if (!voiceMode) args.push("--no-mic");
-  if (p.source === "cyrene") {
+  if (p.source !== "local") {
+    if (model?.explicitTransport === "anthropic" || model?.explicitTransport === "responses")
+      throw Error("所选档案不支持桌面操控所需的 Chat Completions 视觉接口");
+    if (model?.multimodal === false) throw Error("所选模型未启用图片输入，请选择支持视觉的模型");
     if (
       !model ||
       !model.model ||
-      !/^[\w][\w./:+-]{0,190}$/.test(model.model) ||
-      model.explicitTransport === "anthropic"
+      !/^[\w][\w./:+-]{0,190}$/.test(model.model)
     )
       throw Error("请先选择兼容聊天补全接口的视觉模型");
     args.push("--server", checkEndpoint(model.baseUrl), "--model", model.model);

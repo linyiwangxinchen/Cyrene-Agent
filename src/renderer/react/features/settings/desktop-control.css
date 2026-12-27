@@ -140,18 +140,27 @@
 }
 .cy-desktop-settings .kd-choice {
   display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 3px;
   background: var(--rb-surface-soft);
   border: 1px solid var(--kd-line);
   border-radius: 12px;
 }
 .cy-desktop-settings .kd-choice button {
-  padding: 5px 13px;
+  flex: 1 1 auto;
+  justify-content: center;
+  padding: 5px clamp(7px, 1vw, 13px);
   min-height: 29px;
   border: 0;
   background: transparent;
   border-radius: 9px;
   box-shadow: none;
+}
+.cy-desktop-settings .cy-profile-picker,
+.cy-desktop-settings .kd-row + .cy-profile-picker__notice {
+  margin-block: 6px 12px;
 }
 .cy-desktop-settings :is(button[aria-pressed="true"], button.kd-primary, button[aria-checked="true"]),
 .cy-desktop-settings

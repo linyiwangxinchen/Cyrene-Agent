@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { PassThrough } from "node:stream";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { IPC } from "../../shared/ipc-channels";
@@ -11,6 +12,8 @@ import { KalinoRuntimeHost } from "./kalino-runtime";
 const env = vi.hoisted(() => ({
   root: "",
   windows: true,
+  settings: vi.fn(),
+  spawn: vi.fn(),
   confirm: vi.fn(async () => ({ response: 0 })),
   register: vi.fn(),
   unregister: vi.fn(),
@@ -39,7 +42,14 @@ vi.mock("../orchestrator/tools/registry/tool-registry", () => ({
   toolRegistry: { register: env.register, unregister: env.unregister },
 }));
 vi.mock("../settings/settings-facade", () => ({ loadGeneralSettings: () => ({ language: "zh" }) }));
-vi.mock("../settings/model-settings", () => ({}));
+vi.mock("../settings/model-settings", async (original) => ({
+  ...(await original<typeof import("../settings/model-settings")>()),
+  loadModelSettings: env.settings,
+}));
+vi.mock("node:child_process", async (original) => ({
+  ...(await original<typeof import("node:child_process")>()),
+  spawn: env.spawn,
+}));
 vi.mock("../env", () => ({ isDev: true }));
 vi.mock("../windows/window-state", () => ({
   get reactChatWindow() {
@@ -101,6 +111,21 @@ const call = (input: KalinoAction, sender = main.webContents) =>
   handlers.get(IPC.KALINO_CONTROL)!(event(sender), input);
 const fromOverlay = (input: KalinoAction) => call(input, overlay.webContents);
 const wake = () => env.bind.mock.calls.find(([key]) => key === "Ctrl+Shift+K")![1]();
+const select = (key: "source" | "profileId" | "modelId", value: string) => call({ op: "configure", key, value });
+const profile = {
+  id: "desktop", provider: "custom", apiKey: "private-test-key", baseUrl: "https://desktop.example/v1",
+  model: "first", models: ["first", "chosen"], explicitTransport: "openai", multimodal: true,
+};
+async function setupProfiles() {
+  setup();
+  vi.spyOn(KalinoRuntimeHost.prototype, "detect").mockResolvedValue({
+    installed: true, compatible: true, configured: false, bridge: true, voice: true,
+  });
+  vi.spyOn(KalinoRuntimeHost.prototype, "prepare").mockResolvedValue("mock-kalino.exe");
+  env.settings.mockReturnValue({ modelProfiles: [profile, { ...profile, id: "other", model: "second", models: ["last", "second"] }] });
+  await select("source", "profile");
+  await select("profileId", "desktop");
+}
 beforeEach(async () => {
   env.windows = true;
   env.root = await mkdtemp(join(tmpdir(), "cyrene-control-"));
@@ -111,6 +136,48 @@ afterEach(async () => {
   vi.restoreAllMocks();
   handlers.clear();
   await rm(env.root, { recursive: true, force: true });
+});
+it("切档时原子改为档案默认模型，运行时锁定，只有私有输入管道收到密钥", async () => {
+  await setupProfiles();
+  expect((await select("modelId", "chosen")).state.prefs.modelId).toBe("chosen");
+  expect((await select("profileId", "other")).state.prefs).toMatchObject({ profileId: "other", modelId: "second" });
+  expect((await select("modelId", "chosen")).error).toMatch(/不在档案/);
+  expect((await select("profileId", "desktop")).state.prefs.modelId).toBe("first");
+  await select("modelId", "chosen");
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
+    kill: () => child.emit("close", null),
+  });
+  env.spawn.mockReturnValueOnce(child);
+  const task = call({ op: "task", task: "打开日历" });
+  await vi.waitFor(() => expect(child.stdin.readableLength).toBeGreaterThan(0));
+  const request = JSON.parse(child.stdin.read().toString());
+  expect(request.key).toBe(profile.apiKey);
+  expect(env.spawn.mock.calls[0][1].slice(-4)).toEqual(["--server", profile.baseUrl, "--model", "chosen"]);
+  expect(JSON.stringify(env.spawn.mock.calls)).not.toContain(profile.apiKey);
+  expect((await select("profileId", "other")).error).toMatch(/先停止/);
+  child.stdout.write(request.nonce + JSON.stringify({ state: "Result", label: "已打开日历", detail: 1 }) + "\n");
+  child.emit("close", 0);
+  const reply = await task;
+  expect(reply.result).toContain("已打开日历");
+  const saved = await readFile(join(env.root, "desktop-control", "settings.json"), "utf8");
+  expect(JSON.parse(saved)).toMatchObject({ source: "profile", profileId: "desktop", modelId: "chosen" });
+  expect(saved + JSON.stringify(reply)).not.toMatch(/private-test-key|desktop\.example/);
+});
+it("每次启动重查档案，删除、模型下架及不兼容接口均不启动进程", async () => {
+  await setupProfiles();
+  await select("modelId", "chosen");
+  const run = async (modelProfiles: unknown[]) => {
+    env.settings.mockReturnValue({ ...profile, modelProfiles });
+    return (await call({ op: "task", task: "打开日历" })).result;
+  };
+  expect(await run([])).toContain("档案已不存在");
+  expect(await run([{ ...profile, models: ["first"] }])).toContain("不在档案");
+  expect(await run([{ ...profile, model: "", models: [] }])).toContain("没有可用模型");
+  for (const explicitTransport of ["anthropic", "responses"])
+    expect(await run([{ ...profile, explicitTransport }])).toContain("Chat Completions");
+  expect(await run([{ ...profile, modelOptions: { chosen: { multimodal: false } } }])).toContain("图片输入");
+  expect(env.spawn).not.toHaveBeenCalled();
 });
 it("非 Windows 主机不注册通道、快捷键或工具", () => {
   env.windows = false;

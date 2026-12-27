@@ -125,7 +125,7 @@ export function extendSettingsSearchIndex(items: SettingsSearchItem[]): Settings
     })),
     ...[
       { key: "story", keywords: ["原著", "剧情", "经历", "canon", "物語"] },
-      { key: "life", keywords: ["虚拟生活", "独处", "手记", "阅读材料", "个人生活", "空闲时间", "personal life", "ひとり"] },
+      { key: "life", keywords: ["虚拟生活", "独处", "独处模型", "手记", "阅读材料", "个人生活", "空闲时间", "personal life", "ひとり"] },
       { key: "scope", keywords: ["共同记忆", "相处记忆", "跨对话", "同一人", "小事", "continuity", "思い出"] },
     ].map(({ key, keywords }) => ({
       id: `companionContinuity.${key}`,

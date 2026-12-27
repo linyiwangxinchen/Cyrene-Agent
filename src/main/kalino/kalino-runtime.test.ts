@@ -6,6 +6,27 @@ import { buildArgs, parsePrefs, localRecords, isWindowsHost, checkEndpoint } fro
 import { kalinoDefaults } from "../../shared/kalino";
 
 describe("Windows 托管参数", () => {
+  it("只保留有效的档案和模型标识，格式错误的指定来源不会改用主聊天", () => {
+    const p = parsePrefs({ source: "profile", profileId: "work", modelId: "vision/v2", apiKey: "hidden" });
+    expect(p).toEqual({ ...kalinoDefaults, source: "profile", profileId: "work", modelId: "vision/v2" });
+    for (const invalid of [{profileId: 7}, {modelId: []}, {modelId: "bad\nmodel"}, {profileId: ""}]) {
+      expect(parsePrefs({ ...p, ...invalid })).toEqual({ ...kalinoDefaults, source: "profile" });
+    }
+    expect(parsePrefs({ source: "other" })).toEqual(kalinoDefaults);
+  });
+  it("指定档案读取视觉端点，排除不兼容协议、纯文字模型和危险地址", () => {
+    const prefs = parsePrefs({ source: "profile", profileId: "work", modelId: "vision/v2" });
+    const endpoint = { model: "vision/v2", baseUrl: "https://vision.example/v1", apiKey: "hidden" };
+    const args = buildArgs(prefs, false, endpoint);
+    expect(args.slice(-4)).toEqual(["--server", endpoint.baseUrl, "--model", "vision/v2"]);
+    expect(args.join(" ")).not.toMatch(/hidden|skip-approvals/);
+    for (const explicitTransport of ["responses", "anthropic"]) {
+      expect(() => buildArgs(prefs, true, { ...endpoint, explicitTransport })).toThrow("Chat Completions");
+    }
+    expect(() => buildArgs(prefs, false, { ...endpoint, multimodal: false })).toThrow("图片输入");
+    expect(() => buildArgs(prefs, false, { ...endpoint, baseUrl: "https://test.example/?key=hidden" })).toThrow();
+    expect(() => buildArgs(prefs, false)).toThrow();
+  });
   it("默认询问，文字任务不接麦，模型密钥和指令永不作为选项", () => {
     const args = buildArgs(kalinoDefaults, false, {
       baseUrl: "https://example.org/v1/chat/completions",

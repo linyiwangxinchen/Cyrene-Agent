@@ -12,6 +12,7 @@ import { getSettingsPath } from "../settings-store";
 import { migrateLegacyMinimaxDefaults } from "../orchestrator/vendors/minimax-defaults";
 import { getCapabilityOrOpenAI } from "../orchestrator/vendors/capabilities";
 import { getVendorShortName } from "../../shared/vendor-registry";
+import { findSelectedModel, type ProfileSelection } from "../../shared/profile-selection";
 import {
   resolveSessionProfileBinding,
   resolveEffectiveSessionModel,
@@ -549,6 +550,16 @@ export function resolveSessionModelSettings(
     imageGeneration: binding.profile.imageGeneration,
     manualReasoning: modelOption?.manualReasoning,
   };
+}
+
+/** A feature-specific selection cannot inherit the chat fallback on deletion. */
+export function resolveSelectedModel(settings: ModelSettings, selection: ProfileSelection) {
+  const match = findSelectedModel(listSavedModelProfiles(settings), selection);
+  if (match.error) return { error: match.error } as const;
+  const resolved = resolveSessionModelSettings(settings, { modelProfileId: match.profile.id, model: match.model });
+  if (!resolved.apiKey?.trim() || !resolved.baseUrl?.trim())
+    return { error: "所选档案的地址或密钥未配置，请检查模型设置" } as const;
+  return { settings: resolved } as const;
 }
 
 export function saveModelProfile(input: Omit<SavedModelProfile, "id"> & { id?: string }): { settings: ModelSettings; added: boolean } {

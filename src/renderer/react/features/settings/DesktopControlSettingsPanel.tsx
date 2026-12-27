@@ -19,6 +19,7 @@ import {
   type KalinoState,
 } from "../../../../shared/kalino";
 import { desktopApi } from "./desktop-control";
+import { ProfileModelPicker } from "./ProfileModelPicker";
 import "./desktop-control.css";
 
 function useDesktop() {
@@ -94,6 +95,7 @@ export function DesktopControlEntry({ settings }: { settings: () => void }) {
 const choices = {
   source: [
     ["cyrene", "跟随当前模型"],
+    ["profile", "指定模型"],
     ["local", "本地配置"],
   ],
   activation: [
@@ -254,6 +256,18 @@ export function DesktopControlSettingsPanel() {
           连接与快捷键
         </h2>
         {options("source", "模型来源")}
+        {p.source === "profile" && (
+          <ProfileModelPicker
+            value={p}
+            disabled={busy}
+            onChange={(selection, key) => configure(key, selection[key])}
+            incompatibility={(profile, model) => {
+              if (profile.explicitTransport === "anthropic" || profile.explicitTransport === "responses")
+                return "需兼容 Chat Completions 视觉接口";
+              if (model && profile.textOnlyModels?.includes(model)) return "未启用图片输入";
+            }}
+          />
+        )}
         {p.source === "local" && (
           <p>
             {r.configured ? (

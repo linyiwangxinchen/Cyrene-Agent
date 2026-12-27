@@ -14,6 +14,34 @@
   display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
 }
 .cy-life__bar > .ant-select { flex: 1 1 150px; min-width: 0; }
+.cy-life__model {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 14px;
+  background: color-mix(in srgb, var(--rb-surface-elevated) 78%, transparent);
+  border: 1px solid var(--rb-border-subtle);
+  border-radius: 16px;
+  box-shadow: var(--rb-shadow-bubble-neutral);
+}
+.cy-life__model p { margin: 0; font: var(--rb-text-small); color: var(--rb-text-secondary); line-height: 1.65; }
+.cy-life__model-source {
+  display: flex; flex-wrap: wrap; min-width: 0; gap: 3px;
+  border-radius: 12px; padding: 3px; background: var(--rb-surface-soft);
+  border: 1px solid var(--rb-border-subtle);
+}
+.cy-life__model-source button {
+  flex: 1 1 auto; cursor: pointer; font: var(--rb-text-small);
+  padding: 6px 10px; border-radius: 9px; min-height: 32px;
+  border: 0; color: var(--rb-text-secondary); background: transparent;
+}
+.cy-life__model-source button[aria-pressed="true"] {
+  background: linear-gradient(120deg, var(--rb-accent), var(--rb-accent-hover));
+  box-shadow: var(--rb-shadow-bubble-accent);
+  color: var(--rb-text-on-accent);
+}
+.cy-life__model-source button:disabled { opacity: .6; cursor: not-allowed; }
+.cy-life__model-source button:focus-visible { outline: 2px solid var(--rb-border-focus); }
 .cy-life__heading, .cy-life__switches label, .cy-life__notebook > .cy-life__bar { justify-content: space-between; }
 .cy-life__switches label { display: flex; align-items: center; gap: 12px; }
 .cy-life__switches label + p { margin-top: -6px; font: var(--rb-text-small); line-height: 1.6; }

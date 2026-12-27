@@ -1,7 +1,10 @@
 import type { LifeSketch } from "./life-sketch";
+import type { ProfileSelection } from "./profile-selection";
 
 /** Private, local digital life. Independent from the read-only story and the send budget. */
 export interface LifePolicy {
+  /** Missing/null follows the chat default. An empty selection waits for a profile. */
+  modelSelection?: ProfileSelection | null;
   enabled: boolean;
   automatic: boolean;
   /** Previously accepted, local private pairs only. No channel, group or Work data. */

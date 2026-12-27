@@ -2,7 +2,7 @@ import {offerOrigins,privateAttachment} from "./origins";
 import { present } from "./inquiry";
 import { tasteOf } from "./taste";
 import { randomUUID } from "node:crypto";
-import type { LifeDeskCommand, LifeDeskResult, LifeDeskView, LifeInvitation, LifeOutcome } from "../../shared/personal-life";
+import type { LifeDeskCommand, LifeDeskResult, LifeDeskView, LifeInvitation, LifeOutcome, LifePolicy } from "../../shared/personal-life";
 import type { ChatMessage } from "../orchestrator/vendors/types";
 import { applyDecision, parseDecision, prepareActivity, prepareInvitation, type LifeEvidence } from "./activity";
 import { editDesk } from "./commands";
@@ -12,14 +12,14 @@ import { LifeCapacityError, LifeStore, MAX_WORKS, MINUTE, type DeskData } from "
 export interface LifeHost {
   /** Optional cheap foreground gate. Keep the database off a busy renderer's critical path. */
   quietEnough?(): boolean;
-  runtime(): LifeRuntime;
+  runtime(selection?: LifePolicy["modelSelection"]): LifeRuntime;
   evidence(data: DeskData, now: number): Promise<LifeEvidence>;
   lessons?():Promise<import("./activity").ReadingPractice[]>;
   soul(): string;
   /** Optional deterministic environment in isolated simulations. */
   binding?(): import("../../shared/little-press").Binding;
   tide?(): import("../../shared/tide-garden").Tide;
-  generate(messages: ChatMessage[], signal: AbortSignal, epoch:string): Promise<string>;
+  generate(messages: ChatMessage[], signal: AbortSignal, epoch:string, selection?: LifePolicy["modelSelection"]): Promise<string>;
   /** This projection carries no draft, topic, quote, conversation or recipient. */
   changed?(event:{ at:number; revision:number; outcome:LifeOutcome }):void;
 }
@@ -50,12 +50,14 @@ export class PersonalLife {
   }
 
   async view(open=false):Promise<LifeDeskView> {
-    const runtime=this.host.runtime();
-    if(!open || denied(runtime))return inspect(this.store.status()??this.store.read(),runtime,false);
+    const status=this.store.status()??this.store.read();
+    const runtime=this.host.runtime(status.policy.modelSelection);
+    if(!open || denied(runtime))return inspect(status,runtime,false);
     let data=this.store.read();
+    if(data.revision!==status.revision)return this.view(false);
     const authority=await this.access(data,runtime.now);
-    if (!authority.current() || denied(this.host.runtime()) || data.revision && !this.store.isCurrent(data.revision))
-      return inspect(this.store.read(),this.host.runtime(),false);
+    if (!authority.current() || denied(this.host.runtime(data.policy.modelSelection)) || data.revision && !this.store.isCurrent(data.revision))
+      return this.view(false);
     if(!authority.unknown && data.works.some(w=>!trustedWork(w,authority.valid))) {
       data=this.store.update(v=>{
         if (v.revision!==data.revision) return false;
@@ -78,10 +80,12 @@ export class PersonalLife {
   }
   async command(command:LifeDeskCommand):Promise<LifeDeskResult> {
     let data=this.store.read();
-    const runtime=this.host.runtime();
+    const runtime=this.host.runtime(data.policy.modelSelection);
     const reject=(error:LifeDeskResult["error"])=>({error,view:inspect(data,runtime,false)});
     if(!command || typeof command!=="object" || !Number.isSafeInteger(command.revision))return reject("invalid");
     if(command.revision!==data.revision)return reject("stale");
+    const choosing=command.type==="configure" && Object.hasOwn(command.patch??{},"modelSelection");
+    if(choosing && (this.starting || inspect(data,runtime,true).running))return reject("busy");
     if(command.type==="step"){
       if(!denied(runtime) && !command.invitation)data=this.store.arrange(data,runtime.timeZone);
       return this.run(data,runtime,true,command.invitation);
@@ -91,7 +95,7 @@ export class PersonalLife {
     if(command.type==="reply"){
       const evidence=await this.access(data,runtime.now);
       const target=data.works.find(w=>w.id===command.workId);
-      if(!target || target.room && evidence.unknown || !evidence.current() || !trustedWork(target,evidence.valid) || denied(this.host.runtime()))
+      if(!target || target.room && evidence.unknown || !evidence.current() || !trustedWork(target,evidence.valid) || denied(this.host.runtime(data.policy.modelSelection)))
         return reject("missing");
     }
     let error:LifeDeskResult["error"];
@@ -108,7 +112,7 @@ export class PersonalLife {
     }
     if(!updated)return {error:error??"stale",view:await this.view()};
     this.interrupt();
-    return {view:inspect(updated,runtime,false)};
+    return {view:inspect(updated,choosing?this.host.runtime(updated.policy.modelSelection):runtime,false)};
   }
 
   /** One possible visit per tick. No elapsed-time loop or catch-up work on wake. */
@@ -116,10 +120,11 @@ export class PersonalLife {
     if(this.starting || this.host.quietEnough?.()===false)return;
     const state=this.store.status();
     if(!state?.policy.enabled || !state.policy.automatic)return;
-    const runtime=this.host.runtime(),view=inspect(state,runtime,false);
+    const runtime=this.host.runtime(state.policy.modelSelection),view=inspect(state,runtime,false);
     if(view.blocked && view.blocked!=="capacity")return {view,error:view.blocked};
-    const data=this.store.arrange(this.store.read(),runtime.timeZone);
-    if(!data.policy.enabled || !data.policy.automatic)return;
+    const current=this.store.read();
+    if(current.revision!==state.revision || !current.policy.enabled || !current.policy.automatic)return;
+    const data=this.store.arrange(current,runtime.timeZone);
     return this.run(data,runtime,false);
   }
 
@@ -136,7 +141,7 @@ export class PersonalLife {
     let outcome:LifeOutcome="interrupted";
     try {
       const access=await this.access(initial,runtime.now);
-      const fresh=this.host.runtime();
+      const fresh=this.host.runtime(initial.policy.modelSelection);
       if(cancelled() || !access.current() || !stillAllowed(fresh,runtime,initial.policy,manual)) {
         return {error:"stale",view:await this.view()};
       }
@@ -175,14 +180,14 @@ export class PersonalLife {
       lease=reserved.revision;
       // Reserve one call before dispatch. Cancellation or process death never refunds a possibly billed request.
       const response=await Promise.race([
-        this.host.generate(plan.messages,ctl.signal,runtime.epoch),
+        this.host.generate(plan.messages,ctl.signal,runtime.epoch,reserved.policy.modelSelection),
         new Promise<never>((_,reject)=>ctl.signal.addEventListener("abort",()=>reject(new Error("CANCELLED")),{once:true})),
       ]);
       if(cancelled())throw new Error("CANCELLED");
       const decision=parseDecision(response,plan);
-      const check=plan.room?await this.access(reserved,this.host.runtime().now):access;
+      const check=plan.room?await this.access(reserved,this.host.runtime(reserved.policy.modelSelection).now):access;
       const lessonCurrent=!plan.lesson || (await this.host.lessons?.().catch(()=>[]))?.some(l=>l.key===plan.lesson?.key);
-      const now=this.host.runtime();
+      const now=this.host.runtime(reserved.policy.modelSelection);
       const permitted=!!lessonCurrent && !cancelled() && stillAllowed(now,runtime,reserved.policy,manual) && access.current() && check.current()
         && (!plan.room || !check.unknown && plan.sources.every(ref=>ref.startsWith("note:") || check.valid.has(ref))
           && plan.works.every(w=>trustedWork(w,check.valid)));
@@ -219,7 +224,7 @@ export class PersonalLife {
             if(row.inFlight?.id!==id || row.revision!==lease)return false;
             delete row.inFlight;
             if(outcome==="capacity")row.policy.automatic=false;
-            row.last={at:this.host.runtime().now,outcome};
+            row.last={at:this.host.runtime(row.policy.modelSelection).now,outcome};
             return true;
           });
         } catch { /* A failed write leaves a bounded lease, never a phantom edition. */ }

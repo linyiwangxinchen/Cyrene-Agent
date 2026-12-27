@@ -30,7 +30,8 @@ import { prepareMemoryMentions, stageMemoryMentions, confirmDesktopMemoryMention
 import type { ProactiveDeliveryTarget } from "../../shared/preferences";
 import { loadPromptFile } from "../prompts/prompt-loader";
 import type { GeneralSettings } from "../settings/general-settings";
-import { loadModelSettings, resolveSessionModelSettings } from "../settings/model-settings";
+import { loadModelSettings, resolveSelectedModel, resolveSessionModelSettings } from "../settings/model-settings";
+import type { ProfileSelection } from "../../shared/profile-selection";
 import { loadUserProfile } from "../settings-store";
 import { createProactiveChatService } from "./proactive-service";
 import type {
@@ -178,7 +179,10 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
   let desk: PersonalLife | undefined;
   let endMemoryWatch:(()=>void)|undefined;
   const interruptDesk = () => { lastDeskInterruption=Date.now(); desk?.interrupt(); };
-  const deskEpoch = (m:ReturnType<typeof recapSettings>) => digest(getMemoryModeVersion(),m.memoryMode,m.provider,m.baseUrl,
+  const deskSettings = (saved: ReturnType<typeof loadModelSettings>, selection?: ProfileSelection | null) =>
+    selection == null ? resolveSessionModelSettings(saved, {}) : resolveSelectedModel(saved, selection).settings;
+  const deskEpoch = (m:ReturnType<typeof recapSettings>, selection?: ProfileSelection | null) =>
+    digest(getMemoryModeVersion(),selection?.profileId,m.memoryMode,m.provider,m.baseUrl,
     m.model,m.apiKey,m.responsesClient,m.explicitTransport,m.responsesNative,m.contextWindowTokens,m.reasoning,m.manualReasoning);
   function personalLife() {
     if (desk) return desk;
@@ -187,17 +191,17 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
     desk=new PersonalLife(owner.lifeStore,{
       quietEnough:()=>normalConversationBusyCount===0 && !proactiveScreenLocked &&
         Date.now()-lastDeskInterruption>=300_000 && !proactiveChatService?.isGenerating?.(),
-      runtime:()=>{
-        const now=Date.now(), settings=recapSettings();
+      runtime:(selection)=>{
+        const now=Date.now(), saved=loadModelSettings(), settings=deskSettings(saved,selection);
         const timeZone=resolveChatContextTimezone(loadUserProfile().timezone);
         const idle=powerMonitor.getSystemIdleTime?.();
         const idleMs=Math.max(0,Math.min(now-lastDeskInterruption,Number.isFinite(idle)?1000*idle:Infinity));
         const presence=lifeStore.peekState(now,lifeDateKey(now));
-        return {now,timeZone,weather:localWeatherObservation(),...owner.lifePresence(),memory:isPersonalMemoryEnabled() && normalizeMemoryMode(settings.memoryMode)!=="off",
+        return {now,timeZone,weather:localWeatherObservation(),...owner.lifePresence(),memory:isPersonalMemoryEnabled() && normalizeMemoryMode(saved.memoryMode)!=="off",
           idleMs,locked:proactiveScreenLocked || powerMonitor.getSystemIdleState?.(300)==="locked",
           battery:powerMonitor.isOnBatteryPower?.()===true,
           busy:normalConversationBusyCount>0 || !!proactiveChatService?.isGenerating?.(),
-          model:settings.apiKey?.trim()?settings.model?.trim():undefined,epoch:deskEpoch(settings),
+          model:settings?.apiKey?.trim()?settings.model?.trim():undefined,epoch:settings?deskEpoch(settings,selection):"",
           energy:presence.energy,curiosity:presence.curiosity};
       },
       evidence:(data,now)=>owner.lifeEvidence(data,now),
@@ -208,9 +212,9 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
         }));
       },
       soul:()=>loadPromptFile("soul.md"),
-      generate:(messages,signal,epoch)=>{
-        const settings=recapSettings();
-        if (deskEpoch(settings)!==epoch) throw new Error("LIFE_PROFILE_CHANGED");
+      generate:(messages,signal,epoch,selection)=>{
+        const settings=deskSettings(loadModelSettings(),selection);
+        if (!settings || deskEpoch(settings,selection)!==epoch) throw new Error("LIFE_PROFILE_CHANGED");
         return runLifeModel(textVendorConfig({...settings,imageGeneration:undefined}),messages,signal,(model,usage)=>{
           recordRequest(model);
           if(usage)recordUsage(usage.input,usage.output,1,usage.cachedInput,model,usage.cacheCreation);

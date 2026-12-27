@@ -1,4 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { LifeStore } from "../personal-life/store";
+import * as relationship from "../relationship/relationship-log";
+import * as lifeModel from "../personal-life/model";
+import * as usage from "../token-usage-store";
 import type { ProactiveChatServiceDeps } from "./proactive-service";
 import type { GeneralSettings } from "../settings/general-settings";
 import type { ConversationJournalService } from "../orchestrator/conversation-journal-service";
@@ -83,6 +90,50 @@ beforeEach(() => {
   general = { proactiveDeliveryTarget: "local" } as GeneralSettings;
   const journal: Pick<ConversationJournalService, "readProjection"> = { readProjection: mocks.readProjection };
   createProactiveLifecycle({ loadGeneralSettings: () => general, conversationJournal: journal as ConversationJournalService }).initializeProactiveChatService();
+});
+
+it("独处用单独的文字模型计费，档案失效后暂停，主动消息依旧使用聊天模型", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cyrene-life-model-"));
+  const store = new LifeStore(join(dir, "life.sqlite"));
+  const owner = vi.spyOn(relationship, "getRelationshipStore").mockReturnValue({
+    lifeStore: store, lifePresence: () => ({ privacy: true }),
+  } as never);
+  const requests = vi.spyOn(usage, "recordRequest").mockImplementation(() => {});
+  const counts = vi.spyOn(usage, "recordUsage").mockImplementation(() => {});
+  const generate = vi.spyOn(lifeModel, "runLifeModel").mockImplementation(async (config, _messages, _signal, bill) => {
+    bill?.(config.model, { input: 10, output: 5 });
+    return '{"action":"rest"}';
+  });
+  try {
+    const desk = createProactiveLifecycle({
+      loadGeneralSettings: () => general, conversationJournal: {} as ConversationJournalService,
+    }).personalLife!;
+    expect((await desk.view()).model).toBe(defaultProfile.model);
+    const choose = (modelSelection: {profileId: string; modelId?: string} | null) => desk.command({
+      type: "configure", revision: store.read().revision, patch: { enabled: true, modelSelection },
+    });
+    expect((await choose({profileId:"bound"})).view.model).toBe("bound-default");
+    const {view} = await choose({profileId:"bound",modelId:"bound-selected"});
+    expect(view.model).toBe("bound-selected");
+    expect((await desk.command({type:"step",revision:view.revision})).outcome).toBe("rest");
+    const config = generate.mock.calls[0][0];
+    expect(config).toMatchObject({ model: "bound-selected", apiKey: boundProfile.apiKey,
+      baseUrl: boundProfile.baseUrl, explicitTransport: "anthropic", contextWindowTokens: 8192 });
+    expect(JSON.stringify(config)).not.toContain(defaultProfile.apiKey);
+    expect(requests).toHaveBeenCalledWith("bound-selected");
+    expect(counts).toHaveBeenCalledWith(10,5,1,undefined,"bound-selected",undefined);
+    await run("local");
+    expectResolved();
+    mocks.settings.modelProfiles = [defaultProfile];
+    const stale = await desk.view();
+    expect(stale.manualBlocked).toBe("no_model");
+    expect((await desk.command({type:"step",revision:stale.revision})).error).toBe("no_model");
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect((await choose(null)).view.model).toBe(defaultProfile.model);
+  } finally {
+    owner.mockRestore(); requests.mockRestore(); counts.mockRestore(); generate.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 describe("proactive message history", () => {

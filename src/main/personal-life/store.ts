@@ -1,5 +1,6 @@
 import { identify, maintain, schema, storage, volumes, MiB } from "./volumes";
 import type { VolumePage, VolumeRequest } from "../../shared/personal-life";
+import { isProfileSelection } from "../../shared/profile-selection";
 import { randomInt } from "node:crypto";
 import { validSketch } from "../../shared/life-sketch";
 import type { LifeSourceRef } from "../../shared/companion-sources";
@@ -58,7 +59,8 @@ export function blankDesk(): DeskData {
 export function validPolicy(value: unknown): value is LifePolicy {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const p = value as LifePolicy;
-  return Object.keys(p).every(k=>k==="pace" || k==="useWeather" || k==="studyReading" || k==="learnFromChoices" || k==="tideGarden" || k==="littlePress" || Object.hasOwn(DEFAULT_LIFE_POLICY,k)) &&
+  return Object.keys(p).every(k=>k==="modelSelection" || k==="pace" || k==="useWeather" || k==="studyReading" || k==="learnFromChoices" || k==="tideGarden" || k==="littlePress" || Object.hasOwn(DEFAULT_LIFE_POLICY,k)) &&
+    (!Object.hasOwn(p,"modelSelection") || p.modelSelection===null || isProfileSelection(p.modelSelection)) &&
     (!Object.hasOwn(p,"pace") || p.pace==="natural" || p.pace==="compact") &&
     (!Object.hasOwn(p,"useWeather") || typeof p.useWeather==="boolean") &&
     (!Object.hasOwn(p,"littlePress") || typeof p.littlePress==="boolean") &&

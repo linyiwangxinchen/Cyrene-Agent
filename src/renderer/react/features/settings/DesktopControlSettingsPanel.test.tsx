@@ -17,9 +17,10 @@ import { kalinoDefaults, type KalinoApi, type KalinoState } from "../../../../sh
 afterEach(() => {
   act(() => root.unmount());
   delete window.kalino;
+  delete window.settings;
   delete window.__cyreneWeb;
 });
-const fixture = () => {
+const fixture = (patch: Partial<KalinoState> = {}) => {
   const state: KalinoState = {
     phase: "stopped",
     message: "",
@@ -27,11 +28,83 @@ const fixture = () => {
     logs: [],
     voice: false,
     runtime: { installed: false, compatible: false, voice: false, configured: false, bridge: true },
+    ...patch,
   };
-  const run = vi.fn<KalinoApi["run"]>(async () => ({ state, records: [] }));
+  const run = vi.fn<KalinoApi["run"]>(async action => {
+    if (action.op === "configure") {
+      state.prefs = { ...state.prefs, [action.key]: action.value };
+      if (action.key === "profileId") state.prefs.modelId = action.value === "b" ? "b2" : "a1";
+    }
+    return { state: { ...state }, records: [] };
+  });
   window.kalino = { run, subscribe: () => () => {} };
   return run;
 };
+const profiles = [
+  { id: "a", displayName: "通用档案", provider: "服务甲", model: "a1", textOnlyModels: [] },
+  { id: "b", displayName: "视觉档案", provider: "服务乙", model: "b2", models: ["b1","b2","b3"], textOnlyModels: ["b3"] },
+  { id: "c", provider: "服务丙", model: "c1", explicitTransport: "anthropic", textOnlyModels: [] },
+  { id: "d", provider: "服务丁", model: "d1", explicitTransport: "responses", textOnlyModels: [] },
+];
+function catalog(items = profiles) {
+  const api = {listModelProfiles: vi.fn(async () => ({ profiles: items })), openSection: vi.fn()};
+  window.settings = api as never;
+  return api;
+}
+const select = (name: string) => node.querySelector<HTMLSelectElement>('select[aria-label="' + name + '"]')!;
+async function pick(name: string, value: string) {
+  await act(async () => {
+    select(name).value = value;
+    select(name).dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+it("只在指定模型时读取精简档案，换档时联动默认模型并提示不兼容选项", async () => {
+  const run = fixture();
+  const api = catalog();
+  await render(<DesktopControlSettingsPanel />);
+  expect(api.listModelProfiles).not.toHaveBeenCalled();
+  await act(async () => button("指定模型").click());
+  expect(api.listModelProfiles).toHaveBeenCalledWith("selection");
+  expect(select("模型档案").textContent).toContain("视觉档案 · 服务乙");
+  expect(select("具体模型").disabled).toBe(true);
+  for (const id of ["c", "d"]) {
+    const option = select("模型档案").querySelector<HTMLOptionElement>('option[value="'+id+'"]')!;
+    expect(option.disabled).toBe(true);
+    expect(option.textContent).toContain("Chat Completions");
+  }
+  await pick("模型档案", "a");
+  expect(select("具体模型").value).toBe("a1");
+  await pick("模型档案", "b");
+  expect(select("具体模型").value).toBe("b2");
+  expect(select("具体模型").textContent).not.toContain("a1");
+  expect(select("具体模型").querySelector<HTMLOptionElement>('option[value="b3"]')!.disabled).toBe(true);
+  await pick("具体模型", "b1");
+  expect(run).toHaveBeenLastCalledWith({op:"configure",key:"modelId",value:"b1"});
+  await act(async () => button("本地配置").click());
+  expect(select("模型档案")).toBeNull();
+});
+it.each([{phase:"acting"}, {phase:"paused"}, {installing:"program"}] as const)("忙碌时锁定来源和两个选择器 %o", async patch => {
+  fixture({ ...patch, prefs: { ...kalinoDefaults, source: "profile", profileId: "a" } });
+  catalog();
+  await render(<DesktopControlSettingsPanel />);
+  expect(button("跟随当前模型").disabled).toBe(true);
+  expect(select("模型档案").disabled).toBe(true);
+  expect(select("具体模型").disabled).toBe(true);
+});
+it.each([["gone","a1","档案已不存在"],["a","gone","不在档案"]])("失效选择保留提醒 %s %s",async(profileId,modelId,hint)=>{
+  fixture({ prefs: { ...kalinoDefaults, source: "profile", profileId, modelId } });
+  catalog();
+  await render(<DesktopControlSettingsPanel />);
+  expect(node.textContent).toContain(hint);
+  expect(select("具体模型").value).toBe("");
+});
+it("没有档案时跳转到模型设置",async()=>{
+  fixture({ prefs: { ...kalinoDefaults, source: "profile" } });
+  const api = catalog([]);
+  await render(<DesktopControlSettingsPanel />);
+  await act(async () => button("模型设置").click());
+  expect(api.openSection).toHaveBeenCalledWith("models");
+});
 it("Linux 和 Web 不渲染入口，也不检测本机", async () => {
   await render(<DesktopControlSettingsPanel />);
   expect(node.childElementCount).toBe(0);
