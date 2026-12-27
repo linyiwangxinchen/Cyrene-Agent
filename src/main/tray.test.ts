@@ -31,6 +31,15 @@ function clickByLabel(template: ReturnType<typeof buildTrayMenuTemplate>): Map<s
 }
 
 describe("buildTrayMenuTemplate", () => {
+  it("仅在桌面操控已注册时显示当前快捷键，点击不发出聊天激活请求", () => {
+    const { deps, requests } = makeDeps();
+    const open = vi.fn();
+    const title = "桌面操控（Ctrl+Shift+K）";
+    expect(clickByLabel(buildTrayMenuTemplate(deps)).has(title)).toBe(false);
+    clickByLabel(buildTrayMenuTemplate(deps, { open, shortcut: "Ctrl+Shift+K" })).get(title)!();
+    expect(open).toHaveBeenCalledOnce();
+    expect(requests).toEqual([]);
+  });
   it("maps window menu items to activation requests", () => {
     const { deps, requests } = makeDeps();
     const clicks = clickByLabel(buildTrayMenuTemplate(deps));

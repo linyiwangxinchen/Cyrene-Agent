@@ -1,13 +1,116 @@
 import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
-import { Keyboard, Mic, Pause, Play, SendHorizontal, ShieldAlert, X } from "lucide-react";
+import {
+  Check,
+  CircleAlert,
+  CircleCheck,
+  CircleStop,
+  Clock3,
+  Copy,
+  Keyboard,
+  MessageCirclePlus,
+  Mic,
+  Pause,
+  Play,
+  SendHorizontal,
+  ShieldAlert,
+  X,
+} from "lucide-react";
 import { resolveAsset } from "../../shared/renderer-base";
-import type { KalinoAction, KalinoState } from "../../shared/kalino";
+import type { KalinoAction, KalinoDesktopReply, KalinoState } from "../../shared/kalino";
 import "../ui/theme";
 import "./style.css";
 
 const titles = { send: "发送", delete: "删除", pay: "付款" };
 const api = window.kalino!;
+const avatar = <img src={resolveAsset("avatars/cyrene-avatar.webp")} aria-hidden="true" alt="" />;
+const replyTitles = { done: "已完成", error: "未完成", stopped: "已停止" };
+
+function DesktopReply({ reply, above }: { reply: KalinoDesktopReply; above?: boolean }) {
+  const wrap = useRef<HTMLDivElement>(null);
+  const [copied, setCopied] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const Status = reply.kind === "done" ? CircleCheck : reply.kind === "error" ? CircleAlert : CircleStop;
+  const send = (action: KalinoAction) => api.run(action).catch(() => undefined);
+  useLayoutEffect(() => {
+    const el = wrap.current!;
+    const measure = () => void send({ op: "replyHeight", height: el.offsetHeight + 18 });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    if (el.matches(":hover")) void send({ op: "replyHover", inside: true });
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!copied && !failed) return;
+    const timer = setTimeout(() => {
+      setCopied(false);
+      setFailed(false);
+    }, 1600);
+    return () => clearTimeout(timer);
+  }, [copied, failed]);
+  async function copy(selection?: string) {
+    const result = await send({ op: "copyReply", selection });
+    const ok = !!result && !result.error;
+    setCopied(ok);
+    setFailed(!ok);
+  }
+  return (
+    <div
+      ref={wrap}
+      className={"reply-wrap" + (above ? " is-above" : "")}
+      onPointerEnter={() => void send({ op: "replyHover", inside: true })}
+      onPointerLeave={() => void send({ op: "replyHover", inside: false })}
+    >
+      <section className="pill reply-pill">
+        {avatar}
+        <span className={"reply-state " + reply.kind} role="status">
+          <Status aria-hidden="true" />
+          {replyTitles[reply.kind]}
+          {reply.steps ? " · 执行 " + reply.steps + " 步" : ""}
+        </span>
+        <button onClick={() => void send({ op: "followUp" })}>
+          <MessageCirclePlus />
+          再说一句
+        </button>
+        <button title="收起" aria-label="收起" onClick={() => void send({ op: "hide" })}>
+          <X />
+        </button>
+      </section>
+      <section className="reply-card" aria-label="桌面回复">
+        <div
+          className="reply-body"
+          onContextMenu={(e) => {
+            e.preventDefault();
+            const selected = window.getSelection()?.toString();
+            if (selected) void copy(selected);
+          }}
+        >
+          {reply.text}
+        </div>
+        {!!reply.steps && (
+          <span className="reply-steps" title={reply.summary}>
+            步骤回顾 · {reply.summary || "已执行 " + reply.steps + " 步"}
+          </span>
+        )}
+        <footer>
+          <small aria-live="polite">
+            <Clock3 />
+            {failed ? "复制失败，请重试" : copied ? "已复制" : "悬停保持 · 自动收起"}
+          </small>
+          <button
+            aria-label="复制回复"
+            title="复制回复，划词后右键可复制选中内容"
+            onClick={() => void copy()}
+          >
+            {copied ? <Check /> : <Copy />}
+          </button>
+        </footer>
+      </section>
+    </div>
+  );
+}
+
 function Capsule() {
   const [s, set] = useState<KalinoState>();
   const [text, write] = useState("");
@@ -93,7 +196,9 @@ function Capsule() {
         <div className="line">
           <span>
             {s.installing ? s.logs.at(-1) || "正在准备…" : "首次使用需下载约 1 GB 语音模型"}
-            {!s.installing && !!s.logs.length && s.logs.at(-1) !== "安装完成" && <small> · {s.logs.at(-1)}</small>}
+            {!s.installing && !!s.logs.length && s.logs.at(-1) !== "安装完成" && (
+              <small> · {s.logs.at(-1)}</small>
+            )}
           </span>
           {s.installing ? (
             <button onClick={() => void run({ op: "cancelInstall" })}>取消下载</button>
@@ -108,10 +213,11 @@ function Capsule() {
         </div>
       </section>
     );
+  if (s.reply) return <DesktopReply reply={s.reply} above={s.replyAbove} />;
   const listen = s.phase === "listening";
   return (
     <section className="pill">
-      <img src={resolveAsset("avatars/cyrene-avatar.webp")} aria-hidden="true" alt="" />
+      {avatar}
       {s.phase === "text" ? (
         <>
           <input
@@ -180,6 +286,7 @@ function Capsule() {
           </span>
           <button onClick={() => void run({ op: "text" })}>改口</button>
           {take}
+          {!s.voice && close}
         </>
       ) : s.phase === "paused" ? (
         <>

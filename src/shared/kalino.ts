@@ -29,6 +29,12 @@ export type KalinoRuntime = {
   bridge: boolean;
 };
 export type KalinoRecord = { id: string; title: string; steps: string[]; status: string };
+export type KalinoDesktopReply = {
+  kind: "done" | "error" | "stopped";
+  text: string;
+  steps?: number;
+  summary?: string;
+};
 export type KalinoState = {
   prefs: KalinoPrefs;
   runtime: KalinoRuntime;
@@ -44,6 +50,8 @@ export type KalinoState = {
     | "voice_prompt";
   voice: boolean;
   message: string;
+  reply?: KalinoDesktopReply;
+  replyAbove?: boolean;
   approval?: { id: string; kinds: ApprovalKind[]; why: string; target: string };
   installing?: "voice" | "program";
   logs: string[];
@@ -53,6 +61,10 @@ export type KalinoState = {
 export type KalinoAction =
   | { op: "status" | "detect" | "update" | "cancelInstall" | "records" | "clear" }
   | { op: "show" | "text" | "voice" | "stop" | "pause" | "hide" | "edit" }
+  | { op: "replyHover"; inside: boolean }
+  | { op: "replyHeight"; height: number }
+  | { op: "copyReply"; selection?: string }
+  | { op: "followUp" }
   | { op: "install"; what: "program" | "voice" }
   | { op: "approve"; id: string; allow: boolean }
   | { op: "configure"; key: keyof KalinoPrefs; value: string | boolean }

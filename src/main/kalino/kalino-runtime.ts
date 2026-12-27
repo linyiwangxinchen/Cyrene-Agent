@@ -18,6 +18,7 @@ import { promisify } from "node:util";
 import path from "node:path";
 import os from "node:os";
 import { isSelectionId } from "../../shared/profile-selection";
+import type { ResponsesClientConfig } from "../../shared/responses-client";
 import {
   approvals,
   kalinoDefaults,
@@ -51,7 +52,15 @@ export function parsePrefs(raw: unknown, language = "zh"): KalinoPrefs {
     pay: p.pay !== false,
   };
 }
-export type Endpoint = { baseUrl: string; apiKey: string; model: string; explicitTransport?: string; multimodal?: boolean };
+export type Endpoint = {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  provider?: string;
+  explicitTransport?: string;
+  responsesClient?: ResponsesClientConfig;
+  multimodal?: boolean;
+};
 export function checkEndpoint(raw: string) {
   let url: URL;
   try {
@@ -63,29 +72,37 @@ export function checkEndpoint(raw: string) {
     !["https:", "http:"].includes(url.protocol) ||
     url.username ||
     url.password ||
-    url.search ||
-    url.hash ||
-    /\/(?:anthropic|messages|responses)\/?$/i.test(url.pathname)
+    url.href.includes("?") ||
+    url.href.includes("#")
   )
-    throw Error("请使用兼容聊天补全接口的地址");
+    throw Error("请检查桌面操控的模型地址，不要包含凭据、查询参数或片段");
+  if (/\/(?:anthropic(?:\/v1)?|messages)\/*$/i.test(url.pathname))
+    throw Error("桌面操控不支持 Anthropic Messages，请选择 Chat Completions 或 Responses 视觉接口");
   if (url.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
     throw Error("远程模型地址须使用 HTTPS");
-  return url.href.replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
+  return url.href
+    .replace(/\/+$/, "")
+    .replace(/\/chat\/completions$/i, "")
+    .replace(/\/responses$/i, "/responses");
+}
+export function usesResponses(endpoint: Endpoint) {
+  return endpoint.explicitTransport === "responses" || /\/responses$/i.test(checkEndpoint(endpoint.baseUrl));
+}
+
+export function validateEndpoint(model?: Endpoint) {
+  if (model?.explicitTransport === "anthropic")
+    throw Error("桌面操控不支持 Anthropic Messages，请选择 Chat Completions 或 Responses 视觉接口");
+  if (model?.multimodal === false) throw Error("所选模型未启用图片输入，请选择支持视觉的模型");
+  if (!model || !/^[\w][\w./:+-]{0,190}$/.test(model.model || ""))
+    throw Error("请选择支持图片输入和工具调用的视觉模型");
+  return { ...model, baseUrl: checkEndpoint(model.baseUrl) };
 }
 export function buildArgs(p: KalinoPrefs, voiceMode: boolean, model?: Endpoint) {
   const args = ["start", "--lang", p.language, "--no-blind", "--no-stream-acts", "--act-most", "1"];
   if (!voiceMode) args.push("--no-mic");
   if (p.source !== "local") {
-    if (model?.explicitTransport === "anthropic" || model?.explicitTransport === "responses")
-      throw Error("所选档案不支持桌面操控所需的 Chat Completions 视觉接口");
-    if (model?.multimodal === false) throw Error("所选模型未启用图片输入，请选择支持视觉的模型");
-    if (
-      !model ||
-      !model.model ||
-      !/^[\w][\w./:+-]{0,190}$/.test(model.model)
-    )
-      throw Error("请先选择兼容聊天补全接口的视觉模型");
-    args.push("--server", checkEndpoint(model.baseUrl), "--model", model.model);
+    const endpoint = validateEndpoint(model);
+    args.push("--server", endpoint.baseUrl, "--model", endpoint.model);
   }
   const skip = approvals.filter((k) => p[k] === false);
   if (skip.length) args.push("--dangerously-skip-approvals", skip.join(","));
@@ -103,6 +120,44 @@ async function readObject(file: string, max: number) {
     return;
   }
 }
+// Keep native run history discoverable but never guess which result belongs to
+// a task by picking the newest directory (two runs can start in one second).
+export function runDirectory(root: string, date = new Date()) {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const day = date.getFullYear() + pad(date.getMonth() + 1) + pad(date.getDate());
+  const time = pad(date.getHours()) + pad(date.getMinutes()) + pad(date.getSeconds());
+  return path.join(root, day + "-" + time + "-" + randomUUID().slice(0, 8));
+}
+
+export async function readCompletedRun(dir: string, task: string, prefix: string, count: number) {
+  try {
+    if (!(await lstat(dir)).isDirectory() || (await realpath(dir)) !== path.resolve(dir)) return;
+    const record = await readObject(path.join(dir, "result.json"), 8 * 1024 * 1024);
+    if (!record || record.text !== task || !["done", "replied"].includes(record.status)) return;
+    const text = Array.isArray(record.says) ? (record.says.at(-1) ?? "") : "";
+    if (
+      typeof text !== "string" ||
+      (text !== prefix && (Array.from(prefix).length !== 240 || !text.startsWith(prefix)))
+    )
+      return;
+    const steps = Array.isArray(record.steps)
+      ? record.steps.filter((s: { kind?: string; status?: string }) => s?.kind && s.status === "done")
+      : [];
+    if (steps.length !== count) return;
+    return {
+      text,
+      summary: steps
+        .slice(-3)
+        .map((s: { label?: string }) => clean(s.label))
+        .filter(Boolean)
+        .join(" → "),
+    };
+  } catch {
+    // A missing or unreadable history file must not discard a verified Result.
+    return;
+  }
+}
+
 export async function localRecords(root: string, clear = false, now = Date.now()): Promise<KalinoRecord[]> {
   const rows: KalinoRecord[] = [];
   if (!existsSync(root) || !(await lstat(root)).isDirectory()) return rows;
@@ -110,7 +165,7 @@ export async function localRecords(root: string, clear = false, now = Date.now()
   const entries = (await readdir(root, { withFileTypes: true })).sort((a, b) => b.name.localeCompare(a.name));
   for (const entry of entries) {
     const id = entry.name,
-      m = /^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)$/.exec(id);
+      m = /^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)(?:-[a-f0-9]{8})?$/.exec(id);
     if (!m || !entry.isDirectory() || entry.isSymbolicLink()) continue;
     const at = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime();
     if (at > now + 60000 || now - at > 14 * 86400000) continue;
@@ -134,7 +189,16 @@ export async function localRecords(root: string, clear = false, now = Date.now()
       id,
       title: clean(data?.text) || steps[0] || "桌面会话",
       steps,
-      status: data?.status === "replied" ? (performed ? "操作后回复" : "仅回复") : data?.status === "done" ? "已完成" : data ? "未完成" : "无结果记录",
+      status:
+        data?.status === "replied"
+          ? performed
+            ? "操作后回复"
+            : "仅回复"
+          : data?.status === "done"
+            ? "已完成"
+            : data
+              ? "未完成"
+              : "无结果记录",
     });
   }
   return rows;
@@ -197,7 +261,8 @@ export class KalinoRuntimeHost {
   }
   private async locate() {
     const uv =
-      this.env.UV_TOOL_DIR || path.join(this.env.APPDATA || path.join(this.home, "AppData/Roaming"), "uv/tools");
+      this.env.UV_TOOL_DIR ||
+      path.join(this.env.APPDATA || path.join(this.home, "AppData/Roaming"), "uv/tools");
     const dirs = [
       this.managed,
       path.join(this.home, ".local/bin"),
@@ -348,7 +413,9 @@ export class KalinoRuntimeHost {
     }
   }
   async latest() {
-    const res = await this.download("https://pypi.org/pypi/kalino/json", { signal: AbortSignal.timeout(12000) });
+    const res = await this.download("https://pypi.org/pypi/kalino/json", {
+      signal: AbortSignal.timeout(12000),
+    });
     if (!res.ok) throw Error("检查更新失败");
     const v = ((await res.json()) as { info: { version: string } }).info?.version;
     if (!/^\d+\.\d+\.\d+$/.test(v)) throw Error("无法识别版本");

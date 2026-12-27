@@ -81,6 +81,12 @@ export interface SchedulerFinishedEvent {
   sessionId?: string;
 }
 
+export interface DesktopReplyEvent {
+  title: string;
+  summary: string;
+  open(): void;
+}
+
 interface Topic<T> {
   subscribe(listener: (event: T) => void): () => void;
   publish(event: T): void;
@@ -109,6 +115,8 @@ function createTopic<T>(name: string): Topic<T> {
 }
 
 export interface ToastEventBus {
+  onDesktopReply(listener: (event: DesktopReplyEvent) => void): () => void;
+  publishDesktopReply(event: DesktopReplyEvent): void;
   onApprovalPending(listener: (event: ApprovalPendingEvent) => void): () => void;
   publishApprovalPending(event: ApprovalPendingEvent): void;
   onApprovalSettled(listener: (event: ApprovalSettledEvent) => void): () => void;
@@ -132,6 +140,7 @@ export interface ToastEventBus {
 }
 
 export function createToastEventBus(): ToastEventBus {
+  const desktop = createTopic<DesktopReplyEvent>("desktop-reply");
   const approvalPending = createTopic<ApprovalPendingEvent>("approval-pending");
   const approvalSettled = createTopic<ApprovalSettledEvent>("approval-settled");
   const choiceCard = createTopic<ChoiceCardEvent>("choice-card");
@@ -144,6 +153,8 @@ export function createToastEventBus(): ToastEventBus {
   const schedulerFinished = createTopic<SchedulerFinishedEvent>("scheduler-finished");
 
   return {
+    onDesktopReply: desktop.subscribe,
+    publishDesktopReply: desktop.publish,
     onApprovalPending: approvalPending.subscribe,
     publishApprovalPending: approvalPending.publish,
     onApprovalSettled: approvalSettled.subscribe,

@@ -1,10 +1,16 @@
-import { app, dialog, globalShortcut, net, powerMonitor } from "electron";
+import { app, clipboard, dialog, globalShortcut, net, powerMonitor } from "electron";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
 import { IPC } from "../../shared/ipc-channels";
 import { findSelectedModel, isSelectionId } from "../../shared/profile-selection";
-import { approvals, running, type KalinoAction, type KalinoPrefs, type KalinoReply } from "../../shared/kalino";
+import {
+  approvals,
+  running,
+  type KalinoAction,
+  type KalinoPrefs,
+  type KalinoReply,
+} from "../../shared/kalino";
 import type { IpcScope } from "../application/ipc-scope";
 import { getActiveChatSessionId } from "../chats/chat-ui-ipc";
 import { getSessionRecord } from "../chats/chats-store";
@@ -12,15 +18,35 @@ import { ConversationJournalService } from "../orchestrator/conversation-journal
 import { getConversationTranscriptStore } from "../orchestrator/conversation-transcript-store";
 import { toolRegistry } from "../orchestrator/tools/registry/tool-registry";
 import { loadGeneralSettings } from "../settings/settings-facade";
-import { loadModelSettings, resolveSelectedModel, resolveSessionModelSettings } from "../settings/model-settings";
+import {
+  loadModelSettings,
+  resolveSelectedModel,
+  resolveSessionModelSettings,
+} from "../settings/model-settings";
 import { reactChatWindow } from "../windows/window-state";
 import { KalinoOverlay } from "../windows/kalino-overlay";
-import { KalinoRuntimeHost, isWindowsHost, localRecords, parsePrefs } from "./kalino-runtime";
+import { toastEvents } from "../toast/toast-events";
+import type { DesktopControlMenu } from "../tray";
+import { KalinoRuntimeHost, isWindowsHost, localRecords, parsePrefs, type Endpoint } from "./kalino-runtime";
 import { KalinoService } from "./kalino-service";
 
 const stopKey = "Ctrl+Shift+F12";
 const names = { send: "发送", delete: "删除", pay: "付款" };
-export function registerKalino(ipc: IpcScope) {
+const replyActions = ["replyHover", "replyHeight", "copyReply", "followUp"];
+// Keep unrelated profiles and their credentials out of the run's lifetime.
+function desktopEndpoint({
+  provider,
+  baseUrl,
+  apiKey,
+  model,
+  explicitTransport,
+  multimodal,
+  responsesClient,
+}: Endpoint): Endpoint {
+  return { provider, baseUrl, apiKey, model, explicitTransport, multimodal, responsesClient };
+}
+
+export function registerKalino(ipc: IpcScope, menu?: (entry?: DesktopControlMenu) => void) {
   if (!isWindowsHost(process.platform, process.arch, process.versions.electron)) return;
   const data = app.getPath("userData"),
     root = join(data, "desktop-control"),
@@ -41,9 +67,13 @@ export function registerKalino(ipc: IpcScope) {
     (url, opts) => net.fetch(String(url), { ...opts, credentials: "omit" }),
   );
   const stop = () => {
+    followUp = undefined;
     void service.stop();
   };
   const overlay = new KalinoOverlay(stop);
+  let followUp: { text: string; session?: string } | undefined;
+  let origin: { session?: string; prefs: KalinoPrefs } | undefined;
+  let background = false;
   let disposed = false,
     shortcut = "",
     stopRegistered = false,
@@ -56,12 +86,10 @@ export function registerKalino(ipc: IpcScope) {
       if (prefs.source === "profile") {
         const selected = resolveSelectedModel(settings, prefs);
         if (selected.error) throw Error(selected.error);
-        return selected.settings;
+        return desktopEndpoint(selected.settings);
       }
-      if (!id) return resolveSessionModelSettings(settings, {});
-      const session = await getSessionRecord(id);
-      if (!session) throw Error("会话已关闭");
-      return resolveSessionModelSettings(settings, session);
+      const session = id ? await getSessionRecord(id) : undefined;
+      return desktopEndpoint(resolveSessionModelSettings(settings, session ?? {}));
     },
     (state) => {
       if (stopRegistered && !running(state.phase) && state.phase !== "paused") {
@@ -69,6 +97,22 @@ export function registerKalino(ipc: IpcScope) {
         stopRegistered = false;
       }
       overlay.update(state);
+      const reply = state.reply;
+      if (state.approval) background = false;
+      if (background && reply) {
+        background = false;
+        if (!disposed && !overlay.visible && reply.kind !== "stopped") {
+          toastEvents.publishDesktopReply({
+            title: reply.kind === "done" ? "桌面操控已完成" : "桌面操控未完成",
+            summary: reply.text.replace(/\s+/g, " ").slice(0, 88),
+            open: () => {
+              if (disposed || service.state.reply !== reply) return;
+              overlay.show();
+              overlay.update(service.state);
+            },
+          });
+        }
+      }
     },
   );
   const state = service.state;
@@ -77,12 +121,17 @@ export function registerKalino(ipc: IpcScope) {
     if (!voice && (!task.trim() || task.length > 2000 || task.includes("\0")))
       throw Error("请输入 1 到 2000 字的指令");
     if (service.state.installing || signal?.aborted) throw Error("当前无法启动桌面操控");
+    if (!replace && running(state.phase)) throw Error("已有桌面操作正在进行");
     if (!stopRegistered) {
       stopRegistered = globalShortcut.register(stopKey, stop);
       if (!stopRegistered) throw Error("终止快捷键 Ctrl+Shift+F12 被占用，请先释放");
     }
+    background = false;
+    origin = { session: session ?? getActiveChatSessionId() ?? undefined, prefs: state.prefs };
+    const previous = replace && !voice && followUp?.session === origin.session ? followUp?.text : undefined;
+    followUp = undefined;
     overlay.show();
-    return service.start(task, voice, signal, replace, session ?? getActiveChatSessionId() ?? undefined);
+    return service.start(task, voice, signal, replace, origin.session, previous);
   }
   function tools() {
     if (!state.prefs.tools) {
@@ -134,6 +183,8 @@ export function registerKalino(ipc: IpcScope) {
     });
   }
   function text() {
+    followUp = undefined;
+    background = false;
     overlay.show();
     void service.stop("text", "");
     overlay.edit();
@@ -151,6 +202,16 @@ export function registerKalino(ipc: IpcScope) {
     if (state.prefs.activation === "text") text();
     else void begin("", true).catch(() => service.set({ phase: "error", message: "语音暂时无法启动" }));
   }
+  function openFromTray() {
+    if (disposed) return;
+    if (running(state.phase) || state.phase === "paused" || state.phase === "voice_prompt") {
+      background = false;
+      overlay.show();
+      overlay.update(state);
+    } else if (state.prefs.activation === "text") text();
+    else if (!overlay.visible) wake();
+  }
+  const refreshMenu = () => menu?.({ shortcut, open: openFromTray });
   function bind(next: string) {
     if (next === shortcut) return;
     if (
@@ -173,6 +234,7 @@ export function registerKalino(ipc: IpcScope) {
   } catch {
     service.set({ shortcutError: "唤起快捷键被占用，请更换" });
   }
+  refreshMenu();
   tools();
   powerMonitor.on("lock-screen", stop);
   powerMonitor.on("suspend", stop);
@@ -196,7 +258,8 @@ export function registerKalino(ipc: IpcScope) {
       throw Error("请先停止操控");
     if (typeof key !== "string" || !Object.hasOwn(state.prefs, key)) throw Error("未知选项");
     const next = parsePrefs({
-      ...state.prefs, [key]: value,
+      ...state.prefs,
+      [key]: value,
       ...(key === "profileId" ? { modelId: undefined } : {}),
     });
     if (next[key] !== value) throw Error("请选择有效的设置或快捷键");
@@ -230,6 +293,8 @@ export function registerKalino(ipc: IpcScope) {
         throw Error("无法保存桌面操控设置");
       }
       service.set({ prefs: next });
+      followUp = undefined;
+      if (key === "shortcut") refreshMenu();
       if (key === "tools") tools();
     } finally {
       configuring = false;
@@ -247,15 +312,40 @@ export function registerKalino(ipc: IpcScope) {
     if (
       from === "overlay" &&
       !(
-        ["status", "text", "voice", "stop", "pause", "hide", "edit", "task", "cancelInstall"].includes(input.op) ||
+        ["status", "text", "voice", "stop", "pause", "hide", "edit", "task", "cancelInstall"].includes(
+          input.op,
+        ) ||
+        replyActions.includes(input.op) ||
         (input.op === "install" && input.what === "voice")
       )
     )
       throw Error("请在设置中操作");
+    if (from !== "overlay" && replyActions.includes(input.op)) throw Error("请在桌面气泡中操作");
     try {
       switch (input.op) {
         case "status":
+          return { state: from === "overlay" ? overlay.snapshot(state) : state };
+        case "replyHover":
+          if (typeof input.inside === "boolean") overlay.hover(input.inside);
           break;
+        case "replyHeight":
+          overlay.measure(input.height);
+          break;
+        case "copyReply": {
+          const value = state.reply?.text;
+          if (!value || !overlay.visible) throw Error("回复已经收起");
+          const part = input.selection;
+          clipboard.writeText(typeof part === "string" && part && value.includes(part) ? part : value);
+          break;
+        }
+        case "followUp": {
+          const reply = state.reply;
+          if (!reply || !overlay.visible) throw Error("回复已经收起");
+          text();
+          if (reply.kind === "done" && origin?.prefs === state.prefs)
+            followUp = { text: reply.text, session: origin.session };
+          break;
+        }
         case "detect":
           await service.detect();
           break;
@@ -269,7 +359,14 @@ export function registerKalino(ipc: IpcScope) {
           await service.stop("paused", "已暂停");
           break;
         case "hide":
-          await service.stop();
+          followUp = undefined;
+          if (
+            from === "overlay" &&
+            !state.voice &&
+            (state.phase === "starting" || state.phase === "acting")
+          ) {
+            background = true;
+          } else if (!state.reply) await service.stop();
           overlay.hide();
           break;
         case "text":
@@ -314,15 +411,20 @@ export function registerKalino(ipc: IpcScope) {
           const id = input.session;
           if (
             id !== undefined &&
-            (from !== "main" || typeof id !== "string" || !id || id.length > 160 || !(await getSessionRecord(id)))
+            (from !== "main" ||
+              typeof id !== "string" ||
+              !id ||
+              id.length > 160 ||
+              !(await getSessionRecord(id)))
           )
             throw Error("无法核对会话");
-          const result = await begin(input.task, false, id, undefined, from === "overlay");
-          if (id && !disposed && (await getSessionRecord(id))) {
+          const session = id ?? getActiveChatSessionId() ?? undefined;
+          const result = await begin(input.task, false, session, undefined, from === "overlay");
+          if (session && !disposed && (await getSessionRecord(session))) {
             const journal = new ConversationJournalService(getConversationTranscriptStore(data));
             const messageId = randomUUID(),
               summary = "桌面操控 · " + result;
-            await journal.appendBridgeNotification(id, {
+            await journal.appendBridgeNotification(session, {
               runId: "desktop-" + randomUUID(),
               assistantTurnId: messageId,
               text: summary,
@@ -347,6 +449,7 @@ export function registerKalino(ipc: IpcScope) {
   });
   return async () => {
     disposed = true;
+    menu?.();
     powerMonitor.off("lock-screen", stop);
     powerMonitor.off("suspend", stop);
     app.off("before-quit", stop);

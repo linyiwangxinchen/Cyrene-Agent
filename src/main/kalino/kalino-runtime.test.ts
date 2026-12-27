@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtemp, mkdir, writeFile, access, rm } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import { buildArgs, parsePrefs, localRecords, isWindowsHost, checkEndpoint } from "./kalino-runtime";
+import { buildArgs, parsePrefs, localRecords, isWindowsHost, checkEndpoint, usesResponses, readCompletedRun, runDirectory } from "./kalino-runtime";
 import { kalinoDefaults } from "../../shared/kalino";
 
 describe("Windows 托管参数", () => {
@@ -20,9 +20,14 @@ describe("Windows 托管参数", () => {
     const args = buildArgs(prefs, false, endpoint);
     expect(args.slice(-4)).toEqual(["--server", endpoint.baseUrl, "--model", "vision/v2"]);
     expect(args.join(" ")).not.toMatch(/hidden|skip-approvals/);
-    for (const explicitTransport of ["responses", "anthropic"]) {
-      expect(() => buildArgs(prefs, true, { ...endpoint, explicitTransport })).toThrow("Chat Completions");
+    expect(usesResponses(endpoint)).toBe(false);
+    for (const model of [{ ...endpoint, explicitTransport: "responses" }, { ...endpoint, baseUrl: endpoint.baseUrl + "/responses/" }]) {
+      expect(usesResponses(model)).toBe(true);
+      expect(buildArgs(prefs, true, model)).toContain("vision/v2");
     }
+    expect(() => buildArgs(prefs, true, { ...endpoint, explicitTransport: "anthropic" })).toThrow("Chat Completions");
+    expect(() => checkEndpoint("http://example.org/v1/responses")).toThrow("HTTPS");
+    expect(() => checkEndpoint("https://example.org/v1/messages/")).toThrow("Anthropic");
     expect(() => buildArgs(prefs, false, { ...endpoint, multimodal: false })).toThrow("图片输入");
     expect(() => buildArgs(prefs, false, { ...endpoint, baseUrl: "https://test.example/?key=hidden" })).toThrow();
     expect(() => buildArgs(prefs, false)).toThrow();
@@ -50,6 +55,27 @@ describe("Windows 托管参数", () => {
     expect(isWindowsHost("linux", "x64", "electron")).toBe(false);
     expect(isWindowsHost("win32", "x64", undefined)).toBe(false);
     expect(isWindowsHost("win32", "x64", "electron")).toBe(true);
+  });
+  it("按单次运行核对长回复和已完成步骤，拒绝错配的任务、正文和步数", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "kalino-result-"));
+    try {
+      const dir = runDirectory(root);
+      expect(dir).not.toBe(runDirectory(root));
+      await mkdir(dir);
+      const text = "一行\n".repeat(170);
+      await writeFile(path.join(dir, "result.json"), JSON.stringify({
+        text: "核对", status: "replied", says: [text], steps: [
+          { kind: "read", status: "done", label: "看日历" }, { kind: "click", status: "failed", label: "失败" },
+        ],
+      }));
+      expect(await readCompletedRun(dir, "核对", text.slice(0, 240), 1)).toEqual({ text, summary: "看日历" });
+      expect(await readCompletedRun(dir, "其他", "一行", 1)).toBeUndefined();
+      expect(await readCompletedRun(dir, "核对", "其他", 1)).toBeUndefined();
+      expect(await readCompletedRun(dir, "核对", "一行", 2)).toBeUndefined();
+      expect(await localRecords(root)).toHaveLength(1);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
   it("清理只作用于 14 天内可识别的运行目录，不读取密钥和原始调用", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "kalino-history-"));

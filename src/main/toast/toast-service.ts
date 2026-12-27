@@ -52,6 +52,7 @@ export function createToastService(deps: ToastServiceDeps) {
   const planRunIds = new Set<string>();
   /** 通知档 10s 自动消隐定时器（主进程为权威） */
   const notifyTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
+  const desktopReplies = new Map<string, () => void>();
 
   // ── 音效合并：300ms 窗口内只播一次，等待操作档可顶替轻提示 ──
 
@@ -85,6 +86,7 @@ export function createToastService(deps: ToastServiceDeps) {
   }
 
   function removeToast(id: string): void {
+    desktopReplies.delete(id);
     // 通知档提前结束（点击/关闭）时清掉自动消隐定时器
     const timer = notifyTimeouts.get(id);
     if (timer) {
@@ -245,6 +247,10 @@ export function createToastService(deps: ToastServiceDeps) {
       target: { type: "window", window: "tasks" },
       createdAt: nowFn(),
     };
+    notify(item);
+  }
+
+  function notify(item: ToastItem) {
     pushToast(item);
     // 通知档 10s 自动消隐：主进程定时器为唯一权威；
     // 提前结束（点击/手动关闭）时 removeToast 会清掉定时器
@@ -262,6 +268,9 @@ export function createToastService(deps: ToastServiceDeps) {
     const item = activeToasts.get(id);
     if (!item) return;
     switch (item.target.type) {
+      case "desktop":
+        desktopReplies.get(id)?.();
+        break;
       case "session":
         deps.activate({ kind: "chat", sessionId: item.target.sessionId });
         break;
@@ -285,6 +294,12 @@ export function createToastService(deps: ToastServiceDeps) {
   // ── 订阅与 IPC 注册 ─────────────────────────────────────
 
   const unsubscribers: Array<() => void> = [
+    deps.bus.onDesktopReply(({ title, summary, open }) => {
+      const id = newId();
+      desktopReplies.set(id, open);
+      notify({ id, kind: "desktop-reply", tier: "notify", sourceId: id, title, summary,
+        target: { type: "desktop" }, createdAt: nowFn() });
+    }),
     deps.bus.onApprovalPending(handleApprovalPending),
     deps.bus.onApprovalSettled(handleApprovalSettled),
     deps.bus.onChoiceCard(handleChoiceCard),
@@ -325,6 +340,9 @@ export function createToastService(deps: ToastServiceDeps) {
       return pendingSeen.has(dedupeKey(kind, sourceId));
     },
     dispose(): void {
+      for (const timer of notifyTimeouts.values()) clearTimeout(timer);
+      notifyTimeouts.clear();
+      desktopReplies.clear();
       for (const unsubscribe of unsubscribers) unsubscribe();
       unsubscribers.length = 0;
     },

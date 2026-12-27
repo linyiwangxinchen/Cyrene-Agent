@@ -262,8 +262,8 @@ export function DesktopControlSettingsPanel() {
             disabled={busy}
             onChange={(selection, key) => configure(key, selection[key])}
             incompatibility={(profile, model) => {
-              if (profile.explicitTransport === "anthropic" || profile.explicitTransport === "responses")
-                return "需兼容 Chat Completions 视觉接口";
+              if (profile.explicitTransport === "anthropic")
+                return "需使用 Chat Completions 或 Responses 视觉接口";
               if (model && profile.textOnlyModels?.includes(model)) return "未启用图片输入";
             }}
           />

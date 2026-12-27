@@ -8,6 +8,7 @@ export type ToastTier = "action-pending" | "notify";
 
 /** 提醒类别：任务完成 / 权限审批 / ASK 选择 / 抽查 / 计划审批 */
 export type ToastKind =
+  | "desktop-reply"
   | "task-finished"
   | "approval"
   | "ask-choice"
@@ -22,6 +23,7 @@ export type ToastKind =
  *   任务完成结果落在任务历史而非聊天流）
  */
 export type ToastTarget =
+  | { type: "desktop" }
   | { type: "session"; sessionId: string }
   | { type: "window"; window: "chat" | "tasks" };
 

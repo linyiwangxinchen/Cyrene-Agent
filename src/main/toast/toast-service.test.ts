@@ -83,6 +83,22 @@ function pushedItems(sent: Array<{ channel: string; payload: unknown }>): ToastI
 }
 
 describe("createToastService · 等待操作档状态机", () => {
+  it("桌面回复只向渲染页发送摘要，点击只恢复对应的悬浮窗", () => {
+    const { bus, service, ipcStub, activate, openTasksWindow } = setup();
+    const open = vi.fn();
+    bus.publishDesktopReply({ title: "已完成", summary: "查看了日历", open });
+    const item = service.getActiveToasts()[0];
+    expect(item).toMatchObject({ kind: "desktop-reply", tier: "notify", summary: "查看了日历" });
+    expect(item).not.toHaveProperty("open");
+    ipcStub.emit("toast:clicked", 1, item.id);
+    expect(open).not.toHaveBeenCalled();
+    ipcStub.emit("toast:clicked", 42, item.id);
+    expect(open).toHaveBeenCalledOnce();
+    expect(activate).not.toHaveBeenCalled();
+    expect(openTasksWindow).not.toHaveBeenCalled();
+    expect(service.getActiveToasts()).toEqual([]);
+    service.dispose();
+  });
   it("审批 pending 弹出 toast，同 id 重播不重弹", () => {
     const { bus, service } = setup();
     bus.publishApprovalPending({ id: "approve-1", toolId: "run_shell", toolName: "运行命令" });

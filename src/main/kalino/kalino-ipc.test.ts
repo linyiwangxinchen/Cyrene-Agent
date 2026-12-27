@@ -8,10 +8,18 @@ import { IPC } from "../../shared/ipc-channels";
 import type { KalinoAction, KalinoReply } from "../../shared/kalino";
 import { registerKalino } from "./kalino-ipc";
 import { KalinoRuntimeHost } from "./kalino-runtime";
+import { toastEvents } from "../toast/toast-events";
+import type { DesktopControlMenu } from "../tray";
 
 const env = vi.hoisted(() => ({
   root: "",
   windows: true,
+  chat: true,
+  active: vi.fn(),
+  session: vi.fn(),
+  append: vi.fn(),
+  copy: vi.fn(),
+  menu: vi.fn<(entry?: DesktopControlMenu) => void>(),
   settings: vi.fn(),
   spawn: vi.fn(),
   confirm: vi.fn(async () => ({ response: 0 })),
@@ -26,18 +34,22 @@ vi.mock("electron", () => ({
   },
   screen: {
     getCursorScreenPoint: () => ({ x: 0, y: 0 }),
-    getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1280 } }),
+    getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 800 } }),
+    getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 800 } }),
   },
   app: { getPath: () => env.root, getAppPath: () => env.root, on: vi.fn(), off: vi.fn() },
   net: {},
+  clipboard: { writeText: env.copy },
   dialog: { showMessageBox: env.confirm },
   globalShortcut: { register: env.bind, unregister: env.unbind },
   powerMonitor: { on: vi.fn(), off: vi.fn() },
 }));
-vi.mock("../chats/chat-ui-ipc", () => ({ getActiveChatSessionId: () => undefined }));
-vi.mock("../chats/chats-store", () => ({ getSessionRecord: vi.fn() }));
-vi.mock("../orchestrator/conversation-journal-service", () => ({}));
-vi.mock("../orchestrator/conversation-transcript-store", () => ({}));
+vi.mock("../chats/chat-ui-ipc", () => ({ getActiveChatSessionId: env.active }));
+vi.mock("../chats/chats-store", () => ({ getSessionRecord: env.session }));
+vi.mock("../orchestrator/conversation-journal-service", () => ({
+  ConversationJournalService: class { appendBridgeNotification = env.append; },
+}));
+vi.mock("../orchestrator/conversation-transcript-store", () => ({ getConversationTranscriptStore: vi.fn() }));
 vi.mock("../orchestrator/tools/registry/tool-registry", () => ({
   toolRegistry: { register: env.register, unregister: env.unregister },
 }));
@@ -53,7 +65,7 @@ vi.mock("node:child_process", async (original) => ({
 vi.mock("../env", () => ({ isDev: true }));
 vi.mock("../windows/window-state", () => ({
   get reactChatWindow() {
-    return main;
+    return env.chat ? main : null;
   },
 }));
 vi.mock("./kalino-runtime", async (original) => ({
@@ -95,8 +107,13 @@ class TestWindow extends EventEmitter {
   }
   destroy() { this.emit("closed"); }
   setAlwaysOnTop = vi.fn();
-  setContentProtection() {}
-  getContentBounds() { return { height: 82 }; }
+  setContentProtection = vi.fn();
+  bounds = { x: 200, y: 50, width: 520, height: 82 };
+  getBounds() { return { ...this.bounds }; }
+  setBounds(bounds: typeof this.bounds) { this.bounds = bounds; }
+  setPosition(x: number, y: number) { Object.assign(this.bounds, { x, y }); }
+  setResizable = vi.fn();
+  setMinimumSize = vi.fn();
   async loadURL() {}
 }
 const event = (sender = main.webContents) => ({ sender, senderFrame: sender.mainFrame });
@@ -105,7 +122,7 @@ const handlers = new Map<string, Handler>();
 const scope = { handle: (channel: string, fn: Handler) => handlers.set(channel, fn) };
 let dispose: ReturnType<typeof registerKalino>;
 function setup() {
-  dispose = registerKalino(scope as never);
+  dispose = registerKalino(scope as never, env.menu);
 }
 const call = (input: KalinoAction, sender = main.webContents) =>
   handlers.get(IPC.KALINO_CONTROL)!(event(sender), input);
@@ -126,12 +143,36 @@ async function setupProfiles() {
   await select("source", "profile");
   await select("profileId", "desktop");
 }
+function mockDesktopTask() {
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
+    kill: vi.fn(() => child.emit("close", null)),
+  });
+  env.spawn.mockReturnValueOnce(child);
+  const result = fromOverlay({ op: "task", task: "查看日历" });
+  const ready = async () => {
+    await vi.waitFor(() => expect(child.stdin.readableLength).toBeGreaterThan(0));
+    const request = JSON.parse(child.stdin.read().toString());
+    const emit = (value: object) => child.stdout.write(request.nonce + JSON.stringify(value) + "\n");
+    const complete = (label = "周一\n上午开会") => {
+      emit({ state: "Result", label, detail: 2 });
+      child.emit("close", 0);
+      return result;
+    };
+    return { request, emit, complete };
+  };
+  return { ready, child, result };
+}
 beforeEach(async () => {
   env.windows = true;
+  env.chat = true;
+  env.active.mockReset();
+  env.session.mockReset();
   env.root = await mkdtemp(join(tmpdir(), "cyrene-control-"));
   vi.clearAllMocks();
 });
 afterEach(async () => {
+  vi.useRealTimers();
   await dispose?.();
   vi.restoreAllMocks();
   handlers.clear();
@@ -174,8 +215,7 @@ it("每次启动重查档案，删除、模型下架及不兼容接口均不启�
   expect(await run([])).toContain("档案已不存在");
   expect(await run([{ ...profile, models: ["first"] }])).toContain("不在档案");
   expect(await run([{ ...profile, model: "", models: [] }])).toContain("没有可用模型");
-  for (const explicitTransport of ["anthropic", "responses"])
-    expect(await run([{ ...profile, explicitTransport }])).toContain("Chat Completions");
+  expect(await run([{ ...profile, explicitTransport: "anthropic" }])).toContain("Anthropic");
   expect(await run([{ ...profile, modelOptions: { chosen: { multimodal: false } } }])).toContain("图片输入");
   expect(env.spawn).not.toHaveBeenCalled();
 });
@@ -185,12 +225,145 @@ it("非 Windows 主机不注册通道、快捷键或工具", () => {
   expect(handlers.size).toBe(0);
   expect(env.bind).not.toHaveBeenCalled();
   expect(env.register).not.toHaveBeenCalled();
+  expect(env.menu).not.toHaveBeenCalled();
+});
+it.each(["profile", "cyrene"])("无主窗时 %s 来源可使用 Responses，令牌只进管道", async (source) => {
+  await setupProfiles();
+  const endpoint = source === "profile" ? { ...profile, explicitTransport: "responses" } :
+    { ...profile, baseUrl: profile.baseUrl + "/responses" };
+  env.settings.mockReturnValue({ ...endpoint, modelProfiles: [endpoint], defaultModelProfileId: profile.id });
+  if (source === "profile") await select("modelId", "chosen");
+  else await select("source", "cyrene");
+  env.chat = false;
+  main.webContents.send.mockClear();
+  if (source === "profile") wake();
+  else env.menu.mock.calls[0][0]!.open();
+  overlay.webContents.emit("did-finish-load");
+  expect(overlay.setContentProtection).toHaveBeenCalledWith(true);
+  expect(overlay.focus).toHaveBeenCalledOnce();
+  const { request, complete } = await mockDesktopTask().ready();
+  expect(request.server).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/v1$/);
+  expect(request.key).toMatch(/^[0-9a-f]{64}$/);
+  expect(env.spawn.mock.calls[0][1].slice(-4)).toEqual(["--server", request.server, "--model", source === "profile" ? "chosen" : "first"]);
+  const value = await complete();
+  expect(value.state.reply).toMatchObject({ kind: "done", steps: 2, text: "周一\n上午开会" });
+  expect(overlay.focused).toBe(false);
+  expect(overlay.focus).toHaveBeenCalledOnce();
+  expect(overlay.visible).toBe(true);
+  expect(main.webContents.send).not.toHaveBeenCalled();
+  expect(env.session).not.toHaveBeenCalled();
+  expect(env.append).not.toHaveBeenCalled();
+  const outside = JSON.stringify([value, env.spawn.mock.calls, overlay.webContents.send.mock.calls]);
+  expect(outside).not.toContain(request.key);
+  expect(outside + JSON.stringify(request)).not.toMatch(/private-test-key|desktop\.example/);
+});
+it("托盘随快捷键更新，已失效的活跃会话回退默认模型，不创建聊天或写入孤立摘要", async () => {
+  await setupProfiles();
+  env.settings.mockReturnValue(profile);
+  await select("source", "cyrene");
+  await call({ op: "configure", key: "shortcut", value: "Ctrl+Shift+U" });
+  const entry = env.menu.mock.calls.at(-1)![0]!;
+  expect(entry.shortcut).toBe("Ctrl+Shift+U");
+  env.active.mockReturnValue("gone");
+  env.chat = false;
+  entry.open();
+  const { request, complete } = await mockDesktopTask().ready();
+  expect(request.key).toBe(profile.apiKey);
+  await complete();
+  expect(env.append).not.toHaveBeenCalled();
+});
+it("悬停暂停并恢复剩余八秒，底边向上展开，复制和追问都不需要主窗", async () => {
+  await setupProfiles();
+  env.chat = false;
+  wake();
+  overlay.webContents.emit("did-finish-load");
+  overlay.bounds.y = 710;
+  const { complete } = await mockDesktopTask().ready();
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  await complete();
+  await fromOverlay({ op: "replyHeight", height: 650 });
+  expect(overlay.bounds).toMatchObject({ y: 492, height: 300 });
+  expect((await fromOverlay({ op: "status" })).state.replyAbove).toBe(true);
+  vi.advanceTimersByTime(5300);
+  await fromOverlay({ op: "replyHover", inside: true });
+  vi.advanceTimersByTime(30_000);
+  expect(overlay.visible).toBe(true);
+  await fromOverlay({ op: "copyReply" });
+  expect(env.copy).toHaveBeenCalledWith("周一\n上午开会");
+  await fromOverlay({ op: "copyReply", selection: "上午" });
+  expect(env.copy).toHaveBeenLastCalledWith("上午");
+  await fromOverlay({ op: "replyHover", inside: false });
+  vi.advanceTimersByTime(2699);
+  expect(overlay.visible).toBe(true);
+  vi.advanceTimersByTime(1);
+  expect(overlay.visible).toBe(false);
+  vi.useRealTimers();
+  wake();
+  expect(overlay.bounds).toMatchObject({ y: 710, height: 82 });
+  const next = await mockDesktopTask().ready();
+  await next.complete("周二");
+  await fromOverlay({ op: "followUp" });
+  expect(overlay.focused).toBe(true);
+  const follow = await mockDesktopTask().ready();
+  expect(follow.request.task).toContain("周二");
+  expect(follow.request.task).not.toContain("周一");
+  expect((await fromOverlay({ op: "status" })).state.message).toBe("查看日历");
+  await follow.complete();
+});
+it("提前收起保留单次任务，完成后通知只一次，点击可恢复回复且会话摘要只写回原会话", async () => {
+  await setupProfiles();
+  env.active.mockReturnValue("original");
+  env.session.mockResolvedValue({ mode: "chat" });
+  const notify = vi.spyOn(toastEvents, "publishDesktopReply");
+  wake();
+  overlay.webContents.emit("did-finish-load");
+  const task = mockDesktopTask();
+  const { complete } = await task.ready();
+  await fromOverlay({ op: "hide" });
+  expect(task.child.kill).not.toHaveBeenCalled();
+  env.active.mockReturnValue("different");
+  const full = "日程\n".repeat(120);
+  await complete(full);
+  expect(overlay.visible).toBe(false);
+  expect(env.append).toHaveBeenCalledWith("original", expect.objectContaining({ text: expect.stringContaining("已执行 2 步") }));
+  expect(env.append.mock.calls[0][1].text).not.toContain(full);
+  expect(notify).toHaveBeenCalledOnce();
+  const notice = notify.mock.calls[0][0];
+  expect(notice.summary.length).toBeLessThanOrEqual(88);
+  notice.open();
+  expect(overlay.visible).toBe(true);
+  expect(overlay.focused).toBe(false);
+  expect((await fromOverlay({ op: "status" })).state.reply?.text).toBe(full.trim());
+  await fromOverlay({ op: "followUp" });
+  const next = await mockDesktopTask().ready();
+  expect(next.request.task).toBe("查看日历");
+  await next.complete();
+  await fromOverlay({ op: "hide" });
+  expect(notify).toHaveBeenCalledOnce();
+});
+it("后台需要审批时立即恢复非激活确认卡，拒绝后保持停手", async () => {
+  await setupProfiles();
+  wake();
+  overlay.webContents.emit("did-finish-load");
+  const task = mockDesktopTask();
+  const { emit } = await task.ready();
+  await fromOverlay({ op: "hide" });
+  emit({ state: "Approval", label: "删除", detail: { id: 1, kinds: ["delete"] } });
+  expect(overlay.visible).toBe(true);
+  expect(overlay.focused).toBe(false);
+  const { state } = await fromOverlay({ op: "status" });
+  expect(state.phase).toBe("waiting_approval");
+  await handlers.get(IPC.KALINO_APPROVE)!(event(overlay.webContents), { op: "approve", id: state.approval!.id, allow: false });
+  expect((await task.result).state.reply?.kind).toBe("stopped");
+  expect(task.child.kill).toHaveBeenCalledOnce();
 });
 it("只有确认卡可以答复，只有主窗可以改设置或清理", async () => {
   setup();
   wake();
   await expect(call({ op: "status" }, contents("unknown"))).rejects.toThrow();
   await expect(fromOverlay({ op: "clear" })).rejects.toThrow();
+  await expect(call({ op: "copyReply" })).rejects.toThrow();
+  await expect(call({ op: "replyHeight", height: 900 })).rejects.toThrow();
   await expect(fromOverlay({ op: "configure", key: "pay", value: false })).rejects.toThrow();
   expect(() => handlers.get(IPC.KALINO_APPROVE)!(event(), { op: "approve", id: "old", allow: true })).toThrow();
   expect(env.confirm).not.toHaveBeenCalled();

@@ -33,7 +33,7 @@ const fixture = (patch: Partial<KalinoState> = {}) => {
   const run = vi.fn<KalinoApi["run"]>(async action => {
     if (action.op === "configure") {
       state.prefs = { ...state.prefs, [action.key]: action.value };
-      if (action.key === "profileId") state.prefs.modelId = action.value === "b" ? "b2" : "a1";
+      if (action.key === "profileId") state.prefs.modelId = action.value === "b" ? "b2" : action.value === "d" ? "d1" : "a1";
     }
     return { state: { ...state }, records: [] };
   });
@@ -67,11 +67,12 @@ it("只在指定模型时读取精简档案，换档时联动默认模型并提�
   expect(api.listModelProfiles).toHaveBeenCalledWith("selection");
   expect(select("模型档案").textContent).toContain("视觉档案 · 服务乙");
   expect(select("具体模型").disabled).toBe(true);
-  for (const id of ["c", "d"]) {
-    const option = select("模型档案").querySelector<HTMLOptionElement>('option[value="'+id+'"]')!;
-    expect(option.disabled).toBe(true);
-    expect(option.textContent).toContain("Chat Completions");
-  }
+  const incompatible = select("模型档案").querySelector<HTMLOptionElement>('option[value="c"]')!;
+  expect(incompatible.disabled).toBe(true);
+  expect(incompatible.textContent).toContain("Responses");
+  expect(select("模型档案").querySelector<HTMLOptionElement>('option[value="d"]')!.disabled).toBe(false);
+  await pick("模型档案", "d");
+  expect(select("具体模型").value).toBe("d1");
   await pick("模型档案", "a");
   expect(select("具体模型").value).toBe("a1");
   await pick("模型档案", "b");

@@ -2,6 +2,9 @@ import { Menu, nativeImage, Tray, type MenuItemConstructorOptions } from "electr
 import { type WindowActivationRequest } from "./application/window-activation";
 import { getCurrentAppIconPath } from "./windows/window-state";
 
+export type DesktopControlMenu = { shortcut: string; open(): void };
+const menus = new WeakMap<Tray, CreateTrayDependencies>();
+
 export interface CreateTrayDependencies {
   /** 托盘窗口类菜单统一走激活请求；是否立即打开由 activation broker 决定。 */
   requestActivation(request: WindowActivationRequest): void;
@@ -10,12 +13,16 @@ export interface CreateTrayDependencies {
   quit(): void;
 }
 
-export function buildTrayMenuTemplate(deps: CreateTrayDependencies): MenuItemConstructorOptions[] {
+export function buildTrayMenuTemplate(deps: CreateTrayDependencies, desktop?: DesktopControlMenu): MenuItemConstructorOptions[] {
   return [
     {
       label: "打开聊天窗口",
       click: () => { deps.requestActivation({ kind: "chat" }); },
     },
+    ...(desktop ? [{
+      label: desktop.shortcut ? "桌面操控（" + desktop.shortcut + "）" : "桌面操控",
+      click: desktop.open,
+    }] : []),
     {
       label: "打开音乐播放器",
       click: () => { deps.requestActivation({ kind: "music" }); },
@@ -36,9 +43,17 @@ export function buildTrayMenuTemplate(deps: CreateTrayDependencies): MenuItemCon
   ];
 }
 
+// Installed by the Windows controller after the core is ready. The shortcut is
+// already registered globally, so the menu must not register another accelerator.
+export function setDesktopControlMenu(tray: Tray, desktop?: DesktopControlMenu) {
+  const deps = menus.get(tray);
+  if (deps && !tray.isDestroyed()) tray.setContextMenu(Menu.buildFromTemplate(buildTrayMenuTemplate(deps, desktop)));
+}
+
 export function createTray(deps: CreateTrayDependencies): Tray {
   const icon = nativeImage.createFromPath(getCurrentAppIconPath());
   const tray = new Tray(icon);
+  menus.set(tray, deps);
 
   const contextMenu = Menu.buildFromTemplate(buildTrayMenuTemplate(deps));
 

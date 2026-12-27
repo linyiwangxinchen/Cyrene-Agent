@@ -26,6 +26,11 @@ export class KalinoOverlay {
   private loaded = false;
   private editing = false;
   private disposed = false;
+  private reply?: KalinoState["reply"];
+  private above = false;
+  private remaining = 0;
+  private deadline = 0;
+  private hovering = false;
   constructor(private onLost: () => void) {}
   identify(e: IpcMainInvokeEvent) {
     if (!e.senderFrame || e.senderFrame !== e.sender.mainFrame) throw Error("无权使用桌面操控");
@@ -40,16 +45,20 @@ export class KalinoOverlay {
     if (win.isDestroyed()) return;
     const b = win.getBounds(),
       d = screen.getDisplayMatching(b).workArea;
-    const edge = (v: number, min: number, max: number) => (v < min + 22 ? min + 8 : v > max - 22 ? max - 8 : v);
+    const edge = (v: number, min: number, max: number) =>
+      v < min + 22 ? min + 8 : v > max - 22 ? max - 8 : v;
     const x = edge(b.x, d.x, d.x + d.width - b.width),
       y = edge(b.y, d.y, d.y + d.height - b.height);
-    if (x !== b.x || y !== b.y) win.setPosition(x, y);
+    // DIP round-trips can differ by a pixel at 125% / 150%. Do not enter a
+    // moved → snap → moved loop or grow the transparent margin each time.
+    if (Math.abs(x - b.x) > 1 || Math.abs(y - b.y) > 1) win.setPosition(x, y);
   }
   show() {
     if (this.disposed) return;
     clearTimeout(this.timer);
     if (this.window && !this.window.isDestroyed()) {
       this.window.showInactive();
+      if (this.reply) this.restartCountdown();
       return;
     }
     const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
@@ -87,12 +96,17 @@ export class KalinoOverlay {
       if (this.window !== w || w.isDestroyed()) return;
       this.loaded = true;
       if (this.editing) this.edit();
+      if (this.reply) this.restartCountdown();
     });
     w.webContents.on("render-process-gone", () => {
       if (!w.isDestroyed()) w.destroy();
     });
     w.on("blur", () => this.release());
     w.on("closed", () => {
+      clearTimeout(this.timer);
+      clearTimeout(this.snap);
+      this.reply = undefined;
+      this.above = false;
       this.loaded = false;
       this.editing = false;
       this.window = null;
@@ -117,7 +131,59 @@ export class KalinoOverlay {
     w.focus();
   }
   hide() {
+    clearTimeout(this.timer);
+    this.hovering = false;
     this.release(true);
+  }
+  private restartCountdown() {
+    clearTimeout(this.timer);
+    this.remaining = 8000;
+    this.hovering = false;
+    this.countDown();
+  }
+  private countDown() {
+    if (!this.visible || !this.loaded || !this.reply || this.hovering) return;
+    this.deadline = Date.now() + this.remaining;
+    this.timer = setTimeout(() => this.hide(), this.remaining);
+  }
+  hover(inside: boolean) {
+    if (!this.visible || !this.reply || this.hovering === inside) return;
+    this.hovering = inside;
+    if (inside) {
+      clearTimeout(this.timer);
+      this.remaining = Math.max(0, this.deadline - Date.now());
+    } else this.countDown();
+  }
+  measure(height: number) {
+    // The renderer can finish laying out a background reply while hidden.
+    // Keep its size ready for a later click on the notification.
+    if (!this.reply || !Number.isFinite(height)) return;
+    this.resize(Math.min(300, Math.max(160, Math.ceil(height))), this.above);
+  }
+  private resize(height: number, above: boolean) {
+    const win = this.window;
+    if (!win || win.isDestroyed()) return;
+    const b = win.getBounds();
+    const d = screen.getDisplayMatching(b).workArea;
+    const h = Math.min(height, d.height - 16);
+    const anchor = b.y + (this.above ? b.height - 82 : 0);
+    const y = Math.max(d.y + 8, Math.min(d.y + d.height - h - 8, anchor - (above ? h - 82 : 0)));
+    this.above = above;
+    if (Math.abs(b.height - h) <= 1 && Math.abs(b.y - y) <= 1) return;
+    // Change size and origin atomically so the pill stays at its original edge.
+    win.setResizable(true);
+    try {
+      win.setMinimumSize(0, 0);
+      win.setBounds({ ...b, y, height: h });
+      const excess = win.getBounds().height - h;
+      if (excess > 0 && excess <= 2) win.setBounds({ ...b, y, height: h - excess });
+    } finally {
+      win.setResizable(false);
+    }
+    this.position(win);
+  }
+  snapshot(state: KalinoState) {
+    return this.above ? { ...state, replyAbove: true } : state;
   }
   private release(hide = false) {
     const w = this.window;
@@ -137,22 +203,31 @@ export class KalinoOverlay {
   }
   update(state: KalinoState) {
     if (state.phase !== "text" || state.approval) this.release();
-    if (reactChatWindow && isControlWindow(reactChatWindow.webContents, reactChatWindow, "react"))
+    if (
+      reactChatWindow &&
+      !reactChatWindow.isDestroyed() &&
+      isControlWindow(reactChatWindow.webContents, reactChatWindow, "react")
+    )
       reactChatWindow.webContents.send(IPC.KALINO_STATE, state);
     const win = this.window;
     if (!win || win.isDestroyed()) return;
-    const h = state.approval ? 246 : state.phase === "voice_prompt" ? 148 : 82;
-    if (Math.abs(win.getContentBounds().height - h) > 2) {
-      // Non-resizable Windows windows otherwise retain the previous minimum.
-      win.setResizable(true);
-      win.setMinimumSize(0, 0);
-      win.setContentSize(win.getContentBounds().width, h);
-      win.setResizable(false);
-      this.position(win);
+    if (state.approval && !this.visible) win.showInactive();
+    if (state.reply) {
+      if (this.reply !== state.reply) {
+        this.reply = state.reply;
+        const bounds = win.getBounds();
+        const area = screen.getDisplayMatching(bounds).workArea;
+        const roomBelow = area.y + area.height - bounds.y - 8;
+        this.resize(160, roomBelow < 300 && bounds.y - area.y + 82 > roomBelow);
+        this.restartCountdown();
+      }
+    } else {
+      this.reply = undefined;
+      clearTimeout(this.timer);
+      this.resize(state.approval ? 246 : state.phase === "voice_prompt" ? 148 : 82, false);
+      if (state.phase === "stopped") this.timer = setTimeout(() => this.hide(), 3000);
     }
-    win.webContents.send(IPC.KALINO_STATE, state);
-    clearTimeout(this.timer);
-    if (state.phase === "stopped") this.timer = setTimeout(() => this.hide(), 3000);
+    win.webContents.send(IPC.KALINO_STATE, this.snapshot(state));
   }
   dispose() {
     this.disposed = true;
