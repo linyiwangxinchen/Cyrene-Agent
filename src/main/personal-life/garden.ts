@@ -26,7 +26,7 @@ export function gardenPlan(d:DeskData,at:number):GardenPlan|undefined{
   const last=garden.visits.at(-1);
   if(last && (last.at>at || (last.until??0)>at || at-last.at<day) ||
     (garden.outlooks.at(-1)?.at??-Infinity)>at-day)return;
-  const rows=reviewWindow(garden,at);
+  const rows=reviewWindow(garden,at,d.policy.pace==="compact");
   if(rows)return {kind:"reflect",ids:rows.map(v=>v.id),instruction:readingInstruction,input:readingInput(garden,rows,at)};
   const canContinue=last && last.end!=="done" && last.end!=="leave";
   const prior=last?.move && last.result?last:undefined;
@@ -88,12 +88,12 @@ export function finishGarden(d:DeskData,plan:GardenPlan,decision:GardenDecision,
     current.input!==plan.input || current.ids.join()!==plan.ids.join())return "unchanged" as const;
   const g=d.garden??{visits:[],outlooks:[]};
   if(decision.kind==="reflect"){
-    g.outlooks.push({...decision.outlook,at});
+    g.outlooks.push({...decision.outlook,at,...(d.policy.pace==="compact"?{compact:true as const}:{})});
     g.outlooks=g.outlooks.slice(-48);
   }else{
     const visit=decision.visit;
     const pond=g.visits.at(-1)?.pond??Array(9).fill(null);
-    const next:GardenVisit={id:randomUUID(),at,pond,...visit};
+    const next:GardenVisit={id:randomUUID(),number:(g.visits.at(-1)?.number??g.visits.length)+1,at,pond,...visit};
     if(visit.move){
       const tide=drawTide();
       if(!["high","low","gentle"].includes(tide))return "unchanged" as const;

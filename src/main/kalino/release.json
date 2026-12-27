@@ -1,0 +1,11 @@
+{
+  "version": "0.2.1",
+  "url": "https://files.pythonhosted.org/packages/fa/df/2d2131cc5eb1271dd4b951254f213e6d0ad74f4a7eef0e62e6253ae84f28/kalino-0.2.1-py3-none-win_amd64.whl",
+  "sha256": "1412fbb7c04a237b765777ed455cdd59708875f3ed7dfdc3c13bc8d7ab91553e",
+  "assets": {
+    "kalino.exe": "e475e2be38afa8be76c11aad9f6b9c482ef5e4421247be09e8f1eb4a8aad18cb",
+    "kalino-agent.exe": "75839558460099ffbd78013887e6898a340769ae7500a6634da49bb0d8deb06f",
+    "onnxruntime.dll.xz": "ddf1a985d10b3626d4adf5fb117332749b27ed074a3254614d26f3b7558e926e",
+    "onnxruntime.dll.sha256": "5268862e09e51ff8266aae47c8eac5fe18d582f2c5f3d0e3fd22ed53d6d4cfe4"
+  }
+}

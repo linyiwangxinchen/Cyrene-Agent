@@ -154,7 +154,7 @@ export function AsrSettingsPanel() {
             { value: "minimax", label: t("settingsPage.asr.engineMinimax"), icon: <BrandIcon icon={siMinimax} size={20} label="MiniMax" /> },
             { value: "local", label: t("settingsPage.asr.engineLocal"), icon: <Headphones size={19} /> },
           ] as const).map((engine) => <button key={engine.value} type="button" aria-pressed={values.asrEngine === engine.value} className={`cy-asr-engine ${values.asrEngine === engine.value ? "is-active" : ""}`} onClick={() => update("asrEngine", engine.value)}>
-            <span className="cy-asr-engine__icon">{engine.icon}</span><span>{engine.label}</span>
+            <span className="cy-asr-engine__icon">{engine.icon}</span><span className="cy-engine-label">{engine.label.split(/[（(]/)[0]}<small>{engine.label.match(/[（(]([^）)]+)/)?.[1] ?? (engine.value==="off" ? "停用" : ["local","gsvi","gptsovits"].includes(engine.value) ? "本地服务" : "云端服务")}</small></span>
           </button>)}
         </div>
       </section>

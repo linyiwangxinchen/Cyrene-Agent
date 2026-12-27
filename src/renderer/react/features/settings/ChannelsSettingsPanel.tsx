@@ -405,6 +405,14 @@ export function ChannelsSettingsPanel() {
     {feedback && !dialog && <Alert className="cy-settings-alert" type="info" showIcon message={feedback} />}
     {loading ? <div className="cy-settings-loading"><Spin /></div> : <>
       <section className="cy-settings-section">
+        <div className="cy-settings-section__heading"><h2 data-settings-search-id="settingsPage.channels.providersTitle"><Smartphone size={18} />{t("settingsPage.channels.providersTitle")}</h2><p>{t("settingsPage.channels.providersDescription")}</p></div>
+        <div className="cy-channels-grid">{channelRows.map(({ id, status }) => <button key={id} type="button" className="cy-channels-provider" onClick={() => { setDialog(id); setFeedback(""); }}>
+          <ChannelProviderIcon id={id} label={channelName(t, id)} />
+          <span className="cy-channels-provider__copy"><strong>{channelName(t, id)}</strong><small>{t("settingsPage.channels.openSettings")}</small></span>
+          <Tag className={`cy-channels-status cy-channels-status--${status?.phase === "running" ? "running" : status?.phase === "error" ? "error" : "offline"}`}>{statusLabel(status)}</Tag>
+        <span aria-hidden>›</span></button>)}</div>
+      </section>
+      <section className="cy-settings-section">
         <div className="cy-settings-section__heading"><h2 data-settings-search-id="settingsPage.channels.contextTitle"><Link2 size={18} />{t("settingsPage.channels.contextTitle")}</h2><p>{t("settingsPage.channels.contextDescription")}</p></div>
         <Card className="cy-channels-context">
           <div className="cy-channels-context__form">
@@ -420,14 +428,6 @@ export function ChannelsSettingsPanel() {
         </Card>
       </section>
 
-      <section className="cy-settings-section">
-        <div className="cy-settings-section__heading"><h2 data-settings-search-id="settingsPage.channels.providersTitle"><Smartphone size={18} />{t("settingsPage.channels.providersTitle")}</h2><p>{t("settingsPage.channels.providersDescription")}</p></div>
-        <div className="cy-channels-grid">{channelRows.map(({ id, status }) => <button key={id} type="button" className="cy-channels-provider" onClick={() => { setDialog(id); setFeedback(""); }}>
-          <ChannelProviderIcon id={id} label={channelName(t, id)} />
-          <span className="cy-channels-provider__copy"><strong>{channelName(t, id)}</strong><small>{t("settingsPage.channels.openSettings")}</small></span>
-          <Tag className={`cy-channels-status cy-channels-status--${status?.phase === "running" ? "running" : status?.phase === "error" ? "error" : "offline"}`}>{statusLabel(status)}</Tag>
-        </button>)}</div>
-      </section>
 
       <section className="cy-settings-section">
         <div className="cy-settings-section__heading"><h2 data-settings-search-id="settingsPage.channels.globalTitle"><Activity size={18} />{t("settingsPage.channels.globalTitle")}</h2><p>{t("settingsPage.channels.globalDescription")}</p></div>

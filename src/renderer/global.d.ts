@@ -212,6 +212,8 @@ interface BrowserPanelApi {
 
 declare global {
   interface Window {
+    kalino?: import("../shared/kalino").KalinoApi;
+    ownerBackup?:import("../shared/owner-backup").OwnerBackupApi;
     memoryGovernance: import("../shared/memory-governance").MemoryGovernanceApi;
     companion: import("../shared/companion").CompanionApi;
     /** True only for the authenticated headless Web host. */

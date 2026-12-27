@@ -1,3 +1,4 @@
+import { searchKeys } from "./search-keys";
 import { Input, Modal } from "antd";
 import { MessageSquareText, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -52,8 +53,9 @@ export function SidebarSearchDialog({ open, sessions, activeSessionId, onClose, 
       onCancel={onClose}
       destroyOnHidden
     >
-      <div className="cy-sidebar-search-dialog">
+      <div className="cy-sidebar-search-dialog" onKeyDown={searchKeys}>
         <Input
+          suffix={<kbd aria-hidden="true">↑ ↓ ↵</kbd>}
           autoFocus
           allowClear
           prefix={<Search size={16} />}

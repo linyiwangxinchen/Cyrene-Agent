@@ -154,6 +154,7 @@ function webPrefetchHints(): Plugin {
 
 export default defineConfig({
   plugins: [react(), appVersionPlugin(), reactRendererCspPlugin(), tailwindcss(), precompressRenderer(), webPrefetchHints()],
+  define: { __CYRENE_WEB_ONLY__: JSON.stringify(process.env.CYRENE_WEB_ONLY === "1" || process.platform !== "win32" || process.arch !== "x64") },
   root: resolve(import.meta.dirname, "src/renderer"),
   base: "./",
   resolve: { alias: [
@@ -187,6 +188,9 @@ export default defineConfig({
             "chat-react": resolve(import.meta.dirname, "src/renderer/react/index.html"),
             music: resolve(import.meta.dirname, "src/renderer/music/index.html"),
             web: resolve(import.meta.dirname, "src/renderer/web/index.html"),
+            ...(process.env.CYRENE_WEB_ONLY === "1" || process.platform !== "win32" || process.arch !== "x64" ? {} : {
+              "kalino-overlay": resolve(import.meta.dirname, "src/renderer/kalino-overlay/index.html"),
+            }),
             toast: resolve(import.meta.dirname, "src/renderer/toast/index.html"),
             "learn-exam": resolve(import.meta.dirname, "src/renderer/learn-exam.html"),
           },

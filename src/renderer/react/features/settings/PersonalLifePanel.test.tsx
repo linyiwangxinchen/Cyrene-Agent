@@ -356,3 +356,24 @@ it("opens the private press separately, distinguishes a sunk draft from the prin
   await click(byName("三日小刊"));
   expect(change).toHaveBeenCalledWith({revision:12,type:"configure",patch:{littlePress:false}});
 });
+
+it("keeps the closed desk content-free after another window closes a pending read",async()=>{
+  view.snapshot={revision:12,period:"晚间",season:"冬季",sketch:{marks:12},garden:{flowers:1,remaining:2},press:{remaining:1}};
+  await show();
+  expect(panel.textContent).toContain("12/32");
+  expect(panel.textContent).not.toContain(work.title);
+  const toggle=byName("合上手记");
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  let finish!:(v:LifeDeskView)=>void;
+  get.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}));
+  await click(toggle);
+  await act(async()=>{window.dispatchEvent(new StorageEvent("storage",{key:"cyrene.closeNotebook",newValue:"1"}))});
+  await act(async()=>finish({...view,works:[work],readings:[]}));
+  expect(panel.textContent).not.toContain(work.title);
+  expect(panel.querySelector(".cy-life__garden")).toBeNull();
+  await click(toggle);
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  await click(toggle);
+  expect(panel.textContent).not.toContain("改过的版本");
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+});

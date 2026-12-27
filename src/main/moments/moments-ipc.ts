@@ -69,6 +69,12 @@ export async function registerMomentsIpc(ipcOption?: IpcScope, startAfter?: Prom
     return ["cyrene", ...characters];
   });
 
+  handle(IPC.MOMENTS_BOOKMARKS, () => momentsStore.bookmarks());
+  handle(IPC.MOMENTS_SET_BOOKMARK, async (_event, id:string, saved:boolean) => {
+    const ok = await momentsStore.setBookmark(id, saved);
+    if (ok) broadcastChanged();
+    return ok;
+  });
   handle(IPC.MOMENTS_LIST, (_event, options?: { limit?: number; before?: number }) =>
     momentsService.listFeed(options));
 

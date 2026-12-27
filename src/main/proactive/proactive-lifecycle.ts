@@ -1,3 +1,4 @@
+import { localWeatherObservation } from "../orchestrator/tools/builtin-tools/weather-tool";
 import { imageGenerationReady } from "../../shared/image-generation";
 import { canAskAboutRecentWellbeing, relationshipOpportunities, standaloneCareOpportunity, standaloneCareWindowDate, STANDALONE_CARE_SCENE, userCareOpportunity, REQUESTS_SPACE } from "./relationship-opportunities";
 import { followupIdFromScene, followupOpportunities } from "./followup-opportunities";
@@ -192,7 +193,7 @@ export function createProactiveLifecycle(options: ProactiveLifecycleOptions): Pr
         const idle=powerMonitor.getSystemIdleTime?.();
         const idleMs=Math.max(0,Math.min(now-lastDeskInterruption,Number.isFinite(idle)?1000*idle:Infinity));
         const presence=lifeStore.peekState(now,lifeDateKey(now));
-        return {now,timeZone,...owner.lifePresence(),memory:isPersonalMemoryEnabled() && normalizeMemoryMode(settings.memoryMode)!=="off",
+        return {now,timeZone,weather:localWeatherObservation(),...owner.lifePresence(),memory:isPersonalMemoryEnabled() && normalizeMemoryMode(settings.memoryMode)!=="off",
           idleMs,locked:proactiveScreenLocked || powerMonitor.getSystemIdleState?.(300)==="locked",
           battery:powerMonitor.isOnBatteryPower?.()===true,
           busy:normalConversationBusyCount>0 || !!proactiveChatService?.isGenerating?.(),

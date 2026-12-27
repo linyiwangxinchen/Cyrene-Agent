@@ -1,0 +1,70 @@
+.cy-side-desk {
+  margin: 6px 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--rb-surface-soft);
+  font: var(--rb-text-caption);
+  border: 1px solid var(--rb-border-subtle);
+  color: var(--rb-text-secondary);
+}
+.cy-side-desk summary {
+  cursor: pointer;
+}
+.cy-desk-counts,
+.cy-desk-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.cy-desk-strip {
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--rb-sheen);
+  border: 1px solid var(--rb-border-subtle);
+  justify-content: space-between;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.cy-desk-counts {
+  flex: 1 1 230px;
+  margin-block: 6px;
+}
+.cy-desk-counts span,
+.cy-desk-counts b {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: var(--rb-text-caption);
+  border-radius: 12px;
+  color: var(--rb-text-primary);
+}
+.cy-desk-counts b {
+  background: var(--rb-surface-active);
+  padding: 5px 8px;
+}
+.cy-desk-counts svg {
+  color: var(--rb-accent);
+}
+.cy-desk-strip > label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.cy-desk-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.cy-life .cy-desk-strip {
+  backdrop-filter: blur(20px);
+  box-shadow:
+    inset 0 1px var(--rb-sheen),
+    var(--rb-shadow-card);
+  background: color-mix(in srgb, var(--rb-surface-elevated) 94%, transparent);
+}

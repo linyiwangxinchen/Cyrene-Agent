@@ -1,3 +1,4 @@
+import { Star } from "lucide-react";
 import { CommentOutlined, DeleteOutlined, HeartFilled, HeartOutlined } from "@ant-design/icons";
 import { useMemo, useState, type ReactNode } from "react";
 import {
@@ -60,6 +61,8 @@ function renderPostText(
 }
 
 interface MomentPostCardProps {
+  saved?:boolean;
+  onBookmark?:(saved:boolean)=>void;
   item: MomentFeedItem;
   userAvatarUrl: string | null;
   userDisplayName: string;
@@ -74,7 +77,7 @@ export function MomentPostCard({
   item,
   userAvatarUrl,
   userDisplayName,
-  onToggleLike,
+  onToggleLike, saved, onBookmark,
   onDelete,
   onComment,
 }: MomentPostCardProps) {
@@ -187,6 +190,9 @@ export function MomentPostCard({
             {t("moments.delete")}
           </button>
           <div className="moment-card__actions">
+              {onBookmark && <button type="button" className="moment-card__action" aria-pressed={!!saved}
+                title={t(saved?"moments.filter.unsave":"moments.filter.saved")} onClick={()=>onBookmark(!saved)}>
+                <Star size={16} fill={saved?"currentColor":"none"}/></button>}
             <button
               type="button"
               className={`moment-card__action${likedByUser ? " is-active" : ""}`}

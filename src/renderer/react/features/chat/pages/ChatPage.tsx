@@ -1,4 +1,6 @@
 import { WorkspacePreviewContext, type WorkspacePreview } from "../components/WorkspacePreview";
+import { desktopApi, DesktopEntry } from "../../settings/desktop-control";
+import { MonitorPlay } from "lucide-react";
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Activity, Globe, MessageSquareText } from "lucide-react";
 import { useTranslation } from "../../../i18n";
@@ -183,7 +185,7 @@ interface SubmittingDraft {
 }
 
 export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspaceVisible = true }: {
-  onOpenSettings?: () => void; scheduledTasksNavigation?: number; workspaceVisible?: boolean;
+  onOpenSettings?: (section?: "desktopControl") => void; scheduledTasksNavigation?: number; workspaceVisible?: boolean;
 } = {}) {
   const { t } = useTranslation();
   // 统一反馈入口：错误轻提示 / 需阅读的错误弹窗 / 危险确认
@@ -483,6 +485,11 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
     setActiveTabId((id) => id === "preview" ? null : id);
   }, [scopeKey]);
   const draft = drafts[scopeKey] ?? "";
+  const [desktopScope,setDesktopScope]=useState<string>();
+  const directDesktop=Boolean(desktopApi() && desktopScope===scopeKey);
+  const sendingDesktop=useRef(false);
+  useEffect(()=>{setDesktopScope(undefined);},[scopeKey]);
+  const openDesktopSettings=useCallback(()=>onOpenSettings?.("desktopControl"),[onOpenSettings]);
   const resumeDraft=useCallback((text:string)=>{
     setDrafts(current=>current[scopeKey]?.trim()?current:{...current,[scopeKey]:text});
   },[scopeKey]);
@@ -1652,6 +1659,39 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
     setSubmittingDrafts([...submissions.current.values()]);
   }
 
+  async function submitDesktop(content:string){
+    const api=desktopApi();
+    if(!api || sendingDesktop.current || !content.trim())return;
+    if(attachments.length||conversationReference||companionReply||content.length>2000){
+      feedback.notice({tone:"info",message:"桌面指令只接收 2000 字以内的纯文字，请移除附件和引用"});return;
+    }
+    sendingDesktop.current=true;
+    try{
+      const check=await api.run({op:"detect"});
+      if(!check.state.runtime.compatible||!check.state.runtime.bridge){openDesktopSettings();return;}
+      const session=activeSessionId||await ensureSession(mode);
+      setDesktopScope(undefined);
+      setDrafts(d=>d[scopeKey]===content?{...d,[scopeKey]:""}:d);
+      const messageId=crypto.randomUUID();
+      appendMessages(session,[{id:messageId,role:"assistant",content:"桌面操控 · 正在处理 "+content.slice(0,100)}]);
+      const unsub=api.subscribe(s=>{
+        if(["starting","acting","waiting_approval"].includes(s.phase))updateMessage(session,messageId,{
+          content:"桌面操控 · "+(s.phase==="waiting_approval"?"等待确认":s.message||"正在处理")});
+      });
+      try{
+        const reply=await api.run({op:"task",session,task:content});
+        updateMessage(session,messageId,{content:reply.result||reply.error||"桌面操控已停止"});
+      }catch{updateMessage(session,messageId,{content:"桌面操控连接已中断，请核对本机记录"});}
+      finally{unsub();}
+    }catch{feedback.notice({tone:"error",message:"暂时无法使用桌面操控"});}
+    finally{sendingDesktop.current=false;}
+  }
+
+  // Route only this composer's explicit text submission. Never forward a
+  // desktop instruction into a normal model queue if the run becomes busy.
+  const desktopSubmit = (typeof __CYRENE_WEB_ONLY__ === "undefined" || !__CYRENE_WEB_ONLY__) && directDesktop
+    ? submitDesktop : undefined;
+
   async function sendMessage(content: string, steerRunId?: string) {
     const parsedMessage = parseComposerMessage(mode, content);
     if (!parsedMessage.rawContent) return;
@@ -2240,6 +2280,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
         onMaximize={navMaximize}
         onCloseWindow={navCloseWindow}
         onOpenSettings={navOpenSettings}
+        desktopEntry={(typeof __CYRENE_WEB_ONLY__ === "undefined" || !__CYRENE_WEB_ONLY__) && desktopApi()&&DesktopEntry?<Suspense fallback={null}><DesktopEntry settings={openDesktopSettings}/></Suspense>:undefined}
       />
       {/* 右栏可拖宽布局：聊天区 Panel 常驻（保证内容不重挂载），右侧面板按需挂载 */}
       <Group
@@ -2396,6 +2437,10 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
           )}
           <ComposerSlot
             composer={<ChatComposer
+            desktopActive={directDesktop}
+            desktopToggle={(typeof __CYRENE_WEB_ONLY__ === "undefined" || !__CYRENE_WEB_ONLY__) && desktopApi()&&<button type="button" aria-pressed={directDesktop} aria-label="桌面操控" title="桌面操控 · 仅下一条文字指令，屏幕内容会发给所选模型"
+              className={"cy-composer__icon-button cy-desktop-toggle"+(directDesktop?" is-active":"")} disabled={isCurrentScopeRunning||Boolean(waitingHead||showLocalWait)}
+              onClick={()=>setDesktopScope(directDesktop?undefined:scopeKey)}><MonitorPlay size={17}/>{directDesktop&&"桌面操控"}</button>}
               restoringSession={!bootstrapCompleted}
             value={draft}
             mode={mode}
@@ -2436,10 +2481,10 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
               </div>
             )}
             onChange={(value) => setDrafts((current) => ({ ...current, [scopeKey]: value }))}
-            onSubmit={(value) => void sendMessage(value)}
+            onSubmit={desktopSubmit ?? ((value) => void sendMessage(value))}
             onCancel={() => void cancelCurrentRun()}
-            onQueueMessage={(value) => void queueCurrentDraft(value)}
-            onSteerMessage={steerRunId ? (value) => void sendMessage(value, steerRunId) : undefined}
+            onQueueMessage={desktopSubmit ?? ((value) => void queueCurrentDraft(value))}
+            onSteerMessage={!desktopSubmit && steerRunId ? (value) => void sendMessage(value, steerRunId) : undefined}
             onRemoveQueuedMessage={(id) => activeSessionId && void queueFlow.removeMessage(mode, activeSessionId, id)}
             onEditQueuedMessage={(id, content) => activeSessionId
               ? editQueuedMessage(activeSessionId, mode, id, content)

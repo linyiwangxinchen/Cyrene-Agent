@@ -117,6 +117,7 @@ export function ScheduledTasksPanel({
   onOpenSession: (sessionId: string) => void;
 }) {
   const { t } = useTranslation();
+  const [now,setNow]=useState(Date.now);
   const [tasks, setTasks] = useState<ScheduledTask[]>([]);
   const [tools, setTools] = useState<SchedulerToolInfo[]>([]);
   const [loading, setLoading] = useState(true);
@@ -146,6 +147,16 @@ export function ScheduledTasksPanel({
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => window.cyreneScheduler?.onChanged?.(() => void refresh()), [refresh]);
 
+  useEffect(()=>{
+    const next = Math.min(...tasks.filter(task=>task.enabled && task.nextFireAt)
+      .map(task=>Date.parse(task.nextFireAt!)).filter(value=>value>Date.now()));
+    if(!Number.isFinite(next))return;
+    const ticker=setInterval(()=>setNow(Date.now()),30_000);
+    const alarm=setTimeout(()=>{setNow(Date.now()); void refresh()},Math.min(next-Date.now()+300,2_147_483_647));
+    return ()=>{clearInterval(ticker);clearTimeout(alarm)};
+  },[refresh,tasks]);
+  const minutesLeft=(at:string)=>new Intl.RelativeTimeFormat(document.documentElement.lang || "zh-CN",
+    {style:"short"}).format(Math.ceil((Date.parse(at)-now)/60000),"minute");
   const sortedTasks = useMemo(() => [...tasks].sort((a, b) => {
     if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
     return (a.nextFireAt ?? "￿").localeCompare(b.nextFireAt ?? "￿");
@@ -338,7 +349,9 @@ export function ScheduledTasksPanel({
                     </span>
                   </div>
                   {(task.maxRuns !== undefined || task.endAt) && <div className="cy-scheduled-next">{task.maxRuns !== undefined ? t("scheduler.runProgress", { count: task.runCount ?? 0, max: task.maxRuns }) : t("scheduler.endsAt", { date: formatDate(task.endAt) })}</div>}
-                  <div className="cy-scheduled-next">{t("scheduler.nextRun")}: {formatDate(task.nextFireAt ?? undefined)}</div>
+                  <div className="cy-scheduled-next">{t("scheduler.nextRun")}: {formatDate(task.nextFireAt ?? undefined)}
+                    {task.enabled && task.nextFireAt && Date.parse(task.nextFireAt)>now &&
+                      <time dateTime={task.nextFireAt}>{minutesLeft(task.nextFireAt)}</time>}</div>
                 </div>
                 <div className="cy-scheduled-card-actions">
                   <Switch checked={task.enabled} disabled={isFinished(task) || busyId === task.id || (!task.ownerPluginId && !task.workspaceBinding)} onChange={(checked) => void runAction(task, "toggle", checked)} aria-label={task.enabled ? t("scheduler.pause") : t("scheduler.enable")} />

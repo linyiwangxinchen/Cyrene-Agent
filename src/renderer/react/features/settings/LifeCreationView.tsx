@@ -7,18 +7,43 @@ import { scheduleScore } from "./life-score-audio";
 import { sketchChanges, sketchImage, type LifeSketch } from "../../../../shared/life-sketch";
 
 function Score({ score }: { score:WrittenScore | Extract<LifeCreation,{type:"score"}> }) {
+  const figure=useRef<HTMLElement>(null);
   const player=useRef<AudioContext | undefined>(undefined);
   const [playing,setPlaying]=useState<number>();
   const [unavailable,setUnavailable]=useState(false);
+  const [paused,pause]=useState(false);
+  const [elapsed,progress]=useState(0);
+  useEffect(()=>{
+    if(playing===undefined)return;
+    const id=setInterval(()=>progress(player.current?.currentTime??0),200);
+    return ()=>clearInterval(id);
+  },[playing]);
+  const bar=playing!==undefined&&<div className="cy-life__bar">
+    <small>♩ = {score.bpm}</small><progress aria-label="试听进度" max={60*score.beats/score.bpm} value={elapsed}/>
+    <Button size="small" onClick={async()=>{
+      const audio=player.current;if(!audio)return;
+      try{if(paused)await audio.resume();else await audio.suspend();if(player.current===audio)pause(!paused)}
+      catch{close();setPlaying(undefined);setUnavailable(true)}
+    }}>{paused?"继续试听":"暂停"}</Button></div>;
   function close(){
     const audio=player.current;
     player.current=undefined;
     if(audio && audio.state!=="closed")void audio.close().catch(()=>{});
   }
-  useEffect(()=>()=>close(),[]);
+  useEffect(()=>{
+    const owner=figure.current;
+    const conceal=(event:Event)=>{
+      if(document.hidden || event.target instanceof HTMLDetailsElement && !event.target.open && owner && event.target.contains(owner)){
+        close();setPlaying(undefined);progress(0);pause(false);
+      }
+    };
+    document.addEventListener("toggle",conceal,true);
+    document.addEventListener("visibilitychange",conceal);
+    return ()=>{document.removeEventListener("toggle",conceal,true);document.removeEventListener("visibilitychange",conceal);close()};
+  },[]);
   async function toggle(index:number){
     const stop=!!player.current && playing===index;
-    close();setPlaying(undefined);
+    close();setPlaying(undefined);pause(false);progress(0);
     if(stop)return;
     let audio:AudioContext|undefined;
     try {
@@ -36,15 +61,16 @@ function Score({ score }: { score:WrittenScore | Extract<LifeCreation,{type:"sco
   }
   const play=(label:string,index=-1)=><Button key={index} size="small" disabled={unavailable}
     onClick={()=>void toggle(index)}>{unavailable?"设备不能播放":playing===index?"停止播放":label}</Button>;
-  if("parts" in score)return <figure className="cy-life__score">
+  if("parts" in score)return <figure ref={figure} className="cy-life__score">
     <figcaption>按文字稿的 {score.parts.length} 行数字谱试听</figcaption>
     <div className="cy-life__parts">{play("一起听")}{score.parts.map((p,i)=>play("只听"+p.name,i))}</div>
+    {bar}
     {partSummary(score).map(line=><small key={line}>{line}</small>)}
   </figure>;
-  return <figure className="cy-life__score">
+  return <figure ref={figure} className="cy-life__score">
     <div className="cy-life__notes" aria-label="数字谱">{score.melody.match(/.{1,8}/g)?.join(" ")}</div>
     <figcaption>{score.bpm} 拍 / 分钟 · {score.beats} 拍 · 0 表示休止 · 末尾休止 {scoreFacts(score.melody).末尾连续休止拍数} 拍</figcaption>
-    {play("播放这版")}
+    {play("播放这版")}{bar}
   </figure>;
 }
 
@@ -77,9 +103,9 @@ export function LifeCreationView({creation}:{creation:LifeCreation}) {
             {({box:"矩形",oval:"椭圆",line:"线段"})[k]}　({x},{y}) 到 ({u},{v})　{color}　
             {facts.逐笔涂过格数[i]} 格中有 {facts.逐笔未被后笔覆盖的格数[i]} 格未被后笔覆盖
           </li>)}</ol>
-        </details>
         <div className="cy-life__swatches">{Object.entries(facts.最后各色格数).map(([color,count])=>
           <span key={color}><i style={{backgroundColor:color}}/>{color} · {count} 格</span>)}</div>
+        </details>
       </figcaption>
     </figure>;
   }

@@ -180,6 +180,7 @@ export interface MemoryPanelPayload {
     id: string;
     content: string;
     triggerText: string;
+    recall?:{visibility:"normal"|"faded";cues:string[];tone?:string};
     status: "active" | "aging" | "archived" | "superseded" | "merged";
     syncStatus?: "pending_sync" | "synced" | "sync_failed";
     weight: number;

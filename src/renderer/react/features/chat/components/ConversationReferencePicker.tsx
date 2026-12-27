@@ -1,3 +1,4 @@
+import { searchKeys } from "./search-keys";
 import { Input, Modal } from "antd";
 import { MessageSquareText, Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -94,11 +95,12 @@ export function ConversationReferencePicker({ conversationId, disabled, selected
         <MessageSquareText size={16} aria-hidden="true" />
         <span>{label}</span>
       </button>
-      <Modal open={open} title={label} centered width={500} footer={null} destroyOnHidden onCancel={close}>
-        <div className="cy-sidebar-search-dialog">
+      <Modal className="cy-sidebar-search-dialog-modal" open={open} title={label} centered width={500} footer={null} destroyOnHidden onCancel={close}>
+        <div className="cy-sidebar-search-dialog" onKeyDown={searchKeys}>
           <div className="cy-sidebar-search-dialog__heading">{t("composer.conversationReference.hint")}</div>
           <Input
-            autoFocus
+            suffix={<kbd aria-hidden="true">↑ ↓ ↵</kbd>}
+          autoFocus
             allowClear
             prefix={<Search size={16} aria-hidden="true" />}
             aria-label={searchLabel}

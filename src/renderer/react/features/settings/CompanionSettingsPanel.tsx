@@ -1,3 +1,4 @@
+import { useCyreneAvatar } from "../../hooks/useCyreneAvatar";
 import { useEffect, useState } from "react";
 import { Alert, Button, ConfigProvider, Input, Modal, Select, Slider, Spin, Switch, Tabs, Tag } from "antd";
 import type { CompanionCommand, CompanionFollowup, RepairCase, CompanionCommitment, CompanionLearnedPreference, CompanionTaskLesson } from "../../../../shared/companion";
@@ -70,6 +71,7 @@ type Tool = { id: string; name: string; risk?: string; effectKind?: string };
 const lines = (text: string) => text.split("\n").map(line => line.trim()).filter(Boolean);
 
 export function CompanionSettingsPanel({ searchTarget }: { searchTarget?: { id: string } } = {}) {
+  const avatar = useCyreneAvatar();
   const { t } = useTranslation();
   const [isNarrowScreen, setIsNarrowScreen] = useState(false);
   const requestedTab = searchTarget?.id === "settingsFind.followups" ? "followups"
@@ -148,7 +150,13 @@ export function CompanionSettingsPanel({ searchTarget }: { searchTarget?: { id: 
     {conflictGroups.length > 0 && <Alert type="warning" showIcon title={`其他窗口也修改了${conflictGroups.join("、")}，你的草稿已保留。`}
       action={<div className="cy-companion__actions"><Button onClick={() => resolveConflicts(false)}>采用其他窗口的修改</Button><Button onClick={() => resolveConflicts(true)}>保留我的修改</Button></div>} />}
     {!snapshot || !draft || !permissions ? (!error && <Spin />) : <>
-      <div className="cy-companion__status"><Tag>{stages[snapshot.relationship.stage]}</Tag><Tag>模拟情绪 · {snapshot.affect.renderedFeeling}</Tag>{snapshot.bondProgress && <Tag color="pink">羁绊 · {bondChapters[snapshot.bondProgress.chapter]} · {snapshot.bondProgress.score}</Tag>}{snapshot.relationship.paused && <Tag>关系模拟已暂停</Tag>}<Button size="small" disabled={busy} onClick={() => void reload()}>刷新状态</Button></div>
+      <header className="cy-companion__status cy-life-hero">
+        <img src={avatar} alt="" /><div><h2>昔涟 · Cyrene</h2>
+          <Tag>{stages[snapshot.relationship.stage]}</Tag><Tag>模拟情绪 · {snapshot.affect.renderedFeeling}</Tag>{snapshot.relationship.paused && <Tag>关系模拟已暂停</Tag>}</div>
+        {snapshot.bondProgress && <div className="cy-life-bond"><strong>羁绊 · {bondChapters[snapshot.bondProgress.chapter]}</strong>
+          <span>{snapshot.bondProgress.score} / 600</span><progress aria-label="羁绊" value={Math.min(snapshot.bondProgress.score,600)} max={600}/></div>}
+        <Button size="small" disabled={busy} onClick={() => void reload()}>刷新状态</Button>
+      </header>
       <Tabs activeKey={activeTab} onChange={setActiveTab} renderTabBar={isNarrowScreen ? () => <label className="cy-companion__mobile-tabs">设置分组<Select aria-label="昔涟设置分组" value={activeTab} onChange={setActiveTab} options={[
         { value: "relationship", label: "相处与形象" }, { value: "followups", label: "具体跟进" },
         { value: "permissions", label: "能力与权限" }, { value: "history", label: "记录与修复" },

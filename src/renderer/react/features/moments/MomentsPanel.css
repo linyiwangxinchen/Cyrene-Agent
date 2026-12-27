@@ -739,3 +739,17 @@
   animation: moment-card-flash 1.6s ease-out;
   border-radius: 10px;
 }
+
+.moments-compose-card{position:relative;min-width:0}
+.moments-compose-card .moments-composer,.moments-panel .moment-card{background:linear-gradient(120deg,color-mix(in srgb,var(--rb-accent) 4%,transparent),transparent 65%),var(--rb-surface-elevated);
+  border:1px solid var(--rb-border-default);border-radius:16px;
+  box-shadow:inset 0 1px var(--rb-sheen), var(--rb-shadow-card);}
+.moments-compose-card .moments-composer__title,.moments-compose-card .moments-composer__text{padding-inline-start:44px}
+.moments-owner-avatar{position:absolute;z-index:1;pointer-events:none;top:14px;left:14px;display:grid;place-items:center;overflow:hidden;border-radius:50%;width:34px;height:34px;background:var(--rb-surface-soft);box-shadow:var(--rb-shadow-card);color:var(--rb-rose-ink)}
+.moments-owner-avatar img{width:100%;height:100%;object-fit:cover}
+.moments-filter{display:flex;gap:3px;margin:8px 0 12px;align-self:flex-start;width:fit-content;max-width:100%;background:var(--rb-surface-soft);border-radius:13px;padding:4px}
+.moments-filter button{font-size:14px;cursor:pointer;border-radius:10px;background:transparent;border:0;padding:6px 13px;font:inherit;color:var(--rb-text-secondary)}
+.moments-filter button[aria-pressed=true]{background:var(--rb-accent);color:var(--rb-text-on-accent);box-shadow:var(--rb-shadow-pink)}
+.moment-card__action[aria-pressed=true]{color:var(--rb-warning)}
+.moment-card__actions,.moment-card__footer{flex-wrap:wrap}
+@media(max-width:540px){.moments-filter button{padding-inline:8px;min-height:36px}.moments-owner-avatar{left:9px;top:10px}}

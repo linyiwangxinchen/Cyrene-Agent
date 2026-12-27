@@ -17,13 +17,13 @@ function distinctDays(rows:GardenVisit[]){
 
 /** No observations of her words, chat reactions, or choices influenced by the
  * resulting feeling are recycled here. Only new, host-resolved turns count. */
-export function reviewWindow(garden:TideGarden,at:number){
+export function reviewWindow(garden:TideGarden,at:number,compact=false){
   const last=garden.outlooks.at(-1);
   const since=Math.max(last?.at??-1,garden.passedAt??-1);
   if(since>=0 && at-since<7*day)return;
   const observations=garden.visits.filter(r=>r.move && r.result && r.at>since &&
     at-r.at>=day && at-r.at<=90*day).slice(-8);
-  if(!distinctDays(observations) || observations.at(-1)!.at-observations[0].at<6*day)return;
+  if(!distinctDays(observations) || observations.at(-1)!.at-observations[0].at<(compact?3:6)*day)return;
   return observations;
 }
 
@@ -77,6 +77,6 @@ export function innerWeather(garden:TideGarden|undefined,at:number,chat=false){
   if(!garden || !last || last.change==="release" || !last.feeling || chat && !last.forChat ||
      last.at>at || at-last.at>90*day || last.from.length<3 || last.from.length>8)return;
   const rows=garden.visits.filter(v=>last.from.includes(v.id) && v.at<=last.at-day && v.move && !!v.result);
-  if(rows.length!==last.from.length || !distinctDays(rows) || rows.at(-1)!.at-rows[0].at<6*day)return;
+  if(rows.length!==last.from.length || !distinctDays(rows) || rows.at(-1)!.at-rows[0].at<(last.compact?3:6)*day)return;
   return feelingOf(last.feeling,[last.reading,last.exception??"",...rows.flatMap(v=>[v.aim,v.intention,v.response?.line??""])]);
 }

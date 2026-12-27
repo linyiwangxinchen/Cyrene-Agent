@@ -1038,3 +1038,9 @@ body {
     height: 180px;
   }
 }
+
+.mp .cover-disc{box-shadow:var(--rb-shadow-elevated),0 0 34px color-mix(in srgb,var(--rb-accent) 14%,transparent)}
+.mp .slider-fill{background:linear-gradient(90deg,var(--rb-pink-300),var(--rb-accent))}
+.mp .slider-thumb{box-shadow:var(--rb-shadow-pink);background:var(--rb-slider-thumb)}
+.mp .playlist-chip:focus-visible{outline:2px solid var(--rb-border-focus);outline-offset:2px}
+@media(prefers-reduced-motion:reduce){.mp .cover-disc,.mp .cover-disc *,.mp .slider-thumb{animation:none!important;transition:none!important;transform:none!important}}

@@ -4,8 +4,8 @@ import {
 
 const day=86_400_000;
 type Observation={issue:PressIssue; value:boolean};
-function estimate(samples:Observation[]):PressEstimate|undefined {
-  if(samples.length<2 || samples.at(-1)!.issue.review!.at-samples[0].issue.review!.at<14*day) return;
+function estimate(samples:Observation[],compact:boolean):PressEstimate|undefined {
+  if(samples.length<2 || samples.at(-1)!.issue.review!.at-samples[0].issue.review!.at<(compact?7:14)*day) return;
   const hits=samples.filter(s=>s.value).length;
   // A uniform prior keeps a run of two successes from becoming a promise.
   return {percent:Math.round(100*(hits+1)/(samples.length+2)),hits,sources:samples.map(s=>s.issue.number)};
@@ -22,7 +22,7 @@ function reconsidered(i:PressIssue, action:"continue"|"switch", remaining:number
 
 /** No printing rule, choice prompt, plot, desired future or other forecast is an
  * observation. The only feedback is what was printed and what she would redo. */
-export function expectations(book:PressBook, at:number, remaining:number):PressExpectations|undefined {
+export function expectations(book:PressBook, at:number, remaining:number,compact=false):PressExpectations|undefined {
   const eligible=book.issues.filter(i=>i.visits.length===3 && i.edition && i.review?.thought &&
     i.review.verdict!=="pass" && i.review.at<=at-day && i.review.at>=i.visits[2].at+2*day);
   const last=eligible.at(-1)?.review?.at;
@@ -32,7 +32,7 @@ export function expectations(book:PressBook, at:number, remaining:number):PressE
   const from=(observe:(issue:PressIssue)=>boolean|undefined)=>estimate(rows.flatMap(issue=>{
     const value=observe(issue);
     return value===undefined?[]:[{issue,value}];
-  }));
+  }),compact);
   const together=from(i=>pageOutcomes(i).together);
   const separate=from(i=>pageOutcomes(i).separate);
   const missNew=from(i=>reconsidered(i,"continue",remaining));

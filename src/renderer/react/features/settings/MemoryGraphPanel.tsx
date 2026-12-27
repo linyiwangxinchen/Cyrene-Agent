@@ -8,19 +8,16 @@ import type {
 import "./memory-graph.css";
 
 const colors = {
-  记忆: "#8266b3",
-  实体: "#148777",
-  主题: "#917743",
-  出处: "#4685ac",
-  表达: "#b56385",
-  会话: "#477392",
+  记忆:"var(--rb-accent)",实体:"var(--rb-success)",主题:"var(--rb-warning)",
+  出处:"var(--rb-info)",表达:"var(--rb-accent)",会话:"var(--rb-info)",
 };
 const empty: MemoryGraph = { nodes: [], edges: [] };
 const cap = 240;
 
 export default function MemoryGraphPanel({
-  onWiki,
+  onWiki,scope,
 }: {
+  scope?:ReadonlySet<string>;
   onWiki: (id: string) => void;
 }) {
   const [graph, setGraph] = useState(empty),
@@ -29,6 +26,7 @@ export default function MemoryGraphPanel({
     [loading, setLoading] = useState(true);
   const [query, setQuery] = useState(""),
     [kind, setKind] = useState("全部"),
+    [category,setCategory]=useState("全部"),
     [selected, select] = useState("");
   const [timeline, setTimeline] = useState(false),
     [limit, setLimit] = useState(40);
@@ -70,7 +68,9 @@ export default function MemoryGraphPanel({
     return graph.nodes
       .filter(
         (n) =>
+          (scope===undefined || scope.has(n.id)) &&
           (kind === "全部" || kind === n.kind) &&
+          (category==="全部" || category===n.category) &&
           (!q || (n.label + " " + (n.detail ?? "")).toLowerCase().includes(q)),
       )
       .sort((a, b) =>
@@ -78,7 +78,7 @@ export default function MemoryGraphPanel({
           ? (b.at ?? 0) - (a.at ?? 0) || a.id.localeCompare(b.id)
           : a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id),
       );
-  }, [graph, query, kind, timeline]);
+  }, [graph, query, kind, category, timeline,scope]);
   const current = byId.get(selected);
   const neighbors = useMemo(
     () =>
@@ -115,7 +115,7 @@ export default function MemoryGraphPanel({
         const scale = (view.zoom * 1.95) / (2.7 - pz);
         return {
           node,
-          x: 300 + 150 * x * scale,
+          x: set.length===1?300:300 + 150 * x * scale,
           y: 170 + 134 * py * scale,
           z: pz,
           size: 4 + scale * 2.5,
@@ -137,7 +137,7 @@ export default function MemoryGraphPanel({
     <Card>
       <section className="cy-memory-graph" aria-label="记忆图谱">
         <header>
-          <h3>记忆图谱</h3>
+        <h3>记忆图谱 · {rows.length} 个节点</h3>
           <Button onClick={() => refresh((n) => n + 1)}>刷新</Button>
         </header>
         <div className="cy-memory-graph-controls">
@@ -168,6 +168,8 @@ export default function MemoryGraphPanel({
             {timeline ? "球形图" : "时间轴"}
           </Button>
         </div>
+      <div className="cy-graph-tabs">{["全部","人物","偏好","事件","项目"].map(v=>
+        <button type="button" key={v} aria-pressed={v===category} onClick={()=>{setCategory(v);select("");setLimit(40)}}>{v}</button>)}</div>
         {error && <Alert type="error" message={error} />}
         {loading ? (
           <Spin />
@@ -211,20 +213,18 @@ export default function MemoryGraphPanel({
                     const active =
                       edge.from === selected || edge.to === selected;
                     return (
-                      <line
-                        key={JSON.stringify(edge)}
-                        x1={a.x}
-                        y1={a.y}
-                        x2={b.x}
-                        y2={b.y}
-                        stroke="currentColor"
-                        opacity={active ? 0.75 : 0.12}
-                        strokeDasharray={edge.weak ? "3 4" : undefined}
-                      />
+                  <path key={JSON.stringify(edge)} fill="none" stroke={active?"var(--rb-accent)":"currentColor"}
+                    d={"M"+a.x+" "+a.y+" Q"+((a.x+b.x)/2+9)+" "+((a.y+b.y)/2-12)+" "+b.x+" "+b.y}
+                    strokeWidth={active?2:1} opacity={active?0.92:selected?0.07:0.24} strokeDasharray={edge.weak?"3 4":undefined}>
+                    <title>{edge.label}</title>
+                  </path>
                     );
                   })}
                   {points.map((p) => (
-                    <g key={p.node.id} onClick={() => change(p.node.id)}>
+                <g key={p.node.id} role="button" tabIndex={0} aria-label={p.node.label} aria-pressed={selected===p.node.id}
+                      onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();change(p.node.id)}}}
+                      onClick={()=>change(p.node.id)}
+                  opacity={!selected || p.node.id===selected || neighbors.some(n=>n.node.id===p.node.id)?1:0.24}>
                       <title>{p.node.label}</title>
                       <circle
                         cx={p.x}
@@ -237,7 +237,7 @@ export default function MemoryGraphPanel({
                         }
                       />
                       {(p.node.id === selected || points.length < 10) && (
-                        <text x={p.x + 9} y={p.y + 4}>
+                        <text x={p.x>430?p.x-10:p.x+10} textAnchor={p.x>430?"end":"start"} y={p.y + 4}>
                           {p.node.label.slice(0, 18)}
                         </text>
                       )}
@@ -248,9 +248,11 @@ export default function MemoryGraphPanel({
                   <Button aria-label="缩小" onClick={() => zoom(-0.2)}>
                     −
                   </Button>
+            <small>{Math.round(view.zoom*100)}%</small>
                   <Button aria-label="放大" onClick={() => zoom(0.2)}>
                     ＋
                   </Button>
+            <Button onClick={()=>{select("");setView({yaw:0,pitch:0,zoom:1})}}>重置</Button>
                   <small>
                     {points.length} 个可见节点 · 共 {graph.nodes.length} 个
                   </small>
@@ -283,6 +285,7 @@ export default function MemoryGraphPanel({
         )}
         {current && (
           <aside>
+          <Button size="small" onClick={()=>select("")}>收起详情</Button>
             <h4>{current.label}</h4>
             {current.detail && <p>{current.detail}</p>}
             {current.url && (

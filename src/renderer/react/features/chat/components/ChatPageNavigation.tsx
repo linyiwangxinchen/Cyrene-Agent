@@ -43,6 +43,7 @@ export interface ChatPageNavigationProps {
   onMaximize: () => void;
   onCloseWindow: () => void;
   onOpenSettings: () => void;
+  desktopEntry?: import("react").ReactNode;
 }
 
 // 阶段 1A：memo 隔离——ChatPage 流式重渲染时，只要 props 引用稳定（sessions/回调由父级保证），
@@ -70,6 +71,7 @@ export const ChatPageNavigation = React.memo(function ChatPageNavigation({
   onMaximize,
   onCloseWindow,
   onOpenSettings,
+  desktopEntry,
 }: ChatPageNavigationProps) {
   // 性能探针：perf harness 注册后统计导航子树执行次数（阶段 1A 验收：流式期间应为 0）
   reportChatPerfRender("navigationRenders");
@@ -127,6 +129,7 @@ export const ChatPageNavigation = React.memo(function ChatPageNavigation({
           </button>
           <ScheduledTasksModeButton active={activePanel === "scheduledTasks"} onClick={() => onTogglePanel("scheduledTasks")} />
           <MomentsModeButton active={activePanel === "moments"} onClick={() => onTogglePanel("moments")} />
+          {desktopEntry}
         </div>
         <div className="cy-page-conversations">
           <ConversationSidebar

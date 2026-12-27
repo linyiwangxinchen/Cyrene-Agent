@@ -197,3 +197,8 @@
   font-size: 14px;
   line-height: 1.75;
 }
+
+.cy-file-tree .ant-tree .ant-tree-treenode-selected{box-shadow:inset 3px 0 var(--rb-accent);border-radius:7px}
+.cy-file-tree .ant-tree.ant-tree-directory .ant-tree-treenode-selected::before{inset-inline-start:3px;border-radius:7px}
+.cy-file-preview__path i{color:var(--rb-text-disabled);font-style:normal}
+.cy-file-preview__path>span:last-child{font-weight:600;color:var(--rb-text-primary)}

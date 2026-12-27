@@ -178,6 +178,8 @@ export function buildMomentMediaUrl(postId: string, file: string): string {
 }
 
 export interface MomentsApi {
+  bookmarks?(): Promise<MomentFeedItem[]>;
+  setBookmark?(postId:string, saved:boolean): Promise<boolean>;
   list: (options?: { limit?: number; before?: number }) => Promise<MomentFeedItem[]>;
   getPost: (postId: string) => Promise<MomentFeedItem | null>;
   createPost: (input: MomentCreatePostInput) => Promise<MomentCommitResult<MomentPost>>;

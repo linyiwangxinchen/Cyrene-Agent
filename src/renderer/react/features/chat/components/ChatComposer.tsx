@@ -61,6 +61,8 @@ interface ChatComposerProps {
   conversationReference?: ConversationReferenceChoice;
   onConversationReferenceChange?: (source?: ConversationReferenceChoice) => void;
   onChange: (value: string) => void;
+  desktopToggle?: ReactNode;
+  desktopActive?: boolean;
   onSubmit: (value: string) => void;
   onCancel?: () => void;
   onQueueMessage?: (value: string) => void;
@@ -327,6 +329,8 @@ export function ChatComposer({
   onConversationReferenceChange,
   onChange,
   onSubmit,
+  desktopToggle,
+  desktopActive,
   onCancel,
   onQueueMessage,
   onSteerMessage,
@@ -785,10 +789,10 @@ export function ChatComposer({
         <Sender
         rootClassName="cy-composer"
         value={value}
-        placeholder={canSteer ? t("composer.steerPlaceholder") : modelBusy ? t("composer.placeholderBusy") : placeholder}
+        placeholder={desktopActive ? "输入桌面指令，按回车执行" : canSteer ? t("composer.steerPlaceholder") : modelBusy ? t("composer.placeholderBusy") : placeholder}
         // Keep the stop action available alongside direct steering and the normal queue.
         loading={senderBusy}
-        disabled={restoringSession || (!modelBusy && requiresWorkspace && !workspaceName)}
+        disabled={restoringSession || (!desktopActive && !modelBusy && requiresWorkspace && !workspaceName)}
         autoSize={composerAutoSize}
         onChange={handleComposerValueChange}
         onCancel={onCancel}
@@ -810,6 +814,7 @@ export function ChatComposer({
         footer={(_, { components }) => (
           <div className="cy-composer__footer">
             <div className="cy-composer__prefix-actions">
+              {desktopToggle}
               <button
                 type="button"
                 className="cy-composer__icon-button"

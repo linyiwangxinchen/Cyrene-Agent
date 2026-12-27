@@ -23,10 +23,10 @@ type Stage =
   | { kind:"write"; offered:PressTask[]; start?:number; follow?:PressTask; outlook?:PressExpectations;
       opening?:PressIssue["calendar"]; trust?:PressVisit["trust"] }
   | { kind:"review"; issue:PressIssue }
-  | { kind:"settle"; rows:PressIssue[]; weigh?:boolean };
+  | { kind:"settle"; rows:PressIssue[]; weigh?:boolean; compact?:boolean };
 export type PressPlan = Stage & {number:number; instruction:string; input:string};
 export type PressDecision = {kind:"press"} & (
-  | {action:"write"; choice:number; text:string; hope?:string; jewel?:string; exception?:string; spark?:ReturnType<typeof readSpark>}
+  | {action:"write"; originRef?:import("../../shared/personal-life").OriginRef; choice:number; text:string; hope?:string; jewel?:string; exception?:string; spark?:ReturnType<typeof readSpark>}
   | {action:"review"; review:Omit<PressReview,"at">}
   | {action:"settle"; entry:Omit<PressInsight,"at"|"through">}
 );
@@ -40,10 +40,10 @@ function impression(raw:unknown) {
 
 /** Never use an older conclusion as evidence for itself. Only new finished issues
  * can trigger a revision. Absence of a new line is a valid decision to let go. */
-function due(book:PressBook, at:number) {
+function due(book:PressBook, at:number,compact:boolean) {
   const last = book.insights.at(-1);
   const rows = usableRows(book,at);
-  if (rows.length<3 || rows.at(-1)!.review!.at-rows[0].review!.at<14*day ||
+  if (rows.length<3 || rows.at(-1)!.review!.at-rows[0].review!.at<(compact?7:14)*day ||
       last && (last.at>at-7*day || rows.filter(i=>i.number>last.through).length<2)) return;
   return rows;
 }
@@ -65,7 +65,7 @@ export function weighingPlan(d:DeskData,at:number):PressPlan|undefined {
   if (!last?.review || last.review.at>at-2*day || (book.insights.at(-1)?.at??0)>at-day) return;
   const rows=usableRows(book,at);
   const prior=book.valuations?.at(-1);
-  if (rows.length<3 || rows.at(-1)!==last || rows.at(-1)!.review!.at-rows[0].review!.at<14*day ||
+  if (rows.length<3 || rows.at(-1)!==last || rows.at(-1)!.review!.at-rows[0].review!.at<(d.policy.pace==="compact"?7:14)*day ||
       prior && (prior.at>at-7*day || rows.filter(i=>i.number>prior.through).length<2)) return;
   const accounts=rows.map(i=>{
     const facts=pressFacts(i);
@@ -87,10 +87,11 @@ export function weighingPlan(d:DeskData,at:number):PressPlan|undefined {
   // The same action can earn different personal judgements even before
   // she has ever tried the alternative. It cannot establish its benefit.
   const facts=rows.map(pressFacts);
-  const groups=forkAccounts(rows);
-  const history=calendarHistory(rows);
+  const compact=d.policy.pace==="compact";
+  const groups=forkAccounts(rows,compact);
+  const history=calendarHistory(rows,d.policy.pace==="compact");
   if (!history&&!groups.length && (!facts.some(f=>f.returns>0) || !facts.some(f=>f.works.length>1))) return;
-  return {kind:"settle",weigh:true,number:last.number,rows,
+  return {kind:"settle",weigh:true,compact,number:last.number,rows,
     instruction:[history&&calendarInstruction,history&&promiseInstruction,weighInstruction,groups.length&&futureInstruction,
       history&&"先交 calendar（mode、适用时的 first 和 occasion），再决定要不要写别的。若完全不想做决定或回看，可只交 rest。"].filter(Boolean).join("\n"),
     input:JSON.stringify({照实际发生的事记下的几期:accounts,
@@ -165,7 +166,7 @@ export function pressPlan(d:DeskData, at:number):PressPlan|undefined {
       input:JSON.stringify({当时与后来:proof(last),自己安排的日子:calendarProof(last),成刊次序:last.edition.printed.map(i=>i+1)})};
   }
   const active = last && !last.edition ? last : undefined;
-  const rows = !active && due(book,at);
+  const rows = !active && due(book,at,d.policy.pace==="compact");
   if (rows) {
     const records = rows.map(i=>{
       const facts = pressFacts(i);
@@ -182,8 +183,8 @@ export function pressPlan(d:DeskData, at:number):PressPlan|undefined {
   const pending = active && pendingPiece(active);
   const offered = invitations(d.offset,number,slot,pending?.task);
   const remaining=pending?pending.task.cost-pending.spent:0;
-  const outlook=pending?expectations(book,at,remaining):undefined;
-  const trust=pending?trustAt(book,at):undefined;
+  const outlook=pending?expectations(book,at,remaining,d.policy.pace==="compact"):undefined;
+  const trust=pending?trustAt(book,at,d.policy.pace==="compact"):undefined;
   const cost=(task:PressTask)=>task===pending?.task?remaining:task.cost;
   // No rank, weights, earlier choices, release requests, printing mode or episode IDs.
   const material = {
@@ -277,7 +278,7 @@ export function readPress(plan:PressPlan, raw:Record<string,unknown>):PressDecis
       plan.issue.calendar?.wish??"",plan.issue.calendar?.occasion??"",
       ...plan.issue.visits.flatMap(v=>[v.text??"",v.hope??"",...v.offered.map(t=>t.seed)])];
     const review:Omit<PressReview,"at"> = {thought,verdict,echo,...(turns?{turns}:{})};
-    if (line && raw.private!==true && (raw.reach==="talk" || raw.reach==="offer") &&
+    if (line && !plan.issue.visits.some(v=>v.originRef) && raw.private!==true && (raw.reach==="talk" || raw.reach==="offer") &&
         !plan.issue.visits.some(v=>v.jewel&&line.includes(v.jewel) || v.exception&&line.includes(v.exception) ||
           v.spark&&line.includes(v.spark.words)) &&
         !/预感.{0,6}[%％]|百分之|[0-9]+[%％]|开篇余下的空闲|另留的空闲|[给留].{0,8}[一二两三123]回/u.test(line) &&
@@ -285,8 +286,8 @@ export function readPress(plan:PressPlan, raw:Record<string,unknown>):PressDecis
     return {kind:"press",action:"review",review};
   }
   if (plan.kind==="settle" && raw.action==="settle") {
-    const horizons=plan.weigh?readHorizons(plan.rows,raw.horizons):undefined;
-    const calendar=plan.weigh?readCalendar(plan.rows,raw.calendar):undefined;
+    const horizons=plan.weigh?readHorizons(plan.rows,raw.horizons,plan.compact):undefined;
+    const calendar=plan.weigh?readCalendar(plan.rows,raw.calendar,plan.compact):undefined;
     const future={...(horizons?{horizons}:{}),...(calendar?{calendar}:{})};
     const futureOnly=horizons||calendar?{kind:"press" as const,action:"settle" as const,entry:{sources:[],...future}}:undefined;
     const line = impression(raw.line);
@@ -317,7 +318,7 @@ export function finishPress(d:DeskData, plan:PressPlan, decision:PressDecision|{
   const last = book.issues.at(-1);
   if (fresh.kind==="settle") {
     const entry = decision.kind==="press" && decision.action==="settle" ? decision.entry : {sources:[]};
-    const next={at,through:fresh.number,...entry};
+    const next={at,through:fresh.number,...entry,...(fresh.compact?{compact:true}:{})};
     if (fresh.weigh) book.valuations=[...(book.valuations??[]),next].slice(-16);
     else book.insights=[...book.insights,next].slice(-16);
   } else if (fresh.kind==="review" && last) {
@@ -335,6 +336,7 @@ export function finishPress(d:DeskData, plan:PressPlan, decision:PressDecision|{
       entry.choice=decision.choice;
       entry.start=selected===fresh.follow?fresh.start:slot;
       entry.text=decision.text;
+      if(decision.originRef)entry.originRef=decision.originRef;
       if (fresh.follow && decision.hope) entry.hope=decision.hope;
       if(fresh.follow && fresh.start!=null){
         const other=fresh.offered.find(t=>t!==fresh.follow);

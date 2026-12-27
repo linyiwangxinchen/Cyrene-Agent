@@ -7,6 +7,8 @@ export type FloatChoice = { mode:"moor"|"drift"; cell:number; color:FlowerColor 
 export type Bloom = { color:FlowerColor; age:number };
 export type Pond = (Bloom|null)[];
 export type GardenVisit = {
+  number?:number;
+  landed?:number;
   id:string;
   at:number;
   /** What she set out to try. Not a statement that it happened. */
@@ -22,6 +24,7 @@ export type GardenVisit = {
   response?:{to:string; line:string; reach:"private"|"talk"|"offer"};
 };
 export type Outlook = {
+  compact?:true;
   at:number;
   from:string[];
   /** Decisions are about an interpretation. Evidence of what happened is never rewritten. */
@@ -67,5 +70,5 @@ export function castFlower(before:Pond|undefined, move:FloatChoice, tide:Tide) {
   const color=crossed?flowerColors.find(c=>c!==prior && c!==move.color)!:move.color;
   pond[index]={color,age:0};
   const detail=crossed?"，和原来的"+prior+"色相叠，变成"+color+"色":prior?"，给同色的花续了光":"";
-  return {pond,result:start+(move.mode==="moor"?"系住了":"漂到"+(index+1)+"号")+detail};
+  return {pond,landed:index+1,result:start+(move.mode==="moor"?"系住了":"漂到"+(index+1)+"号")+detail};
 }

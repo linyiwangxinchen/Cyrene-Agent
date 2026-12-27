@@ -18,6 +18,7 @@ import { WindowControls } from "../../components/ui/WindowControls";
 import { Card } from "../../components/ui/Card";
 import { SettingsSlider, SettingsSwitch } from "../../components/ui/SettingsControls";
 import "../../components/ui/NewTaskButton.css";
+import { desktopApi, DesktopPanel } from "./desktop-control";
 import { PreferencesSettingsPanel } from "./PreferencesSettingsPanel";
 import { GeneralSettingsPanel } from "./GeneralSettingsPanel";
 import { resolveVersionTitleKey } from "./app-update-view";
@@ -46,6 +47,7 @@ import type { SettingsSearchItem } from "./settings-search-index";
 import { WorkspaceAccount } from "../../app/WorkspaceAccount";
 import "../../components/ui/WindowControls.css";
 import "./AppearanceSettingsPage.css";
+import "./settings-layout.css";
 
 const AmphoreusWorldPanel = lazy(() => import("./AmphoreusWorldPanel").then((module) => ({ default: module.AmphoreusWorldPanel })));
 
@@ -85,7 +87,7 @@ function readAppearance(value: unknown): AppearanceValues {
 }
 
 export type SettingsSection =
-  | "amphoreus"
+  | "amphoreus" | "desktopControl"
   | "appearance" | "preferences" | "models" | "usage" | "general" | "toolToggle" | "tools" | "plugins" | "memory" | "knowledge" | "cyrene" | "skill" | "subagents" | "asr" | "tts" | "mcp" | "channels" | "disclaimer" | "browser" | "email";
 
 export interface AppearanceSettingsPageProps {
@@ -95,7 +97,7 @@ export interface AppearanceSettingsPageProps {
   musicSettingsNavigation?: number;
 }
 
-const navigation: Record<SettingsSection, {icon: ReactNode; label: string}> = {
+const navigation: Record<Exclude<SettingsSection, "desktopControl">, {icon: ReactNode; label: string}> = {
   general: { icon: <Settings2 size={18} strokeWidth={1.8} />, label: "settingsPage.general.title" },
   appearance: { icon: <Palette size={18} strokeWidth={1.8} />, label: "settingsPage.appearance" },
   preferences: { icon: <Monitor size={18} strokeWidth={1.8} />, label: "settingsPage.preferencesLabel" },
@@ -439,15 +441,17 @@ export function AppearanceSettingsPage({ section, onSelectSection, onBackToWorks
             <div className={"cy-settings-sidebar__group-title" + (index ? " cy-settings-sidebar__group-title--spaced" : "")}>{t(group.key)}</div>
             {group.sections.map(key => <SettingsNavItem key={key} section={key} currentSection={section}
               icon={navigation[key].icon} label={t(navigation[key].label)} onSelect={selectSection} />)}
+            {(typeof __CYRENE_WEB_ONLY__ === "undefined" || !__CYRENE_WEB_ONLY__) && group.id==="voice"&&desktopApi()&&<SettingsNavItem section="desktopControl" currentSection={section}
+              icon={<Monitor size={18} strokeWidth={1.8} />} label="桌面操控" onSelect={selectSection}/>}
           </div>)}
         </nav>
       </aside>
 
       <main className="cy-workspace is-empty cy-settings-content" inert={mobileNavOpen}>
-        <div ref={contentRef} className={`cy-settings-content__inner${section === "knowledge" ? " is-knowledge-settings" : ""}`}>
+        <div ref={contentRef} data-section={section} className={`cy-settings-content__inner${section === "knowledge" ? " is-knowledge-settings" : ""}`}>
           <WorkspaceAccount />
           {searchNotice && <Alert className="cy-settings-alert" type="info" showIcon message={t("settingsSearch.unavailable")} />}
-          {section === "amphoreus" ? <Suspense fallback={<Spin />}><AmphoreusWorldPanel searchTarget={searchTarget?.section === section ? searchTarget : undefined} /></Suspense> : section === "email" ? <EmailSettingsPanel /> : section === "browser" ? <BrowserControlSettingsPanel /> : section === "preferences" ? <PreferencesSettingsPanel /> : section === "models" ? <ModelSettingsPanel searchTarget={searchTarget?.section === section ? searchTarget : undefined} /> : section === "usage" ? <UsageStatsPanel /> : section === "general" ? <GeneralSettingsPanel /> : section === "toolToggle" ? <ToolToggleSettingsPanel /> : section === "tools" ? <ToolSettingsPanel musicSettingsNavigation={musicSettingsNavigation} /> : section === "subagents" ? <SubagentSettingsPanel /> : section === "plugins" ? <PluginSettingsPanel /> : section === "memory" ? <MemorySettingsPanel /> : section === "knowledge" ? <KnowledgeBaseSettingsPanel /> : section === "cyrene" ? <CyreneSettingsPanel searchTarget={searchTarget} /> : section === "skill" ? <SkillSettingsPanel /> : section === "asr" ? <AsrSettingsPanel /> : section === "tts" ? <TtsSettingsPanel /> : section === "mcp" ? <McpSettingsPanel /> : section === "channels" ? <ChannelsSettingsPanel /> : section === "disclaimer" ? <DisclaimerSettingsPanel /> : <>
+          {section === "desktopControl" && DesktopPanel && desktopApi() ? <Suspense fallback={<Spin />}><DesktopPanel/></Suspense> : section === "amphoreus" ? <Suspense fallback={<Spin />}><AmphoreusWorldPanel searchTarget={searchTarget?.section === section ? searchTarget : undefined} /></Suspense> : section === "email" ? <EmailSettingsPanel /> : section === "browser" ? <BrowserControlSettingsPanel /> : section === "preferences" ? <PreferencesSettingsPanel /> : section === "models" ? <ModelSettingsPanel searchTarget={searchTarget?.section === section ? searchTarget : undefined} /> : section === "usage" ? <UsageStatsPanel /> : section === "general" ? <GeneralSettingsPanel /> : section === "toolToggle" ? <ToolToggleSettingsPanel /> : section === "tools" ? <ToolSettingsPanel musicSettingsNavigation={musicSettingsNavigation} /> : section === "subagents" ? <SubagentSettingsPanel /> : section === "plugins" ? <PluginSettingsPanel /> : section === "memory" ? <MemorySettingsPanel /> : section === "knowledge" ? <KnowledgeBaseSettingsPanel /> : section === "cyrene" ? <CyreneSettingsPanel searchTarget={searchTarget} /> : section === "skill" ? <SkillSettingsPanel /> : section === "asr" ? <AsrSettingsPanel /> : section === "tts" ? <TtsSettingsPanel /> : section === "mcp" ? <McpSettingsPanel /> : section === "channels" ? <ChannelsSettingsPanel /> : section === "disclaimer" ? <DisclaimerSettingsPanel /> : <>
             <h1>{t("settingsPage.appearance")}</h1>
             <p className="cy-settings-intro">{t("settingsPage.description")}</p>
 

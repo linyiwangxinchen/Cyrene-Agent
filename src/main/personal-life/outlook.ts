@@ -20,7 +20,7 @@ export function perspective(d:DeskData,at:number){
   const rows=g.outlooks.filter(o=>o.at<=at-2*day && at-o.at<=180*day && o.change!=="release").slice(-5);
   const newest=rows.at(-1);
   if(!newest || g.outlooks.at(-1)!==newest || at-newest.at>90*day ||
-    rows.length<2 || newest.at-rows[0].at<14*day ||
+    rows.length<2 || newest.at-rows[0].at<(d.policy.pace==="compact"?7:14)*day ||
     last && (at-last.at<14*day || newest.at<=last.at))return;
   const input=JSON.stringify({几页随记:rows.map((r,i)=>({页:i+1,相隔几天:Math.floor((at-r.at)/day),
     当时的理解:r.reading,还说不准:r.exception}))});

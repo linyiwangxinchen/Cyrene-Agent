@@ -1,0 +1,185 @@
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  margin: 0;
+  background: transparent;
+  color: var(--rb-text-primary);
+  font:
+    14px/1.5 "Microsoft YaHei UI",
+    sans-serif;
+}
+body {
+  padding: 9px 10px;
+  user-select: none;
+}
+section {
+  border-radius: 21px;
+  padding: 14px 17px;
+  background: linear-gradient(
+    110deg,
+    color-mix(in srgb, var(--rb-surface-elevated) 92%, transparent),
+    color-mix(in srgb, var(--rb-accent) 7%, var(--rb-surface-workspace))
+  );
+  border: 1px solid color-mix(in srgb, var(--rb-accent) 27%, var(--rb-border-elevated));
+  box-shadow:
+    var(--rb-inset-highlight),
+    0 3px 9px var(--rb-ambient);
+  backdrop-filter: blur(24px);
+}
+.pill,
+.line,
+button,
+header,
+footer,
+.bars {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pill {
+  height: 64px;
+  padding: 9px 11px;
+  gap: 7px;
+  -webkit-app-region: drag;
+}
+.pill img {
+  border-radius: 14px;
+  width: 37px;
+  height: 37px;
+  object-fit: cover;
+  box-shadow: var(--rb-shadow-bubble-accent);
+  -webkit-user-drag: none;
+}
+.pill input,
+button,
+.details,
+.copy {
+  -webkit-app-region: no-drag;
+}
+.copy,
+.line span,
+.pill input {
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.pill input {
+  border: 1px solid var(--rb-border-subtle);
+  color: var(--rb-text-primary);
+  background: var(--rb-well);
+  font: inherit;
+  height: 40px;
+  padding: 0 10px;
+  border-radius: 12px;
+}
+.pill input::placeholder {
+  color: var(--rb-text-secondary);
+}
+button {
+  appearance: none;
+  flex: none;
+  gap: 6px;
+  cursor: pointer;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 11px;
+  color: var(--rb-text-primary);
+  font: inherit;
+  border-radius: 11px;
+  border: 1px solid var(--rb-border-default);
+  background: var(--rb-surface-soft);
+  box-shadow: var(--rb-shadow-bubble-neutral);
+}
+button[aria-label] {
+  padding: 0;
+}
+button:hover:enabled {
+  border-color: var(--rb-border-focus);
+  filter: brightness(1.06);
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+button.primary {
+  background: linear-gradient(
+    130deg,
+    color-mix(in srgb, var(--rb-accent) 82%, var(--rb-text-on-accent)),
+    var(--rb-accent-hover)
+  );
+  color: var(--rb-text-on-accent);
+  border-color: var(--rb-accent);
+  box-shadow: var(--rb-shadow-bubble-accent);
+}
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--rb-border-focus);
+  outline-offset: 2px;
+}
+svg {
+  width: 17px;
+  height: 17px;
+}
+.bars {
+  gap: 2px;
+  color: var(--rb-accent);
+}
+.bars i {
+  border-radius: 4px;
+  background: currentColor;
+  width: 3px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bars i {
+    animation: hear 0.85s ease-in-out infinite alternate;
+  }
+}
+@keyframes hear {
+  to {
+    transform: scaleY(0.38);
+    opacity: 0.6;
+  }
+}
+.approval {
+  height: 226px;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 10px;
+}
+header {
+  font-size: 16px;
+  font-weight: 650;
+  -webkit-app-region: drag;
+}
+.approval header {
+  padding: 9px 14px;
+  color: color-mix(in srgb, var(--rb-warning) 62%, var(--rb-text-primary));
+  background: color-mix(in srgb, var(--rb-warning) 13%, transparent);
+  border-radius: 12px;
+}
+.details {
+  overflow: auto;
+  overflow-wrap: anywhere;
+  user-select: text;
+  padding-inline: 4px;
+}
+.details p {
+  margin: 2px 0;
+  color: var(--rb-text-secondary);
+}
+footer {
+  gap: 15px;
+}
+footer button {
+  flex: 1;
+  height: 40px;
+}
+.download header {
+  margin-block: 3px 14px;
+}

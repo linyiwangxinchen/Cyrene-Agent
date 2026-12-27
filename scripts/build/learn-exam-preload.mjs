@@ -6,13 +6,13 @@ const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "..", "..");
 
 await build({
-  entryPoints: [path.join(repoRoot, "src", "preload", "learn-exam-page.ts")],
+  entryPoints: ["learn-exam-page", "kalino-overlay"].map(name => path.join(repoRoot, "src", "preload", name + ".ts")),
   bundle: true,
   platform: "node",
   target: "node24",
   format: "cjs",
   external: ["electron"],
-  outfile: path.join(repoRoot, "dist", "preload", "preload", "learn-exam-page.js"),
+  outdir: path.join(repoRoot, "dist", "preload", "preload"),
   logLevel: "info",
 });
 

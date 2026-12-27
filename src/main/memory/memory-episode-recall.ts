@@ -38,7 +38,7 @@ export async function readMemoryEpisodes(input: { query: string; plan: RecallQue
   if (input.plan.ambiguousTime) return [];
   const state = await memoryStore.load();
   const match = createRecallScorer(input.plan);
-  const candidates = state.l2.filter(item => (item.status === "active" || item.status === "aging")
+  const candidates = state.l2.filter(item => item.recall?.visibility!=="faded" && (item.status === "active" || item.status === "aging")
     && !omitRecall(input.plan, item.content, item.sourceQuote, item.triggerText)
     && (input.plan.timeBasis !== "event" || candidateHasEventDate(item, input.plan, input.timeZone)));
   const ranked = candidates.map(item => ({ item, ...match(`${item.slug ?? ""}\n${item.content}`) }));

@@ -30,7 +30,8 @@
 
 .cy-browser-panel__tabs {
   display: flex;
-  flex: 1;
+  width: fit-content;
+  flex: 0 1 auto;
   align-items: center;
   gap: 4px;
   min-width: 0;
@@ -43,7 +44,8 @@
 }
 .cy-browser-panel__tab {
   display: flex;
-  flex: 0 1 160px;
+  flex: 0 1 auto;
+  width: fit-content;
   align-items: center;
   min-width: 78px;
   max-width: 210px;

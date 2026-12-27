@@ -1,3 +1,4 @@
+import {Origin,OwnerDesk,Volumes} from "./NotebookPages";
 import { useEffect, useState } from "react";
 import { PressNotebook } from "./PressNotebook";
 import { GardenNotebook } from "./GardenNotebook";
@@ -51,6 +52,7 @@ function Pages({work,change,requestConfirmation,disabled,enabled,canInvite,all,g
   const old=pages.slice(0,n).reverse().find(p=>p.creation) ?? (starting?.creation?starting:undefined);
   return <article className="cy-life__work">
     <header><h4>{work.title}</h4><Tag>{originLabel[work.origin]}</Tag><Tag>{work.withdrawn?"已收起":stateLabel[work.state]}</Tag></header>
+    {page.originRef&&<Origin key={page.id} source={page.originRef}/>}
     {work.glance && <small>{dateLabel(work.glance.at)} · 又翻过一次第 {pages.findIndex(e=>e.id===work.glance?.editionId)+1} 版，没改动</small>}
     <div className="cy-life__bar">
       <Button aria-label="上一版" disabled={n===0} onClick={()=>setChosen(pages[n-1].id)}>‹</Button>
@@ -158,7 +160,8 @@ export function LifeNotebook({view,...props}:Props&{view:LifeDeskView}){
       window.setTimeout(()=>URL.revokeObjectURL(href),30_000);
     } catch { setError(true); }
   }
-  return <div className="cy-life__notebook">
+  return <OwnerDesk.Provider value={view}><div className="cy-life__notebook">
+    {!!view.storage?.archived && <Volumes revision={view.revision}/>}
     <div className="cy-life__bar">
       <h4>她留下的东西</h4>
       <Button size="small" disabled={props.disabled || !works.length && !readings.length && !view.garden && !view.press} onClick={download}>导出全部可见版本与材料</Button>
@@ -231,5 +234,5 @@ export function LifeNotebook({view,...props}:Props&{view:LifeDeskView}){
         </details>)}
       </div>
     </details>}
-  </div>;
+  </div></OwnerDesk.Provider>;
 }

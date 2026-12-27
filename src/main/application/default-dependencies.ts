@@ -1,4 +1,5 @@
 import { registerMemoryGovernanceIpc } from "../memory/memory-governance-ipc";
+import { registerKalino } from "../kalino/kalino-ipc";
 import { registerCompanionIpc } from "../persona/companion-ipc";
 import { createCompanionStateService } from "../companion/companion-state-service";
 import { projectConfirmedDelivery } from "../companion/companion-run";
@@ -771,6 +772,10 @@ export async function createRuntimeDependencies(
         const memoryIpc = afterStartup(ipc, memoryReady);
         registerWikiMemoryIpc(memoryIpc);
         registerCompanionIpc(ipc, undefined, services.proactive, services.companionState);
+        if (process.platform === "win32" && process.arch === "x64") {
+          const dispose = registerKalino(ipc);
+          if (dispose) shutdown.register({ id: "kalino", phase: "stopLocalResources", dispose });
+        }
         registerMemoryGovernanceIpc(memoryIpc);
         registerKnowledgeBaseIpc(memoryIpc);
 

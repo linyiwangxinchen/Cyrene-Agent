@@ -34,9 +34,9 @@ export function sparkAt(active:PressIssue|undefined,old:PressTask,other:PressTas
 }
 
 type Sample={n:number;at:number;hit:boolean};
-function estimate(rows:Sample[],min:number,at:number):PressEstimate|undefined {
+function estimate(rows:Sample[],min:number,at:number,compact:boolean):PressEstimate|undefined {
   const last=rows.at(-1);
-  if(!last || rows.length<min || last.at-rows[0].at<14*day || last.at<at-120*day)return;
+  if(!last || rows.length<min || last.at-rows[0].at<(compact?7:14)*day || last.at<at-120*day)return;
   const hits=rows.filter(s=>s.hit).length;
   return {hits,sources:rows.map(x=>x.n),percent:Math.round(100*(hits+1)/(rows.length+2))};
 }
@@ -44,7 +44,7 @@ function estimate(rows:Sample[],min:number,at:number):PressEstimate|undefined {
 /** Rebuild, never reinforce a stored forecast. First observed fork per issue
  * per question: a three-part story doesn't get extra votes for its ending.
  * Old books can attest to willingness, never to a feeling they didn't name. */
-export function trustAt(book:PressBook,at:number):PressTrust|undefined {
+export function trustAt(book:PressBook,at:number,compact=false):PressTrust|undefined {
   const reviewed=book.issues.filter(i=>i.visits.length===3 && i.edition && i.review?.thought &&
     i.review.verdict!=="pass" && i.review.at<=at-day && i.review.at>=i.visits[2].at+2*day);
   const last=reviewed.at(-1)?.review?.at;
@@ -70,7 +70,7 @@ export function trustAt(book:PressBook,at:number):PressTrust|undefined {
         if(hit!==undefined)return [{n:t.n,at:t.at,hit}];
       }
       return [];
-    }),min,at);
+    }),min,at,compact);
   const out:PressTrust={};
   for(const action of ["continue","switch"] as const){
     const willing=sample(f=>f.action===action?f.paid:undefined,3);

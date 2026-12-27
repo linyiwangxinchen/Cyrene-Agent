@@ -1,3 +1,5 @@
+import {recover} from "../backup/snapshot";
+import {dirname} from "node:path";
 import { ConflictLog, L0Profile, L1Profile, L2DmaeState, L2Memory, L2SyncStatus, MemoryConflictResolution, MemoryEvidence, MemoryStore, ReflectionLog } from "./memory-types"
 import { appendMemoryTrace } from "./memory-trace"
 import { isImportingMemory } from "./obsidian-sync-flag"
@@ -44,6 +46,7 @@ class MemoryStoreManager {
       this.cache = createDefaultMemoryStore()
       return this.cache
     }
+    recover(dirname(filePath))
     if (!memoryFileExists(filePath)) {
       this.cache = createDefaultMemoryStore()
       await this.save(this.cache)
@@ -88,6 +91,19 @@ class MemoryStoreManager {
   }
 
   async save(store: MemoryStore): Promise<void> {
+    this.writeNow(store)
+  }
+  /** Only used to unwind our own synchronous, uncommitted merge. Normal
+   * saves must still merge monotonic forgetting markers. */
+  rollbackImport(previous:MemoryStore){
+    const file=resolveMemoryPath()
+    if(!file)throw Error("BACKUP_STORAGE")
+    writeMemoryFile(file,previous)
+    this.cache=previous
+  }
+
+  /** The portable import journal spans this synchronous file write and the desk transaction. */
+  writeNow(store:MemoryStore, importing=false) {
     // Forget markers are monotonic. A writer that loaded an older snapshot must
     // not resurrect records after a concurrent UI deletion.
     if (store.forgetting || this.cache?.forgetting) {
@@ -149,7 +165,7 @@ class MemoryStoreManager {
     // 通知 Obsidian vault 绑定：记忆已变更，防抖触发自动同步
     // 回流（Obsidian→PMRS）期间同步跳过，避免双向循环。标志读取是同步的（leaf 模块），
     // 动态 import 仅为避免循环依赖（obsidian-exporter 反向依赖 memoryStore）。
-    if (isImportingMemory()) return
+    if (importing || isImportingMemory()) return
     import("./obsidian-exporter.js").then(({ notifyMemoryChanged }) => notifyMemoryChanged()).catch(() => {})
   }
 
@@ -236,6 +252,7 @@ class MemoryStoreManager {
       status: "active",
       syncStatus: input.syncStatus ?? (input.ragId ? "synced" : "pending_sync"),
       evidenceIds: Array.isArray(input.evidenceIds) ? input.evidenceIds : [],
+      recall: {visibility:"normal",observedSince:Date.now(),cues:[]},
       keywords: extractMemoryKeywords(`${input.content} ${input.triggerText}`),
     }
     const evidence = this.createEvidence(memory, input)

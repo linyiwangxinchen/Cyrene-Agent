@@ -62,3 +62,12 @@
     animation: none;
   }
 }
+
+.cy-code-git__files{list-style:none;margin:6px 0 0;padding:4px;max-height:clamp(68px,13vh,150px);overflow:auto;border-radius:10px;background:var(--rb-surface-soft)}
+.cy-code-git__files li{display:flex;align-items:center;gap:6px;padding:4px;color:var(--rb-text-secondary)}
+.cy-code-git__files span{flex:1;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;direction:rtl;text-align:left;unicode-bidi:plaintext}
+.cy-code-git__files b{font:600 12px monospace;border-radius:5px;padding:2px 5px;color:var(--rb-warning);background:var(--rb-surface-elevated)}
+.cy-code-git__files b[data-kind=added]{color:var(--rb-success)}
+.cy-code-git__files b:is([data-kind=deleted],[data-kind=conflicted]){color:var(--rb-danger)}
+.cy-code-git__git-actions{order:5;flex-shrink:0;padding:5px;border:1px solid var(--rb-border-default);border-radius:12px;background:var(--rb-surface-soft)}
+.cy-code-git__git-actions button:last-of-type:enabled{background:var(--rb-surface-active);color:var(--rb-rose-ink)}

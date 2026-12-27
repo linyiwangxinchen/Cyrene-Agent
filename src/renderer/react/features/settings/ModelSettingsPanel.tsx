@@ -1,5 +1,5 @@
+import {Modal as ProfileDialog} from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { locateSettingsSearchTarget } from "./settings-search-navigation";
 import { ModelCatalogPicker } from "./ModelCatalogPicker";
 import { imageEndpoint, imageResponsesClient, type ImageGenerationSettings } from "../../../../shared/image-generation";
 import { isValidContextWindowTokens, type VisionModelConfig } from "../../../../shared/vision-model";
@@ -221,15 +221,6 @@ function defaultModelOption(): ModelOptionDraft {
   return { multimodal: true, contextWindowTokens: "256000" };
 }
 
-const profileShortcuts = [
-  ["modelLink", "apiKey"],
-  ["quickProfiles", "modelList"],
-  ["modelImage", "imageGenerationEnable"],
-  ["modelVision", "visionModel"],
-  ["modelTune", "disableMaxToken"],
-  ["modelRun", "requestTimeout"],
-  ["modelFinish", "modelFinish"],
-] as const;
 
 const searchTargetPanels: Record<string, "advanced" | "runtime"> = {
   "settingsPage.modelSettings.disableMaxToken": "advanced",
@@ -340,8 +331,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
   const [disableMaxToken, setDisableMaxToken] = useState(false);
   const [runtime, setRuntime] = useState(runtimeDefaults);
   const profileRoot = useRef<HTMLDivElement>(null);
-  const disposeJump = useRef<(() => void) | undefined>(undefined);
-  useEffect(() => () => disposeJump.current?.(), []);
+  const [editorTab, setEditorTab] = useState(0);
   const [expandedPanels, setExpandedPanels] = useState<{ advanced: string[]; runtime: string[] }>({ advanced: [], runtime: [] });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -375,7 +365,10 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
   }));
 
   useEffect(() => {
-    const panel = searchTarget && searchTargetPanels[searchTarget.id];
+    if (!searchTarget) return;
+    const panel = searchTargetPanels[searchTarget.id];
+    const field = searchTarget.id.split(".").pop() ?? "";
+    setEditorTab(panel ? 3 : field==="modelList" ? 1 : /^(image|vision)/i.test(field) ? 2 : 0);
     // 每次选择结果都展开对应面板，包含手动收起后再次选择同一项的情况。
     if (panel) setExpandedPanels((current) => ({ ...current, [panel]: [panel] }));
   }, [searchTarget]);
@@ -704,6 +697,9 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
   async function saveProfile() {
     const validationMessage = validateProfile();
     if (validationMessage) {
+      setEditorTab(invalidVisionWindow || validationMessage.includes(t("settingsPage.modelSettings.imageGenerationModelRequired")) ||
+        (image.enabled && (!image.model.trim() || (!image.apiKey?.trim() && !image.hasApiKey))) ? 2 :
+        !model.trim() || validationMessage === t("settingsPage.modelSettings.validationContextWindow") ? 1 : 0);
       setStatus({ kind: "error", text: validationMessage });
       return;
     }
@@ -935,34 +931,36 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
     </div>
   );
 
-  function jumpWithinProfile(field: string) {
-    const root = profileRoot.current;
-    if (!root) return;
-    const id = field === "modelFinish" ? "settingsFind.modelFinish" : "settingsPage.modelSettings." + field;
-    const panel = searchTargetPanels[id];
-    if (panel) setExpandedPanels(current => ({ ...current, [panel]: [panel] }));
-    disposeJump.current?.();
-    disposeJump.current = locateSettingsSearchTarget(root, id, () => {}, { focus: true });
+  const draftStart = useRef(currentDraftSignature);
+  useEffect(() => { if (!activeId) draftStart.current = currentDraftSignature; }, [activeId, loading]);
+  const [pendingSwitch,requestSwitch] = useState<()=>void>();
+  function leaveProfile(action:()=>void) {
+    if(activeId ? hasUnsavedProfileChanges : draftStart.current !== currentDraftSignature)
+      requestSwitch(()=>action);
+    else action();
   }
 
   if (loading) return <div className="cy-settings-loading"><Spin /></div>;
 
   return (
     <div className="cy-model-settings" ref={profileRoot}>
+      <ProfileDialog className="cy-settings-theme-modal" open={!!pendingSwitch}
+        title={t("settingsPage.modelSettings.unsavedProfileChanges")} okText="放弃修改" cancelText="继续编辑"
+        onCancel={()=>requestSwitch(undefined)} onOk={()=>{pendingSwitch?.();requestSwitch(undefined)}}>
+        放弃当前修改并切换档案？
+      </ProfileDialog>
       <header className="cy-model-header">
         <div>
           <h1>{t("settingsPage.modelSettings.title")}</h1>
           <p className="cy-settings-intro">{t("settingsPage.modelSettings.description")}</p>
         </div>
-        <Button type="primary" icon={<Plus size={16} />} onClick={() => startNewDraft()}>{t("settingsPage.modelSettings.addProfile")}</Button>
       </header>
 
       <section className="cy-model-layout" aria-label={t("settingsPage.modelSettings.title")}>
         <div className="cy-model-sidebar">
           <aside className="cy-model-list">
-            <div className="cy-model-list__heading">
-              <strong data-settings-search-id="settingsPage.modelSettings.profiles">{t("settingsPage.modelSettings.profiles")}</strong>
-              <span>{profiles.length}</span>
+            <div data-settings-search-id="settingsPage.modelSettings.profiles">
+              <Button type="primary" block icon={<Plus size={16}/>} data-settings-search-id="settingsPage.modelSettings.newProfile" onClick={() => leaveProfile(()=>{startNewDraft();setEditorTab(0);})}>{t("settingsPage.modelSettings.newProfile")}</Button>
             </div>
             <div className="cy-model-list__items">
               {profiles.map((item) => (
@@ -972,40 +970,18 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
                   key={item.id}
                   type="button"
                   aria-current={activeId === item.id ? "true" : undefined}
-                  onClick={() => { setActiveId(item.id); applyProfile(item); }}
+                      onClick={()=>{if(item.id!==activeId)leaveProfile(()=>{setActiveId(item.id);applyProfile(item);setEditorTab(0);});}}
                 >
                   <span className="cy-model-profile__icon">{providerIcon(item.provider, 22)}</span>
                   <span className="cy-model-profile__copy">
                     <strong>{item.displayName || item.model || findPreset(item.provider).shortName}</strong>
-                    <small>{findPreset(item.provider).shortName} · {item.model}</small>
                   </span>
                   {item.id === defaultProfileId && <Tag className="cy-model-default-tag">{t("settingsPage.modelSettings.default")}</Tag>}
                 </Card>
               ))}
               {profiles.length === 0 && <Empty className="cy-model-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("settingsPage.modelSettings.noProfiles")} />}
-              <Card as="button" className={`cy-model-profile cy-model-profile--draft ${!activeId ? "is-active" : ""}`} type="button" onClick={() => startNewDraft()}>
-                <span className="cy-model-profile__icon"><Plus size={18} /></span>
-                <span className="cy-model-profile__copy"><strong data-settings-search-id="settingsPage.modelSettings.newProfile">{t("settingsPage.modelSettings.newProfile")}</strong><small>{t("settingsPage.modelSettings.newProfileHint")}</small></span>
-              </Card>
             </div>
-            <p className="cy-model-list__footnote">{t("settingsPage.modelSettings.localStorageNote")}</p>
           </aside>
-          <nav className="cy-model-jumps" aria-label={t("settingsFind.quickNav")}>
-            <strong>{t("settingsFind.quickNav")}</strong>
-            {profileShortcuts.map(([key, field]) => (
-              <button type="button" key={field} onClick={() => jumpWithinProfile(field)}>{t("settingsFind." + key)}</button>
-            ))}
-          </nav>
-          {hasUnsavedProfileChanges && (
-            <Alert
-              className="cy-model-unsaved-alert"
-              type="warning"
-              showIcon
-              message={t("settingsPage.modelSettings.unsavedProfileChanges")}
-              role="status"
-              aria-live="polite"
-            />
-          )}
         </div>
 
         <main className="cy-model-editor">
@@ -1015,10 +991,16 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
               <h2>{activeId ? (displayName || preset.shortName) : t("settingsPage.modelSettings.newProfile")}</h2>
               <p>{t("settingsPage.modelSettings.editorDescription")}</p>
             </div>
-            {activeId === defaultProfileId ? <Tag className="cy-model-default-tag">{t("settingsPage.modelSettings.default")}</Tag> : activeId ? <Button type="text" onClick={() => void setAsDefault()}>{t("settingsPage.modelSettings.setDefault")}</Button> : null}
+            {activeId && activeId === defaultProfileId ? <Tag className="cy-model-default-tag">{t("settingsPage.modelSettings.default")}</Tag> : activeId ? <Button type="text" onClick={() => void setAsDefault()}>{t("settingsPage.modelSettings.setDefault")}</Button> : null}
+            {activeId && <Button danger loading={deleting} icon={<Trash2 size={15} />} onClick={() => void deleteProfile()}>{t("settingsPage.modelSettings.deleteProfile")}</Button>}
           </div>
 
+          <div className="cy-model-tabs" role="group" aria-label={t("settingsPage.modelSettings.title")}>
+            {["基础连接","模型清单","多模态","高级与超时"].map((name,index)=>
+              <button type="button" key={name} aria-pressed={editorTab===index} onClick={()=>{setEditorTab(index);if(index===3)setExpandedPanels({advanced:["advanced"],runtime:["runtime"]})}}>{name}</button>)}
+          </div>
           <Card className="cy-model-card">
+            <div hidden={editorTab!==0}>
             <div className="cy-model-card__section">
               <div className="cy-model-section-heading"><h3><Cpu size={17} />{t("settingsPage.modelSettings.providerSection")}</h3><p>{t("settingsPage.modelSettings.providerDescription")}</p></div>
               <div className="cy-model-fields cy-model-fields--two">
@@ -1043,7 +1025,7 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
 
             <div className="cy-model-card__section">
               <div className="cy-model-section-heading"><h3><Wrench size={17} />{t("settingsPage.modelSettings.connectionSection")}</h3><p>{t("settingsPage.modelSettings.connectionDescription")}</p></div>
-              <div className="cy-model-fields">
+              <div className="cy-model-fields cy-model-fields--two">
                 <label className="cy-model-field">
                   <span data-settings-search-id="settingsPage.modelSettings.apiKey">{t("settingsPage.modelSettings.apiKey")}</span>
                   <SettingsPasswordInput showLabel={t("settingsPage.asr.showSecret")} hideLabel={t("settingsPage.asr.hideSecret")} value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={customMode === "local" ? t("settingsPage.modelSettings.apiKeyOptional") : "sk-…"} autoComplete="new-password" />
@@ -1078,6 +1060,10 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
                     <SettingsSwitch ariaLabel={t("settingsPage.modelSettings.responsesNative")} checked={usesNativeOpenAIResponses({ baseUrl, model, responsesNative }, /chatgpt|openai/i.test(provider))} onChange={setResponsesNative} />
                   </div>
                 </div>}
+              </div>
+            </div>
+            </div>
+            <div className="cy-model-card__section" hidden={editorTab!==1}>
                 <div className="cy-model-field">
                   <span data-settings-search-id="settingsPage.modelSettings.modelList">{t("settingsPage.modelSettings.modelList")}</span>
                   <ModelCatalogPicker key={activeId ?? "draft"} query={{purpose:"text",baseUrl,apiKey,transport,provider,
@@ -1164,8 +1150,8 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
                   <small>{t("settingsPage.modelSettings.modelListHint")}</small>
                 </div>
               </div>
-            </div>
 
+            <div hidden={editorTab!==2}>
             <div className="cy-model-card__section">
               <div className="cy-model-section-heading"><h3><ImageIcon size={17} />{t("settingsPage.modelSettings.imageGenerationTitle")}</h3><p>{t("settingsPage.modelSettings.imageGenerationDescription")}</p></div>
               <div className="cy-model-option-form__switch">
@@ -1239,6 +1225,9 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
                 </label>
                 <div className="cy-model-field cy-model-vision-action"><span data-settings-search-id="settingsPage.modelSettings.visionTestLabel">{t("settingsPage.modelSettings.visionTestLabel")}</span><Button loading={testingVision} onClick={() => void testVision()} icon={<Eye size={15} />}>{t("settingsPage.modelSettings.testVision")}</Button>{visionStatus && <small className="cy-provider-diagnostic">{visionStatus}</small>}</div>
               </div>
+            </div>
+            </div>
+            <div hidden={editorTab!==3}>
               <Collapse className="cy-model-advanced" activeKey={expandedPanels.advanced} onChange={(keys) => setExpandedPanels((current) => ({ ...current, advanced: Array.isArray(keys) ? keys : [keys] }))} items={[{
                 key: "advanced",
                 label: <span className="cy-model-advanced__label">{t("settingsPage.modelSettings.advancedOptions")}</span>,
@@ -1249,13 +1238,20 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
                   </Radio.Group><small>{t("settingsPage.modelSettings.customOnly")}</small></div>
                 </div>,
               }]} />
+      <section className="cy-model-runtime-section">
+        <Collapse activeKey={expandedPanels.runtime} onChange={(keys) => setExpandedPanels((current) => ({ ...current, runtime: Array.isArray(keys) ? keys : [keys] }))} items={[{
+          key: "runtime",
+          label: <span className="cy-model-runtime-title"><Wrench size={17} /><span><strong>{t("settingsPage.modelSettings.runtimeTitle")}</strong><small>{t("settingsPage.modelSettings.runtimeDescription")}</small></span></span>,
+          children: runtimePanel,
+        }]} />
+      </section>
             </div>
           </Card>
 
           {status && <Alert className="cy-model-status" type={status.kind === "info" ? "info" : status.kind} showIcon message={<span className="cy-provider-diagnostic">{status.text}</span>} />}
           <div className="cy-model-editor__actions" data-settings-search-id="settingsFind.modelFinish">
-            {activeId && <Button danger loading={deleting} icon={<Trash2 size={15} />} onClick={() => void deleteProfile()}>{t("settingsPage.modelSettings.deleteProfile")}</Button>}
             <Button loading={testing} icon={<Sparkles size={15} />} onClick={() => void testConnection()}>{t("settingsPage.modelSettings.testConnection")}</Button>
+            <span role="status" className="cy-draft-state" data-dirty={hasUnsavedProfileChanges} title={t("settingsPage.modelSettings.localStorageNote")}>{hasUnsavedProfileChanges ? "未保存" : "已保存"}</span>
             <Button type="primary" loading={saving} icon={<Save size={15} />} onClick={() => void saveProfile()}>{t("settingsPage.modelSettings.saveProfile")}</Button>
           </div>
         </main>
@@ -1356,13 +1352,6 @@ export function ModelSettingsPanel({ searchTarget }: { searchTarget?: { id: stri
         </div>
       </Modal>
 
-      <section className="cy-model-runtime-section">
-        <Collapse activeKey={expandedPanels.runtime} onChange={(keys) => setExpandedPanels((current) => ({ ...current, runtime: Array.isArray(keys) ? keys : [keys] }))} items={[{
-          key: "runtime",
-          label: <span className="cy-model-runtime-title"><Wrench size={17} /><span><strong>{t("settingsPage.modelSettings.runtimeTitle")}</strong><small>{t("settingsPage.modelSettings.runtimeDescription")}</small></span></span>,
-          children: runtimePanel,
-        }]} />
-      </section>
     </div>
   );
 }

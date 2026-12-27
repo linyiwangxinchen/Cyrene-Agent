@@ -104,11 +104,6 @@ export function UsageStatsPanel() {
   const summaryItems = [
     { label: t("settingsPage.usage.summaryTotalTokens"), value: formatTokenCompact(summary.totalTokens) },
     {
-      label: t("settingsPage.usage.summaryPeakDay"),
-      value: summary.peakDayTokens > 0 ? formatTokenCompact(summary.peakDayTokens) : "--",
-      hint: summary.peakDayIso ? formatFullDate(locale, summary.peakDayIso) : undefined,
-    },
-    {
       label: t("settingsPage.usage.summaryRequests"),
       value: summary.attemptedRequests > 0
         ? `${formatFullNumber(summary.requests)} / ${formatFullNumber(summary.attemptedRequests)}`
@@ -121,6 +116,12 @@ export function UsageStatsPanel() {
       hint: cacheHitRate !== null && summary.cacheCoverage !== null && summary.cacheCoverage < 1
         ? t("settingsPage.usage.cachePartial")
         : undefined,
+    },
+    { label: "活跃天数", value: formatFullNumber(days.filter(day=>day.requests > 0 || dayTotalTokens(day)>0).length)+" "+t("settingsPage.usage.unitDays") },
+    {
+      label: t("settingsPage.usage.summaryPeakDay"),
+      value: summary.peakDayTokens > 0 ? formatTokenCompact(summary.peakDayTokens) : "--",
+      hint: summary.peakDayIso ? formatFullDate(locale, summary.peakDayIso) : undefined,
     },
     {
       label: t("settingsPage.usage.summaryCacheCoverage"),

@@ -64,6 +64,19 @@ export function importMoments(database: ConversationDatabase): void {
 
 export function runMomentsCommand(database: ConversationDatabase, method: string, args: any[]): unknown {
   const db = database.db;
+  if (method === "moments.bookmarks" || method === "moments.setBookmark" || method === "moments.deletePost") {
+    db.exec("CREATE TABLE IF NOT EXISTS moment_bookmarks(post_id TEXT PRIMARY KEY, saved_at INTEGER NOT NULL)");
+    if (method === "moments.bookmarks") {
+      return db.prepare("SELECT post_id FROM moment_bookmarks JOIN moment_posts ON post_id=id ORDER BY saved_at DESC")
+        .all().map(row => row.post_id);
+    }
+    if (method === "moments.setBookmark") {
+      const [id, saved] = args as [string,boolean];
+      if (saved) db.prepare("INSERT OR IGNORE INTO moment_bookmarks SELECT id, ? FROM moment_posts WHERE id=?").run(Date.now(),id);
+      else db.prepare("DELETE FROM moment_bookmarks WHERE post_id=?").run(id);
+      return null;
+    }
+  }
   if (method === "moments.loadAll") {
     const posts = (db.prepare("SELECT post_json FROM moment_posts ORDER BY created_at, seq").all() as Array<{ post_json: string }>)
       .map((row) => JSON.parse(row.post_json) as MomentPost);
@@ -89,6 +102,7 @@ export function runMomentsCommand(database: ConversationDatabase, method: string
   if (method === "moments.deletePost") {
     const postId = args[0] as string;
     return database.transaction(() => {
+      db.prepare("DELETE FROM moment_bookmarks WHERE post_id=?").run(postId);
       db.prepare("DELETE FROM moment_posts WHERE id=?").run(postId);
       db.prepare("DELETE FROM moment_comments WHERE post_id=?").run(postId);
       db.prepare("DELETE FROM moment_reactions WHERE post_id=?").run(postId);

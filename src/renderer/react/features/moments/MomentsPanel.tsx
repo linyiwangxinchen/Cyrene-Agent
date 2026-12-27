@@ -36,6 +36,8 @@ export function MomentsPanel() {
   const nickname = useUserNickname();
   const userDisplayName = nickname.trim() || t("moments.userFallbackName");
 
+  const [filter, setFilter] = useState("all");
+  const [saved, setSaved] = useState<MomentFeedItem[] | null>(null);
   const [items, setItems] = useState<MomentFeedItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -45,6 +47,8 @@ export function MomentsPanel() {
   const [lastReadAt, setLastReadAt] = useState(getMomentsLastReadAt());
   const noticeRootRef = useRef<HTMLDivElement>(null);
 
+  const visible = filter === "saved" ? saved ?? [] : items.filter(({post}) =>
+    filter === "all" || (filter === "cyrene") === (post.author === "cyrene"));
   const notices = deriveMomentNotices(items);
   const unreadCount = countUnreadMomentNotices(notices, lastReadAt);
 
@@ -55,7 +59,11 @@ export function MomentsPanel() {
       return;
     }
     try {
-      setItems(await api.list({ limit: 50 }));
+      const [feed, favorites] = await Promise.all([api.list({limit:50}),
+        api.setBookmark && api.bookmarks ? api.bookmarks().catch(() => null) : null]);
+      setItems(feed);
+      setSaved(favorites);
+      if(!favorites) setFilter(f=>f==="saved"?"all":f);
       setError(null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -101,6 +109,10 @@ export function MomentsPanel() {
 
   /** 点击通知：收起下拉并滚动定位到对应动态，带短暂高亮帮助视线跟上 */
   function handleNoticeClick(notice: MomentNoticeItem) {
+    setFilter("all");
+    requestAnimationFrame(()=>scrollToNotice(notice));
+  }
+  function scrollToNotice(notice:MomentNoticeItem) {
     setNoticeOpen(false);
     // 有评论锚点优先定位到评论本身，定位不到（动态已删）再尝试卡片
     const target = (notice.commentId
@@ -187,16 +199,23 @@ export function MomentsPanel() {
             </div>
           </header>
 
+          <div className="moments-compose-card">
+          <span className="moments-owner-avatar" aria-hidden="true">{userAvatarUrl ? <img src={userAvatarUrl} alt="" /> : userDisplayName.slice(0,1)}</span>
           <MomentComposer submitting={submitting} onPublish={handlePublish} />
+        </div>
+        <div className="moments-filter">
+          {["all","cyrene","others",...(saved?["saved"]:[])].map(key=><button key={key} type="button"
+            aria-pressed={filter===key} onClick={()=>setFilter(key)}>{t("moments.filter."+key)}</button>)}
+        </div>
 
           {error && <div className="moments-panel__error">{error}</div>}
 
-          {!loading && !error && items.length === 0 && (
+          {!loading && !error && visible.length === 0 && (
             <div className="moments-panel__empty">{t("moments.empty")}</div>
           )}
 
           <div className="moments-panel__feed">
-            {items.map((item) => (
+            {visible.map((item) => (
               <MomentPostCard
                 key={item.post.id}
                 item={item}
@@ -205,6 +224,11 @@ export function MomentsPanel() {
                 onToggleLike={(postId) => void handleToggleLike(postId)}
                 onDelete={(postId) => void handleDelete(postId)}
                 onComment={handleComment}
+              saved={saved?.some(row=>row.post.id===item.post.id)}
+              onBookmark={saved && api?.setBookmark ? async (value)=>{
+                try {await api.setBookmark!(item.post.id,value); await reload()}
+                catch(cause){setError(String(cause))}
+              } : undefined}
               />
             ))}
           </div>

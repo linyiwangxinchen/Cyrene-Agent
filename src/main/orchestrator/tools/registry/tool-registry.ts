@@ -91,6 +91,8 @@ export interface ToolDefinition {
    *  仅 learn/code/work 三种模式参与过滤；chat 模式不暴露任何工具。
    *  注意：modes 是"默认推荐"，可被 ToolModeOverrides 覆盖。 */
   modes?: ConversationMode[];
+  /** 权限边界，设置可缩小范围但不能将工具开放到其他模式。 */
+  restrictToModes?: boolean;
   /** chat 模式内置人格工具：不依赖 Chat 工具增强总开关、不需要 Chat tab
    *  显式勾选，默认对 chat 会话可见（用户 override.chat === false 仍可关闭）。
    *  语义是"这是昔涟人格的一部分"——朋友圈等生活能力不应要求用户先翻工具开关。 */
@@ -171,6 +173,7 @@ export class ToolRegistry {
   getEnabledToolsForMode(mode: ConversationMode, overrides?: ToolModeOverrides): ToolDefinition[] {
     return Array.from(this.tools.values()).filter((t) => {
       if (!isToolAvailable(t)) return false;
+      if (t.restrictToModes && !t.modes?.includes(mode)) return false;
       const override = overrides?.[t.id]?.[mode];
       if (override !== undefined) return override;
       return !t.modes || t.modes.includes(mode);

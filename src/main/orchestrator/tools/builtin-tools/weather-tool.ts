@@ -41,6 +41,17 @@ const amapDistrictCache = new TtlResultCache<AmapDistrict>(GEOCODE_CACHE_TTL_MS)
 const weatherCache = new TtlResultCache<WeatherCacheEntry>(WEATHER_CACHE_TTL_MS);
 
 /** 清空天气相关缓存（测试隔离用） */
+/** Never geocode, fetch, or reuse a query for a different city. */
+export function localWeatherObservation():string|undefined {
+  if(!weatherEnabledGetter?.() || (weatherSourceGetter?.() ?? "open-meteo")!=="open-meteo")return;
+  const city=weatherCityGetter?.().trim();
+  if(!city)return;
+  const hit=weatherCache.get("open-meteo|"+city);
+  if(!hit || hit.at>Date.now() || Date.now()-hit.at>=WEATHER_CACHE_TTL_MS)return;
+  const {weather,temperature}=hit.value.data;
+  if(typeof weather!=="string" || weather.length>24 || typeof temperature!=="number" || !Number.isFinite(temperature))return;
+  return weather+" · "+Math.round(temperature)+"°C";
+}
 export function clearWeatherCaches(): void {
   omCityCache.clear();
   amapDistrictCache.clear();

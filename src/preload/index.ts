@@ -1,3 +1,4 @@
+import { kalinoApi } from "./kalino";
 import { startupIpc as ipcRenderer } from "./startup-ipc";
 import { contextBridge, webUtils } from "electron";
 import { IPC } from "../shared/ipc-channels";
@@ -301,6 +302,8 @@ const momentsApi: import("../shared/moments-types").MomentsApi = {
   createPost: (input) => ipcRenderer.invoke(IPC.MOMENTS_CREATE_POST, input),
   deletePost: (postId) => ipcRenderer.invoke(IPC.MOMENTS_DELETE_POST, postId),
   createComment: (input) => ipcRenderer.invoke(IPC.MOMENTS_CREATE_COMMENT, input),
+  bookmarks: () => ipcRenderer.invoke(IPC.MOMENTS_BOOKMARKS),
+  setBookmark: (id, saved) => ipcRenderer.invoke(IPC.MOMENTS_SET_BOOKMARK, id, saved),
   toggleLike: (postId) => ipcRenderer.invoke(IPC.MOMENTS_TOGGLE_LIKE, postId),
   listCharacters: () => ipcRenderer.invoke(IPC.MOMENTS_LIST_CHARACTERS),
   onChanged: (callback) => {
@@ -1117,6 +1120,8 @@ exposeMusicApi();
 const companionApi: import("../shared/companion").CompanionApi = {
   get: () => ipcRenderer.invoke(IPC.COMPANION_GET),
   getDailyRecaps: () => ipcRenderer.invoke(IPC.COMPANION_DAILY_RECAPS),
+  readLifeVolume: q => ipcRenderer.invoke(IPC.COMPANION_LIFE_VOLUMES,q),
+  getDeskStatus: () => ipcRenderer.invoke(IPC.COMPANION_LIFE_STATUS),
   getPersonalLife: (open) => ipcRenderer.invoke(IPC.COMPANION_LIFE_GET, open === true),
   getSharedLifePage: (reference) => ipcRenderer.invoke(IPC.COMPANION_LIFE_SHARED, reference),
   changePersonalLife: (command) => ipcRenderer.invoke(IPC.COMPANION_LIFE_CHANGE, command),
@@ -1135,6 +1140,15 @@ const companionApi: import("../shared/companion").CompanionApi = {
 };
 contextBridge.exposeInMainWorld("companion", companionApi);
 
+if (
+  process.platform === "win32" && process.arch === "x64" && process.versions.electron &&
+  typeof location !== "undefined" && /\/react\/(?:index\.html)?$/.test(location.pathname) &&
+  !new URLSearchParams(location.search).has("onboarding")
+) {
+  contextBridge.exposeInMainWorld("kalino", kalinoApi(false));
+}
+const ownerBackup:import("../shared/owner-backup").OwnerBackupApi={run:input=>ipcRenderer.invoke(IPC.OWNER_BACKUP,input)};
+contextBridge.exposeInMainWorld("ownerBackup",ownerBackup);
 const memoryGovernanceApi: import("../shared/memory-governance").MemoryGovernanceApi = {
   explain: id => ipcRenderer.invoke(IPC.MEMORY_GOVERNANCE_EXPLAIN, id),
   change: command => ipcRenderer.invoke(IPC.MEMORY_GOVERNANCE_CHANGE, command),

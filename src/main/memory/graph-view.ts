@@ -1,3 +1,4 @@
+import { panelMemory } from "./fading";
 import { graphBuilder } from "../../shared/memory-graph";
 import { pluginPromptRegistry } from "../../plugins/prompts";
 import { entityGraph } from "./entity-graph";
@@ -30,6 +31,7 @@ export async function loadMemoryGraph() {
       graph.add({
         id: "entity:" + n.id,
         kind: "实体",
+        category:n.type==="person"?"人物":n.type==="preference"?"偏好":undefined,
         label: n.name,
         detail: n.aliases.join("、"),
         at: n.lastMentionedAt,
@@ -47,9 +49,14 @@ export async function loadMemoryGraph() {
       evidenceByMemory.set(item.memoryId, rows);
     }
     for (const m of vector.l2) {
+      if(m.recall?.visibility==="faded"){
+        graph.add({id:"memory:"+m.id,kind:"记忆",label:panelMemory(m).content||"放淡的旧事",detail:"放淡的旧事",at:m.createdAt,category:"事件"});
+        continue;
+      }
       const id = graph.add({
         id: "memory:" + m.id,
         kind: "记忆",
+        category:m.basis?.stability==="one_off"?"事件":m.basis?.stability==="stable" && /喜欢|偏好/.test(m.content)?"偏好":/项目/.test(m.content)?"项目":undefined,
         label: m.slug || m.content.slice(0, 30),
         detail:
           ({

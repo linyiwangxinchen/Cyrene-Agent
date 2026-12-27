@@ -1,3 +1,4 @@
+import {offerOrigins,privateAttachment} from "./origins";
 import { present } from "./inquiry";
 import { tasteOf } from "./taste";
 import { randomUUID } from "node:crypto";
@@ -5,7 +6,7 @@ import type { LifeDeskCommand, LifeDeskResult, LifeDeskView, LifeInvitation, Lif
 import type { ChatMessage } from "../orchestrator/vendors/types";
 import { applyDecision, parseDecision, prepareActivity, prepareInvitation, type LifeEvidence } from "./activity";
 import { editDesk } from "./commands";
-import { denied, forOwner, inspect, localClock, stillAllowed, trustedWork, type LifeRuntime } from "./policy";
+import { environment, denied, forOwner, inspect, localClock, stillAllowed, trustedWork, type LifeRuntime } from "./policy";
 import { LifeCapacityError, LifeStore, MAX_WORKS, MINUTE, type DeskData } from "./store";
 
 export interface LifeHost {
@@ -65,19 +66,26 @@ export class PersonalLife {
     }
     const tendencies=data.policy.learnFromChoices===false?[]:tasteOf(data.works,runtime.now).weights.map(w=>w.view);
     const inquiry=present(data,runtime.now)?.inquiry;
-    return {...inspect(data,runtime,false), readings:data.readings,...(inquiry?{inquiry}:{}),...(tendencies.length?{tendencies}:{}),
+    return {...inspect(data,runtime,false), storage:this.store.status()?.storage, readings:data.readings,...(inquiry?{inquiry}:{}),...(tendencies.length?{tendencies}:{}),
       ...(data.press?{press:data.press}:{}),
       ...(data.garden?{garden:data.garden}:{}),
       works:data.works.filter(w=>(!w.room || !authority.unknown) && trustedWork(w,authority.valid)).sort((a,b)=>b.changedAt-a.changedAt).map(forOwner)};
   }
 
+  readVolume(q:import("../../shared/personal-life").VolumeRequest){
+    if(denied(this.host.runtime()))return null;
+    return this.store.volume(q);
+  }
   async command(command:LifeDeskCommand):Promise<LifeDeskResult> {
-    const data=this.store.read();
+    let data=this.store.read();
     const runtime=this.host.runtime();
     const reject=(error:LifeDeskResult["error"])=>({error,view:inspect(data,runtime,false)});
     if(!command || typeof command!=="object" || !Number.isSafeInteger(command.revision))return reject("invalid");
     if(command.revision!==data.revision)return reject("stale");
-    if(command.type==="step") return this.run(data,runtime,true,command.invitation);
+    if(command.type==="step"){
+      if(!denied(runtime) && !command.invitation)data=this.store.arrange(data,runtime.timeZone);
+      return this.run(data,runtime,true,command.invitation);
+    }
     if ((command.type==="reply" || command.type==="add_reading") && (denied(runtime)||!data.policy.enabled))
       return reject(denied(runtime)??"disabled");
     if(command.type==="reply"){
@@ -93,7 +101,7 @@ export class PersonalLife {
         if(row.revision!==command.revision)return false;
         error=editDesk(row,command,runtime.now);
         return !error;
-      });
+      },{zone:runtime.timeZone,clear:command.type});
     }catch(cause){
       if(cause instanceof LifeCapacityError)return reject("capacity");
       throw cause;
@@ -109,8 +117,8 @@ export class PersonalLife {
     const state=this.store.status();
     if(!state?.policy.enabled || !state.policy.automatic)return;
     const runtime=this.host.runtime(),view=inspect(state,runtime,false);
-    if(view.blocked)return {view,error:view.blocked};
-    const data=this.store.read();
+    if(view.blocked && view.blocked!=="capacity")return {view,error:view.blocked};
+    const data=this.store.arrange(this.store.read(),runtime.timeZone);
     if(!data.policy.enabled || !data.policy.automatic)return;
     return this.run(data,runtime,false);
   }
@@ -136,12 +144,22 @@ export class PersonalLife {
         await this.host.lessons?.().catch(()=>[]):undefined;
       const lesson=lessons?.length?lessons[(initial.offset+Math.floor(initial.steps/5))%lessons.length]:undefined;
       const options={...runtime,at:runtime.now,soul:this.host.soul(),lesson,manual};
-      const plan=invitation===undefined?prepareActivity(initial,access,options):prepareInvitation(initial,access,options,invitation);
+      const pool={...initial,works:initial.works.filter(w=>!w.editions.some(privateAttachment))};
+      const plan=invitation===undefined?prepareActivity(pool,access,options):prepareInvitation(pool,access,options,invitation);
+      if(plan && !manual && !invitation)offerOrigins(initial,plan);
       if(!plan)return {error:"missing",view:await this.view()};
       // A new book or a reply to a shared original always needs a new slot. Never
       // pay to obtain an edit that cannot be saved, or recycle somebody else's page.
       if(initial.works.length>=MAX_WORKS && !plan.reflection && !plan.perspective && !plan.garden && !plan.press && (!plan.works.length || plan.echo))
         return {error:"capacity",view:await this.view()};
+      if(Buffer.byteLength(JSON.stringify(initial))>16*1024*1024-65536)return {error:"capacity",view:before};
+      const env=environment(fresh,initial.policy);
+      const context=[env.day,env.weekday,env.solarTerm??env.season,env.period,env.weather].filter(Boolean).join(" · ");
+      const system=plan.messages.find(m=>m.role==="system");
+      if(system && typeof system.content==="string")system.content+="\n当地时令（仅供选材，不代表亲身经历，也不决定结果） "+context;
+      if(system && typeof system.content==="string" && access.correction && (plan.room || plan.reflection))
+        system.content+=access.correction.kind==="wording"?"\n最近有一处表达得到过更正。留意措辞是否妥当，不转述更正。":
+          "\n近期有细节得到过更正。区分已核实的事与自己的猜测，不复述旧说法。";
       const reserved=this.store.update(row=>{
         if (row.revision!==initial.revision || inspect(row,fresh,manual).blocked)return false;
         const {day}=localClock(fresh);
@@ -188,7 +206,7 @@ export class PersonalLife {
         row.last={at:now.now,outcome};
         delete row.inFlight;
         return true;
-      });
+      },{zone:runtime.timeZone});
       if(!saved)outcome="interrupted";
       else if(saved.last && (saved.last.outcome==="saved" || saved.last.outcome==="rest" || saved.last.outcome==="look")){
         try { this.host.changed?.({...saved.last,revision:saved.revision}); } catch { /* the desk is authoritative */ }

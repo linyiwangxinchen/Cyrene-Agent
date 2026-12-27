@@ -1,6 +1,7 @@
 import type { LifeBlocked, LifeDeskView, LifePolicy, LifeWork } from "../../shared/personal-life";
 import { ATTEMPT_TTL, MINUTE, type DeskData, type StoredWork } from "./store";
-import { statusOf, type DeskStatus } from "./projection";
+import { terms, termSeconds } from "./season-table";
+import { deskCounts, statusOf, type DeskStatus } from "./projection";
 
 export interface LifeRuntime {
   now: number;
@@ -15,6 +16,7 @@ export interface LifeRuntime {
   model?: string;
   /** Not persisted or sent. Changes when the model profile or memory settings change. */
   epoch: string;
+  weather?:string;
   energy?: number;
   curiosity?: number;
   company?: string;
@@ -24,6 +26,18 @@ export function localClock(runtime: Pick<LifeRuntime,"timeZone"|"now">) {
     hour:"2-digit",hourCycle:"h23"}).formatToParts(runtime.now);
   const at=(key:string)=>parts.find(p=>p.type===key)!.value;
   return { day:[at("year"),at("month"),at("day")].join("-"), hour:Number(at("hour")) };
+}
+export function environment(runtime:LifeRuntime,policy:LifePolicy) {
+  const {day,hour}=localClock(runtime);
+  const month=Number(day.slice(5,7));
+  let i=termSeconds.length-1;
+  while(i>=0 && termSeconds[i]*1000>runtime.now)i--;
+  const solarTerm=i>=0 && Number(day.slice(0,4))<=2050?terms[i%24]:undefined;
+  const weekday=new Intl.DateTimeFormat("zh-CN",{timeZone:runtime.timeZone,weekday:"long"}).format(runtime.now);
+  const period=hour<5?"夜间":hour<9?"清晨":hour<12?"上午":hour<14?"午间":hour<18?"下午":hour<22?"晚间":"夜间";
+  const season=["冬季","春季","夏季","秋季"][Math.floor(month%12/3)];
+  const weather=policy.useWeather?runtime.weather:undefined;
+  return {day,weekday,period,season,solarTerm,weather};
 }
 export function awake(policy: LifePolicy, hour: number) {
   const {startHour:a,endHour:b}=policy;
@@ -47,7 +61,10 @@ export function inspect(data:DeskData|DeskStatus, runtime: LifeRuntime, manual: 
   const blocked:LifeBlocked|undefined=manualBlocked ?? (manual?undefined:!policy.automatic?"automatic_off":
     runtime.battery?"battery":!awake(policy,hour)?"quiet":
     runtime.idleMs<5*MINUTE || !!until && now<until?"waiting":undefined);
-  return { revision:data.revision, policy:{...policy}, model:runtime.model, today, running, blocked,manualBlocked,
+  const {period,season,solarTerm,weather}=environment(runtime,policy);
+  const snapshot=policy.enabled && !denied(runtime)?{revision:data.revision,period,season,solarTerm,weather,
+    ...("works" in data?deskCounts(data):data.counts)}:undefined;
+  return { snapshot, ...("storage" in data?{storage:data.storage}:{}), revision:data.revision, policy:{...policy}, model:runtime.model, today, running, blocked,manualBlocked,
     storyRecall:runtime.storyRecall===true,
     workCount:"works" in data?data.works.length:data.workCount,
     ...(("works" in data?data.press:data.hasPress)?{hasPress:true}:{}),

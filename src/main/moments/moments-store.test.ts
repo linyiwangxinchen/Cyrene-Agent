@@ -35,6 +35,23 @@ afterEach(async () => {
 });
 
 describe("moments store", () => {
+  it("收藏独立于点赞，重复保存和删除都不会留下孤立记录",async()=>{
+    const store=await freshStore();
+    const result=await store.createUserPost({text:"窗边那盆花"});
+    if(!result.applied)throw new Error();
+    const id=result.value.id;
+    expect(await store.setBookmark("missing",true)).toBe(false);
+    expect(await store.setBookmark(id,true)).toBe(true);
+    await store.setBookmark(id,true);
+    const saved=await store.bookmarks();
+    expect(saved.map(row=>row.post.id)).toEqual([id]);
+    expect(saved[0].likes).toEqual([]);
+    await store.setBookmark(id,false);
+    expect(await store.bookmarks()).toEqual([]);
+    await store.setBookmark(id,true);
+    await store.deletePost(id);
+    expect(await store.bookmarks()).toEqual([]);
+  });
   beforeEach(() => {
     vi.resetModules();
     electronMock.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "cyrene-moments-"));

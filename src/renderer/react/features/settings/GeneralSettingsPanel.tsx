@@ -221,7 +221,7 @@ export function GeneralSettingsPanel() {
         </section>
 
         <div className="cy-settings-preferences-actions">
-          <div className="cy-settings-status" role="status" aria-live="polite">{status || t("settingsPage.autoApply")}</div>
+          <div className="cy-settings-status" role="status" aria-live="polite">{status || "更改后自动应用，可再次保存当前设置。"}</div>
           <Button type="primary" loading={saving} onClick={() => void saveGeneral()}>{t("settingsPage.general.save")}</Button>
         </div>
       </>}

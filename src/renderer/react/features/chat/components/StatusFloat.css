@@ -34,3 +34,5 @@
 @media (prefers-reduced-motion: reduce) {
   .cy-status-float__item img { animation: none; }
 }
+
+.cy-status-float__item{backdrop-filter:blur(12px);box-shadow:var(--rb-shadow-card);border:1px solid var(--rb-border-subtle);overflow-wrap:anywhere}

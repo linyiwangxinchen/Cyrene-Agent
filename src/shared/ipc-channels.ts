@@ -28,12 +28,26 @@ export interface SpeechInputCommitResult {
   error?: { code: string; message: string };
 }
 
+// Replaced by Vite at the renderer boundary. Electron and the Node test
+// runner have no build-time define.
+declare global { const __CYRENE_WEB_ONLY__: boolean; }
+const desktopControlChannels = {
+  KALINO_CONTROL: "kalino:control",
+  KALINO_STATE: "kalino:state",
+  KALINO_APPROVE: "kalino:approve",
+} as const;
+
 export const IPC = {
   MEMORY_GOVERNANCE_EXPLAIN: "memory-governance:explain",
   MEMORY_GOVERNANCE_CHANGE: "memory-governance:change",
   MEMORY_GOVERNANCE_EXPORT: "memory-governance:export",
   COMPANION_GET: "companion:get",
   COMPANION_DAILY_RECAPS: "companion:daily-recaps",
+  ...(typeof __CYRENE_WEB_ONLY__ !== "undefined" && __CYRENE_WEB_ONLY__
+    ? {} as typeof desktopControlChannels : desktopControlChannels),
+  OWNER_BACKUP:"companion:owner-backup",
+  COMPANION_LIFE_VOLUMES: "companion:life:volumes",
+  COMPANION_LIFE_STATUS: "companion:life:status",
   COMPANION_LIFE_GET: "companion:life:get",
   COMPANION_LIFE_SHARED: "companion:life:shared",
   COMPANION_LIFE_CHANGE: "companion:life:change",
@@ -135,6 +149,8 @@ export const IPC = {
   CODE_GIT_PUSH: "code-git:push",
 
   // Moments（动态 / 朋友圈）
+  MOMENTS_BOOKMARKS: "moments:bookmarks",
+  MOMENTS_SET_BOOKMARK: "moments:set-bookmark",
   MOMENTS_LIST: "moments:list",
   MOMENTS_GET_POST: "moments:get-post",
   MOMENTS_CREATE_POST: "moments:create-post",

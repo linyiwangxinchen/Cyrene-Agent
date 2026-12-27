@@ -33,6 +33,9 @@ export type L2SyncStatus = "pending_sync" | "synced" | "sync_failed"
 export type MemoryBasis = Pick<MemoryCandidate, "stability" | "certainty" | "attribution">
 
 export interface L2Memory {
+  /** Separate from the vector-index lifecycle and DMAE activation. */
+  recall?:{visibility:"normal"|"faded";observedSince:number;lastVerifiedMentionAt?:number;
+    mentionRef?:string;fadedAt?:number;cues:string[];tone?:string};
   basis?: MemoryBasis
   mentionKind?: import("./memory-mention-types").MemoryMentionKind
   id: string
@@ -89,7 +92,7 @@ export type L2MemoryStatus = "active" | "aging" | "archived" | "superseded" | "m
 
 export function isL2LocallyRecallable(memory: L2Memory): boolean {
   return (
-    (memory.status === "active" || memory.status === "aging") &&
+    memory.recall?.visibility !== "faded" && (memory.status === "active" || memory.status === "aging") &&
     memory.syncStatus === "synced" &&
     typeof memory.ragId === "string" &&
     memory.ragId.length > 0

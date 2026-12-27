@@ -346,6 +346,16 @@ export function PluginModePanel({ api: providedApi, onOverviewChange }: PluginMo
             {t("pluginPanel.registrySuffix")}
           </p>
         </div>
+      {!inMarket && (
+        <div className="plugin-panel__search-row">
+          <input
+            className="plugin-panel__search"
+            placeholder={t("pluginPanel.searchPlaceholder")}
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+          />
+        </div>
+      )}
         <div className="plugin-panel__header-actions">
           <button
             type="button"
@@ -381,16 +391,6 @@ export function PluginModePanel({ api: providedApi, onOverviewChange }: PluginMo
         </div>
       </header>
 
-      {!inMarket && (
-        <div className="plugin-panel__search-row">
-          <input
-            className="plugin-panel__search"
-            placeholder={t("pluginPanel.searchPlaceholder")}
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-          />
-        </div>
-      )}
 
       {inMarket ? (
         <>

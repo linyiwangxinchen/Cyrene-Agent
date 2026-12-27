@@ -48,6 +48,18 @@ export function registerCompanionIpc(
       ? unifiedState : { revision: unifiedState.revision } };
   });
   ipc.handle(IPC.COMPANION_DAILY_RECAPS, () => world?.getDailyRecaps() ?? []);
+  let transfer:Promise<ReturnType<typeof import("../backup/handler").ownerTransfer>>|undefined;
+  ipc.handle(IPC.OWNER_BACKUP,async(event,input)=>{
+    const client=event.sender;
+    const context=client?.securityContext;
+    if(!client || client.isDestroyed?.())throw Error("BACKUP_SESSION");
+    const owner=context?.kind==="web-owner"?context.sessionHash+"/"+context.clientHash:"desktop/"+client.id;
+    transfer??=import("../backup/handler.js").then(({ownerTransfer})=>ownerTransfer(store));
+    return (await transfer)(owner,input);
+  });
+  ipc.handle(IPC.COMPANION_LIFE_VOLUMES, (_event,q:import("../../shared/personal-life").VolumeRequest) =>
+    world?.personalLife?.readVolume(q)??null);
+  ipc.handle(IPC.COMPANION_LIFE_STATUS, async () => (await world?.personalLife?.view(false))?.snapshot ?? null);
   ipc.handle(IPC.COMPANION_LIFE_GET, (_event,open:unknown) => world?.personalLife?.view(open===true) ?? null);
   ipc.handle(IPC.COMPANION_LIFE_SHARED, async (_event,ref:import("../../shared/personal-life").LifePageReference) => {
     const desk=world?.personalLife;

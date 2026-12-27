@@ -38,6 +38,7 @@ export interface PressTrust {
 }
 
 export interface PressVisit {
+  originRef?:import("./personal-life").OriginRef;
   at: number;
   offered: PressTask[];
   /** Zero based. A blank spends this opportunity too. */
@@ -74,6 +75,8 @@ export interface PressReview {
   telling?: { line: string; reach: "talk" | "offer" };
 }
 export interface PressIssue {
+  issueId?:string;
+  editionId?:string;
   number: number;
   visits: PressVisit[];
   /** Frozen before the first visit. Never reserve a real visit in advance. */
@@ -105,6 +108,7 @@ export function pressParagraphs({visits}:PressIssue) {
   return out;
 }
 export interface PressInsight {
+  compact?:boolean;
   at: number;
   through: number;
   sources: number[];

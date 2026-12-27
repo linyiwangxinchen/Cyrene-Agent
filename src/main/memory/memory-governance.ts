@@ -124,7 +124,8 @@ export function createMemoryGovernance(deps: MemoryGovernanceDependencies) {
             forgetting.factKeys = [...new Set([...(forgetting.factKeys ?? []), ...changedSources.map(source => memoryFactKey(source, memory.content))])];
             forgetting.derivedSourceKeys = [...new Set([...(forgetting.derivedSourceKeys ?? []), ...changedSources.map(memorySourceKey)])];
             target.content = command.content.trim();
-            delete target.gist;
+            delete target.recall;
+      delete target.gist;
             delete target.eventDate;
             target.syncStatus = "pending_sync";
             target.keywords = extractMemoryKeywords(command.content);

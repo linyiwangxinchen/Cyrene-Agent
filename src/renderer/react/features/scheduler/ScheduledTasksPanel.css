@@ -101,3 +101,11 @@
   .cy-scheduled-card-actions { align-self: flex-end; }
   .cy-scheduled-template-grid { grid-template-columns: 1fr; }
 }
+
+.cy-scheduled-card.ant-card,.cy-scheduled-template-grid .cy-scheduled-template{background:linear-gradient(120deg,color-mix(in srgb,var(--rb-accent) 4%,transparent),transparent 65%),var(--rb-surface-elevated);
+  border:1px solid var(--rb-border-default);border-radius:16px;
+  box-shadow:inset 0 1px var(--rb-sheen), var(--rb-shadow-card);}
+.cy-scheduled-meta>span:first-child,.cy-scheduled-next time{display:inline-flex;gap:6px;align-items:center;padding:3px 9px;border-radius:999px;background:var(--rb-surface-active);color:var(--rb-rose-ink)}
+.cy-scheduled-next time{margin-inline-start:6px}
+.cy-scheduled-card-actions .ant-switch-checked{background:var(--rb-accent);box-shadow:var(--rb-shadow-pink)}
+.cy-scheduled-card-title-row h2{overflow-wrap:anywhere}

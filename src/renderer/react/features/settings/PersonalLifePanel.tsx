@@ -3,6 +3,7 @@ import { Alert, Button, InputNumber, Modal, Select, Switch } from "antd";
 import type { LifeBlocked, LifeDeskResult, LifeDeskView, LifeOutcome, LifePolicy } from "../../../../shared/personal-life";
 import { LifeNotebook, dateLabel, type DeskAction } from "./LifeNotebook";
 import "./personal-life.css";
+import {DeskStatus, showDesk, setShowDesk} from "./DeskStatus";
 
 const outcomeLabel:Record<LifeOutcome,string>={
   capacity:"这次没有存下，空间已满，自动独处已暂停",
@@ -45,6 +46,7 @@ function TimingControls({policy,pending,apply}:{policy:LifePolicy;pending:boolea
 export function PersonalLifePanel({revision}:{revision:number}){
   const api=window.companion;
   const [view,setView]=useState<LifeDeskView>();
+  const [sidebar,setSidebar]=useState(showDesk);
   const [issue,setIssue]=useState("");
   const [pending,setPending]=useState<DeskAction["type"]>();
   const [confirmation,setConfirmation]=useState<{action:DeskAction;message:string;revision:number}>();
@@ -63,15 +65,27 @@ export function PersonalLifePanel({revision}:{revision:number}){
       setView(undefined);opened.current=false;setIssue("手记暂时无法读取，请稍后重试。");
     }
   },[api]);
+  const closeNotebook=useCallback(()=>{
+    opened.current=false;++token.current;
+    setView(v=>v && {...v,works:undefined,readings:undefined,tendencies:undefined,inquiry:undefined,garden:undefined,press:undefined});
+    setConfirmation(undefined);
+  },[]);
+  const closeEverywhere=()=>{
+    closeNotebook();
+    try {localStorage.setItem("cyrene.closeNotebook",String(Date.now()))}catch{/* local concealment remains effective */}
+  };
+  useEffect(()=>{
+    function onStorage(e:StorageEvent){if(e.key==="cyrene.closeNotebook")closeNotebook()}
+    window.addEventListener("storage",onStorage);
+    return ()=>window.removeEventListener("storage",onStorage);
+  },[closeNotebook]);
   useEffect(()=>{
     opened.current=false;
     setView(undefined);setConfirmation(undefined);setPending(undefined);
     void refresh(false);
     const conceal=()=>{
       if(document.hidden){
-        opened.current=false;++token.current;
-        setView(v=>v && {...v,works:undefined,readings:undefined,tendencies:undefined,inquiry:undefined,garden:undefined,press:undefined});
-        setConfirmation(undefined);
+        closeNotebook();
       }else void refresh();
     };
     document.addEventListener("visibilitychange",conceal);
@@ -106,7 +120,7 @@ export function PersonalLifePanel({revision}:{revision:number}){
       if(result.error)setIssue(stateLabel[result.error]);
       if(action.type==="clear" || action.type==="configure" && action.patch.enabled===false)opened.current=false;
       if(opened.current)await refresh(true);
-      else setView(result.view);
+      else setView({...result.view,works:undefined,readings:undefined,tendencies:undefined,inquiry:undefined,garden:undefined,press:undefined});
       return !result.error;
     }catch{
       if(id===requests.current){setIssue("操作未能确认，请刷新后核对。");await refresh();}
@@ -123,6 +137,11 @@ export function PersonalLifePanel({revision}:{revision:number}){
       <Switch aria-label="开启独处时间" checked={policy.enabled} disabled={disabled || locked && !policy.enabled}
         onChange={enabled=>configure(enabled?{enabled}:{enabled,automatic:false})}/>
     </div>
+    {(view.snapshot || full) && <div className="cy-desk-strip" aria-label="手边近况">
+      {view.snapshot&&<DeskStatus value={view.snapshot}/>}
+      <label>合上手记<Switch aria-label="合上手记" checked={!full} disabled={locked}
+        onChange={closed=>closed?closeEverywhere():void refresh(true)}/></label>
+    </div>}
     <p>给她留一处能回来的地方。她可以读点东西、试一试、改主意，也可以什么都不做。手记存在本机，开关即时生效。</p>
     <p>每次使用默认聊天模型{view.model?"「"+view.model+"」":""}，会把相关版本和材料交给该模型，可能产生费用。独处和主动消息分别控制。</p>
     <p>开启「私聊时回想原著经历」时，她也能带着后来做的东西重读往事。这些批注只在你问起同一段往事的新看法时才可能谈到。</p>
@@ -134,6 +153,11 @@ export function PersonalLifePanel({revision}:{revision:number}){
     </div>
     {(policy.enabled || busy) && <>
       <div className="cy-life__switches">
+        <label>侧栏显示手边近况<Switch checked={sidebar} disabled={locked} onChange={v=>{setShowDesk(v);setSidebar(showDesk())}}/></label>
+        <label>紧凑节奏<Switch checked={policy.pace==="compact"} disabled={disabled||locked} onChange={v=>configure({pace:v?"compact":"natural"})}/></label>
+        <p>回看的最短观察跨度从 6 天、14 天缩短至 3 天、7 天。实际经历、次数和有效期不变。</p>
+        <label>参考本地天气<Switch checked={!!policy.useWeather} disabled={disabled||locked} onChange={useWeather=>configure({useWeather})}/></label>
+        <p>只用已开启的天气工具中本地城市的有效缓存。不会为独处额外查询。</p>
         <label>允许空闲时自动进行<Switch aria-label="允许空闲时自动进行" checked={policy.automatic}
           disabled={disabled || locked && !policy.automatic} onChange={automatic=>configure({automatic})}/></label>
         <p>程序运行并空闲至少 5 分钟时才尝试。锁屏、休眠和使用电池时暂停。关机期间不补写。</p>
@@ -168,7 +192,7 @@ export function PersonalLifePanel({revision}:{revision:number}){
       {busy ? <Button danger disabled={pending==="stop"} onClick={()=>void change({type:"stop"})}>停止这次</Button> :
         policy.enabled && <Button type="primary" disabled={!manualReady} onClick={()=>void change({type:"step"})}>给她一点时间 · 1 次</Button>}
       {(policy.enabled || !!view.workCount || !!view.readingCount || view.hasGarden || view.hasPress) && <Button disabled={locked} onClick={()=>{
-        if(full){opened.current=false;++token.current;setView({...view,works:undefined,readings:undefined,tendencies:undefined,inquiry:undefined,garden:undefined,press:undefined});}
+      if(full)closeEverywhere();
         else void refresh(true);
       }}>{full?"合上手记":"查看手记与材料"}</Button>}
       <Button type="text" onClick={()=>{setIssue("");void refresh();}}>刷新</Button>

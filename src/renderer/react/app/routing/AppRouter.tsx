@@ -39,8 +39,8 @@ export function AppRouter() {
     return store?.onReactSwitchSession?.(() => setSettingsOpen(false));
   }, []);
 
-  const openSettings = useCallback(() => {
-    setSettingsSection("appearance");
+  const openSettings = useCallback((section?: "desktopControl") => {
+    setSettingsSection(section === "desktopControl" ? section : "appearance");
     setSettingsOpen(true);
   }, []);
 

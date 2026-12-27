@@ -1,3 +1,4 @@
+import {panelMemory} from "./fading";
 import { memoryStore } from "./memory-store";
 import type { L0Profile, L1Profile, L2Memory, ReflectionLog } from "./memory-types";
 
@@ -41,7 +42,7 @@ export async function loadMemoryPanelData(): Promise<{
   return {
     l0,
     l1,
-    l2: l2.sort((a, b) => b.createdAt - a.createdAt),
+    l2: l2.map(panelMemory).sort((a, b) => b.createdAt - a.createdAt),
     reflections: reflectionLogs
       .slice()
       .sort((a, b) => b.createdAt - a.createdAt)

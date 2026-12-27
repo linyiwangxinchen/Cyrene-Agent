@@ -1,3 +1,4 @@
+import { useCyreneAvatar } from "../../hooks/useCyreneAvatar";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BookOpen, Bookmark, ChevronLeft, ChevronRight, MessagesSquare, Search, X } from "lucide-react";
 import type { AmphoreusStory, StoryTask } from "../../../../shared/amphoreus-story";
@@ -22,6 +23,7 @@ function searchText(task: StoryTask) {
 
 export function AmphoreusStoryReader({ story }: { story: AmphoreusStory }) {
   const { t } = useTranslation();
+  const avatar=useCyreneAvatar();
   const entries = useMemo(() => story.chapters.flatMap(chapter => chapter.tasks.map((task, order) => ({
     chapter, task, order, text: [chapter.version, chapter.title, searchText(task)].join(" ").toLowerCase(),
   }))), [story]);
@@ -92,16 +94,17 @@ export function AmphoreusStoryReader({ story }: { story: AmphoreusStory }) {
   return <section className="cy-settings-section cy-story" aria-label={t("settingsPage.amphoreus.title")} data-settings-search-loading="false">
     <header className="cy-story__heading">
       <h1>{t("settingsPage.amphoreus.title")}</h1>
-      <span title={t(label + "bookmark")}><Bookmark size={14} aria-hidden />
+    </header>
+    <div className="cy-story__spread">
+      <nav className="cy-story__index" aria-label={t(label + "contents")}>
+        <strong data-settings-search-id="settingsPage.amphoreus.story.contents">{t(label + "contents")}</strong>
+      <div className="cy-story-progress">      <span title={t(label + "bookmark")}><Bookmark size={14} aria-hidden />
         {chapter.version === "补录"
           ? t(label + "supplementProgress", { current: current.order + 1, total: chapter.tasks.length })
           : t(label + "progress", { current: index + 1, total: entries.length - extraCount })}
         {extraCount > 0 && chapter.version !== "补录" && <span>{t(label + "extras", { total: extraCount })}</span>}
       </span>
-    </header>
-    <div className="cy-story__spread">
-      <nav className="cy-story__index" aria-label={t(label + "contents")}>
-        <strong data-settings-search-id="settingsPage.amphoreus.story.contents">{t(label + "contents")}</strong>
+        <progress aria-label={t(label+"contents")} max={chapter.version==="补录"?chapter.tasks.length:entries.length-extraCount} value={chapter.version==="补录"?current.order+1:index+1}/></div>
         <select value={chapter.version} aria-label={t(label + "chapter")} onChange={event => {
           const first = story.chapters.find(item => item.version === event.target.value)?.tasks[0];
           if (first) navigate(first.page);
@@ -144,12 +147,12 @@ export function AmphoreusStoryReader({ story }: { story: AmphoreusStory }) {
         </div>
         <h2 id="amphoreus-task-title" lang="zh-CN" aria-live="polite">{task.title}</h2>
         <div className="cy-story__actions">
-          <button className="cy-story__primary" type="button" disabled={!canRead} onClick={() => setSource(task.lines)}
-            data-settings-search-id="settingsPage.amphoreus.story.source"><BookOpen size={16} aria-hidden />{t(label + "source")}</button>
-          <button type="button" disabled={!canShare || sharing === "pending"} aria-pressed={shared}
+          <button className="cy-story__primary" type="button" disabled={!canShare || sharing === "pending"} aria-pressed={shared}
             onClick={() => void share(shared ? null : task.page)} data-settings-search-id="settingsPage.amphoreus.story.share">
             <MessagesSquare size={16} aria-hidden />{t(label + (shared ? "unshare" : "share"))}
           </button>
+          <button type="button" disabled={!canRead} onClick={() => setSource(task.lines)}
+            data-settings-search-id="settingsPage.amphoreus.story.source"><BookOpen size={16} aria-hidden />{t(label + "source")}</button>
         </div>
         {!canRead && <p className="cy-story__note">{t(label + "missing")}</p>}
         <div className="cy-story__note" role="status">
@@ -172,7 +175,7 @@ export function AmphoreusStoryReader({ story }: { story: AmphoreusStory }) {
           <div className="cy-story__note">{t(label + "lines", { page: task.page })} {references(task.lines)}</div>
         </section>
         <section className="cy-story__episodes" key={`notes-${task.page}`}>
-          <h3>{t(label + "perspective")}</h3>
+          <h3><img width={30} height={30} loading="lazy" decoding="async" src={avatar} alt=""/>{t(label + "perspective")}</h3>
           <p className="cy-story__note">{t(label + (task.episodes.length ? "noteHint" : "noNotes"))}</p>
           {task.episodes.map((episode, i) => <details key={episode.id} open={i === openNote}>
             <summary lang="zh-CN"><span>{episode.perspective}</span>{episode.title}</summary>

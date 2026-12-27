@@ -866,6 +866,7 @@
     "noMatch": "No matching skill"
   },
   "codeGit": {
+    "fileStatus": {"added":"Added","modified":"Modified","deleted":"Deleted","renamed":"Renamed","conflicted":"Conflict"},
     "panelAria": "Code project & tasks",
     "drag": "Drag",
     "workingAlt": "Working",
@@ -3557,6 +3558,7 @@
     }
   },
   "moments": {
+    "filter": { "all":"All", "cyrene":"Cyrene", "others":"Others", "saved":"Saved", "unsave":"Unsave" },
     "title": "Moments",
     "subtitle": "Capture little moments with Cyrene",
     "postCount": "{{count}} posts",

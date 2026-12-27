@@ -1,3 +1,4 @@
+import { SidebarDesk } from "../../settings/DeskStatus";
 import { Conversations, type ConversationItemType } from "@ant-design/x";
 import { DeleteOutlined, EditOutlined, FolderOpenOutlined, PushpinOutlined } from "@ant-design/icons";
 import { ColorPicker, Dropdown, Input, Menu, Modal, Popover, Tooltip } from "antd";
@@ -1197,6 +1198,7 @@ export const ConversationSidebar = memo(function ConversationSidebar({
           </div>
         </>
       )}
+      <SidebarDesk/>
       {contextMenu.open && (
         <div className="cy-session-context-menu" style={{ position: "fixed", left: contextMenu.x, top: contextMenu.y, zIndex: 1050 }}>
           <Menu

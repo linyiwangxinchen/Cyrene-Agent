@@ -1,29 +1,36 @@
 import { useState } from "react";
 import { Button, Select } from "antd";
-import { flowerMap, type TideGarden, type Pond } from "../../../../shared/tide-garden";
+import {flowerMap,tideNames,type TideGarden,type Pond,type GardenVisit} from "../../../../shared/tide-garden";
 
-const colors={杏:"#ffa774",蓝:"#79c2f0",白:"#f6fff1"};
+const colors={杏:"var(--rb-warning)",蓝:"var(--rb-diff-info-text)",白:"var(--rb-petal-white, var(--rb-pink-50))"};
 const changed={begin:"刚有点想法",hold:"依然认同",revise:"想法变了",unsure:"还拿不准",release:"放下了"};
 const visibility={private:"只留给自己",talk:"聊到时愿意说",offer:"想主动分享"};
 const when=(at:number)=>new Date(at).toLocaleDateString("zh-CN",{year:"numeric",month:"short",day:"numeric"});
 
-export function PondView({pond}:{pond:Pond}){
-  return <svg className="cy-life__pond" viewBox="-136 -132 272 264" role="img" aria-label={flowerMap(pond)}>
-    <circle r="130" fill="#183641"/>
-    {[40,66,84,106].map(r=><circle key={r} r={r} fill="none" stroke="#d8f7ff" strokeOpacity=".13"/>)}
-    <text y="-3" fill="#f2f8f2" textAnchor="middle" fontSize="21">{pond.filter(Boolean).length}</text>
-    <text y="16" fill="#adcfd6" textAnchor="middle" fontSize="11">仍在发光</text>
+export function PondView({pond,visit}:{pond:Pond;visit?:GardenVisit}){
+  const [focused,focus]=useState<number>();
+  const label=visit?.tide?tideNames[visit.tide]:visit?.end?"停留":"花位";
+  const active=focused??visit?.landed??visit?.move?.cell;
+  return <svg className="cy-life__pond" viewBox="-146 -146 292 292" role="group" aria-label={flowerMap(pond)}>
+    {[58,72,96,116].map(r=><circle key={r} r={r} fill="none" stroke="var(--rb-diff-info-text)" strokeOpacity=".21"/>)}
+    <text y="-4" fill="var(--rb-text-primary)" textAnchor="middle" fontSize="20">{label}</text>
+    <text y="17" fill="var(--rb-text-secondary)" textAnchor="middle" fontSize="12">{focused?flowerMap([pond[focused-1]]).replace(/^1/,focused+"号 · "):visit?.move?.mode==="moor"?"系住":visit?.move?"松手":pond.filter(Boolean).length+" 株"}</text>
     {pond.map((b,i)=>{
-      const a=i*2*Math.PI/9;
-      return <g key={i}>
-        <text x={Math.sin(a)*115} y={4-Math.cos(a)*115} fontSize="12" textAnchor="middle" fill="#def3fc">{i+1}</text>
-        <g transform={`translate(${Math.sin(a)*84} ${-Math.cos(a)*84})`}>
-          {b?<g opacity={1-.104*b.age} fill={colors[b.color]}>
-            <circle r={21-b.age} opacity=".14"/>
-            {[0,72,144,216,288].map(r=><ellipse key={r} transform={`rotate(${r})`} rx="5.2" ry="8.5" cy="-7"/>)}
-            <circle r="3.5" fill="#ffe388" stroke="#744826" strokeWidth=".7"/>
-          </g>:<circle r="7" fill="#30515e" stroke="#859fa6" strokeDasharray="2 3"/>}
-        </g>
+      const angle=i*2*Math.PI/9, selected=i+1===active;
+      const cell=(i+1)+"号"+(b?b.color+"色，余光"+(6-b.age)+"/6":"空");
+      return <g key={i} tabIndex={0} role="button" aria-label={cell} aria-pressed={selected}
+        onClick={()=>focus(i+1)} onFocus={()=>focus(i+1)} onBlur={()=>focus(undefined)}
+        onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();focus(i+1)}}}
+        transform={"translate("+Math.sin(angle)*96+" "+(-Math.cos(angle)*96)+")"}>
+        <title>{cell}</title>
+        <text x={Math.sin(angle)*37} y={4-Math.cos(angle)*37} fontSize="11" textAnchor="middle" fill="var(--rb-text-secondary)">{i+1}</text>
+        {selected && <circle r="27" stroke="var(--rb-accent)" strokeOpacity=".3" strokeWidth="5" fill="none"/>}
+        <circle r="25" fill="var(--rb-surface-soft)" stroke={selected?"var(--rb-accent)":"var(--rb-border-default)"} strokeWidth={selected?3:1}/>
+        {b?<g>
+          <circle r="21" fill="none" stroke="var(--rb-accent)" strokeWidth="2.5" pathLength="6" strokeDasharray={(6-b.age)+" 6"} transform="rotate(-90)"/>
+          {[0,72,144,216,288].map(r=><ellipse key={r} transform={"rotate("+r+")"} rx="5.3" ry="8" cy="-7" fill={colors[b.color]} stroke="var(--rb-text-secondary)" strokeOpacity=".45"/>)}
+          <circle r="3.5" fill="var(--rb-warning)" stroke="var(--rb-border-default)"/>
+        </g>:<circle r="8" fill="none" stroke="var(--rb-text-disabled)" strokeDasharray="2 3"/>}
       </g>;
     })}
   </svg>;
@@ -44,9 +51,17 @@ export function GardenNotebook({garden,clear,disabled,paused}:{
     <summary>潮汐花圃 · {visits.length} 次停留{paused?" · 已暂停":""}</summary>
     <div className="cy-life__group">
       <Select aria-label="翻看花圃" value={current.id} onChange={select}
-        options={visits.map((v,i)=>({value:v.id,label:when(v.at)+" · 第 "+(i+1)+" 次"})).reverse()}/>
+        options={visits.map((v,i)=>({value:v.id,label:when(v.at)+" · 第 "+(v.number??i+1)+" 次"})).reverse()}/>
       <div className="cy-life__garden-view">
-        <PondView pond={current.pond}/>
+        <PondView key={current.id} visit={current} pond={current.pond}/>
+        <div className="cy-pond-history"><strong>过往停留</strong>
+          {visits.slice().reverse().map((v,i)=><button type="button" key={v.id} onClick={()=>select(v.id)} aria-pressed={current===v}>
+            <small>{when(v.at)} · 第 {v.number??visits.length-i} 次</small>
+            <span>{v.result??(v.end==="pause"?"先放一放":v.end==="leave"?"松手":"收尾")}</span>
+          </button>)}
+        </div>
+      </div>
+      <div>
         <div className="cy-life__group">
           <strong>{current.aim}</strong>
           <div>{current.intention}</div>
@@ -75,7 +90,7 @@ export function GardenNotebook({garden,clear,disabled,paused}:{
         {o.feeling && <p>{o.feeling} <small>{o.forChat?"愿意带进私聊的心情":"只留给自己"}</small></p>}
         <div className="cy-life__bar">{o.from.map(id=>{
           const i=visits.findIndex(v=>v.id===id);
-          return i>=0 && <Button size="small" key={id} disabled={i===index} onClick={()=>select(id)}>第 {i+1} 次</Button>;
+          return i>=0 && <Button size="small" key={id} disabled={i===index} onClick={()=>select(id)}>第 {visits[i].number??i+1} 次</Button>;
         })}</div>
       </details>)}
       <Button danger size="small" disabled={disabled} onClick={clear}>清除花圃和回看记录</Button>

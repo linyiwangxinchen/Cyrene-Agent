@@ -1,3 +1,4 @@
+import {IssuePage} from "./NotebookPages";
 import { useState } from "react";
 import { Button, Select } from "antd";
 import { bindingNames, pressFacts, pressCommitments, printableTelling, pressFork, nextPressFork, pageOutcomes, pressParagraphs,
@@ -166,6 +167,7 @@ export function PressNotebook({book,clear,disabled,paused}:{
         <Button size="small" disabled={index===book.issues.length-1} onClick={()=>select(book.issues[index+1].number)}>下一期</Button>
         {selected && <Button size="small" onClick={()=>select(undefined)}>最新一期</Button>}
       </div>
+      <IssuePage key={issue.number} issue={issue}/>
       <strong>{edition?bindingNames[edition.binding]+" · "+bindings[edition.binding]:"还剩 "+(3-visits.length)+" 次机会"}</strong>
       {issue.calendar && time && <div className="cy-life__note">
         <strong>这期开始前，她给开篇留了 {issue.calendar.first} 回</strong>

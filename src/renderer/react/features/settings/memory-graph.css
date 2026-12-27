@@ -62,3 +62,21 @@
 .cy-memory-graph h4 {
   margin: 0.4rem 0;
 }
+
+.cy-memory-graph{position:relative;isolation:isolate;min-width:0}
+.cy-memory-graph>svg{background:radial-gradient(circle at 50% 42%,color-mix(in srgb,var(--rb-accent) 8%,transparent),transparent 62%),radial-gradient(var(--rb-border-default) 1px,transparent 1px) 0 0 / 17px 17px,var(--rb-surface-workspace);border-radius:18px}
+.cy-memory-graph svg circle{filter:drop-shadow(0 0 4px color-mix(in srgb,var(--rb-accent) 47%,transparent))}
+.cy-memory-graph .cy-graph-tabs {display:flex;flex-wrap:wrap;gap:4px;padding:5px;margin:10px auto;width:fit-content;border-radius:14px;background:var(--rb-surface-soft)}
+.cy-memory-graph .cy-graph-tabs button {border:1px solid transparent;font:var(--rb-text-caption);min-height:32px}
+.cy-memory-graph button[aria-pressed=true]{border-color:var(--rb-accent);background:var(--rb-surface-active)}
+.cy-memory-graph svg+.cy-memory-graph-controls{position:relative;width:fit-content;margin:-48px 8px 10px;padding:6px 10px;border-radius:14px;background:var(--rb-sheet);box-shadow:var(--rb-lift)}
+.cy-memory-graph aside{padding:14px;border-radius:14px;overflow:auto;max-height:310px;overflow-wrap:anywhere;background:color-mix(in srgb,var(--rb-surface-elevated) 86%,transparent);backdrop-filter:blur(18px);border:1px solid var(--rb-border-default);box-shadow:var(--rb-lift)}
+@container settings-content (min-width:760px){
+  .cy-memory-graph:has(>svg) aside{position:absolute;z-index:1;right:12px;top:170px;width:30%}
+  .cy-wiki-spread.is-reading{display:grid;grid-template-columns:minmax(240px,32%) minmax(0,1fr);gap:16px;align-items:start}
+  .cy-wiki-spread.is-reading>div{max-height:76vh;overflow:auto}
+}
+.cy-wiki-spread>*{min-width:0;overflow-wrap:anywhere}
+.cy-wiki-conflicts .cy-memory-record{border-left:3px solid var(--rb-warning)}
+.cy-memory-graph svg g[role=button]{cursor:pointer;outline:none}
+.cy-memory-graph svg g[role=button]:focus-visible circle{stroke:var(--rb-border-focus);stroke-width:3}

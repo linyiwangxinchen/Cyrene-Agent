@@ -454,7 +454,7 @@ export function TtsSettingsPanel() {
             { value: "gsvi", label: t("settingsPage.tts.engineGsvi"), icon: <ListMusic size={19} /> },
             { value: "custom-cloud", label: t("settingsPage.tts.engineCustomCloud"), icon: <AudioLines size={19} /> },
           ] as const).map((engine) => <button key={engine.value} type="button" aria-pressed={values.ttsEngine === engine.value} className={`cy-tts-engine ${values.ttsEngine === engine.value ? "is-active" : ""}`} onClick={() => updateImmediate("ttsEngine", engine.value)}>
-            <span className="cy-tts-engine__icon">{engine.icon}</span><span>{engine.label}</span>
+            <span className="cy-tts-engine__icon">{engine.icon}</span><span className="cy-engine-label">{engine.label.split(/[（(]/)[0]}<small>{engine.label.match(/[（(]([^）)]+)/)?.[1] ?? (engine.value==="off" ? "停用" : ["local","gsvi","gptsovits"].includes(engine.value) ? "本地服务" : "云端服务")}</small></span>
             {engine.value !== "off" && <small>{engine.value === "gptsovits" || engine.value === "gsvi" ? t("settingsPage.tts.tagLocal") : engine.value === "custom-cloud" ? t("settingsPage.tts.tagInterface") : t("settingsPage.tts.tagCloud")}</small>}
           </button>)}
         </div>

@@ -157,6 +157,7 @@ export function WikiKnowledgePanel({initialPageId}: {initialPageId?: string} = {
   return <section className="cy-settings-section">
     <div className="cy-settings-section__heading"><h2><BookOpen size={18} />{t(`${wiki}.title`)}</h2><p>{t(`${wiki}.description`)}</p></div>
     {notice && <Alert className="cy-settings-alert" showIcon type={notice.type} title={notice.text} closable onClose={() => setNotice(null)} />}
+      <div className={selectedPageId?"cy-wiki-spread is-reading":"cy-wiki-spread"}><div>
     <Card className="cy-memory-card">
       <div className="cy-settings-row cy-cyrene-radio-row">
         <div className="cy-settings-row__copy"><strong>{t(`${wiki}.browse`)}</strong><span>{t(`${wiki}.pageCount`, { count: total })}</span></div>
@@ -188,10 +189,11 @@ export function WikiKnowledgePanel({initialPageId}: {initialPageId?: string} = {
       </div>}
     </Card>
     <div className="cy-settings-section__heading"><h2><ShieldAlert size={18} />{t(`${wiki}.conflictsTitle`)}</h2><p>{t(`${wiki}.conflictsDescription`)}</p></div>
-    <Card className="cy-memory-list">{conflicts.length ? conflicts.map((item, index) => <article className="cy-memory-record" key={`${item.pageId}-${index}`}>
+    <Card className="cy-memory-list cy-wiki-conflicts">{conflicts.length ? conflicts.map((item, index) => <article className="cy-memory-record" key={`${item.pageId}-${index}`}>
       <Button type="link" onClick={() => setSelectedPageId(item.pageId)}>{item.pageTitle}</Button>
       <span>{item.reason}</span>
     </article>) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t(`${wiki}.noConflicts`)} />}</Card>
+      </div>
     {selectedPageId && <section className="cy-settings-section">
       <div className="cy-settings-section__heading"><h2>{t(`${wiki}.detailTitle`)}</h2><Button onClick={() => setSelectedPageId(null)}>{t(`${wiki}.closeDetail`)}</Button></div>
       {detailLoading ? <div className="cy-settings-loading"><Spin /></div> : detailFailed ? <Card><Alert showIcon type="error" title={t(`${wiki}.detailFailed`)} /></Card> : detail && <Card className="cy-memory-card">
@@ -217,6 +219,7 @@ export function WikiKnowledgePanel({initialPageId}: {initialPageId?: string} = {
         {detail.relatedPages.length > 0 && <div className="cy-memory-card__actions"><strong>{t(`${wiki}.relatedPages`)}</strong>{detail.relatedPages.map((related) => <Button type="link" key={related.id} onClick={() => setSelectedPageId(related.id)}>{related.title}</Button>)}</div>}
       </Card>}
     </section>}
+      </div>
     <Modal open={Boolean(correction)} title={t(`${wiki}.correctTitle`)} okText={t(`${wiki}.save`)} cancelText={t(`${wiki}.cancel`)} okButtonProps={{ disabled: !correctedValue.trim(), loading: saving }} onOk={() => void saveCorrection()} onCancel={() => setCorrection(null)} destroyOnHidden>
       <p>{correction?.predicate}</p>
       <Input.TextArea value={correctedValue} onChange={(event) => setCorrectedValue(event.target.value)} rows={3} aria-label={t(`${wiki}.newValue`)} />

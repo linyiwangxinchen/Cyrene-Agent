@@ -309,5 +309,5 @@ function GradingResult({ exam, question }: { exam: LearnExamView; question: Lear
   const result = exam.gradingResult;
   const item = result?.questionResults.find((entry) => entry.questionId === question.id);
   if (!result || !item) return null;
-  return <section className="learn-exam-panel__grading"><div><strong>{item.awardedPoints} / {question.points} 分</strong>{item.ability && <span>{item.ability}</span>}</div><p>{item.feedback}</p><h3>总评：{result.totalScore} / {exam.totalPoints}</h3><p>{result.summary}</p>{result.nextSteps.length > 0 && <ul>{result.nextSteps.map((step, index) => <li key={index}>{step}</li>)}</ul>}</section>;
+  return <section className="learn-exam-panel__grading" data-result={item.awardedPoints === question.points ? "correct" : item.awardedPoints > 0 ? "partial" : "incorrect"}><div><strong>{item.awardedPoints} / {question.points} 分</strong>{item.ability && <span>{item.ability}</span>}</div><p>{item.feedback}</p><h3>总评：{result.totalScore} / {exam.totalPoints}</h3><p>{result.summary}</p>{result.nextSteps.length > 0 && <ul>{result.nextSteps.map((step, index) => <li key={index}>{step}</li>)}</ul>}</section>;
 }

@@ -46,7 +46,7 @@ export const futureInstruction = [
 
 /** Private notes, drafts, promises and earlier pictures never train the next
  * picture. Each issue contributes at most once to a particular distance. */
-export function forkAccounts(rows: PressIssue[]) {
+export function forkAccounts(rows: PressIssue[],compact=false) {
   return ([1,2] as const).flatMap(remaining => {
     const cases = rows.flatMap(i => {
       if (!i.review?.thought || !i.edition || i.visits.length !== 3 ||
@@ -63,7 +63,7 @@ export function forkAccounts(rows: PressIssue[]) {
       }}];
     });
     const clear = cases.filter(c=>c.answer!=="unsure");
-    if (new Set(clear.map(c=>c.number)).size < 2 || clear.at(-1)!.at - clear[0].at < 14*day) return [];
+    if (new Set(clear.map(c=>c.number)).size < 2 || clear.at(-1)!.at - clear[0].at < (compact?7:14)*day) return [];
     return [{remaining, sources:cases.map(c=>c.number), 私签:cases.map(c=>c.row)}];
   });
 }
@@ -77,9 +77,9 @@ function pictureOf(raw:unknown, rows:PressIssue[]) {
   return line;
 }
 
-export function readHorizons(rows:PressIssue[], raw:unknown) {
+export function readHorizons(rows:PressIssue[], raw:unknown,compact=false) {
   if (!Array.isArray(raw) || raw.length > 2) return;
-  const groups=forkAccounts(rows);
+  const groups=forkAccounts(rows,compact);
   const found:PressHorizon[]=[];
   for (const item of raw) {
     const group=groups.find(g=>g.remaining===item?.remaining);
@@ -98,7 +98,7 @@ export function futureAt(book:PressBook, remaining:number, at:number) {
   if (!h || !last || !(at-last.at >= day && at-last.at <= 90*day)) return;
   const rows=reviewedIssues(book,last.at);
   if (rows.length<3 || rows.at(-1)?.number!==last.through) return;
-  const group=forkAccounts(rows).find(g=>g.remaining===remaining);
+  const group=forkAccounts(rows,last.compact).find(g=>g.remaining===remaining);
   if (!group || !Array.isArray(h.sources) || h.sources.length!==group.sources.length ||
       !group.sources.every((n,j)=>n===h.sources[j])) return;
   const newer=book.issues.filter(i=>i.number>last.through && i.review && i.review.at<=at);

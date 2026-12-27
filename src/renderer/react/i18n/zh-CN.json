@@ -866,6 +866,7 @@
     "noMatch": "无匹配 skill"
   },
   "codeGit": {
+    "fileStatus": {"added":"新增","modified":"修改","deleted":"删除","renamed":"重命名","conflicted":"冲突"},
     "panelAria": "Code 项目与任务",
     "drag": "拖动",
     "workingAlt": "工作中",
@@ -3557,6 +3558,7 @@
     }
   },
   "moments": {
+    "filter": { "all":"全部", "cyrene":"昔涟", "others":"伙伴", "saved":"收藏", "unsave":"取消收藏" },
     "title": "动态",
     "subtitle": "记录你和昔涟的生活瞬间",
     "postCount": "{{count}} 条动态",

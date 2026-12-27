@@ -1,7 +1,8 @@
+import {collection,FadedRecord} from "./FadedRecord";
 import { MemoryRecordActions, MemoryExportButton } from "./MemoryRecordActions";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Button, Empty, Input, Radio, Spin } from "antd";
-import { Brain, Clock3, FileSearch, History, Pencil } from "lucide-react";
+import { Alert, Button, Empty, Input, Spin } from "antd";
+import { BookOpen, Power, Network, Check, Brain, Clock3, FileSearch, History, Pencil } from "lucide-react";
 import { siObsidian } from "simple-icons";
 import { BrandIcon } from "../../components/ui/BrandIcon";
 import type { MemoryPanelPayload, MemorySummaryPayload, ModelSettings, ObsidianVaultConfig } from "../../../settings/shared/types";
@@ -10,6 +11,7 @@ import { useTranslation } from "../../i18n";
 import { SettingsInput, SettingsSwitch } from "../../components/ui/SettingsControls";
 import { Card } from "../../components/ui/Card";
 import { lazy, Suspense } from "react";
+const OwnerBackupPanel=lazy(()=>import("./OwnerBackupPanel").then(module=>({default:module.OwnerBackupPanel})));
 const MemoryGraphPanel = lazy(() => import("./MemoryGraphPanel"));
 import { WikiKnowledgePanel } from "./WikiKnowledgePanel";
 import { VectorMemoryIndexControls } from "./VectorMemoryIndexControls";
@@ -32,6 +34,7 @@ export function MemorySettingsPanel() {
   const [modeLoading, setModeLoading] = useState(true);
   const [editing, setEditing] = useState<"l0" | "l1" | null>(null);
   const [search, setSearch] = useState("");
+  const [shelf,filterShelf]=useState<string>();
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [modeSaving, setModeSaving] = useState(false);
@@ -139,8 +142,9 @@ export function MemorySettingsPanel() {
 
   const filteredEvents = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
-    return (data?.l2 ?? []).filter((item) => !query || [item.content, item.triggerText, item.status].join(" ").toLocaleLowerCase().includes(query));
-  }, [data?.l2, search]);
+    return (data?.l2 ?? []).filter((item) => (!shelf || collection(item)===shelf) &&
+      (!query || [item.content,item.triggerText,item.status].join(" ").toLocaleLowerCase().includes(query)));
+  },[data?.l2,search,shelf]);
 
   async function saveTier(tier: "l0" | "l1") {
     const api = window.memoryPanel;
@@ -211,18 +215,33 @@ export function MemorySettingsPanel() {
     {notice && <Alert className="cy-settings-alert" showIcon type={notice.type} title={notice.text} closable onClose={() => setNotice(null)} />}
     <section className="cy-settings-section">
       <div className="cy-settings-section__heading"><h2 data-settings-search-id="settingsPage.memory.modeTitle"><Brain size={18} />{t("settingsPage.memory.modeTitle")}</h2><p>{t("settingsPage.memory.modeDescription")}</p></div>
-      <Card><div className="cy-settings-row cy-cyrene-radio-row"><div className="cy-settings-row__copy"><strong data-settings-search-id="settingsPage.memory.modeLabel">{t("settingsPage.memory.modeLabel")}</strong><span>{t(memoryMode === "off" ? "settingsPage.memory.modeOffHint" : memoryMode === "summary" ? "settingsPage.memory.modeSummaryHint" : memoryMode === "wiki" ? "settingsPage.memory.modeWikiHint" : "settingsPage.memory.modeVectorHint")}</span></div><Radio.Group value={memoryMode} disabled={modeLoading || modeSaving} optionType="button" buttonStyle="solid" onChange={(event) => void changeMemoryMode(event.target.value as ModelSettings["memoryMode"])}><Radio.Button value="vector">{t("settingsPage.memory.vectorMode")}</Radio.Button><Radio.Button value="summary">{t("settingsPage.memory.summaryMode")}</Radio.Button><Radio.Button value="wiki">{t("settingsPage.memory.wikiMode")}</Radio.Button><Radio.Button value="off">{t("settingsPage.memory.off")}</Radio.Button></Radio.Group></div></Card>
+        <div className="cy-memory-modes" role="group" data-settings-search-id="settingsPage.memory.modeLabel" aria-label={t("settingsPage.memory.modeLabel")}>
+          {(["vector","summary","wiki","off"] as const).map((mode,i)=>{
+            const Icon=[Network,FileSearch,BookOpen,Power][i];
+            return <button type="button" key={mode} disabled={modeLoading || modeSaving} aria-pressed={memoryMode===mode}
+              onClick={()=>void changeMemoryMode(mode)}>
+              <Icon size={21}/><strong>{t("settingsPage.memory."+(mode==="off"?"off":mode+"Mode"))}</strong>
+              {memoryMode===mode && <Check size={15}/>}<small>{["语义检索与对话关联","长对话分段回顾","按主题整理知识","暂停记忆使用"][i]}</small>
+            </button>
+          })}
+        </div>
+        <p className="cy-mode-hint">{t(memoryMode === "off" ? "settingsPage.memory.modeOffHint" : memoryMode === "summary" ? "settingsPage.memory.modeSummaryHint" : memoryMode === "wiki" ? "settingsPage.memory.modeWikiHint" : "settingsPage.memory.modeVectorHint")}</p>
+        {data && memoryMode==="vector" && <>          <div className="cy-memory-totals">{["记着的","放淡的","已收存"].map(label=>
+            <button key={label} type="button" aria-pressed={label===shelf} onClick={()=>filterShelf(label===shelf?undefined:label)}>
+              {label} · {data.l2.filter(row=>collection(row)===label).length}
+            </button>)}</div></>}
       <Button
         className="cy-memory-graph-toggle"
         data-settings-search-id="settingsPage.memory.openGraph"
         aria-expanded={graphOpen}
         onClick={() => setGraphOpen(open => !open)}
-      >{t(graphOpen ? "settingsPage.memory.closeGraph" : "settingsPage.memory.openGraph")}</Button>
-      {graphOpen && <Suspense fallback={<Spin />}><MemoryGraphPanel key={memoryMode} onWiki={id => {
+      ><Network size={18}/>{t(graphOpen ? "settingsPage.memory.closeGraph" : "settingsPage.memory.openGraph")}<span aria-hidden>{graphOpen?"−":"→"}</span></Button>
+      {graphOpen && <Suspense fallback={<Spin />}><MemoryGraphPanel key={memoryMode+(shelf??"")} scope={memoryMode==="vector" && shelf && data?new Set(data.l2.filter(row=>collection(row)===shelf).map(row=>"memory:"+row.id)):undefined} onWiki={id => {
         setWikiTarget(id);
         setGraphOpen(false);
       }} /></Suspense>}
     </section>
+    {!modeLoading && <Suspense fallback={null}><OwnerBackupPanel onChanged={()=>void reloadData()}/></Suspense>}
     {!modeLoading && memoryMode === "wiki" && <WikiKnowledgePanel initialPageId={wikiTarget} key={wikiTarget} />}
     {memoryMode !== "wiki" && (loading ? <div className="cy-settings-loading"><Spin /></div> : !data ? null : <>
       {!modeLoading && memoryMode === "summary" && <section className="cy-settings-section">
@@ -232,29 +251,31 @@ export function MemorySettingsPanel() {
           <Card className="cy-memory-card"><div className="cy-memory-card__top"><strong data-settings-search-id="settingsPage.memory.sessionSummary">{t("settingsPage.memory.sessionSummary")}</strong></div><div className="cy-memory-vault-path">{summaryMemory.sessionPath}</div>{summaryMemory.sessionTruncated && <Alert showIcon type="warning" title={t("settingsPage.memory.summaryTruncated")} />}<Input.TextArea readOnly autoSize={{ minRows: 4, maxRows: 14 }} value={summaryMemory.sessionContent || t("settingsPage.memory.summaryEmpty")} /></Card>
         </> : <Card><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("settingsPage.memory.summaryNoSession")} /></Card>}
       </section>}
+      <div className="cy-profile-pair">
       <section className="cy-settings-section">
         <div className="cy-settings-section__heading"><h2 data-settings-search-id="settingsPage.memory.l0Title"><Brain size={18} />{t("settingsPage.memory.l0Title")}</h2><p>{t("settingsPage.memory.l0Description")}</p></div>
         <Card className="cy-memory-card">
           <div className="cy-memory-card__top"><span className="cy-memory-card__badge">L0</span><span>{t("settingsPage.memory.manualPriority")}</span></div>
-          <div className="cy-memory-fields">{draftL0 && l0Fields.map(({ key, label, multiline }) => <label key={key} className={multiline ? "is-wide" : ""}><span>{label}</span>{multiline
-            ? <Input.TextArea value={draftL0[key]} disabled={editing !== "l0"} rows={2} placeholder={t("settingsPage.memory.notSet")} onChange={(event) => setDraftL0((current) => current && { ...current, [key]: event.target.value })} />
-            : <SettingsInput value={draftL0[key]} disabled={editing !== "l0"} placeholder={t("settingsPage.memory.notSet")} onChange={(event) => setDraftL0((current) => current && { ...current, [key]: event.target.value })} />}</label>)}</div>
+          <div className="cy-memory-fields" data-reading={editing!=="l0"}>{draftL0 && l0Fields.map(({ key, label, multiline }) => <label key={key} className={multiline ? "is-wide" : ""}><span>{label}</span>{multiline
+            ? <Input.TextArea value={draftL0[key]} readOnly={editing !== "l0"} autoSize={editing==="l0"?{minRows:2,maxRows:8}:{minRows:1,maxRows:4}} placeholder={t("settingsPage.memory.notSet")} onChange={(event) => setDraftL0((current) => current && { ...current, [key]: event.target.value })} />
+            : <SettingsInput value={draftL0[key]} readOnly={editing !== "l0"} placeholder={t("settingsPage.memory.notSet")} onChange={(event) => setDraftL0((current) => current && { ...current, [key]: event.target.value })} />}</label>)}</div>
           <div className="cy-memory-card__actions">{editing === "l0" ? <><Button onClick={() => cancelEdit("l0")}>{t("settingsPage.memory.cancel")}</Button><Button type="primary" loading={busy === "l0"} onClick={() => void saveTier("l0")}>{t("settingsPage.memory.save")}</Button></> : <Button icon={<Pencil size={14} />} onClick={() => setEditing("l0")}>{t("settingsPage.memory.edit")}</Button>}</div>
         </Card>
       </section>
       <section className="cy-settings-section">
         <div className="cy-settings-section__heading"><h2 data-settings-search-id="settingsPage.memory.l1Title"><Clock3 size={18} />{t("settingsPage.memory.l1Title")}</h2><p>{t("settingsPage.memory.l1Description")}</p></div>
         <Card className="cy-memory-card"><div className="cy-memory-card__top"><span className="cy-memory-card__badge">L1</span><span>{t("settingsPage.memory.manualPriority")}</span></div>
-          <div className="cy-memory-fields">{draftL1 && l1Fields.map(({ key, label }) => <label className="is-wide" key={key}><span>{label}</span><Input.TextArea value={draftL1[key]} disabled={editing !== "l1"} rows={2} placeholder={t("settingsPage.memory.notSet")} onChange={(event) => setDraftL1((current) => current && { ...current, [key]: event.target.value })} /></label>)}</div>
+          <div className="cy-memory-fields" data-reading={editing!=="l1"}>{draftL1 && l1Fields.map(({ key, label }) => <label className="is-wide" key={key}><span>{label}</span><Input.TextArea value={draftL1[key]} readOnly={editing !== "l1"} autoSize={editing==="l1"?{minRows:2,maxRows:8}:{minRows:1,maxRows:4}} placeholder={t("settingsPage.memory.notSet")} onChange={(event) => setDraftL1((current) => current && { ...current, [key]: event.target.value })} /></label>)}</div>
           <div className="cy-memory-card__actions">{editing === "l1" ? <><Button onClick={() => cancelEdit("l1")}>{t("settingsPage.memory.cancel")}</Button><Button type="primary" loading={busy === "l1"} onClick={() => void saveTier("l1")}>{t("settingsPage.memory.save")}</Button></> : <Button icon={<Pencil size={14} />} onClick={() => setEditing("l1")}>{t("settingsPage.memory.edit")}</Button>}</div>
         </Card>
       </section>
+      </div>
       {!modeLoading && memoryMode === "vector" && <section className="cy-settings-section"><div className="cy-settings-section__heading"><h2 data-settings-search-id="settingsPage.memory.l2Title"><FileSearch size={18} />{t("settingsPage.memory.l2Title")}</h2><p>{t("settingsPage.memory.l2Description")}</p></div>
         <Card className="cy-memory-card">
           <VectorMemoryIndexControls data-settings-search-id="settingsPage.memory.vectorIndex.title" onChanged={refreshVectorRecords} />
           <LocalRerankerControls data-settings-search-id="settingsPage.memory.localReranker.title" />
           <MemoryExportButton /><Input.Search value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("settingsPage.memory.searchPlaceholder")} allowClear />
-          <div className="cy-memory-list">{filteredEvents.length ? filteredEvents.map((item) => <article className="cy-memory-record" key={item.id}><strong>{item.content}</strong><span>{item.triggerText || t("settingsPage.memory.noTrigger")}</span><small>{t(`settingsPage.memory.status.${item.status}`)} · {t("settingsPage.memory.weight", { weight: item.weight.toFixed(1) })} · {formatDateTime(item.createdAt)}{item.syncStatus && ` · ${t(`settingsPage.memory.vectorIndex.${item.syncStatus}`)}`}</small><MemoryRecordActions id={item.id} onChanged={reloadData} /></article>) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={search ? t("settingsPage.memory.noMatch") : t("settingsPage.memory.noEvents")} />}</div>
+          <div className="cy-memory-list">{filteredEvents.length ? filteredEvents.map((item) => <article className="cy-memory-record" key={item.id}>{item.recall?.visibility==="faded"?<FadedRecord item={item}/>:<><strong>{item.content}</strong><span>{item.triggerText || t("settingsPage.memory.noTrigger")}</span><small>{t(`settingsPage.memory.status.${item.status}`)} · {t("settingsPage.memory.weight", { weight: item.weight.toFixed(1) })} · {formatDateTime(item.createdAt)}{item.syncStatus && ` · ${t(`settingsPage.memory.vectorIndex.${item.syncStatus}`)}`}</small></>}<MemoryRecordActions id={item.id} onChanged={reloadData} /></article>) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={search ? t("settingsPage.memory.noMatch") : t("settingsPage.memory.noEvents")} />}</div>
         </Card>
       </section>}
       <section className="cy-settings-section"><div className="cy-settings-section__heading"><h2 data-settings-search-id="settingsPage.memory.reflectionsTitle"><History size={18} />{t("settingsPage.memory.reflectionsTitle")}</h2><p>{t("settingsPage.memory.reflectionsDescription")}</p></div>

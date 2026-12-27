@@ -181,6 +181,16 @@ function assembleFeedItem(store: MomentsCache, post: MomentPost): MomentFeedItem
   return { post, comments, likes };
 }
 
+export async function bookmarks(): Promise<MomentFeedItem[]> {
+  const ids = await database().call<string[]>("moments.bookmarks");
+  return ids.map(getFeedItem).filter((item): item is MomentFeedItem => item != null);
+}
+export async function setBookmark(id:string,saved:boolean) {
+  if (typeof id!=="string" || typeof saved!=="boolean" || !getFeedItem(id)) return false;
+  await database().call("moments.setBookmark",id,saved);
+  return true;
+}
+
 export function listFeed(options: { limit?: number; before?: number } = {}): MomentFeedItem[] {
   const store = requireCache();
   const limit = Math.max(1, Math.min(options.limit ?? 20, 100));

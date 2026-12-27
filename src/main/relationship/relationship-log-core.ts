@@ -768,10 +768,23 @@ export class RelationshipLogStore {
     return {privacy:this.allowsLife(data),storyRecall:data.relationshipState.storyRecall!==false,
       company:mode==="partner"?"伴侣":mode==="friend"?"朋友":"日常陪伴"};
   }
-  lifeEvidence(desk:DeskData, now:number) {
+  async lifeEvidence(desk:DeskData, now:number) {
     const data=this.readData();
-    return deskEvidence(desk,now,data.relationshipState,data.entries,this.options.sourceAuthority,
+    const result=await deskEvidence(desk,now,data.relationshipState,data.entries,this.options.sourceAuthority,
       ()=>this.allowsLife(data) && this.repository.hasRevision(data.revision));
+    if(!result.unknown && result.current() && data.relationshipState.learnConversationStyle!==false && desk.policy.learnFromChoices!==false){
+      for(const repair of data.repairCases.slice().reverse()){
+        if(!repair.userTurnId || repair.speechScope!=="owner" || !["acknowledged","follow_up"].includes(repair.status)
+          || repair.createdAt<(desk.conversationsFrom??Infinity) || repair.createdAt>now || now-repair.createdAt>30*86400000)continue;
+        const event=data.entries.find(e=>e.lifeAccepted && e.conversationId===repair.conversationId && e.companionTurnId===repair.userTurnId &&
+          e.speechScope==="owner" && e.mode==="chat" && e.privateContext && !e.webUserId && (e.channel==="desktop" || e.channel==="web"));
+        const proof=event && entryProof(event);
+        if(!proof || !result.valid.has(proof))continue;
+        result.correction={source:proof,at:repair.createdAt,kind:/说法|语气|称呼|叫我/.test(repair.note)?"wording":"fact"};
+        break;
+      }
+    }
+    return result;
   }
   private readData(): RelationshipLogData & { desireModel: PersistedDesireState } {
     const data = this.repository.read();

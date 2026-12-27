@@ -21,6 +21,7 @@ dist/renderer/sticker-manager/index.html
 dist/renderer/tasks/index.html
 dist/renderer/index.html
 dist/renderer/react/index.html
+dist/renderer/kalino-overlay/
 dist/renderer/live2dcubismcore.min.js
 dist/sim/
 dist/skills/
@@ -44,6 +45,7 @@ resources/bin/*.exe
 
 # mpv binary is downloaded locally and staged for electron-builder.
 resources/bin/mpv/
+resources/bin/kalino/
 .cache/mpv/
 
 # Native gamebot（暂只有本地 Rust 构建产物 target/，暂不进 git）

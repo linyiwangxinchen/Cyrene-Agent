@@ -1,3 +1,5 @@
+import { identify, maintain, schema, storage, volumes, MiB } from "./volumes";
+import type { VolumePage, VolumeRequest } from "../../shared/personal-life";
 import { randomInt } from "node:crypto";
 import { validSketch } from "../../shared/life-sketch";
 import type { LifeSourceRef } from "../../shared/companion-sources";
@@ -56,7 +58,9 @@ export function blankDesk(): DeskData {
 export function validPolicy(value: unknown): value is LifePolicy {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const p = value as LifePolicy;
-  return Object.keys(p).every(k=>k==="studyReading" || k==="learnFromChoices" || k==="tideGarden" || k==="littlePress" || Object.hasOwn(DEFAULT_LIFE_POLICY,k)) &&
+  return Object.keys(p).every(k=>k==="pace" || k==="useWeather" || k==="studyReading" || k==="learnFromChoices" || k==="tideGarden" || k==="littlePress" || Object.hasOwn(DEFAULT_LIFE_POLICY,k)) &&
+    (!Object.hasOwn(p,"pace") || p.pace==="natural" || p.pace==="compact") &&
+    (!Object.hasOwn(p,"useWeather") || typeof p.useWeather==="boolean") &&
     (!Object.hasOwn(p,"littlePress") || typeof p.littlePress==="boolean") &&
     (!Object.hasOwn(p,"tideGarden") || typeof p.tideGarden==="boolean") &&
     (!Object.hasOwn(p,"learnFromChoices") || typeof p.learnFromChoices==="boolean") &&
@@ -85,11 +89,23 @@ export class LifeStore {
     try {
       db.exec("PRAGMA busy_timeout=1000");
       const version = db.prepare("PRAGMA user_version").get()!.user_version;
-      if (version !== 0 && version !== 1) throw new Error("PERSONAL_LIFE_VERSION");
+      if (version !== 0 && version !== 1 && version !== 2) throw new Error("PERSONAL_LIFE_VERSION");
       if (write) {
         db.exec("PRAGMA secure_delete=ON");
         if (version === 0) db.exec("CREATE TABLE IF NOT EXISTS desk(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, body TEXT NOT NULL); PRAGMA user_version=1");
         db.exec("CREATE TABLE IF NOT EXISTS life_controls(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, policy TEXT NOT NULL)");
+        if(version!==2){
+          db.exec("BEGIN IMMEDIATE");
+          if(version===1 && db.prepare("PRAGMA user_version").get()!.user_version===1){
+            // Keep the exact old body inside the same owner-only DB. A failed
+            // migration rolls back both the version and this recovery copy.
+            this.load(db);
+            db.exec("CREATE TABLE IF NOT EXISTS life_v1_recovery AS SELECT id,revision,body FROM desk");
+            if(db.prepare("SELECT id,revision,body FROM desk EXCEPT SELECT id,revision,body FROM life_v1_recovery").get())
+              throw Error("PERSONAL_LIFE_MIGRATION");
+          }
+          db.exec(schema+"PRAGMA user_version=2;COMMIT;");
+        }
         if (process.platform !== "win32") fs.chmodSync(this.file, 0o600);
       }
       return db;
@@ -111,6 +127,24 @@ export class LifeStore {
             w.origin === "reader" && !w.room && w.sources.length)))
       throw new Error("PERSONAL_LIFE_INVALID");
     return data;
+  }
+
+  volume(q:VolumeRequest):VolumePage|null {
+    if(!q || !Number.isSafeInteger(q.revision) || !this.exists())return null;
+    const db=this.connect(false);
+    try{
+      db.exec("BEGIN");
+      if(db.prepare("PRAGMA user_version").get()?.user_version!==2 ||
+        db.prepare("SELECT revision FROM desk WHERE id=1").get()?.revision!==q.revision)return null;
+      return volumes(db,q);
+    }finally{db.close()}
+  }
+
+  /** A legacy desk can already be at capacity before its first v2 write. */
+  arrange(data:DeskData,zone:string):DeskData {
+    if(data.inFlight || (data.works.length<480 && Buffer.byteLength(JSON.stringify(data))<14*MiB))return data;
+    if(!data.works.some(w=>w.state==="finished" && w.origin==="self" && !w.withdrawn))return data;
+    return this.update(row=>row.revision===data.revision,{zone,onlyIfReduced:true})??data;
   }
 
   read(): DeskData {
@@ -165,12 +199,17 @@ export class LifeStore {
   }
 
   /** The transform is synchronous. In particular no network or conversation lookup under this lock. */
-  update(change: (data: DeskData) => boolean): DeskData | undefined {
+  update(change: (data: DeskData) => boolean, options:{zone?:string;clear?:string;onlyIfReduced?:boolean;commit?:(db:DatabaseSync)=>void;attach?:string}={}): DeskData | undefined {
     const db = this.connect(true);
     try {
+      if(options.attach)db.prepare("ATTACH DATABASE ? AS companion").run(options.attach);
       db.exec("BEGIN IMMEDIATE");
       const data = this.load(db);
+      identify(data);
+      const before={garden:structuredClone(data.garden),press:structuredClone(data.press),works:data.works.slice()};
       if (!change(data)) { db.exec("ROLLBACK"); return; }
+      maintain(db,before,data,options.zone??Intl.DateTimeFormat().resolvedOptions().timeZone,options.clear);
+      if(options.onlyIfReduced && data.works.length>=before.works.length){db.exec("ROLLBACK");return}
       if(data.references){
         const retained=new Set(data.works.flatMap(w=>w.room?w.sources:[]));
         data.references=data.references.filter(r=>retained.has(r.key));
@@ -180,7 +219,8 @@ export class LifeStore {
       const body = JSON.stringify(data);
       if (Buffer.byteLength(body) > 16 * 1024 * 1024) throw new LifeCapacityError();
       db.prepare("INSERT OR REPLACE INTO desk(id,revision,body) VALUES (1,?,?)").run(data.revision, body);
-      db.prepare("INSERT OR REPLACE INTO life_controls(id,revision,policy) VALUES (1,?,?)").run(data.revision,JSON.stringify(statusOf(data)));
+      options.commit?.(db);
+      db.prepare("INSERT OR REPLACE INTO life_controls(id,revision,policy) VALUES (1,?,?)").run(data.revision,JSON.stringify({...statusOf(data),storage:storage(db,Buffer.byteLength(body))}));
       db.exec("COMMIT");
       this.forgetProjection();
       return data;
@@ -221,6 +261,6 @@ export class LifeStore {
       delete data.inFlight;
       delete data.last;
       return true;
-    });
+    },{clear:which==="all"?"clear":undefined});
   }
 }

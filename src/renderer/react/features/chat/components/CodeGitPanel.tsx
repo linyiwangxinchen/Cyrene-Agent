@@ -140,6 +140,12 @@ export function CodeGitPanel({ sessionId, projectName, todoState, containerRef, 
           <button className="cy-code-git__refresh" type="button" onClick={() => refreshControllerRef.current?.request()} disabled={!api || refreshing} aria-label={t("codeGit.refresh")}>↻</button>
         </div>
 
+        {status?.state==="ready" && status.files.length>0 && <ul className="cy-code-git__files" aria-label={t("codeGit.changes")}>
+          {status.files.map(file=><li key={file.path} title={[file.fromPath,file.path].filter(Boolean).join(" → ")}>
+            <span>{file.path}</span><b data-kind={file.kind}>{{added:"A",modified:"M",deleted:"D",renamed:"R",conflicted:"!"}[file.kind]}</b>
+            <small>{t("codeGit.fileStatus."+file.kind)}</small>
+          </li>)}
+        </ul>}
         <div className="cy-code-git__git-actions">
           <button type="button" disabled={status?.state !== "ready"} onClick={() => setDialog("branch")}>
             <span>{t("codeGit.branchSwitch")}</span><code>{branchName}</code><b>›</b>

@@ -132,3 +132,11 @@
   color: var(--ant-color-error, #cf1322);
   font-size: 12px;
 }
+
+.cy-sidebar-search-dialog-modal .ant-modal-content{background:linear-gradient(120deg,color-mix(in srgb,var(--rb-accent) 4%,transparent),transparent 65%),var(--rb-surface-elevated);
+  border:1px solid var(--rb-border-default);border-radius:16px;
+  box-shadow:inset 0 1px var(--rb-sheen), var(--rb-shadow-card);backdrop-filter:blur(20px)}
+.cy-sidebar-search-dialog kbd{font:500 12px monospace;padding:3px 7px;border:1px solid var(--rb-border-default);background:var(--rb-surface-soft);color:var(--rb-text-muted);border-radius:6px;white-space:nowrap}
+.cy-sidebar-search-dialog button.cy-sidebar-search-dialog__result:focus-visible{background:var(--rb-surface-active);outline:2px solid var(--rb-accent);outline-offset:-2px}
+.cy-sidebar-search-dialog__result{min-height:43px}
+@media(max-width:460px){.cy-sidebar-search-dialog kbd{display:none}}

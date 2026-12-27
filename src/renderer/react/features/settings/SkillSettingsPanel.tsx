@@ -299,6 +299,7 @@ export function SkillSettingsPanel() {
       <h1>{t("settingsPage.skill.title")}</h1>
       <p className="cy-settings-intro">{t("skillPanel.intro")}</p>
       <section className="cy-settings-section">
+        <details className="cy-policy"><summary>{t("skillPanel.policy")}</summary>
         <Card>
           <div className="cy-settings-row">
             <div className="cy-settings-row__copy">
@@ -324,6 +325,7 @@ export function SkillSettingsPanel() {
             />
           </div>
         </Card>
+        </details>
       </section>
       <section className="cy-settings-section">
         <div className="cy-settings-section__heading">

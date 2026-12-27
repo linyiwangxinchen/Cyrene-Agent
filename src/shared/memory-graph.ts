@@ -2,6 +2,7 @@ export type GraphKind = "记忆" | "实体" | "主题" | "出处" | "表达" | "
 export interface MemoryGraphNode {
   id: string;
   kind: GraphKind;
+  category?:"人物"|"事件"|"项目"|"偏好";
   label: string;
   detail?: string;
   at?: number;

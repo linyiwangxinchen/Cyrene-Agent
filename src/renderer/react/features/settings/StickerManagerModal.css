@@ -127,3 +127,7 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+
+.cy-sticker-modal__grid .cy-sticker-modal__card{border-radius:15px;border:1px solid var(--rb-border-default);box-shadow:var(--rb-shadow-card)}
+.cy-sticker-modal__grid .cy-sticker-modal__card:is(:focus-visible,:hover,[aria-checked=true],.is-selected){border-color:var(--rb-accent);box-shadow:var(--rb-shadow-pink)}
+@media(prefers-reduced-motion:reduce){.cy-sticker-modal__grid *{transform:none!important;transition:none!important}}

@@ -8,7 +8,7 @@ const day=86400000;
 
 /** One vote per issue at most. A verdict on the entire book is not a judgment
  * on an individual visit. Both trying something new and going back count. */
-function evidence(rows:PressIssue[]){
+function evidence(rows:PressIssue[],compact:boolean){
   if(rows.length<3)return;
   const cases=rows.flatMap(i=>{
     if(!i.review?.thought || i.review.verdict==="pass" || !i.edition || i.visits.length!==3 ||
@@ -28,12 +28,12 @@ function evidence(rows:PressIssue[]){
       lived:record?.uses.some(x=>x.kept!=null)}];
   });
   if(cases.length<2 || new Set(cases.map(x=>x.number)).size!==cases.length ||
-    cases.at(-1)!.at-cases[0].at<14*day)return;
+    cases.at(-1)!.at-cases[0].at<(compact?7:14)*day)return;
   return cases;
 }
 
-export function calendarHistory(rows:PressIssue[]){
-  return evidence(rows)?.map(x=>({期号:x.number,开篇原留几回:x.first,用过又回想过的日子:x.turns,
+export function calendarHistory(rows:PressIssue[],compact=false){
+  return evidence(rows,compact)?.map(x=>({期号:x.number,开篇原留几回:x.first,用过又回想过的日子:x.turns,
     亲自定下的约定:promiseHistory(rows.find(i=>i.number===x.number)!)}));
 }
 export const calendarInstruction=[
@@ -43,11 +43,11 @@ export const calendarInstruction=[
   "promise 或 plan 时还要填 calendar.first。1 是只把第一回给开篇，另留两回给临时遇到的事。2 是先给开篇两回，另留一回。3 是三回都先给开篇。早写完就提前腾出来。calendar.wish 可留一句私下的心愿。open 只填 mode。新决定会取代旧安排。"
 ].join("\n");
 
-export function readCalendar(rows:PressIssue[],raw:unknown):PressCalendar|undefined{
+export function readCalendar(rows:PressIssue[],raw:unknown,compact=false):PressCalendar|undefined{
   if(!raw||typeof raw!=="object"||Array.isArray(raw))return;
   const {first,wish,mode}=raw as Record<string,unknown>;
   if((mode!==undefined&&mode!=="plan"&&mode!=="promise") || first!==1&&first!==2&&first!==3)return;
-  const cases=evidence(rows);
+  const cases=evidence(rows,compact);
   if(!cases)return;
   const line=shortLine(wish,56);
   const hidden=rows.flatMap(i=>[i.review!.thought??"",...i.visits.flatMap(v=>[v.hope??"",v.text??""]),

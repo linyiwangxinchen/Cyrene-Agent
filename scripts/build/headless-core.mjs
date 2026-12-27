@@ -7,6 +7,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 await build({
   entryPoints: [path.join(root, 'src/server/core/worker.ts')], outfile: path.join(root, 'dist/headless/core.cjs'),
   bundle: true, platform: 'node', target: 'node24', format: 'cjs', packages: 'external', sourcemap: true,
+  define: { __CYRENE_WEB_ONLY__: "true" },
   alias: { electron: path.join(root, 'src/server/core/platform.ts') },
   plugins: [{ name: 'browser-music-output', setup(build) { build.onResolve({ filter: /mpv-controller$/ }, args => args.importer.endsWith('music-service.ts') ? { path: path.join(root, 'src/server/core/web-music-player.ts') } : undefined); } }],
   external: ['electron-updater'],

@@ -13,6 +13,8 @@ export interface LifePolicy {
   /** Uses existing autonomous slots. Never enables autonomous activity by itself. */
   tideGarden?:boolean;
   littlePress?:boolean;
+  pace?: "natural" | "compact";
+  useWeather?:boolean;
   dailyCalls: number;
   intervalMinutes: number;
   startHour: number;
@@ -37,7 +39,28 @@ export type LifeCreation =
   | { type: "draw"; cards: string[]; picks: number[] }
   | { type: "reading"; title: string; excerpt: string; source: "library" | "reader" };
 
+export type OriginRef =
+  | {kind:"garden";id:string}
+  | {kind:"press";id:string;editionId:string;slot:number}
+  | {kind:"work";id:string;editionId:string};
+export type VolumeItem =
+  | {kind:"work";work:LifeWork}
+  | {kind:"garden";visit:import("./tide-garden").GardenVisit}
+  | {kind:"press";issue:import("./little-press").PressIssue}
+  | {kind:"reflection";domain:"press"|"garden";record:unknown};
+export interface VolumeRequest {
+  revision:number;
+  volume?:string; query?:string; offset?:number;
+  id?:string;
+}
+export interface VolumePage {
+  volumes:Array<{volume:string;count:number}>;
+  items:Array<{id:string;volume:string;at:number;kind:VolumeItem["kind"];title:string}>;
+  more:boolean;
+  item?:VolumeItem;
+}
 export interface LifeEdition {
+  originRef?:OriginRef;
   id: string;
   at: number;
   by: "her" | "owner";
@@ -152,7 +175,20 @@ export type LifeInquiry={
   focusedAt?:number;
   from:{workId:string;editionId:string}[];
 };
+/** Whitelist only. This view may appear outside the private notebook. */
+export interface DeskStatusSnapshot {
+  revision:number;
+  period:string;
+  season:string;
+  solarTerm?:string;
+  weather?:string;
+  sketch?:{marks:number};
+  garden?:{flowers:number;remaining?:number};
+  press?:{remaining:number};
+}
 export interface LifeDeskView {
+  snapshot?:DeskStatusSnapshot;
+  storage?:{bytes:number; archived:number; archivedBytes:number};
   revision: number;
   policy: LifePolicy;
   model?: string;
@@ -201,6 +237,8 @@ export interface SharedLifePage {
 }
 export interface PersonalLifeApi {
   getSharedLifePage?(reference:LifePageReference):Promise<SharedLifePage|null>;
+  readLifeVolume?(request:VolumeRequest):Promise<VolumePage|null>;
+  getDeskStatus?():Promise<DeskStatusSnapshot|null>;
   getPersonalLife?(open?: boolean): Promise<LifeDeskView | null>;
   changePersonalLife?(command: LifeDeskCommand): Promise<LifeDeskResult>;
 }

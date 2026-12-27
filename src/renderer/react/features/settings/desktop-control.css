@@ -1,0 +1,238 @@
+.cy-desktop-settings {
+  --kd-line: color-mix(in srgb, var(--rb-border-default) 80%, transparent);
+  --kd-card: color-mix(in srgb, var(--rb-surface-elevated) 82%, var(--rb-surface-soft));
+  --kd-main: linear-gradient(
+    120deg,
+    color-mix(in srgb, var(--rb-accent) 80%, var(--rb-text-on-accent)),
+    var(--rb-accent-hover)
+  );
+  max-width: 840px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  color: var(--rb-text-primary);
+  padding-bottom: 26px;
+}
+.cy-settings-content .cy-desktop-settings h1 {
+  margin: 0;
+}
+.cy-desktop-settings .kd-card {
+  border-radius: 18px;
+  padding: 17px 22px;
+  border: 1px solid var(--kd-line);
+  box-shadow: var(--rb-shadow-workspace);
+  background: var(--kd-card);
+}
+.cy-desktop-settings .kd-intro {
+  background: linear-gradient(
+    112deg,
+    color-mix(in srgb, var(--rb-accent) 8%, var(--kd-card)),
+    var(--kd-card) 55%,
+    color-mix(in srgb, var(--rb-accent) 12%, var(--kd-card))
+  );
+  border-color: color-mix(in srgb, var(--rb-accent) 22%, var(--kd-line));
+  position: relative;
+}
+.cy-desktop-settings .kd-intro.is-ready {
+  background: linear-gradient(
+    112deg,
+    color-mix(in srgb, var(--rb-success) 16%, var(--kd-card)),
+    var(--kd-card) 53%,
+    color-mix(in srgb, var(--rb-accent) 13%, var(--kd-card))
+  );
+  border-color: color-mix(in srgb, var(--rb-success) 34%, var(--kd-line));
+}
+.cy-desktop-settings
+  :is(.kd-row, .kd-top, .kd-meta, .kd-actions, .kd-progress, .kd-top strong, h2, button, .kd-meta span) {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.cy-desktop-settings :is(.kd-row, .kd-top, .kd-meta, .kd-actions, .kd-progress) {
+  flex-wrap: wrap;
+}
+.cy-desktop-settings :is(.kd-row, .kd-top, .kd-progress) {
+  justify-content: space-between;
+}
+.cy-desktop-settings .kd-row {
+  min-height: 39px;
+  padding-block: 4px;
+}
+.cy-desktop-settings .kd-row:last-of-type {
+  padding-bottom: 0;
+}
+.cy-desktop-settings h2 {
+  font-size: 1.08em;
+  font-weight: 650;
+  margin: 0 0 8px;
+}
+.cy-desktop-settings h2 svg {
+  width: 18px;
+  height: 18px;
+  color: var(--rb-accent);
+}
+.cy-desktop-settings .kd-top h2 {
+  margin: 0;
+}
+.cy-desktop-settings strong {
+  font-weight: 650;
+  font-size: 1.1em;
+}
+.cy-desktop-settings small {
+  font-size: 0.8em;
+  color: var(--rb-text-secondary);
+  font-weight: 400;
+}
+.cy-desktop-settings strong i {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: currentColor;
+  color: var(--rb-text-disabled);
+  box-shadow: 0 0 10px color-mix(in srgb, currentColor 40%, transparent);
+}
+.cy-desktop-settings .is-ready strong i {
+  color: var(--rb-success);
+}
+.cy-desktop-settings button,
+.cy-desktop-settings .kd-meta span:first-child {
+  font: inherit;
+  font-size: 0.93em;
+  cursor: pointer;
+  padding: 7px 12px;
+  min-height: 32px;
+  background: color-mix(in srgb, var(--rb-surface-soft) 72%, transparent);
+  border: 1px solid var(--kd-line);
+  color: var(--rb-text-primary);
+  border-radius: 10px;
+  box-shadow: var(--rb-shadow-bubble-neutral);
+}
+.cy-desktop-settings .kd-meta {
+  margin-top: 12px;
+}
+.cy-desktop-settings .kd-meta span:first-child {
+  cursor: default;
+  color: var(--rb-text-secondary);
+}
+.cy-desktop-settings .kd-meta .kd-wave {
+  gap: 3px;
+  margin-left: auto;
+  color: var(--rb-accent);
+  opacity: 0.36;
+}
+.kd-wave i {
+  background: currentColor;
+  width: 3px;
+  border-radius: 4px;
+}
+.cy-desktop-settings :is(button, summary):focus-visible {
+  outline: 2px solid var(--rb-border-focus);
+  outline-offset: 3px;
+}
+.cy-desktop-settings button:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+.cy-desktop-settings button:hover:enabled {
+  border-color: var(--rb-border-focus);
+  background: var(--rb-surface-hover);
+}
+.cy-desktop-settings .kd-choice {
+  display: flex;
+  padding: 3px;
+  background: var(--rb-surface-soft);
+  border: 1px solid var(--kd-line);
+  border-radius: 12px;
+}
+.cy-desktop-settings .kd-choice button {
+  padding: 5px 13px;
+  min-height: 29px;
+  border: 0;
+  background: transparent;
+  border-radius: 9px;
+  box-shadow: none;
+}
+.cy-desktop-settings :is(button[aria-pressed="true"], button.kd-primary, button[aria-checked="true"]),
+.cy-desktop-settings
+  :is(button[aria-pressed="true"], button.kd-primary, button[aria-checked="true"]):hover:enabled {
+  background: var(--kd-main);
+  color: var(--rb-text-on-accent);
+  box-shadow: var(--rb-shadow-bubble-accent);
+}
+.cy-desktop-settings button.kd-switch {
+  width: 40px;
+  min-height: 23px;
+  height: 23px;
+  border-radius: 20px;
+  padding: 3px;
+  background: var(--rb-text-disabled);
+}
+.cy-desktop-settings button.kd-switch[aria-checked="true"] {
+  background: var(--kd-main);
+  border-color: var(--rb-accent);
+}
+.cy-desktop-settings .kd-switch i {
+  width: 16px;
+  height: 16px;
+  background: var(--rb-kd-dot, var(--rb-text-on-accent));
+  border-radius: 100%;
+  box-shadow: var(--rb-shadow-bubble-neutral);
+}
+html[data-ui-theme="charcoal-pink"] .cy-desktop-settings {
+  --rb-kd-dot: var(--rb-text-primary);
+}
+.cy-desktop-settings .kd-switch[aria-checked="true"] i {
+  transform: translateX(16px);
+}
+.cy-desktop-settings p,
+.cy-desktop-settings .kd-progress,
+.cy-desktop-settings time {
+  color: var(--rb-text-secondary);
+  font-size: 0.91em;
+  line-height: 1.55;
+  margin: 8px 0 0;
+}
+.cy-desktop-settings .kd-error {
+  color: var(--rb-danger);
+}
+.cy-desktop-settings summary {
+  cursor: pointer;
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+.cy-desktop-settings details {
+  border-top: 1px solid var(--kd-line);
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}
+.cy-desktop-settings time {
+  margin-right: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.cy-desktop-entry.is-running,
+.cy-composer .cy-desktop-toggle.is-active {
+  box-shadow: var(--rb-shadow-bubble-accent);
+  background: var(--rb-surface-active);
+  color: var(--rb-accent);
+  width: auto;
+  padding-inline: 9px;
+  gap: 5px;
+  white-space: nowrap;
+}
+.cy-desktop-entry.is-running small {
+  margin-left: auto;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cy-desktop-settings .kd-switch i {
+    transition: transform 0.17s ease-out;
+  }
+}
+@media (max-width: 920px) {
+  .cy-desktop-settings .kd-card {
+    padding: 14px;
+  }
+  .cy-desktop-settings .kd-meta .kd-wave {
+    display: none;
+  }
+}

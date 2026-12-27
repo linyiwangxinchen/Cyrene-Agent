@@ -866,6 +866,7 @@
     "noMatch": "一致する skill がありません"
   },
   "codeGit": {
+    "fileStatus": {"added":"追加","modified":"変更","deleted":"削除","renamed":"名前変更","conflicted":"競合"},
     "panelAria": "Code プロジェクトとタスク",
     "drag": "ドラッグ",
     "workingAlt": "作業中",
@@ -3557,6 +3558,7 @@
     }
   },
   "moments": {
+    "filter": { "all":"すべて", "cyrene":"キュレネ", "others":"仲間", "saved":"保存済み", "unsave":"保存を解除" },
     "title": "モーメンツ",
     "subtitle": "あなたとキュレネの日常のひとときを記録",
     "postCount": "{{count}} 件の投稿",

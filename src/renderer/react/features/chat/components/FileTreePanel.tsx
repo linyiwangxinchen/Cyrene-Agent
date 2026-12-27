@@ -382,7 +382,8 @@ export function FilePreviewContent({
   const fileSize = state.size >= 1024 * 1024 ? `${(state.size / (1024 * 1024)).toFixed(1)} MiB`
     : `${(state.size / 1024).toFixed(1)} KiB`;
   const fileMeta = <>
-    <span className="cy-file-preview__path" title={displayPath ?? relPath}>{displayPath ?? relPath}</span>
+    <span className="cy-file-preview__path" title={displayPath ?? relPath}>{(displayPath ?? relPath).split(/[\\/]/).map((part,i)=>
+            <span key={i}>{i>0 && <i aria-hidden="true"> / </i>}{part}</span>)}</span>
     <span className="cy-file-preview__size">{fileSize}</span>
     {contentOverride === undefined && <ReloadFile onReload={reload} />}
   </>;

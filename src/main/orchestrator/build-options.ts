@@ -1366,6 +1366,10 @@ export async function buildAgentRunOptions(
   if (!focus?.paused && companionChat && ownerMemory && memoryMode === "vector" && recallQuery.trim() && deps.buildVectorMemoryContext) {
     try {
       vectorMemoryContext = await perf.track("build_vector_memory_context", () => deps.buildVectorMemoryContext!(recallQuery, recallPlan, memoryTimeZone, onMemoryFact));
+      if(!input.channel && privateContext && !topicClosed && latestUserText.trim()){
+        const {recallOldEvent}=await import("../memory/fading-service.js");
+        vectorMemoryContext+=await recallOldEvent(latestUserText,onMemoryFact);
+      }
     } catch (error) {
       console.warn("[Cyrene] vector memory context unavailable:", error);
     }
@@ -1770,6 +1774,11 @@ export async function onAgentRunFinished(
   } else if ((ownerMemory || channelVectorMemory) && memoryMode === "vector") {
     // Social atoms serve the enhanced chat context. The selected memory mode
     // still governs the durable profile and episode stores.
+    if(ownerMemory && !channel && conversationId && finishedContext?.vectorMemorySource &&
+      (!result.terminal?.status || result.terminal.status==="success")){
+      const source=finishedContext.vectorMemorySource;
+      await import("../memory/fading-service.js").then(m=>m.afterOwnerMessage(conversationId,source,sideEffectUserText)).catch(()=>undefined);
+    }
     await deps.scheduleMemoryWrite(sideEffectUserText, chatContent, conversationId,
       finishedContext?.vectorMemorySource);
   }

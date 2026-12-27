@@ -11,11 +11,38 @@ import { shareableFinding } from "./exposure";
 import { currentEpisode } from "./rereading";
 import type { DeskData } from "./store";
 
+import type { DeskStatusSnapshot } from "../../shared/personal-life";
+
+type Counts=Pick<DeskStatusSnapshot,"sketch"|"garden"|"press">;
+export function deskCounts(d:DeskData):Counts {
+  if(!d.policy.enabled)return {};
+  const counts:Counts={};
+  let latest=-Infinity;
+  for(const w of d.works){
+    if(w.withdrawn || w.state==="finished" || w.origin!=="self" || w.room || w.sources.length)continue;
+    for(const e of w.editions){
+      if(e.by==="her" && e.creation?.type==="sketch" && e.at>latest){
+        latest=e.at;
+        counts.sketch={marks:e.creation.marks.length};
+      }
+    }
+  }
+  const pond=grows(d.policy) && d.garden?.visits.at(-1)?.pond;
+  if(pond){
+    const remaining=pond.flatMap(b=>b?[6-b.age]:[]);
+    counts.garden={flowers:remaining.length,...(remaining.length?{remaining:Math.min(...remaining)}:{})};
+  }
+  const issue=pressEnabled(d.policy) && d.press?.issues.at(-1);
+  if(issue && !issue.edition && issue.visits.length>0 && issue.visits.length<3)
+    counts.press={remaining:3-issue.visits.length};
+  return counts;
+}
+
 export type DeskStatus=Pick<DeskData,"revision"|"policy"|"last"|"attempts"|"inFlight"> & {
-  workCount:number;readingCount:number;full?:boolean;hasGarden?:boolean;hasPress?:boolean;
+  storage?:import("../../shared/personal-life").LifeDeskView["storage"];counts?:Counts;workCount:number;readingCount:number;full?:boolean;hasGarden?:boolean;hasPress?:boolean;
 };
 export function statusOf(d:DeskData):DeskStatus{
-  return {revision:d.revision,policy:d.policy,last:d.last,attempts:d.attempts,inFlight:d.inFlight,
+  return {counts:deskCounts(d),revision:d.revision,policy:d.policy,last:d.last,attempts:d.attempts,inFlight:d.inFlight,
     workCount:d.works.length,readingCount:d.readings.length,...(d.garden?{hasGarden:true}:{}),...(d.press?{hasPress:true}:{}),
     full:d.works.length>=LIFE_LIMITS.works && d.works.every(w=>w.withdrawn || w.editions.length>=LIFE_LIMITS.editions)};
 }
@@ -34,7 +61,7 @@ export function projectDesk(data:DeskData):DeskProjection{
   const released:DeskProjection["released"]=[];
   const margins:DeskProjection["margins"]=[];
   for(const w of data.works) {
-    if(w.withdrawn)continue;
+    if(w.withdrawn || w.editions.some(e=>e.originRef))continue;
     const first=w.editions[0];
     const title=first && first.reach!=="private"?w.title:undefined;
     if(w.origin!=="story"){

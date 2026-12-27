@@ -139,3 +139,11 @@
   .learn-exam-panel__meta > span:not(.learn-exam-panel__subject) { display:none; }
   .learn-exam-panel__main { padding:22px 16px; }
 }
+
+.learn-exam-panel__answers label{min-height:48px;border-radius:13px;box-shadow:inset 0 1px var(--rb-sheen)}
+.learn-exam-panel__answers label:focus-within{outline:2px solid var(--rb-border-focus);outline-offset:2px}
+.learn-exam-panel__answers label.is-selected{background:var(--rb-surface-active);border-color:var(--rb-accent);box-shadow:var(--rb-shadow-pink)}
+.learn-exam-panel__grading[data-result]{border-inline-start:3px solid var(--rb-warning);border-radius:12px;background:var(--rb-surface-soft);padding:12px}
+.learn-exam-panel__grading[data-result=correct]{border-color:var(--rb-success)}
+.learn-exam-panel__grading[data-result=incorrect]{border-color:var(--rb-danger)}
+.learn-exam-panel__progress i b{background:linear-gradient(90deg,var(--rb-pink-300),var(--rb-accent))}

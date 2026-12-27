@@ -1,3 +1,5 @@
+import {validOrigin} from "./origins";
+import type {OriginRef} from "../../shared/personal-life";
 import { validReflection, present, reflection, reflectInstruction, distillInstruction, type Reflection, type Present } from "./inquiry";
 import { overlaps } from "./exposure";
 import { safeText } from "./short-text";
@@ -31,6 +33,7 @@ export interface LifeConversation {
   passages: { key: string; at: number; other: string; her: string; ref?:LifeSourceRef }[];
 }
 export interface LifeEvidence {
+  correction?:{source:string;at:number;kind:"wording"|"fact"};
   conversation?: LifeConversation;
   /** All active references. A missing authority may not be used as permission to read. */
   valid: ReadonlySet<string>;
@@ -39,6 +42,7 @@ export interface LifeEvidence {
 }
 
 export interface LifePlan {
+  origins?:Array<{ref:OriginRef;material:string}>;
   at: number;
   room?: string;
   sources: string[];
@@ -504,7 +508,7 @@ export function prepareActivity(data: DeskData, evidence: LifeEvidence, options:
 }
 
 type Decision = PressDecision | NonNullable<ReturnType<typeof notice>> | GardenDecision | { kind: "rest" } | { kind:"look"; work:string; editionId:string }
-  | { kind: Exclude<LifeActionKind, "rest" | "look">; work?: string; title: string;
+  | { kind: Exclude<LifeActionKind, "rest" | "look">; originRef?:OriginRef; work?: string; title: string;
   note: string; next?: string; creation?: LifeCreation; basedOn?: string; reach: LifeReach;
   alternate?:string;
   revisitLater?:true;
@@ -532,10 +536,19 @@ export function parseDecision(text: string, plan: LifePlan): Decision | undefine
     const raw=JSON.parse(clean);
     if(!raw || typeof raw!=="object" || Array.isArray(raw))return;
     const kind=raw.action;
+    const originRef=raw.origin==null?undefined:pick(plan.origins??[],raw.origin)?.ref;
+    if(raw.origin!=null){
+      if(!originRef || (plan.press?kind!=="write" || originRef.kind!=="garden":kind!=="sketch" && kind!=="score") || raw.work!=null)return;
+      delete raw.origin;
+    }
     if (kind==="rest") return {kind};
     if(plan.later && (kind!=="revisit" || raw.work!==1 || !safeText(raw.note,120) ||
       Object.keys(raw).some(k=>!["action","work","note","reach","private"].includes(k))))return;
-    if(plan.press)return readPress(plan.press,raw);
+    if(plan.press){
+      const decision=readPress(plan.press,raw);
+      if(originRef && decision?.action==="write")decision.originRef=originRef;
+      return decision;
+    }
     if(plan.perspective)return notice(plan.perspective.history,plan.perspective.plan,raw);
     if(plan.garden)return gardenDecision(plan.garden.history,plan.garden.plan,raw,plan.at);
     if(plan.reflection){
@@ -573,7 +586,7 @@ export function parseDecision(text: string, plan: LifePlan): Decision | undefine
       ? note ? shortTitle(note) : made ? "未题名" : undefined : undefined;
     const title=work?.title ?? book?.title ?? (raw.title==null?fallback:safeText(raw.title,48));
     if (!title || /[\r\n]/.test(title) || note===undefined || raw.next && !next) return;
-    let reach: LifeReach=raw.private===true?"private":raw.reach ?? "private";
+    let reach: LifeReach=plan.origins?.length || raw.private===true?"private":raw.reach ?? "private";
     if (!["private","talk","offer"].includes(reach)) return;
     const revisitLater=!note && made && reach!=="private" && !plan.invited && !plan.sources.length &&
       !plan.echo && !plan.encounter && !plan.lesson && !plan.technique && !plan.room && raw.copy==null;
@@ -622,6 +635,7 @@ export function parseDecision(text: string, plan: LifePlan): Decision | undefine
     const alternate=kind==="write" && plan.draftDraw!==undefined && plan.independent && raw.either===true &&
       reach==="private" && !note && !next && !question && !method && !guess && !afterDays &&
       raw.reach!=="offer" && raw.reach!=="talk" ? safeText(raw.alternate,1600):undefined;
+    if(originRef)return {kind,title,note,reach:"private",creation,originRef};
     return {kind,work:work?.id,title,note,next,reach,creation,basedOn,method,trial,afterDays,question,influence,
       ...(revisitLater?{revisitLater:true as const}:{}),
       ...(alternate && alternate!==raw.text?.trim()?{alternate}:{}),...(guess && {guess})};
@@ -629,6 +643,7 @@ export function parseDecision(text: string, plan: LifePlan): Decision | undefine
 }
 
 export function applyDecision(data: DeskData, plan: LifePlan, decision: Decision, at: number, tide?:()=>Tide, bind?:()=>import("../../shared/little-press").Binding) {
+  if("originRef" in decision && decision.originRef && !validOrigin(plan,decision.originRef,data))return "unchanged" as const;
   if (plan.press || decision.kind==="press") {
     if (!plan.press || plan.room || plan.invited || plan.sources.length || plan.works.length ||
         decision.kind!=="press" && decision.kind!=="rest") return "unchanged" as const;
@@ -785,8 +800,13 @@ export function applyDecision(data: DeskData, plan: LifePlan, decision: Decision
     for(const ref of plan.references)if(work.sources.includes(ref.key))refs.set(ref.key,ref);
     data.references=[...refs.values()];
   }
+  if(decision.originRef){
+    page.originRef=decision.originRef;
+    page.reach="private";
+    delete page.autonomy;delete page.opportunity;delete page.tookUp;
+  }
   work.editions.push(page);
   work.changedAt=at;
-  work.state=decision.kind==="pause"?"resting":decision.kind==="finish"?"finished":"open";
+  work.state=decision.originRef?"finished":decision.kind==="pause"?"resting":decision.kind==="finish"?"finished":"open";
   return "saved" as const;
 }
