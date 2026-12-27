@@ -21,6 +21,13 @@ async function runtime() {
   await module.installWebRuntimeGlobals();
   return window as any;
 }
+it("starts the shared bridge in a browser without Node globals or desktop controls", async () => {
+  vi.stubGlobal("process", undefined);
+  const api = await runtime();
+  expect(api.chatStore).toBeDefined();
+  expect(api.ownerBackup).toBeDefined();
+  expect(api.kalino).toBeUndefined();
+});
 it("loads the shared preload bridge on HTTP origins without native randomUUID", async () => {
   const originalCrypto = globalThis.crypto;
   vi.stubGlobal("crypto", { getRandomValues: originalCrypto.getRandomValues.bind(originalCrypto) });

@@ -1140,8 +1140,12 @@ const companionApi: import("../shared/companion").CompanionApi = {
 };
 contextBridge.exposeInMainWorld("companion", companionApi);
 
+// Web imports this bridge too. Its Vite build can omit Kalino entirely.
+declare const __CYRENE_WEB_ONLY__: boolean;
 if (
-  process.platform === "win32" && process.arch === "x64" && process.versions.electron &&
+  (typeof __CYRENE_WEB_ONLY__ === "undefined" || !__CYRENE_WEB_ONLY__) &&
+  typeof process !== "undefined" && process.versions?.electron &&
+  process.platform === "win32" && process.arch === "x64" &&
   typeof location !== "undefined" && /\/react\/(?:index\.html)?$/.test(location.pathname) &&
   !new URLSearchParams(location.search).has("onboarding")
 ) {
