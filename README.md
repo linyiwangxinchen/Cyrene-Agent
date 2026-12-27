@@ -18,7 +18,8 @@
 
 本分支保留 Windows 桌面版，新增 **Linux 无桌面服务 + Web/手机浏览器** 入口。两端共享原 Agent 业务核心；Web 登录后使用服务器的工作区、模型、工具、记忆、渠道和语音能力。原项目与资源版权声明继续适用。
 
-- [2.0.8 Windows、Ubuntu、CentOS 7.9 下载安装与升级](./docs/releases/2026-12-27-v2.0.8.md) · [模型目录、表达学习、记忆和自主技能](./docs/guides/cyrene-2.md) · [昔涟的独处时间](./docs/guides/cyrene-personal-life.md)
+- [Windows 2.0.9 下载安装与升级](./docs/releases/2026-12-27-v2.0.9.md) · [Ubuntu、CentOS 7.9 下载与升级（2.0.8）](./docs/releases/2026-12-27-v2.0.8.md)
+- [模型目录、表达学习、记忆和自主技能](./docs/guides/cyrene-2.md) · [昔涟的独处时间](./docs/guides/cyrene-personal-life.md)
 - [Windows 桌面操控及语音模型安装](./docs/guides/kalino-desktop.md)
 - [1.3.7-27 Windows、Ubuntu、CentOS 7.9 下载与升级，模型重试、后台任务和 Office 预览](./docs/releases/2026-12-15-v1.3.7-27.md)
 - [AI Hobbyist 本地语音设置](./docs/releases/2026-12-14-v1.3.7-23.md#启用-ai-hobbyist-tts) · [运行中插话、故障恢复和侧栏预览](./docs/releases/2026-12-14-v1.3.7-22.md#运行中补充要求)
