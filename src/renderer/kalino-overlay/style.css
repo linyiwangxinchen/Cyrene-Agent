@@ -55,8 +55,7 @@ footer,
 }
 .pill input,
 button,
-.details,
-.copy {
+.details {
   -webkit-app-region: no-drag;
 }
 .copy,

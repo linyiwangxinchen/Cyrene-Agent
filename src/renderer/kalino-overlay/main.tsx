@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { Keyboard, Mic, Pause, Play, SendHorizontal, ShieldAlert, X } from "lucide-react";
 import { resolveAsset } from "../../shared/renderer-base";
@@ -29,6 +29,14 @@ function Capsule() {
     if (s?.phase !== "text") write("");
     warn("");
   }, [s?.phase]);
+  useLayoutEffect(() => {
+    if (s?.phase !== "text" || s.approval) return;
+    // Native focus and the first state snapshot can arrive in either order.
+    const focus = () => input.current?.focus();
+    window.addEventListener("focus", focus);
+    if (document.hasFocus()) focus();
+    return () => window.removeEventListener("focus", focus);
+  }, [s?.phase, s?.approval]);
   async function run(action: KalinoAction) {
     try {
       const r = await api.run(action);
@@ -114,7 +122,7 @@ function Capsule() {
             onChange={(e) => write(e.target.value)}
             placeholder={error || s.message || "输入指令，例如打开计算器"}
             onPointerDown={() => {
-              void run({ op: "edit" }).then(() => input.current?.focus());
+              if (!document.hasFocus()) void run({ op: "edit" });
             }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return;

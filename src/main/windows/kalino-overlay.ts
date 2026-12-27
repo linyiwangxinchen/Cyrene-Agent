@@ -23,6 +23,7 @@ export class KalinoOverlay {
   private window: BrowserWindow | null = null;
   private timer?: ReturnType<typeof setTimeout>;
   private snap?: ReturnType<typeof setTimeout>;
+  private loaded = false;
   private editing = false;
   private disposed = false;
   constructor(private onLost: () => void) {}
@@ -82,10 +83,18 @@ export class KalinoOverlay {
     w.setContentProtection(true);
     w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     w.webContents.on("will-navigate", (e) => e.preventDefault());
+    w.webContents.once("did-finish-load", () => {
+      if (this.window !== w || w.isDestroyed()) return;
+      this.loaded = true;
+      if (this.editing) this.edit();
+    });
     w.webContents.on("render-process-gone", () => {
       if (!w.isDestroyed()) w.destroy();
     });
+    w.on("blur", () => this.release());
     w.on("closed", () => {
+      this.loaded = false;
+      this.editing = false;
       this.window = null;
       if (!this.disposed) this.onLost();
     });
@@ -100,27 +109,38 @@ export class KalinoOverlay {
   }
   edit() {
     const w = this.window;
-    if (!w) return;
+    if (!w || w.isDestroyed() || !w.isVisible()) return;
+    // A hide, blur or phase change can cancel the request before the first load.
     this.editing = true;
+    if (!this.loaded) return;
     w.setFocusable(true);
     w.focus();
   }
   hide() {
-    this.window?.hide();
-    this.release();
+    this.release(true);
   }
-  private release() {
-    if (this.editing) {
-      this.window?.setFocusable(false);
-      this.editing = false;
+  private release(hide = false) {
+    const w = this.window;
+    const editing = this.editing && this.loaded;
+    this.editing = false;
+    if (!w || w.isDestroyed()) return;
+    // Windows 按窗口层级交还键盘焦点。先退出置顶，再以非激活方式恢复，
+    // 避免焦点落到其他置顶窗口，或透明页面仍然接收按键。
+    const active = editing && w.isFocused();
+    if (active) w.setAlwaysOnTop(false);
+    if (editing) w.setFocusable(false);
+    if (hide || active) w.hide();
+    if (active) {
+      w.setAlwaysOnTop(true, "screen-saver");
+      if (!hide) w.showInactive();
     }
   }
   update(state: KalinoState) {
+    if (state.phase !== "text" || state.approval) this.release();
     if (reactChatWindow && isControlWindow(reactChatWindow.webContents, reactChatWindow, "react"))
       reactChatWindow.webContents.send(IPC.KALINO_STATE, state);
     const win = this.window;
     if (!win || win.isDestroyed()) return;
-    if (state.phase !== "text") this.release();
     const h = state.approval ? 246 : state.phase === "voice_prompt" ? 148 : 82;
     if (Math.abs(win.getContentBounds().height - h) > 2) {
       // Non-resizable Windows windows otherwise retain the previous minimum.

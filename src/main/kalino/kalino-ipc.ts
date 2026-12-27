@@ -130,6 +130,7 @@ export function registerKalino(ipc: IpcScope) {
   function text() {
     overlay.show();
     void service.stop("text", "");
+    overlay.edit();
   }
   function wake() {
     if (disposed) return;
@@ -260,7 +261,7 @@ export function registerKalino(ipc: IpcScope) {
           text();
           break;
         case "edit":
-          if (from === "overlay" && state.phase === "text") overlay.edit();
+          if (from === "overlay" && state.phase === "text" && !state.approval) overlay.edit();
           break;
         case "voice":
           void begin("", true, undefined, undefined, true).catch(() => {});
