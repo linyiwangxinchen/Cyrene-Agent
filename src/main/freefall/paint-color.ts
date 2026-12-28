@@ -11,7 +11,7 @@ import { page } from "./pencil";
 const { width: w, height: h } = page;
 const fileSize = 54 + w * h * 3;
 export const passes = ["轮廓", "底色", "交叉排线", "精描"];
-export type ColorTarget = { paint: string; folder: string; helper: string };
+export type ColorTarget = { paint: string; folder: string; helper: string; beforeOpen?: () => Promise<void> };
 export function newSheet() {
   const data = Buffer.alloc(fileSize);
   data.write("BM");
@@ -122,12 +122,12 @@ export function matchesPass(before: Buffer, after: Buffer, sheet: Uint8Array) {
   return changed > 0;
 }
 
-async function applyPass(helper: string, id: string, bytes: Buffer, signal: AbortSignal) {
+async function applyPass(helper: string, id: string, bytes: Buffer, signal: AbortSignal, opening: boolean) {
   const temp = await mkdtemp(join(tmpdir(), "cyrene-color-"));
   try {
     signal.throwIfAborted();
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(helper, [id], {
+      const child = spawn(helper, opening ? [id, "--new-document"] : [id], {
         windowsHide: true,
         shell: false,
         stdio: ["pipe", "ignore", "ignore"],
@@ -136,9 +136,13 @@ async function applyPass(helper: string, id: string, bytes: Buffer, signal: Abor
         env: { ...clientEnv(), TMP: temp, TEMP: temp },
       });
       const fail = () =>
-        reject(Error("彩铅已停止。请保持新版 Windows 11 画图在前台，使用 100% 缩放并留出完整画布。"));
+        reject(Error("绘制已停止。请保持新版 Windows 11 画图在前台，使用 100% 缩放并留出完整画布。"));
       child.once("error", fail);
-      child.once("close", (code) => (code === 0 ? resolve() : fail()));
+      child.once("close", (code) => {
+        if (code === 0) return resolve();
+        if (code === 601) return reject(Error("新画稿不在前台，已停笔。请保持画图窗口可见。"));
+        fail();
+      });
       child.stdin.on("error", () => {}); // early exit is reported by the process
       child.stdin.end(bytes);
     });
@@ -146,6 +150,50 @@ async function applyPass(helper: string, id: string, bytes: Buffer, signal: Abor
     await unlink(join(temp, "Cyrene-" + id + ".png")).catch(() => {});
     await rmdir(temp).catch(() => {});
   }
+}
+
+// The only writable document is a fresh BMP we own. Never reapply a pass
+// after an uncertain result, and re-read before and after every import.
+export function nativeCanvas(target: ColorTarget, signal: AbortSignal) {
+  const id = randomUUID().replaceAll("-", ""),
+    file = join(target.folder, "Cyrene-" + id + ".bmp");
+  if (!/^[A-Za-z]:\\/.test(file)) throw Error("请使用本地图片文件夹");
+  const blank = newSheet();
+  let pixels = bitmap(blank);
+  let opened = false;
+  return {
+    async apply(marks: Mark[], ready: () => void) {
+      const { frames, sheet } = await colorFrames(marks, signal);
+      signal.throwIfAborted();
+      const opening = !opened;
+      if (!opened) {
+        await target.beforeOpen?.();
+        signal.throwIfAborted();
+        await writeFile(file, blank, { flag: "wx" });
+        signal.throwIfAborted();
+        await new Promise<void>((ok, fail) => {
+          const proc = spawn(target.paint, [file], { windowsHide: false, shell: false, stdio: "ignore" });
+          proc.once("spawn", () => {
+            proc.unref();
+            ok();
+          });
+          proc.once("error", () => fail(Error("未能打开 Windows 画图")));
+        });
+        opened = true;
+        await delay(1800, undefined, { signal });
+      }
+      if (!(await readPage(file)).equals(pixels)) throw Error("画稿已被改动，已停止");
+      signal.throwIfAborted();
+      ready();
+      await applyPass(target.helper, id, frames, signal, opening);
+      await delay(300, undefined, { signal });
+      const next = await readPage(file);
+      if (!matchesPass(pixels, next, sheet)) throw Error("没有核对到预期的笔迹，已停止");
+      signal.throwIfAborted();
+      pixels = next;
+      return next;
+    },
+  };
 }
 
 export async function drawColor(
@@ -158,38 +206,16 @@ export async function drawColor(
 ) {
   signal.throwIfAborted();
   const steps = Object.values(colorPencil(rgba, plan));
+  const count = steps.reduce((sum, marks) => sum + marks.length, 0);
   if (steps.some((m) => !m.length)) throw Error("请换一张轮廓更清楚的参考图");
-  const id = randomUUID().replaceAll("-", ""),
-    file = join(target.folder, "Cyrene-" + id + ".bmp");
-  if (!/^[A-Za-z]:\\/.test(file)) throw Error("请使用本地图片文件夹");
-  const blank = newSheet();
-  let pixels = bitmap(blank);
+  const canvas = nativeCanvas(target, signal);
   for (const [i, marks] of steps.entries()) {
     const stage = passes[i];
     progress("准备" + stage);
-    const { frames, sheet } = await colorFrames(marks, signal);
+    const pixels = await canvas.apply(marks, () =>
+      progress(stage + " · " + (i + 1) + "/4，请保持画图在前台", stage),
+    );
     marks.length = 0;
-    signal.throwIfAborted();
-    if (i === 0) {
-      await writeFile(file, blank, { flag: "wx" });
-      signal.throwIfAborted();
-      await new Promise<void>((ok, fail) => {
-        const proc = spawn(target.paint, [file], { windowsHide: false, shell: false, stdio: "ignore" });
-        proc.once("spawn", () => {
-          proc.unref();
-          ok();
-        });
-        proc.once("error", () => fail(Error("未能打开 Windows 画图")));
-      });
-      await delay(1800, undefined, { signal });
-    }
-    if (!(await readPage(file)).equals(pixels)) throw Error("画稿已被改动，已停止");
-    progress(stage + " · " + (i + 1) + "/4，请保持画图在前台", stage);
-    await applyPass(target.helper, id, frames, signal);
-    await delay(300, undefined, { signal });
-    const next = await readPage(file);
-    if (!matchesPass(pixels, next, sheet)) throw Error("没有核对到预期的彩铅笔迹，已停止");
-    pixels = next;
     progress("核对" + stage);
     signal.throwIfAborted();
     const check = await review(pixels, i + 1);
@@ -208,7 +234,9 @@ export async function drawColor(
       );
     if (i === 3)
       return (
-        "已完成四遍彩铅，画稿已存到图片文件夹。" +
+        "已完成四遍彩铅，共 " +
+        count +
+        " 笔，画稿已存到图片文件夹。" +
         ("reason" in check ? String(check.reason).slice(0, 360) : "")
       );
   }

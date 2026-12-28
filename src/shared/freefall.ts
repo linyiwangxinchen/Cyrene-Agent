@@ -5,6 +5,8 @@ export type ApprovalKind = (typeof approvals)[number];
 export type FreefallPrefs = Record<ApprovalKind, boolean> &
   ProfileSelection & {
     tools: boolean;
+    allowPaintFocus: boolean;
+    generateReference: boolean;
     source: "cyrene" | "profile";
     language: "zh" | "en";
     activation: "text" | "voice";
@@ -19,6 +21,8 @@ export const freefallDefaults: FreefallPrefs = {
   delete: true,
   pay: true,
   tools: false,
+  allowPaintFocus: false,
+  generateReference: false,
 };
 export type FreefallRuntime = {
   version?: string;

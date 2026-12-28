@@ -11,15 +11,30 @@ void DrawInkTip(HDC dc) {
     if (inkTip.x < 0) return;
     POINT p = inkTip;
     canvasWindow.ImageToCanvas(p);
-    POINT shape[] = {{0,0},{3,21},{8,16},{13,24},{17,22},{13,14},{21,14}};
-    for (auto &v: shape) {v.x += p.x; v.y += p.y;}
-    auto pen = CreatePen(PS_SOLID, 2, RGB(255,255,255));
-    auto old = SelectObject(dc, pen);
-    auto brush = SelectObject(dc, GetStockObject(BLACK_BRUSH));
-    Polygon(dc, shape, ARRAYSIZE(shape));
-    SelectObject(dc, brush);
-    SelectObject(dc, old);
-    DeleteObject(pen);
+    // The tip is the precise ink location. Draw only into the preview DC.
+    int saved = SaveDC(dc);
+    if (!saved) return;
+    OffsetViewportOrgEx(dc, p.x, p.y, nullptr);
+    SelectObject(dc, GetStockObject(DC_BRUSH));
+    SelectObject(dc, GetStockObject(DC_PEN));
+    POINT tip[] = {{0,0},{23,15},{10,15},{2,25}};
+    POINT facet[] = {{2,2},{20,14},{10,14}};
+    POINT edge[] = {{2,4},{3,22},{6,17}};
+    POINT shine[] = {{10,9},{11,13},{14,14},{11,15},{10,19},{9,15},{6,14},{9,13}};
+    POINT glint[] = {{19,1},{20,5},{23,6},{20,7},{19,11},{18,7},{15,6},{18,5}};
+    SetDCPenColor(dc, RGB(157,56,122));
+    SetDCBrushColor(dc, RGB(248,109,155));
+    Polygon(dc, tip, ARRAYSIZE(tip));
+    SetDCPenColor(dc, RGB(255,247,253));
+    SetDCBrushColor(dc, RGB(255,206,229));
+    Polygon(dc, facet, ARRAYSIZE(facet));
+    SetDCBrushColor(dc, RGB(221,209,255));
+    Polygon(dc, edge, ARRAYSIZE(edge));
+    SetDCBrushColor(dc, RGB(255,239,187));
+    Polygon(dc, shine, ARRAYSIZE(shine));
+    SetDCBrushColor(dc, RGB(181,216,255));
+    Polygon(dc, glint, ARRAYSIZE(glint));
+    RestoreDC(dc, saved);
 }
 
 static void ReleaseInk(HWND h) {

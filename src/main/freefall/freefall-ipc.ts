@@ -38,7 +38,10 @@ import {
   parsePrefs,
   type Endpoint,
 } from "./freefall-runtime";
-import { FreefallService } from "./freefall-service";
+import { OpenSkyService } from "../opensky/service";
+import { referenceRenderer } from "../opensky/reference-image";
+import type { ImageGenerationSettings } from "../../shared/image-generation";
+import { findMaterial, type Research } from "../opensky/desktop-research";
 import { drawingImage, loadReference, type Sketch } from "./pencil-session";
 import { writeFile } from "node:fs/promises";
 
@@ -54,6 +57,16 @@ const overlayActions = [
   "pencil",
   "openDrawing",
 ];
+async function openPaintFile(paint: string, path: string) {
+  await new Promise<void>((ok, fail) => {
+    const p = spawn(paint, [path], { windowsHide: false, shell: false, stdio: "ignore" });
+    p.once("spawn", () => {
+      p.unref();
+      ok();
+    });
+    p.once("error", () => fail(Error("已保存，请自行打开")));
+  });
+}
 // Keep unrelated profiles and their credentials out of the run's lifetime.
 function desktopEndpoint({
   provider,
@@ -63,8 +76,20 @@ function desktopEndpoint({
   explicitTransport,
   multimodal,
   responsesClient,
-}: Endpoint): Endpoint {
-  return { provider, baseUrl, apiKey, model, explicitTransport, multimodal, responsesClient };
+  chatRequestTimeoutSec,
+  imageGeneration,
+}: Endpoint & { imageGeneration?: ImageGenerationSettings }): Endpoint {
+  return {
+    provider,
+    baseUrl,
+    apiKey,
+    model,
+    explicitTransport,
+    multimodal,
+    responsesClient,
+    chatRequestTimeoutSec,
+    renderReference: referenceRenderer(imageGeneration),
+  };
 }
 
 export function registerFreefall(
@@ -89,6 +114,7 @@ export function registerFreefall(
       app.isPackaged ? process.resourcesPath : join(app.getAppPath(), "resources"),
       "bin/freefall/cyrene-freefall.exe",
     ),
+    () => ({ paint: paintPath(), folder: app.getPath("pictures") }),
   );
   let speech: AsrStreamSession | undefined;
   function cancelSpeech() {
@@ -123,7 +149,7 @@ export function registerFreefall(
     stopRegistered = false,
     configuring = false;
   let menuActive = false;
-  const service = new FreefallService(
+  const service = new OpenSkyService(
     prefs,
     host,
     async (id, prefs) => {
@@ -173,7 +199,61 @@ export function registerFreefall(
     sketch = undefined;
     if (state.target?.id === "pencil") service.set({ target: undefined });
   }
-  function begin(task: string, session?: string, signal?: AbortSignal, follow = false) {
+  function materials(session: string | undefined, original: string, workRoot?: string): Research {
+    return async (topic, drawing, signal) => {
+      const record = session ? await getSessionRecord(session) : undefined;
+      const mode = record?.mode === "code" ? "code" : "work";
+      const workspace =
+        record?.mode === "code" || record?.mode === "work"
+          ? record.workspaceBinding?.workspaceRoot
+          : undefined;
+      const settings = loadGeneralSettings();
+      const { currentToolPermission } = await import("../permission.js");
+      const enabled = (id: string) =>
+        toolRegistry.getEnabledToolsForMode(mode, settings.toolModeOverrides).find((tool) => tool.id === id);
+      const allowed = (id: string) => {
+        const tool = enabled(id);
+        return (
+          !!tool &&
+          !tool.requiresDeviceElevation &&
+          tool.effectKind === "read" &&
+          currentToolPermission({
+            toolId: id,
+            risk: tool.risk ?? "safe",
+            effect: "read",
+            requireApproval: tool.requiresApproval,
+          }).policy === "allow"
+        );
+      };
+      signal.throwIfAborted();
+      return findMaterial(
+        original,
+        topic,
+        drawing,
+        {
+          root: !workRoot || workspace === workRoot ? workspace : undefined,
+          allowed,
+          search:
+            settings.searchEngine !== "off"
+              ? async (query, signal) => {
+                  const tool = enabled("web_search");
+                  if (!tool || !allowed("web_search")) throw Error("未启用联网搜索");
+                  return tool.execute({ query }, { signal, userQuery: query, mode });
+                }
+              : undefined,
+        },
+        signal,
+      );
+    };
+  }
+  function begin(
+    task: string,
+    session?: string,
+    signal?: AbortSignal,
+    follow = false,
+    original = task,
+    workRoot?: string,
+  ) {
     if (disposed) throw Error("程序正在退出");
     if (!task.trim() || task.length > 2000 || task.includes("\0")) throw Error("请输入 1 到 2000 字的指令");
     if (configuring || picking || signal?.aborted) throw Error("当前无法启动桌面操控");
@@ -191,7 +271,15 @@ export function registerFreefall(
     overlay.show();
     const drawing = painting ? sketch : undefined;
     sketch = undefined;
-    return service.start(task, signal, origin.session, previous, drawing);
+    return service.start(
+      task,
+      signal,
+      origin.session,
+      previous,
+      drawing,
+      materials(origin.session, original, workRoot),
+      original,
+    );
   }
   function tools() {
     if (!state.prefs.tools) {
@@ -203,9 +291,11 @@ export function registerFreefall(
       name: "桌面操控",
       category: "system",
       description:
-        "在当前 Windows 桌面完成一次明确的文字指令。执行时会把所有屏幕的可见画面和目标窗口的控件交给视觉模型，需要本人在本机批准。",
+        "在本机 Windows 桌面连续完成整项任务。操作应用时会向视觉模型发送所有屏幕的可见画面和目标窗口控件。新建独立素描只查看画稿和参考图。可自行打开应用、定位窗口和查找参考。把完整目标交给它，不要拆成逐次点击。",
       risk: "input-control",
-      requiresApproval: true,
+      // The user opts in via prefs.tools. Honor the host's live policy, including
+      // per-action/explicit confirmations and denials, without a second blanket prompt.
+      requiresApproval: false,
       needsContext: true,
       enabled: true,
       modes: ["work", "code"],
@@ -237,7 +327,14 @@ export function registerFreefall(
           throw Error("仅支持本机前台的工作或代码任务");
         const session = await getSessionRecord(ctx.conversationId);
         if (!session || session.mode !== ctx.mode || !state.prefs.tools) throw Error("桌面任务已失效");
-        const outcome = await begin(args.task, ctx.conversationId, ctx.signal);
+        const outcome = await begin(
+          args.task,
+          ctx.conversationId,
+          ctx.signal,
+          false,
+          ctx.userQuery ?? "",
+          ctx.resolvedWorkspaceRoot,
+        );
         if (state.phase !== "stopped" || !service.succeeded) throw Error(outcome);
         return outcome;
       },
@@ -358,7 +455,7 @@ export function registerFreefall(
     if (configuring || running(state.phase) || state.phase === "paused") throw Error("请先停止操控");
     if (typeof key !== "string" || !Object.hasOwn(state.prefs, key)) throw Error("未知选项");
     const next = parsePrefs({
-      engine: "freefall",
+      engine: "opensky",
       ...state.prefs,
       [key]: value,
       ...(key === "profileId" ? { modelId: undefined } : {}),
@@ -387,7 +484,7 @@ export function registerFreefall(
       if (key === "shortcut") bind(next.shortcut);
       try {
         mkdirSync(root, { recursive: true });
-        writeFileSync(file + ".tmp", JSON.stringify({ ...next, engine: "freefall" }), "utf8");
+        writeFileSync(file + ".tmp", JSON.stringify({ ...next, engine: "opensky" }), "utf8");
         renameSync(file + ".tmp", file);
       } catch {
         if (old && old !== shortcut) bind(old);
@@ -464,14 +561,7 @@ export function registerFreefall(
             await writeFile(path, drawingImage(data).toPNG(), { flag: "wx" }).catch(() => {
               throw Error("需要可写的新文件名");
             });
-            await new Promise<void>((ok, fail) => {
-              const p = spawn(paint, [path], { windowsHide: false, shell: false, stdio: "ignore" });
-              p.once("spawn", () => {
-                p.unref();
-                ok();
-              });
-              p.once("error", () => fail(Error("已保存，请自行打开")));
-            });
+            await openPaintFile(paint, path);
           } finally {
             exporting = false;
             if (!disposed) overlay.hover(false);
@@ -617,7 +707,7 @@ export function registerFreefall(
         case "records":
           return { state, records: await localRecords(host.runs) };
         case "clear":
-          if (await confirm("清理最近 14 天操控记录？", "将删除 Freefall 的本地步骤记录，无法恢复。")) {
+          if (await confirm("清理最近 14 天操控记录？", "将删除本机的操控步骤记录，无法恢复。")) {
             if (running(state.phase) || state.phase === "paused") throw Error("请先停止操控");
             await localRecords(host.runs, true);
           }

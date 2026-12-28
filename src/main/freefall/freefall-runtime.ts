@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile, unlink, readdir, lstat } from "node:fs/promises";
 import { execFile } from "node:child_process";
+import { openSkyVersion } from "../opensky/agent";
 import { promisify } from "node:util";
 import path from "node:path";
 
@@ -24,7 +25,7 @@ export function parsePrefs(raw: unknown, language = "zh"): FreefallPrefs {
     source?: unknown;
     engine?: string;
   };
-  const migrated = p.engine !== "freefall";
+  const migrated = p.engine !== "freefall" && p.engine !== "opensky";
   const validProfile =
     p.source !== "local" &&
     isSelectionId(p.profileId) &&
@@ -41,6 +42,8 @@ export function parsePrefs(raw: unknown, language = "zh"): FreefallPrefs {
         ? p.shortcut
         : freefallDefaults.shortcut,
     tools: !migrated && p.tools === true,
+    allowPaintFocus: p.engine === "opensky" && p.allowPaintFocus === true,
+    generateReference: p.engine === "opensky" && p.generateReference === true,
     send: migrated || p.send !== false,
     delete: migrated || p.delete !== false,
     pay: migrated || p.pay !== false,
@@ -54,6 +57,9 @@ export type Endpoint = {
   explicitTransport?: string;
   responsesClient?: ResponsesClientConfig;
   multimodal?: boolean;
+  chatRequestTimeoutSec?: number;
+  onVisionWait?: (message: string) => void;
+  renderReference?: import("../opensky/reference-image").ReferenceRenderer;
 };
 export function checkEndpoint(raw: string) {
   let url: URL;
@@ -129,6 +135,7 @@ export class FreefallRuntimeHost {
   constructor(
     root: string,
     readonly exe: string,
+    readonly nativePaper?: () => { paint: string; folder: string },
   ) {
     this.runs = path.join(root, "freefall-runs");
   }
@@ -145,13 +152,13 @@ export class FreefallRuntimeHost {
         maxBuffer: 1024,
         env: clientEnv(),
       }).then(
-        ({ stdout }) => stdout.trim() === "cyrene-multiscreen-v1",
+        ({ stdout }) => stdout.trim() === "cyrene-multiscreen-v2",
         () => false,
       ));
-    return { installed: !!data, compatible, version: compatible ? "0.3.1" : undefined };
+    return { installed: !!data, compatible, version: compatible ? openSkyVersion : undefined };
   }
   async prepare() {
-    if (!(await this.detect()).compatible) throw Error("Freefall 组件缺失或校验失败，请重新安装昔涟");
+    if (!(await this.detect()).compatible) throw Error("后台输入组件缺失或校验失败，请重新安装昔涟");
     return this.exe;
   }
   async preparePencil() {

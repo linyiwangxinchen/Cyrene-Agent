@@ -1,12 +1,9 @@
 import { BrowserWindow, screen } from "electron";
 import { setTimeout as wait } from "node:timers/promises";
 
-// Untrusted coordinates are never interpolated into the document.
-const pointer = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-<style>body{margin:0;overflow:hidden}svg{filter:drop-shadow(0 2px 2px #0006)}</style>
-<svg width="40" height="46" viewBox="0 0 40 46">
-<path d="M5 4 Q4 2 6 3 L30 21 Q32 23 29 23 L19 23 L25 35 Q26 37 24 38 L21 39 Q19 40 18 38 L12 26 L6 33 Q4 35 4 32 Z"
-fill="#151518" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>`;
+import { pointerDocument } from "./pointer-art";
+
+const hotspot = 48;
 
 /** One click-through indicator per run. Never calls a system input API. */
 export class FreefallPointer {
@@ -18,8 +15,8 @@ export class FreefallPointer {
     if (!this.win || this.win.isDestroyed()) {
       const win = (this.win = new BrowserWindow({
         title: "昔涟指针",
-        width: 40,
-        height: 46,
+        width: hotspot * 2,
+        height: hotspot * 2,
         show: false,
         transparent: true,
         frame: false,
@@ -40,18 +37,24 @@ export class FreefallPointer {
       win.setContentProtection(true);
       win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       win.webContents.on("will-navigate", (e) => e.preventDefault());
-      await win.loadURL("data:text/html;charset=UTF-8," + encodeURIComponent(pointer));
+      await win.loadURL("data:text/html;charset=UTF-8," + encodeURIComponent(pointerDocument));
     }
     const win = this.win;
+    if (win.isDestroyed()) return;
+    // A discarded plan has no click phase. Restart its trail on the next move.
+    await win.webContents.executeJavaScript(
+      "document.body.className='';void document.body.offsetWidth;document.body.className='moving'",
+    );
     for (const [x, y] of points) {
       const to = screen.screenToDipPoint({ x, y });
       const from = this.last ?? { x: to.x - 24, y: to.y - 16 };
-      for (let i = 1; i <= 10; i++) {
+      const ticks = Math.min(21, Math.max(10, Math.ceil(Math.hypot(from.x - to.x, from.y - to.y) / 72)));
+      for (let i = 1; i <= ticks; i++) {
         signal.throwIfAborted();
-        const t = 1 - (1 - i / 10) ** 3;
+        const t = 1 - (1 - i / ticks) ** 3;
         win.setPosition(
-          Math.round(from.x + (to.x - from.x) * t) - 5,
-          Math.round(from.y + (to.y - from.y) * t) - 3,
+          Math.round(from.x + (to.x - from.x) * t) - hotspot,
+          Math.round(from.y + (to.y - from.y) * t) - hotspot,
         );
         if (i === 1 && !win.isVisible()) win.showInactive();
         await wait(16, undefined, { signal });
@@ -62,8 +65,25 @@ export class FreefallPointer {
     // Even click-through overlays can interfere with WindowFromPoint.
     win.hide();
   }
+  // Only after a native acknowledgment. A failed animation cannot cause
+  // the caller to replay a click or report that it wasn't sent.
+  async pulse(signal: AbortSignal) {
+    const win = this.win;
+    if (!win || win.isDestroyed() || !this.last || signal.aborted) return;
+    try {
+      await win.webContents.executeJavaScript("document.body.className='clicked'");
+      if (signal.aborted || win.isDestroyed()) return;
+      win.showInactive();
+      await wait(310, undefined, { signal });
+    } catch {
+      // The overlay may have closed between the click and the animation.
+    } finally {
+      if (!win.isDestroyed()) win.hide();
+    }
+  }
   dispose() {
     if (this.win && !this.win.isDestroyed()) this.win.destroy();
     this.win = undefined;
+    this.last = undefined;
   }
 }

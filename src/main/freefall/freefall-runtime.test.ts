@@ -20,6 +20,26 @@ vi.mock("node:child_process", async (original) => ({
 }));
 
 describe("Windows 托管参数", () => {
+  it("旧设置和非布尔值不会自动授权切换画图到前台", () => {
+    expect(parsePrefs({ engine: "freefall", allowPaintFocus: true }).allowPaintFocus).toBe(false);
+    expect(parsePrefs({ engine: "opensky", allowPaintFocus: "true" }).allowPaintFocus).toBe(false);
+    expect(parsePrefs({ engine: "opensky", allowPaintFocus: true }).allowPaintFocus).toBe(true);
+    expect(parsePrefs({ engine: "opensky", generateReference: true }).generateReference).toBe(true);
+    expect(parsePrefs({ engine: "freefall", generateReference: true }).generateReference).toBe(false);
+  });
+  it.each(["freefall", "opensky"])("沿用 %s 已保存的业务设置和审批选择", (engine) => {
+    const saved = {
+      ...freefallDefaults,
+      source: "profile",
+      profileId: "personal",
+      modelId: "vision",
+      activation: "voice",
+      shortcut: "Ctrl+Alt+P",
+      tools: true,
+      send: false,
+    };
+    expect(parsePrefs({ ...saved, engine })).toEqual(saved);
+  });
   it("只保留有效的档案和模型标识，格式错误的指定来源不会改用主聊天", () => {
     const p = parsePrefs({ source: "profile", profileId: "work", modelId: "vision/v2", apiKey: "hidden" });
     expect(p).toEqual({ ...freefallDefaults, source: "profile", profileId: "work", modelId: "vision/v2" });
@@ -79,7 +99,7 @@ describe("Windows 托管参数", () => {
       capability.mockImplementationOnce((_exe, _args, _opts, cb) => cb(null, { stdout: "legacy" }));
       expect(await host.detect()).toEqual({ installed: true, compatible: false });
       capability.mockImplementationOnce((_exe, _args, _opts, cb) =>
-        cb(null, { stdout: "cyrene-multiscreen-v1\n" }),
+        cb(null, { stdout: "cyrene-multiscreen-v2\n" }),
       );
       expect(await host.prepare()).toBe(exe);
       expect(capability).toHaveBeenLastCalledWith(

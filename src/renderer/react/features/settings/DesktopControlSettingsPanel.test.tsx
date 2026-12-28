@@ -67,7 +67,7 @@ async function pick(name: string, value: string) {
 it("所有屏幕默认可见，无需选程序，后台操作不使用系统指针", async () => {
   const run = fixture({ runtime: { installed: true, compatible: true } });
   await render(<DesktopControlSettingsPanel />);
-  expect(node.textContent).toContain("Freefall");
+  expect(node.textContent).toContain("OpenSky");
   expect(node.textContent).toContain("不移动系统鼠标");
   expect(button("本地配置")).toBeUndefined();
   expect(button("选择程序")).toBeUndefined();
@@ -151,7 +151,11 @@ it("默认文字和三项询问，组件随安装包提供", async () => {
   expect(button("文字输入").getAttribute("aria-pressed")).toBe("true");
   expect(
     Array.from(node.querySelectorAll('[role="switch"]')).map((el) => el.getAttribute("aria-checked")),
-  ).toEqual(["true", "true", "true", "false"]);
+  ).toEqual(["true", "true", "true", "false", "false", "false"]);
+  await act(async () =>
+    node.querySelector<HTMLButtonElement>('[aria-label="后台画纸无法启动时允许切到系统画图"]')!.click(),
+  );
+  expect(run).toHaveBeenCalledWith({ op: "configure", key: "allowPaintFocus", value: true });
   expect(button("安装")).toBeUndefined();
   expect(run).toHaveBeenCalledWith({ op: "detect" });
 });

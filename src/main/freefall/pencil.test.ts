@@ -2,8 +2,9 @@ import { expect, it, vi } from "vitest";
 import { page, pencil } from "./pencil";
 import { strokePacket, visibleInk } from "./pencil-client";
 import { curve, firstDrawingStep } from "./pencil-free";
-import { safeCrop, choosePass, drawPencil } from "./pencil-job";
+import { safeCrop, choosePass, drawPencil, fitPaper, fullLengthDrawing } from "./pencil-job";
 import * as client from "./pencil-client";
+import { openPaper } from "./pencil-surface";
 
 const n = page.width * page.height;
 function portrait() {
@@ -21,6 +22,24 @@ it("将真实轮廓和阴影转成画纸内的坐标，空纸没有虚构笔迹"
   expect(parts.outline.length).toBeGreaterThan(0);
   expect(parts.shade.length).toBeGreaterThan(0);
   for (const batch of Object.values(parts)) expect(() => strokePacket(batch, 64)).not.toThrow();
+});
+it("全身图始终等比居中，留出笔迹边距", () => {
+  expect(fullLengthDrawing("画薇斯纳的全身像")).toBe(true);
+  expect(fullLengthDrawing("画人物肖像，不要全身")).toBe(false);
+  for (const [w, h] of [
+    [828, 1400],
+    [1448, 1086],
+    [1400, 724],
+    [1024, 1024],
+  ]) {
+    const fit = fitPaper(w, h);
+    expect(fit.x).toBeGreaterThanOrEqual(10);
+    expect(fit.y).toBeGreaterThanOrEqual(10);
+    expect(Math.abs(fit.x * 2 + fit.width - page.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(fit.y * 2 + fit.height - page.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(fit.width / fit.height - w / h)).toBeLessThan(0.004);
+  }
+  expect(() => fitPaper(0, 100)).toThrow();
 });
 it("裁剪框按比例居中，拒绝越界坐标", () => {
   expect(safeCrop([0, 0, 728, 600], 728, 600)).toEqual({ x: 0, y: 32, width: 728, height: 536 });
@@ -74,6 +93,51 @@ it("只认落笔区域的真实变化", () => {
   expect(visibleInk(before, after, [[10, 0, 22, 0]])).toBe(false);
   after[40] = 40;
   expect(visibleInk(before, after, [[10, 0, 22, 0]])).toBe(true);
+});
+it("只有后台初始握手失败才回退，第一笔前不启动前台", async () => {
+  const release = vi.fn();
+  const foreground = vi.fn().mockRejectedValue(new Error("未切换"));
+  const open = vi.spyOn(client, "openPencil").mockReturnValue({
+    release,
+    draw: vi.fn().mockRejectedValue(new Error("握手超时")),
+    pid: 1,
+  });
+  try {
+    const paper = await openPaper({ background: "test", foreground }, new AbortController().signal);
+    expect(release).toHaveBeenCalledOnce();
+    expect(foreground).not.toHaveBeenCalled();
+    await expect(paper.draw([[1, 2, 3, 4]], 48)).rejects.toThrow("未切换");
+    expect(foreground).toHaveBeenCalledOnce();
+  } finally {
+    open.mockRestore();
+  }
+});
+it("已发出笔画后失联不会另开前台重画", async () => {
+  const foreground = vi.fn();
+  const release = vi.fn();
+  const open = vi.spyOn(client, "openPencil").mockReturnValue({
+    release,
+    draw: vi
+      .fn()
+      .mockResolvedValueOnce(Buffer.alloc(n * 4, 255))
+      .mockRejectedValue(new Error("失联")),
+    pid: 1,
+  });
+  try {
+    await expect(
+      drawPencil({
+        exe: { background: "test", foreground },
+        gray: portrait(),
+        signal: new AbortController().signal,
+        review: async () => ({ next: "outline" }),
+        progress: vi.fn(),
+      }),
+    ).rejects.toThrow("失联");
+    expect(foreground).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledOnce();
+  } finally {
+    open.mockRestore();
+  }
 });
 it("读回没有新笔迹的文档就停手，断开管道并保留窗口", async () => {
   const release = vi.fn(),

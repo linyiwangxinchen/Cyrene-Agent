@@ -58,18 +58,54 @@ static class PaintPass {
             GetWindowRect(paint,out now) && position.Equals(now);
     }
     static bool Active() { return GetForegroundWindow()==paint && Bound(); }
-    static void Attach() {
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Visit cb, IntPtr arg);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
+    struct LastInput { public uint size, time; }
+
+    static bool IsDocument(IntPtr h) {
+        return h!=IntPtr.Zero && Read(h,true)=="MSPaintApp" && Read(h).Contains(title);
+    }
+    static bool IsPaint(int id) {
+        using (var p=Process.GetProcessById(id)) {
+            var exe=p.MainModule.FileName;
+            var prefix=FilePath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"WindowsApps","Microsoft.Paint_");
+            return exe.StartsWith(prefix,StringComparison.OrdinalIgnoreCase) &&
+                exe.EndsWith(@"\mspaint.exe",StringComparison.OrdinalIgnoreCase);
+        }
+    }
+    // Windows can open a new document behind the desktop after a long wait.
+    // Request focus once for our fresh file only, never between passes.
+    static void RequestNewDocument(IntPtr previous, uint inputTime) {
+        IntPtr found=IntPtr.Zero;
+        int matches=0;
+        EnumWindows(delegate(IntPtr h,IntPtr _) {
+            if(IsDocument(h) && IsWindowVisible(h) && !IsIconic(h)) { found=h; matches++; }
+            return true;
+        }, IntPtr.Zero);
+        if(matches!=1) return;
+        int id=Pid(found);
+        if(!IsPaint(id)) return;
+        LastInput input=new LastInput {size=8};
+        if(GetLastInputInfo(ref input) && input.time==inputTime && unchecked((uint)Environment.TickCount-input.time)>1800 &&
+            GetForegroundWindow()==previous && Pid(found)==id && IsDocument(found)) SetForegroundWindow(found);
+    }
+    static void Attach(bool opening) {
+        IntPtr previous=GetForegroundWindow();
+        LastInput initial=new LastInput {size=8};
+        bool permit=opening && GetLastInputInfo(ref initial);
         for(int i=0; i<100; i++) {
             paint = GetForegroundWindow();
-            if (Read(paint,true)=="MSPaintApp" && Read(paint).Contains(title)) break;
+            if (IsDocument(paint)) break;
+            if (paint!=previous) permit=false;
+            if (i==5 && permit) RequestNewDocument(previous,initial.time);
             Thread.Sleep(100);
         }
-        Require(paint!=IntPtr.Zero && Read(paint,true)=="MSPaintApp" && Read(paint).Contains(title));
+        if(!IsDocument(paint)) { failure=601; throw new InvalidOperationException(); }
         process = Pid(paint);
-        var exe = Process.GetProcessById(process).MainModule.FileName;
-        var prefix = FilePath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"WindowsApps","Microsoft.Paint_");
-        Require(exe.StartsWith(prefix,StringComparison.OrdinalIgnoreCase) &&
-            exe.EndsWith(@"\mspaint.exe",StringComparison.OrdinalIgnoreCase));
+        Require(IsPaint(process));
         Require(GetWindowRect(paint,out position));
         root = UI.FromHandle(paint);
         Require(Active());
@@ -160,10 +196,36 @@ static class PaintPass {
         var ink=new WriteableBitmap(W,H,96,96,PixelFormats.Bgra32,null);
         var sheet=new Canvas {Width=W,Height=H};
         sheet.Children.Add(new Image {Source=ink, Width=W, Height=H});
-        var arrow=new System.Windows.Shapes.Path {
-            Data=Geometry.Parse("M5 3 L32 24 20 24 26 37 19 40 12 27 5 34 Z"),
-            Stroke=Brushes.White, StrokeThickness=2, Fill=Brushes.Black, StrokeLineJoin=PenLineJoin.Round
-        };
+        var arrow=new Canvas {Width=42, Height=44};
+        // Keep the same leading point as the desktop indicator (pointer-art.ts).
+        var tip=Geometry.Parse("M5 3 L34 21.5 Q35.2 22.5 33.5 22.6 L18 22 L8.8 35 Q7.8 36.5 7.7 34.5 Z");
+        arrow.Children.Add(new System.Windows.Shapes.Path {
+            Data=tip, Stroke=Brushes.Snow, StrokeThickness=3.5, StrokeLineJoin=PenLineJoin.Round,
+            Effect=new System.Windows.Media.Effects.DropShadowEffect {
+                Color=Color.FromRgb(177,55,113), BlurRadius=6, ShadowDepth=1, Opacity=.6
+            }
+        });
+        var pink=new SolidColorBrush(Color.FromRgb(169,61,121));
+        arrow.Children.Add(new System.Windows.Shapes.Path {
+            Data=tip, Stroke=pink, StrokeThickness=1, StrokeLineJoin=PenLineJoin.Round,
+            Fill=new LinearGradientBrush(new GradientStopCollection {
+                new GradientStop(Color.FromArgb(225,255,213,235),0),
+                new GradientStop(Color.FromArgb(225,251,86,142),.65),
+                new GradientStop(Color.FromArgb(225,146,79,202),1)
+            },76)
+        });
+        arrow.Children.Add(new System.Windows.Shapes.Path {
+            Data=Geometry.Parse("M6.8 5 L32.5 21.4 18.3 20.9 Z M7 7 L9.3 32.6 12.8 24.9 Z"),
+            Fill=Brushes.LavenderBlush, Opacity=.8
+        });
+        arrow.Children.Add(new System.Windows.Shapes.Path {
+            Data=Geometry.Parse("M18 15 Q19 20 23 21 Q19 22 18 27 Q17 22 13 21 Q17 20 18 15 Z"),
+            Fill=Brushes.Cornsilk, Stroke=pink, StrokeThickness=.5
+        });
+        arrow.Children.Add(new System.Windows.Shapes.Path {
+            Data=Geometry.Parse("M29 4 Q30 9 34 10 Q30 11 29 16 Q28 11 24 10 Q28 9 29 4 Z M22 4 L23.5 7 22 9 20.5 7 Z"),
+            Fill=Brushes.LightBlue, Stroke=Brushes.Snow, StrokeThickness=1
+        });
         sheet.Children.Add(arrow);
         var win=new Window {
             AllowsTransparency=true, WindowStyle=WindowStyle.None, ShowActivated=false, Topmost=true,
@@ -182,7 +244,7 @@ static class PaintPass {
         bool done=false;
         clock.Tick+=delegate {
             try{
-                Require(Active() && GetAsyncKeyState(0x1b)>=0 && GetAsyncKeyState(1)>=0);
+                Require(Active() && GetAsyncKeyState(1)>=0);
                 if(n%24==0) Require(CanvasArea()==box);
                 int x=input.ReadUInt16(), y=input.ReadUInt16(), length=input.ReadInt32();
                 Require(x<W && y<H && length>=0 && length<=W*H && (total+=length)<=W*H*6);
@@ -213,10 +275,11 @@ static class PaintPass {
     [STAThread]
     static int Main(string[] args) {
         try{
-            Require(args.Length==1 && Regex.IsMatch(args[0],"^[a-f0-9]{32}$"));
+            Require((args.Length==1 || (args.Length==2 && args[1]=="--new-document")) &&
+                Regex.IsMatch(args[0],"^[a-f0-9]{32}$"));
             title="Cyrene-"+args[0];
             SetThreadDpiAwarenessContext((IntPtr)(-4));
-            Attach();
+            Attach(args.Length==2);
             Pencil();
             using(var input=new BinaryReader(new BufferedStream(Console.OpenStandardInput(),65536))){
                 string file=FilePath.Combine(FilePath.GetTempPath(),title+".png");

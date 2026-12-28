@@ -110,6 +110,8 @@ const switches = [
   ["delete", "删除前询问"],
   ["pay", "付款前询问"],
   ["tools", "允许 Work / Code 自动调用"],
+  ["allowPaintFocus", "后台画纸无法启动时允许切到系统画图"],
+  ["generateReference", "全身绘画可先生成参考图"],
 ] as const;
 function Row({ name, children }: { name: string; children: ReactNode }) {
   return (
@@ -169,7 +171,7 @@ export function DesktopControlSettingsPanel() {
         <div className="kd-top">
           <strong>
             <i />
-            Freefall · {ready ? "已就绪" : !r.installed ? "缺少组件" : "校验失败"}
+            OpenSky · {ready ? "已就绪" : !r.installed ? "缺少组件" : "校验失败"}
             {r.version && <small>v{r.version}</small>}
           </strong>
           <div className="kd-actions">
@@ -203,7 +205,7 @@ export function DesktopControlSettingsPanel() {
           </span>
         </div>
         <p>
-          发送指令后，视觉模型会看到所有屏幕的可见画面和目标窗口的控件。请先收起敏感内容。黑色指针提示操作位置，不移动系统鼠标。需要打开其他应用时会先请你确认。独立画图只发送指令、画纸和你选的参考图。
+          操作应用时，模型能看到所有屏幕的可见画面，请先收起敏感内容。粉色指针用尖端标记落点，不移动系统鼠标。切换屏幕或应用时会重新观察。打开开始菜单或程序可能改变焦点。新建独立素描只查看参考和画纸。
         </p>
         {ready ? (
           <div className="kd-meta">
@@ -299,8 +301,14 @@ export function DesktopControlSettingsPanel() {
           </Row>
         ))}
         <p>
-          工作和代码任务仍需逐次批准。按两次 Esc 或 Ctrl+Shift+F12 可停止任务。每次任务最多 80 步、10
-          分钟，按步调用视觉模型。
+          新素描优先在后台画。指定系统画图或自动切到前台时，请保持画图窗口可见。新画稿会存到图片文件夹。指令里写「仅后台」可限制本次绘制。
+        </p>
+        <p>
+          生成参考图会调用所选档案的通用图像生成服务，每次任务最多一张，可能额外计费。也可以只在本次指令里写「先生成参考图」。只发送绘画主题和可用的官网立绘。
+        </p>
+        <p>
+          工作和代码任务沿用当前权限。完全访问下可自动调用，设为每次审批的操作仍需确认。视觉请求沿用模型超时设置，临时中断会重试一次。
+          按 Ctrl+Shift+F12 或点「接管」停止。每次最多 80 步、10 分钟。
         </p>
       </section>
       <section className="kd-card">

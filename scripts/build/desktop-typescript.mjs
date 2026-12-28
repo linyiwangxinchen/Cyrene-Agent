@@ -59,6 +59,10 @@ for (const dir of target === "main" ? ["main", "shared"] : ["preload", "shared"]
 }
 
 if (target === "main") {
+  // The desktop entry points are transpiled without bundling. OpenSky's
+  // vendored CommonJS modules must stay beside the compiled adapter.
+  cpSync(path.join(repoRoot, "src", "main", "opensky", "vendor"),
+    path.join(outDir, "main", "opensky", "vendor"), { recursive: true });
   cpSync(path.join(repoRoot, "src", "plugins"), path.join(outDir, "plugins"), {
     recursive: true,
     filter: (source) => statSync(source).isDirectory() ||

@@ -1,6 +1,9 @@
 // Opt-in test on a real Windows desktop. Only interact with our own fixture.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { copyFile, unlink } from "node:fs/promises";
+import { once } from "node:events";
+import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import { setTimeout as wait } from "node:timers/promises";
 import { join } from "node:path";
@@ -9,11 +12,12 @@ export async function verify(bin){
   const exe = join(bin,"cyrene-freefall.exe");
   const {SystemRoot,TEMP,TMP}=process.env;
   const opts={windowsHide:true,env:{SystemRoot,TEMP,TMP,windir:SystemRoot}};
-  const app=spawn(join(bin,"freefall-fixture.exe"),[],opts);
+  const fixture = join(bin,"freefall-fixture.exe");
+  const coverPath = join(bin, "fixture-cover-" + randomUUID() + ".exe");
+  let app, cover, closed;
   const helper=spawn(exe,[],opts);
-  const timeout=setTimeout(()=>{helper.kill();app.kill()},25000);
+  const timeout=setTimeout(()=>{helper.kill();app?.kill();cover?.kill()},25000);
   try{
-    const events=createInterface({input:app.stdout})[Symbol.asyncIterator]();
     const replies=createInterface({input:helper.stdout})[Symbol.asyncIterator]();
     const request=async msg=>{
       helper.stdin.write(JSON.stringify(msg)+"\n");
@@ -23,19 +27,52 @@ export async function verify(bin){
       if(reply.error)throw Error(reply.error);
       return reply;
     };
+    assert.ok((await request({target:"desktop"})).ready);
+    assert.ok((await request({op:"overview"})).canReveal);
+    app=spawn(fixture,[],opts);
+    const events=createInterface({input:app.stdout})[Symbol.asyncIterator]();
     assert.equal((await events.next()).value,"ready pid="+app.pid);
     await wait(450);
     const rows=JSON.parse(execFileSync(exe,["--list"],{...opts,encoding:"utf8"}));
     const target=rows.find(t=>t.name==="freefall-fixture.exe" && t.id.startsWith(app.pid+"-"));
     assert.ok(target && app.exitCode===null,"No test target");
-    assert.equal(execFileSync(exe,["--capabilities"],{...opts,encoding:"utf8"}).trim(),"cyrene-multiscreen-v1");
-    assert.ok((await request({target:"desktop"})).ready);
+    assert.equal(execFileSync(exe,["--capabilities"],{...opts,encoding:"utf8"}).trim(),"cyrene-multiscreen-v2");
+    // Both test windows have identical bounds. Exercise the real compositor:
+    // a successful Win32 call alone does not prove the window became visible.
+    await copyFile(fixture,coverPath);
+    cover=spawn(coverPath,[],opts);
+    closed=once(cover,"close");
+    const covered=createInterface({input:cover.stdout})[Symbol.asyncIterator]();
+    assert.equal((await covered.next()).value,"ready pid="+cover.pid);
+    await wait(450);
+    const obstructed=await request({op:"observe"});
+    assert.ok(obstructed.windows.some(w=>w.id.startsWith(cover.pid+"-")) && !obstructed.windows.some(w=>w.id===target.id));
+    const reveal={op:"reveal_new",executable:fixture,processes:["freefall-fixture.exe"]};
+    assert.equal((await request(reveal)).raised,true);
+    await wait(450);
+    assert.equal((await request(reveal)).raised,false);
     const overview=await request({op:"observe"});
     assert.ok(overview.screens.length && overview.screens.every(s=>s.jpeg.startsWith("/9j/")));
     const item=overview.windows.find(w=>w.id===target.id);
     assert.ok(item && overview.screens.some(s=>s.display===item.display),"No visible test target");
+    console.log("New window visible after occlusion, duplicate reveal refused.");
     console.log("Visible displays captured locally:",overview.screens.length);
-    assert.ok((await request({op:"bind",id:item.id,display:item.display})).ready);
+    cover.kill();
+    await closed;
+    cover=spawn(coverPath,["--offset"],opts);
+    closed=once(cover,"close");
+    const partial=createInterface({input:cover.stdout})[Symbol.asyncIterator]();
+    assert.equal((await partial.next()).value,"ready pid="+cover.pid);
+    await wait(450);
+    const lookup=async()=> (await request({op:"observe"})).windows.find(w=>w.id===item.id);
+    assert.equal((await lookup())?.covered,true);
+    const bind={op:"bind",id:item.id,display:item.display};
+    assert.equal((await request(bind)).raised,false);
+    assert.equal((await lookup())?.covered,true);
+    assert.equal((await request({...bind,reveal:true})).raised,true);
+    await wait(450);
+    assert.equal((await lookup())?.covered,false);
+    console.log("Partially visible window exposed on explicit bind only.");
     const act=async(role,verb)=>{
       const {elements,jpeg,frame,screens,display}=await request({op:"observe"});
       assert.ok(display===item.display && screens.some(s=>s.display===display));
@@ -52,6 +89,7 @@ export async function verify(bin){
     };
     await act("field","type");
     assert.ok((await request({op:"overview"})).ready);
+    assert.equal((await request(reveal)).raised,false);
     const next=await request({op:"observe"});
     assert.ok(next.frame===0 && next.windows.some(w=>w.id===item.id));
     assert.ok((await request({op:"bind",id:item.id,display:item.display})).ready);
@@ -62,6 +100,9 @@ export async function verify(bin){
   }finally{
     clearTimeout(timeout);
     helper.kill();
-    app.kill();
+    app?.kill();
+    cover?.kill();
+    await closed;
+    await unlink(coverPath).catch(()=>{});
   }
 }

@@ -1,11 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { nextStep, decision } from "./freefall-model";
+import { nextStep, decision, planTask } from "../opensky/model";
 const model = { apiKey: "test-token", model: "test", baseUrl: "https://example.test/v1", provider: "openai" };
 const frame = {
   frame: 1,
   size: [101, 97] as [number, number],
   jpeg: "dGVzdA==",
-  elements: [{ n: 1, title: "名字" }],
+  elements: [{ n: 1, title: "名字", role: "button", x: 1, y: 2, w: 48, h: 30 }],
 };
 const ctx = { task: "查看测试程序", app: "test.exe", history: [], language: "zh" };
 it("仅接受应用名，禁止混入其他操作、路径或参数", () => {
@@ -20,8 +20,149 @@ it("仅接受应用名，禁止混入其他操作、路径或参数", () => {
     expect(() => decision(JSON.stringify(payload))).toThrow();
 });
 afterEach(() => vi.unstubAllGlobals());
+it.each([
+  ['{"window":8}', "window"],
+  ['{"launch":"C:/private/app.exe"}', "app"],
+  ['{"steps":[{"action":"click","x":110,"y":75,"effect":"none"}]}', "overview"],
+  ['{"steps":[{"action":"open","text":"Studio","effect":"run"}]}', "effect"],
+  ['{"launch":"Studio","args":"private"}', "format"],
+])("无效的总览操作只报固定原因，不复用过期截图 %s", async (answer, reason) => {
+  const send = vi.fn(async (_url: string, _init: RequestInit) =>
+    Response.json({ choices: [{ message: { content: answer } }] }),
+  );
+  vi.stubGlobal("fetch", send);
+  await expect(
+    nextStep(model, { ...frame, frame: 0, windows: [] }, ctx, new AbortController().signal),
+  ).rejects.toMatchObject({ reason, message: expect.not.stringContaining("private") });
+  expect(send).toHaveBeenCalledOnce();
+  const system = JSON.parse(String(send.mock.calls[0][1].body)).messages[0].content;
+  expect(system).toContain("只读总览");
+  expect(system).not.toContain("click_control");
+});
+it("进度只记有效检查项，最终复核不照抄上轮的结论", async () => {
+  const goal = { approach: "对照", checks: ["首行", "末行"] };
+  const state: Parameters<typeof nextStep>[2] = { ...ctx, goal };
+  const send = vi.fn(async (_url: string, _init: RequestInit) =>
+    Response.json({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({ steps: [{ action: "wait", effect: "none" }], verified: [2, 2, 6] }),
+          },
+        },
+      ],
+    }),
+  );
+  vi.stubGlobal("fetch", send);
+  await nextStep(model, frame, state, new AbortController().signal);
+  expect(state.verified).toEqual([2]);
+  state.review = "上次的未经核对结论";
+  await nextStep(model, frame, state, new AbortController().signal);
+  const contents = JSON.parse(String(send.mock.calls[1][1].body)).messages[1].content;
+  const prompt = JSON.parse(contents[0].text);
+  expect(prompt).toMatchObject({ goal, review: true });
+  expect(prompt.verified).toBeUndefined();
+  expect(contents[0].text).not.toContain(state.review);
+  for (const verified of [[0], [7], [1, "运行"], { approved: true }]) {
+    expect(() =>
+      decision(JSON.stringify({ steps: [{ action: "wait", effect: "none" }], verified })),
+    ).toThrow();
+  }
+});
+it("先看文字目标，丢弃计划里越权的检索、付费生图和直接操作", async () => {
+  const proposed = {
+    approach: "核对已有窗口",
+    checks: [null, "", "对照两个版本"],
+    publicTopic: "版本",
+    reference: "compose",
+    steps: [{ action: "click" }],
+  };
+  const send = vi.fn(async (_url: string, _init: RequestInit) =>
+    Response.json({ choices: [{ message: { content: JSON.stringify(proposed) } }] }),
+  );
+  vi.stubGlobal("fetch", send);
+  const goal = await planTask(
+    model,
+    "对照两个版本",
+    {
+      paper: false,
+      canCompose: false,
+      canResearch: false,
+    },
+    new AbortController().signal,
+  );
+  expect(goal).toEqual({ approach: proposed.approach, checks: ["对照两个版本"] });
+  const parts = JSON.parse(String(send.mock.calls[0][1].body)).messages[1].content;
+  expect(parts.map((part: { type: string }) => part.type)).toEqual(["text"]);
+});
 const crop = vi.hoisted(() => vi.fn());
-vi.mock("electron", () => ({ nativeImage: { createFromBuffer: () => ({ crop }) } }));
+const resize = vi.hoisted(() => vi.fn());
+vi.mock("electron", () => ({
+  nativeImage: { createFromBuffer: () => ({ crop, resize, isEmpty: () => false }) },
+}));
+it("跨窗口核对只保留同一任务切换前的可见局部，旧图不能当作实时画面", async () => {
+  const encoded = Buffer.from("masked").toString("base64");
+  crop.mockReturnValue({ isEmpty: () => false, resize: () => ({ toJPEG: () => Buffer.from("masked") }) });
+  const send = vi.fn(async (_url: string, _init: RequestInit) =>
+    Response.json({ choices: [{ message: { content: '{"startMenu":true}' } }] }),
+  );
+  vi.stubGlobal("fetch", send);
+  const current = { ...ctx };
+  const signal = new AbortController().signal;
+  await nextStep(
+    model,
+    {
+      ...frame,
+      display: 1,
+      region: [0, 0, 101, 97],
+      screens: [{ display: 1, jpeg: "screen", region: [0, 0, 640, 480], size: [640, 480] }],
+    },
+    current,
+    signal,
+  );
+  const latest: Parameters<typeof nextStep>[1] = {
+    ...frame,
+    frame: 0,
+    screens: [{ display: 1, jpeg: "live", region: [0, 0, 640, 480], size: [640, 480] }],
+  };
+  await nextStep(model, latest, current, signal);
+  await nextStep(model, latest, { ...ctx }, signal);
+  const parts = JSON.parse(String(send.mock.calls[1][1].body)).messages[1].content;
+  expect(JSON.parse(parts[0].text).previousView).toContain("不能据此操作");
+  expect(parts[1].image_url.url).toContain(encoded);
+  expect(parts[2].image_url.url).toContain("live");
+  expect(JSON.stringify(parts)).not.toContain(frame.jpeg);
+  expect(String(send.mock.calls[2][1].body)).not.toContain(encoded);
+});
+it("高分屏总览压缩后同尺度调整窗口点位，参考图独立排列", async () => {
+  resize.mockReturnValue({ toJPEG: () => Buffer.from("thumbnail") });
+  const send = vi.fn(async (_url: string, _init: RequestInit) =>
+    Response.json({ choices: [{ message: { content: '{"window":1}' } }] }),
+  );
+  vi.stubGlobal("fetch", send);
+  await nextStep(
+    model,
+    {
+      ...frame,
+      frame: 0,
+      screens: [{ display: 1, jpeg: "original", region: [0, 0, 3840, 2160], size: [3840, 2160] }],
+      windows: [{ id: "1-2", display: 1, at: [1920, 1080], title: "private", name: "editor.exe" }],
+    },
+    ctx,
+    new AbortController().signal,
+    ["reference"],
+  );
+  const request = JSON.parse(String(send.mock.calls[0][1].body));
+  const content = request.messages[1].content;
+  expect(JSON.parse(content[0].text)).toMatchObject({
+    referenceCount: 1,
+    screens: [{ size: [1600, 900] }],
+    windows: [{ at: [800, 450] }],
+  });
+  expect(content[1].image_url.url).toContain("reference");
+  expect(content[2].image_url.url).toContain(Buffer.from("thumbnail").toString("base64"));
+  expect(JSON.stringify(content)).not.toMatch(/private|original/);
+});
 it.each(["openai", "responses"] as const)(
   "按屏幕顺序发送可见画面，负坐标副屏只截取已遮挡处理的局部 %s",
   async (explicitTransport) => {
@@ -46,7 +187,10 @@ it.each(["openai", "responses"] as const)(
           { display: 1, jpeg: "main", size: [1000, 800], region: [0, 0, 1000, 800] },
           { display: 2, jpeg: "side", size: [800, 600], region: [-1600, -200, 1600, 1200] },
         ],
-        windows: [{ name: "notes.exe", id: "123-456", title: "hidden title", display: 2, at: [51, 41] }],
+        windows: [
+          { name: "editor.exe", id: "hidden-main", title: "private", display: 1, at: [50, 50] },
+          { name: "notes.exe", id: "123-456", title: "hidden title", display: 2, at: [51, 41] },
+        ],
       },
       ctx,
       new AbortController().signal,
@@ -66,14 +210,21 @@ it("逐帧请求 Chat Completions，携带应用内控件且拒绝重定向", as
   const response = {
     choices: [
       {
-        message: { content: JSON.stringify({ line: "press #1", label: "单击", risk: "none" }) },
+        message: {
+          content: JSON.stringify({
+            steps: [{ action: "click", x: 500, y: 500, effect: "none" }],
+            label: "单击",
+          }),
+        },
         finish_reason: "stop",
       },
     ],
   };
   const send = vi.fn(async (_url: string, _init: RequestInit) => Response.json(response));
   vi.stubGlobal("fetch", send);
-  expect(await nextStep(model, frame, ctx, new AbortController().signal)).toMatchObject({ line: "press #1" });
+  expect(await nextStep(model, frame, ctx, new AbortController().signal)).toMatchObject({
+    line: "click 51 49",
+  });
   const [url, opts] = send.mock.calls[0];
   expect(url).toBe(model.baseUrl + "/chat/completions");
   expect(opts).toMatchObject({ redirect: "error", credentials: "omit" });

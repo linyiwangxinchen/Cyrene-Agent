@@ -73,6 +73,7 @@ try {
     ),
   );
   await edit("core/src/privacy.rs", "pub(crate) fn private_display(", "pub fn private_display(");
+  await edit("windows/Cargo.toml", '"Win32_System_Threading",', '"Win32_System_Threading",\n    "Win32_System_StationsAndDesktops",');
   // A press on an edit control can otherwise be translated to UIA SetFocus.
   await edit(
     "windows/src/win/ax.rs",
@@ -91,6 +92,12 @@ try {
   if (process.argv.includes("--test"))
     cargo(["test", "--locked", "--release", "-p", "freefall-windows", "--lib", "--bin", "cyrene-freefall"]);
   if (process.argv.includes("--smoke")) {
+    // Stagger only the disposable test fixture, never a user window.
+    await edit(
+      "windows/src/bin/fixture.rs",
+      "WS_POPUP | WS_BORDER | WS_VISIBLE,\n                120,",
+      'WS_POPUP | WS_BORDER | WS_VISIBLE,\n                if std::env::args().nth(1).as_deref() == Some("--offset") { 300 } else { 120 },',
+    );
     cargo(["build", "--locked", "--release", "-p", "freefall-windows", "--bin", "freefall-fixture"]);
     const { verify } = await import("./verify.mjs");
     await verify(join(target, "release"));

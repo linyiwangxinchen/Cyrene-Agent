@@ -21,13 +21,94 @@ use freefall_windows::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     io::{self, BufRead, Write},
     sync::mpsc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 type Result<T> = std::result::Result<T, String>;
+// Never switch to (or take screenshots of) another input desktop. A secure
+// prompt is not a missing window that should be retried by the model.
+fn interactive_desktop() -> Result<()> {
+    use windows::Win32::{
+        Foundation::HANDLE,
+        System::{StationsAndDesktops::*, Threading::GetCurrentThreadId},
+    };
+    let mut active = 0i32;
+    // SAFETY: GetThreadDesktop returns a borrowed handle. UOI_IO writes
+    // one BOOL. We do not open or interact with the secure desktop.
+    unsafe {
+        let own = GetThreadDesktop(GetCurrentThreadId()).map_err(|_| "secure_desktop")?;
+        GetUserObjectInformationW(
+            HANDLE(own.0),
+            UOI_IO,
+            Some((&mut active as *mut i32).cast()),
+            4,
+            None,
+        )
+        .map_err(|_| "secure_desktop")?;
+    }
+    if active == 0 {
+        return Err("secure_desktop".into());
+    }
+    Ok(())
+}
+
+// Verify an ordinary, focused search input on this process. Field values
+// never leave the helper; a submit requires an exact read-back. This cannot
+// authorize Return in arbitrary text fields or a different application.
+fn search_box(binding: TargetBinding, expected: &str) -> Option<[i32; 4]> {
+    use windows::Win32::{
+        Foundation::POINT,
+        System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
+        UI::{Accessibility::*, WindowsAndMessaging::*},
+    };
+    // SAFETY: COM initialized by win::init. Read-only UIA and owner checks.
+    unsafe {
+        if probe::pid_of(GetForegroundWindow()) != binding.pid {
+            return None;
+        }
+        let uia: IUIAutomation =
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+        let el = uia.GetFocusedElement().ok()?;
+        if el.CurrentProcessId().ok()? as u32 != binding.pid
+            || !el.CurrentHasKeyboardFocus().ok()?.as_bool()
+            || el.CurrentIsPassword().ok()?.as_bool()
+            || el.CurrentIsOffscreen().ok()?.as_bool()
+            || !el.CurrentIsEnabled().ok()?.as_bool()
+            || el.CurrentControlType().ok()? != UIA_EditControlTypeId
+        {
+            return None;
+        }
+        let name = el.CurrentName().ok()?.to_string().to_lowercase();
+        if !["搜索", "查找", "搜尋", "搜索栏", "検索", "search", "find"]
+            .iter()
+            .any(|label| name.contains(label))
+        {
+            return None;
+        }
+        let r = el.CurrentBoundingRectangle().ok()?;
+        if r.right <= r.left
+            || r.bottom <= r.top
+            || probe::pid_of(WindowFromPoint(POINT {
+                x: (r.left + r.right) / 2,
+                y: (r.top + r.bottom) / 2,
+            })) != binding.pid
+        {
+            return None;
+        }
+        let value = el
+            .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+            .ok()?;
+        if value.CurrentIsReadOnly().ok()?.as_bool()
+            || value.CurrentValue().ok()?.to_string() != expected
+        {
+            return None;
+        }
+        Some([r.left, r.top, r.right, r.bottom])
+    }
+}
 fn emit(v: Value) {
     let mut out = io::stdout().lock();
     if writeln!(out, "{v}").and_then(|_| out.flush()).is_err() {
@@ -68,6 +149,9 @@ fn targets() -> Vec<(TargetBinding, String, String)> {
                     | "taskmgr"
                     | "regedit"
                     | "credentialuibroker"
+                    | "consent"
+                    | "logonui"
+                    | "lockapp"
                     | "1password"
                     | "bitwarden"
                     | "keepass"
@@ -77,6 +161,9 @@ fn targets() -> Vec<(TargetBinding, String, String)> {
                     | "protonpass"
                     | "systemsettings"
                     | "textinputhost"
+                    | "startmenuexperiencehost"
+                    | "searchhost"
+                    | "searchapp"
                     | "shellexperiencehost"
             ) {
                 return None;
@@ -103,12 +190,358 @@ fn targets() -> Vec<(TargetBinding, String, String)> {
         .collect()
 }
 
-// Seeing the desktop never gives the input backend global access. A model can
-// switch only to an instance visible on the last frame. Every write still
-// requires a separately pinned, background-only Desktop and the usual gate.
+// A fixed shell action, never a model-provided point, HWND or key combination.
+// Only the actual Start control on the shell's taskbar can be invoked. The
+// menu is read through normal masked observations, not a shell input backend.
+fn start_button() -> Option<(
+    [i32; 2],
+    windows::Win32::UI::Accessibility::IUIAutomationElement,
+)> {
+    use windows::Win32::{
+        Foundation::POINT,
+        System::{
+            Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
+            Variant::VARIANT,
+        },
+        UI::{Accessibility::*, WindowsAndMessaging::*},
+    };
+    // SAFETY: COM is initialized by win::init. All returned handles are
+    // borrowed; no pointer to window data is retained across requests.
+    unsafe {
+        let tray = FindWindowW(windows::core::w!("Shell_TrayWnd"), None).ok()?;
+        let owner = probe::pid_of(GetShellWindow());
+        if owner == 0 || probe::pid_of(tray) != owner {
+            return None;
+        }
+        let uia: IUIAutomation =
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+        let bar = uia.ElementFromHandle(tray).ok()?;
+        let button = ["StartButton", "Start"].into_iter().find_map(|id| {
+            let condition = uia
+                .CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from(id))
+                .ok()?;
+            bar.FindFirst(TreeScope_Descendants, &condition).ok()
+        })?;
+        if button.CurrentProcessId().ok()? as u32 != owner
+            || !button.CurrentIsEnabled().ok()?.as_bool()
+            || button.CurrentIsOffscreen().ok()?.as_bool()
+        {
+            return None;
+        }
+        let r = button.CurrentBoundingRectangle().ok()?;
+        if r.right <= r.left || r.bottom <= r.top {
+            return None;
+        }
+        let x = r.left + (r.right - r.left) / 2;
+        let y = r.top + (r.bottom - r.top) / 2;
+        if GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) != tray {
+            return None;
+        }
+        Some(([x, y], button))
+    }
+}
+
+fn menu_foreground() -> bool {
+    // SAFETY: foreground window query only.
+    let pid =
+        probe::pid_of(unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() });
+    probe::image_path(pid).is_some_and(|p| {
+        p.to_ascii_lowercase()
+            .ends_with("\\startmenuexperiencehost.exe")
+    })
+}
+
+fn menu_visible() -> bool {
+    use windows::Win32::UI::Accessibility::*;
+    // With background input the menu can outlive its foreground activation.
+    // Query only the actual shell button; never synthesize a global Escape.
+    menu_foreground()
+        || start_button().is_some_and(|(_, button)| unsafe {
+            button
+                .GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+                .and_then(|toggle| toggle.CurrentToggleState())
+                .ok()
+                == Some(ToggleState_On)
+        })
+}
+
+fn change_start(expected: [i32; 2], dismiss: bool) -> Result<Value> {
+    use windows::Win32::UI::Accessibility::*;
+    if authorization_pending() || menu_visible() != dismiss {
+        return Ok(json!({"changed":true}));
+    }
+    let Some((point, button)) = start_button().filter(|(p, _)| *p == expected) else {
+        return Ok(json!({"changed":true}));
+    };
+    // SAFETY: re-resolved the same Start button. Do not fall back to a second
+    // invocation if the first one fails with an uncertain delivery status.
+    unsafe {
+        if let Ok(toggle) =
+            button.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+        {
+            let before = if dismiss {
+                ToggleState_On
+            } else {
+                ToggleState_Off
+            };
+            if toggle.CurrentToggleState().map_err(|_| "unsupported")? != before {
+                return Ok(json!({"changed":true}));
+            }
+            toggle.Toggle().map_err(|_| "unsupported")?;
+        } else if let Ok(invoke) =
+            button.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+        {
+            if menu_foreground() != dismiss {
+                return Ok(json!({"changed":true}));
+            }
+            invoke.Invoke().map_err(|_| "unsupported")?;
+        } else {
+            return Ok(json!({"unavailable":true}));
+        }
+    }
+    Ok(json!({"ok":true,"point":point}))
+}
+
+fn authorization_pending() -> bool {
+    // Only detect presence. Never inspect or interact with the prompt.
+    unsafe {
+        windows::Win32::UI::WindowsAndMessaging::FindWindowW(
+            windows::core::w!("$$$Secure UAP Dummy Window Class For Interim Dialog"),
+            None,
+        )
+        .is_ok()
+    }
+}
+
+fn foreground() -> isize {
+    unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as isize }
+}
+
+// A shell launch can leave its new window entirely behind a maximized app.
+// Only a single, newly visible top-level window of the verified executable
+// may be raised once. Never activate, restore, move or resize a window.
+struct LaunchView {
+    existing: HashSet<isize>,
+    foreground: isize,
+    since: Instant,
+}
+
+impl LaunchView {
+    fn snapshot() -> Option<Self> {
+        let foreground = foreground();
+        if foreground == 0 {
+            return None;
+        }
+        Some(Self {
+            existing: probe::raw_windows().into_iter().map(|w| w.hwnd).collect(),
+            foreground,
+            since: Instant::now(),
+        })
+    }
+
+    fn eligible(&self) -> bool {
+        // Respect a switch to another existing window. A session-wide last
+        // input timestamp also changes on unrelated events and is not proof
+        // of takeover. No keyboard/mouse hook or activation is needed.
+        let active = foreground();
+        active != 0
+            && self.since.elapsed() < Duration::from_secs(12)
+            && (active == self.foreground || !self.existing.contains(&active))
+            && !authorization_pending()
+    }
+
+    fn reveal(&self, req: &Value) -> Option<bool> {
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        if !self.eligible() {
+            return None;
+        }
+        let expected = req["executable"].as_str()?;
+        let aliases = req["processes"].as_array()?;
+        let store = req["store"].as_str();
+        let valid = targets();
+        let mut candidates = probe::raw_windows().into_iter().filter_map(|w| {
+            if !w.on_screen()
+                || w.tool
+                || w.excluded_from_capture
+                || self.existing.contains(&w.hwnd)
+            {
+                return None;
+            }
+            let hwnd = probe::hwnd(w.hwnd);
+            if unsafe { GetAncestor(hwnd, GA_ROOTOWNER) } != hwnd {
+                return None;
+            }
+            let pid = winlist::owner(&w).0;
+            let (owner, name, _) = valid.iter().find(|(owner, _, _)| owner.pid == pid)?;
+            if !aliases
+                .iter()
+                .any(|v| v.as_str().is_some_and(|s| name.eq_ignore_ascii_case(s)))
+            {
+                return None;
+            }
+            let path = probe::image_path(pid)?;
+            if !same_executable(&path, expected, store) {
+                return None;
+            }
+            Some((hwnd, *owner))
+        });
+        let (hwnd, owner) = candidates.next()?;
+        if candidates.next().is_some() || !self.eligible() {
+            return None;
+        }
+        raise_without_focus(hwnd, owner)
+    }
+}
+
+fn raise_without_focus(
+    hwnd: windows::Win32::Foundation::HWND,
+    owner: TargetBinding,
+) -> Option<bool> {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    if probe::owner_of(hwnd).0 != owner.pid
+        || probe::start_time(owner.pid)? != owner.start_time
+        || authorization_pending()
+        || interactive_desktop().is_err()
+    {
+        return None;
+    }
+    // HWND_TOP alone can leave a non-activating window behind the
+    // foreground window. Return it to the front of the normal band in
+    // two adjacent requests. Leave originally topmost windows alone.
+    // SAFETY: Rechecked root window, no activation or layout changes.
+    // The host must take another masked observation before acting.
+    unsafe {
+        let mut info = WINDOWINFO {
+            cbSize: size_of::<WINDOWINFO>() as u32,
+            ..Default::default()
+        };
+        GetWindowInfo(hwnd, &mut info).ok()?;
+        if info.dwExStyle.contains(WS_EX_TOPMOST) || GetForegroundWindow() == hwnd {
+            return None;
+        }
+        let flags =
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS;
+        SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags).ok()?;
+        if SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags).is_err() {
+            if probe::owner_of(hwnd).0 != owner.pid {
+                return None;
+            }
+            SetWindowPos(
+                hwnd,
+                Some(HWND_NOTOPMOST),
+                0,
+                0,
+                0,
+                0,
+                flags & !SWP_ASYNCWINDOWPOS,
+            )
+            .ok()?;
+        }
+    }
+    Some(true)
+}
+
+// A background click never activates a window. Keep a private hit-test of
+// the already visible fragment, never accept a window handle or point from
+// the planner. Discard this hint on observation, switch or layout change.
+struct Fragment {
+    root: isize,
+    point: [i32; 2],
+    active: isize,
+    at: Instant,
+}
+impl Fragment {
+    fn hit([x, y]: [i32; 2]) -> isize {
+        use windows::Win32::{Foundation::POINT, UI::WindowsAndMessaging::*};
+        // SAFETY: read-only hit test, a missing window yields a null handle.
+        unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT).0 as isize }
+    }
+    fn capture(part: [f64; 4], owner: TargetBinding) -> Option<Self> {
+        let point = [
+            (part[0] + part[2] / 2.).floor() as i32,
+            (part[1] + part[3] / 2.).floor() as i32,
+        ];
+        let root = Self::hit(point);
+        if root == 0 || probe::owner_of(probe::hwnd(root)).0 != owner.pid {
+            return None;
+        }
+        Some(Self {
+            root,
+            point,
+            active: foreground(),
+            at: Instant::now(),
+        })
+    }
+    fn reveal(self, owner: TargetBinding) -> Option<bool> {
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        let hwnd = probe::hwnd(self.root);
+        let raw = probe::raw_windows()
+            .into_iter()
+            .find(|w| w.hwnd == self.root)?;
+        if !raw.on_screen()
+            || raw.tool
+            || raw.excluded_from_capture
+            || unsafe { GetAncestor(hwnd, GA_ROOTOWNER) } != hwnd
+            || self.at.elapsed() > Duration::from_secs(30)
+            || self.active == 0
+            || self.active != foreground()
+            || Self::hit(self.point) != self.root
+        {
+            return None;
+        }
+        raise_without_focus(hwnd, owner)
+    }
+}
+
+fn same_executable(path: &str, expected: &str, store: Option<&str>) -> bool {
+    // Windows system launchers may hand off to their packaged application.
+    // In that case require a matching host-provided executable name above
+    // and the Microsoft package identity under the system store directory.
+    path.eq_ignore_ascii_case(expected)
+        || store.is_some_and(|root| {
+            let lower = path.to_ascii_lowercase();
+            let Some(relative) = lower.strip_prefix(&root.to_ascii_lowercase()) else {
+                return false;
+            };
+            let Some((package, _)) = relative.split_once('\\') else {
+                return false;
+            };
+            package.starts_with("microsoft.") && package.ends_with("__8wekyb3d8bbwe")
+        })
+}
+
+#[test]
+fn only_verified_launch_paths_can_be_revealed() {
+    let exe = r"C:\Program Files\Viewer\App.exe";
+    assert!(same_executable(
+        r"c:\program files\Viewer\app.exe",
+        exe,
+        None
+    ));
+    assert!(!same_executable(r"D:\Temp\App.exe", exe, None));
+    let store = Some("C:\\Program Files\\WindowsApps\\");
+    let package = r"C:\Program Files\WindowsApps\Microsoft.Viewer_1__8wekyb3d8bbwe\App.exe";
+    assert!(same_executable(package, exe, store));
+    assert!(!same_executable(package, exe, None));
+    assert!(!same_executable(
+        &package.replace("WindowsApps", "WindowsAppsFake"),
+        exe,
+        store
+    ));
+    assert!(!same_executable(
+        &package.replace("8wekyb3d8bbwe", "unknown"),
+        exe,
+        store
+    ));
+}
+
+// General input remains restricted to a pinned application. The shell,
+// its search box and the desktop are never general input targets.
 struct Workspace {
     capture: win::capture::WinCapture,
-    offered: HashSet<(String, u32)>,
+    offered: HashMap<(String, u32), Option<Fragment>>,
+    start: Option<([i32; 2], bool)>,
+    launch: Option<LaunchView>,
 }
 impl Workspace {
     fn observe(&mut self, mut data: Value) -> Result<Value> {
@@ -139,17 +572,26 @@ impl Workspace {
                 };
                 if let Some((owner, name, _)) = apps.iter().find(|(owner, _, _)| *owner == w.owner)
                 {
-                    if let Some(part) = visible_parts(rect, &above)
-                        .into_iter()
-                        .max_by_key(|r| (r[2] * r[3]) as u64)
-                        && self.offered.insert((id(*owner), display))
+                    let parts = visible_parts(rect, &above);
+                    if let Some(part) = parts.iter().copied().max_by_key(|r| (r[2] * r[3]) as u64)
+                        && let std::collections::hash_map::Entry::Vacant(slot) =
+                            self.offered.entry((id(*owner), display))
                     {
+                        let fraction =
+                            parts.iter().map(|r| r[2] * r[3]).sum::<f64>() / (rect[2] * rect[3]);
+                        let hint = if fraction < 0.96 {
+                            Fragment::capture(part, *owner)
+                        } else {
+                            None
+                        };
+                        let covered = hint.is_some();
+                        slot.insert(hint);
                         let x =
                             (part[0] + part[2] / 2. - region[0]) * image.width as f64 / region[2];
                         let y =
                             (part[1] + part[3] / 2. - region[1]) * image.height as f64 / region[3];
                         windows.push(json!({"id":id(*owner),"name":name,"title":"",
-                            "display":display,"at":[x as u32,y as u32]}));
+                            "display":display,"at":[x as u32,y as u32],"covered":covered}));
                     }
                 }
                 above.push(rect);
@@ -158,6 +600,8 @@ impl Workspace {
         if screens.is_empty() {
             return Err("capture".into());
         }
+        data["authorizationPending"] = json!(authorization_pending());
+        data["startVisible"] = json!(menu_visible());
         data["screens"] = Value::Array(screens);
         data["windows"] = Value::Array(windows);
         Ok(data)
@@ -174,6 +618,7 @@ struct Desktop {
     table: Value,
     rules: Rules,
     pending: Option<(Value, Command, bool)>,
+    search: Option<([i32; 4], String)>,
 }
 impl Desktop {
     fn bind(target: &str, monitor: Option<u32>) -> Result<Self> {
@@ -209,8 +654,9 @@ impl Desktop {
             &json!({"session":"cyrene","brain":"Cyrene"}),
         ))?;
         client.start(Duration::from_secs(2))?;
-        let monitor = win::monitor::Monitor::start()?;
-        client.set_user_monitor(Box::new(move || monitor.drain()));
+        // Background-only input never owns the user's mouse or keyboard.
+        // Electron must register the stop chord before it starts this pipe.
+        // Do not treat the user's ordinary typing, Esc or Alt+Tab as a stop.
         Ok(Self {
             client,
             peer,
@@ -224,6 +670,7 @@ impl Desktop {
             table: Value::Null,
             rules: Rules::new(Platform::Windows),
             pending: None,
+            search: None,
         })
     }
     fn check(&mut self) -> Result<()> {
@@ -238,6 +685,7 @@ impl Desktop {
     }
     fn observe(&mut self) -> Result<Value> {
         self.pending = None;
+        self.search = None;
         self.check()?;
         if !self.client.capture_once()? {
             return Err("capture".into());
@@ -282,7 +730,7 @@ impl Desktop {
         )
     }
 
-    fn plan(&mut self, line: &str) -> Result<Value> {
+    fn plan(&mut self, line: &str, query: Option<&str>) -> Result<Value> {
         if self.frame == 0
             || self.pending.is_some()
             || line.len() > 8192
@@ -362,6 +810,20 @@ impl Desktop {
             _ => return Err("unsupported".into()),
         };
         cmd.verb = verb.into();
+        if let Some(q) = query
+            .filter(|s| !s.is_empty() && s.chars().count() <= 96 && !s.contains(['\r', '\n', '\0']))
+        {
+            let expected = match verb {
+                "type" if cmd.text.as_deref() == Some(q) => "",
+                "press" if line == "press enter" => q,
+                _ => return Err("denied".into()),
+            };
+            self.search =
+                search_box(self.binding, expected).map(|rect| (rect, expected.to_owned()));
+        }
+        if line == "press enter" && self.search.is_none() {
+            return Ok(json!({"unverifiedSearch":true}));
+        }
         let verdict = self.rules.rule_check(&cmd, &[]);
         if verdict.as_ref().is_some_and(|v| v.action == Action::Deny) {
             return Err("denied".into());
@@ -374,7 +836,7 @@ impl Desktop {
         self.pending = Some((wire, cmd, ask));
         Ok(
             json!({"points":points,"hint":hint.chars().take(300).collect::<String>(),"confirm":ask,"verb":verb,
-                "check": check,"drag":drag}),
+                "check": check,"drag":drag,"searchBox":self.search.as_ref().map(|(r,_)|r)}),
         )
     }
     fn commit(&mut self, approved: bool) -> Result<Value> {
@@ -395,6 +857,13 @@ impl Desktop {
         .map_err(|_| "target")?;
         if current.region != self.mapping.region {
             return Err("moved".into());
+        }
+        interactive_desktop()?;
+        if let Some((rect, expected)) = self.search.take()
+            && search_box(self.binding, &expected) != Some(rect)
+        {
+            self.frame = 0;
+            return Ok(json!({"notDispatched":true}));
         }
         let n = self.client.results.len();
         self.peer.send_text(encode(
@@ -417,7 +886,7 @@ impl Desktop {
 
 fn run() -> Result<()> {
     if std::env::args().nth(1).as_deref() == Some("--capabilities") {
-        println!("cyrene-multiscreen-v1");
+        println!("cyrene-multiscreen-v2");
         return Ok(());
     }
     win::init()?;
@@ -453,7 +922,22 @@ fn run() -> Result<()> {
             Err(_) => return Ok(()),
         };
         let req: Value = serde_json::from_str(&request).map_err(|_| "invalid")?;
-        let data = if req["op"] == "observe" {
+        interactive_desktop()?;
+        let planned_start = workspace.as_mut().and_then(|ws| ws.start.take());
+        let data = if req["op"] == "start_plan" && desktop.is_none() {
+            let ws = workspace.as_mut().ok_or("target")?;
+            let dismiss = req["dismiss"] == true;
+            let visible = menu_visible();
+            if visible != dismiss || authorization_pending() {
+                json!({"visible":visible})
+            } else {
+                ws.start = start_button().map(|(point, _)| (point, dismiss));
+                json!({"point":ws.start.map(|s|s.0)})
+            }
+        } else if req["op"] == "start_open" && desktop.is_none() {
+            let (point, dismiss) = planned_start.ok_or("stale")?;
+            change_start(point, dismiss)?
+        } else if req["op"] == "observe" {
             let frame = match &mut desktop {
                 Some(d) => d.observe()?,
                 None => json!({"frame":0,"elements":null}),
@@ -467,7 +951,17 @@ fn run() -> Result<()> {
             let ws = workspace.as_mut().ok_or("target")?;
             ws.offered.clear();
             drop(desktop.take());
-            json!({"ready":true})
+            ws.launch = LaunchView::snapshot();
+            json!({"ready":true, "canReveal":ws.launch.is_some()})
+        } else if req["op"] == "reveal_new" && desktop.is_none() {
+            let ws = workspace.as_mut().ok_or("target")?;
+            ws.offered.clear();
+            let raised = ws
+                .launch
+                .take()
+                .and_then(|s| s.reveal(&req))
+                .unwrap_or(false);
+            json!({"raised":raised})
         } else if req["op"] == "bind" {
             let ws = workspace.as_mut().ok_or("target")?;
             let key = req["id"].as_str().ok_or("target")?;
@@ -475,18 +969,26 @@ fn run() -> Result<()> {
                 .as_u64()
                 .and_then(|n| u32::try_from(n).ok())
                 .ok_or("target")?;
-            if !ws.offered.contains(&(key.to_owned(), display)) {
-                return Err("target".into());
-            }
+            let fragment = ws
+                .offered
+                .remove(&(key.to_owned(), display))
+                .ok_or("target")?;
             ws.offered.clear();
+            ws.launch = None;
             drop(desktop.take());
-            desktop = Some(Desktop::bind(key, Some(display))?);
-            json!({"ready":true})
+            let bound = Desktop::bind(key, Some(display))?;
+            let raised = req["reveal"] == true
+                && fragment
+                    .and_then(|f| f.reveal(bound.binding))
+                    .unwrap_or(false);
+            desktop = Some(bound);
+            json!({"ready":true,"raised":raised})
         } else if let Some(d) = &mut desktop {
             match req["op"].as_str() {
-                Some("plan") if req["frame"] == d.frame => {
-                    d.plan(req["line"].as_str().ok_or("invalid")?)?
-                }
+                Some("plan") if req["frame"] == d.frame => d.plan(
+                    req["line"].as_str().ok_or("invalid")?,
+                    req["query"].as_str(),
+                )?,
                 Some("commit") if req["frame"] == d.frame => d.commit(req["approved"] == true)?,
                 _ => return Err("stale".into()),
             }
@@ -495,7 +997,9 @@ fn run() -> Result<()> {
             if key == "desktop" {
                 workspace = Some(Workspace {
                     capture: win::capture::WinCapture::new(None)?,
-                    offered: HashSet::new(),
+                    offered: HashMap::new(),
+                    start: None,
+                    launch: None,
                 });
             } else {
                 desktop = Some(Desktop::bind(key, None)?);
@@ -515,6 +1019,7 @@ fn main() {
             "denied",
             "moved",
             "secure_field",
+            "secure_desktop",
             "off_target_window",
             "type_not_delivered",
             "stale_element",

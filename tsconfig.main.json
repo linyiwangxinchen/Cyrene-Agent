@@ -7,6 +7,7 @@
     "rootDir": "src",
     "strict": true,
     "esModuleInterop": true,
+    "allowJs": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
@@ -15,6 +16,6 @@
     "declaration": false,
     "sourceMap": true
   },
-  "include": ["src/plugins/**/*.ts", "src/main/**/*.ts", "src/shared/**/*.ts"],
+  "include": ["src/plugins/**/*.ts", "src/main/**/*.ts", "src/main/opensky/vendor/*.js", "src/shared/**/*.ts"],
   "exclude": ["src/shared/renderer-base.ts", "src/main/**/*.test.ts", "src/plugins/**/*.test.ts"]
 }
