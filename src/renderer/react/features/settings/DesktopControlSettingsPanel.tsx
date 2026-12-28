@@ -199,14 +199,11 @@ export function DesktopControlSettingsPanel() {
         <div className="kd-meta">
           <span>
             <MousePointer2 size={15} />
-            {state.target?.name || "独立指针"}
+            所有屏幕 · 独立指针
           </span>
-          <button type="button" disabled={busy || !ready} onClick={() => void run({ op: "chooseTarget" })}>
-            {state.target ? "更换程序" : "选择程序"}
-          </button>
         </div>
         <p>
-          执行时把指令和所选窗口的画面、控件交给视觉模型。独立画图只发送指令、画纸和你选的参考图。黑色指针提示落笔位置，不移动系统鼠标。
+          发送指令后，视觉模型会看到所有屏幕的可见画面和目标窗口的控件。请先收起敏感内容。黑色指针提示操作位置，不移动系统鼠标。需要打开其他应用时会先请你确认。独立画图只发送指令、画纸和你选的参考图。
         </p>
         {ready ? (
           <div className="kd-meta">

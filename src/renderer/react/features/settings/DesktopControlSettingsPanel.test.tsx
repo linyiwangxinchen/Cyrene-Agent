@@ -64,14 +64,15 @@ async function pick(name: string, value: string) {
     select(name).dispatchEvent(new Event("change", { bubbles: true }));
   });
 }
-it("程序只从悬浮窗选择，后台操作不使用系统指针", async () => {
+it("所有屏幕默认可见，无需选程序，后台操作不使用系统指针", async () => {
   const run = fixture({ runtime: { installed: true, compatible: true } });
   await render(<DesktopControlSettingsPanel />);
   expect(node.textContent).toContain("Freefall");
   expect(node.textContent).toContain("不移动系统鼠标");
   expect(button("本地配置")).toBeUndefined();
-  await act(async () => button("选择程序").click());
-  expect(run).toHaveBeenCalledWith({ op: "chooseTarget" });
+  expect(button("选择程序")).toBeUndefined();
+  expect(node.textContent).toContain("所有屏幕的可见画面");
+  expect(run).not.toHaveBeenCalledWith({ op: "drawingOptions" });
 });
 it("设置页可重新唤起，也可在透明窗不可见时直接打开兼容文字窗", async () => {
   const run = fixture({ runtime: { installed: true, compatible: true } });

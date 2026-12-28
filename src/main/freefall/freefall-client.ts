@@ -2,7 +2,18 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import { clientEnv } from "./freefall-runtime";
 
-export type Frame = { frame: number; jpeg: string; size: [number, number]; elements: unknown[] | null };
+type Region = [number, number, number, number];
+type Screen = { display: number; region: Region; size: [number, number]; jpeg: string };
+export type Frame = {
+  frame: number;
+  jpeg: string;
+  size: [number, number];
+  elements: unknown[] | null;
+  region?: Region;
+  display?: number;
+  screens?: Screen[];
+  windows?: { id: string; name: string; title: string; display: number; at: [number, number] }[];
+};
 export type Plan = {
   points: number[][];
   confirm: boolean;
@@ -12,8 +23,8 @@ export type Plan = {
   drag?: [number, number, number, number];
 };
 const problems: Record<string, string> = {
-  target: "所选程序已关闭、最小化或不可用，请重新选择",
-  capture: "无法读取程序窗口，请保持窗口可见并允许窗口捕获",
+  target: "目标窗口已关闭、被遮挡或不可用，请保持窗口可见后重试",
+  capture: "无法读取屏幕或窗口，请检查屏幕捕获权限和显示器状态",
   moved: "窗口位置已变化，已取消这一步",
   denied: "Freefall 阻止了这项操作",
   secure_field: "不能操作密码框或受保护的控件",
@@ -52,7 +63,7 @@ export class FreefallClient implements DesktopClient {
     child.on("close", fail);
     createInterface({ input: child.stdout }).on("line", (line) => {
       try {
-        if (line.length > 16 * 1024 * 1024) return fail();
+        if (line.length > 26 * 1024 * 1024) return fail();
         const data = JSON.parse(line);
         if (data.error) return this.fail(Error(problems[data.error] || "程序不支持这一步后台操作，已停止"));
         if (!this.pending) return fail();

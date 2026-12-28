@@ -774,7 +774,11 @@ export async function createRuntimeDependencies(
         registerWikiMemoryIpc(memoryIpc);
         registerCompanionIpc(ipc, undefined, services.proactive, services.companionState);
         if (process.platform === "win32" && process.arch === "x64") {
-          const dispose = registerFreefall(ipc, (entry) => setDesktopControlMenu(shell.tray, entry));
+          const dispose = registerFreefall(
+            ipc,
+            (entry) => setDesktopControlMenu(shell.tray, entry),
+            () => activation.request({ kind: "settings", section: "desktopControl" }),
+          );
           if (dispose) shutdown.register({ id: "freefall", phase: "stopLocalResources", dispose });
         }
         registerMemoryGovernanceIpc(memoryIpc);

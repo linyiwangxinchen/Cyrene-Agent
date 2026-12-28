@@ -7,7 +7,6 @@ import path from "node:path";
 import { isSelectionId } from "../../shared/profile-selection";
 import type { ResponsesClientConfig } from "../../shared/responses-client";
 import {
-  type TargetApp,
   freefallDefaults,
   type FreefallPrefs,
   type FreefallRuntime,
@@ -136,7 +135,19 @@ export class FreefallRuntimeHost {
   async detect(): Promise<FreefallRuntime> {
     const data = await readFile(this.exe).catch(() => undefined);
     const hash = await readFile(path.join(path.dirname(this.exe), "SHA256"), "utf8").catch(() => "");
-    const compatible = !!data && createHash("sha256").update(data).digest("hex") === hash.trim();
+    const verified = !!data && createHash("sha256").update(data).digest("hex") === hash.trim();
+    const compatible =
+      verified &&
+      (await promisify(execFile)(this.exe, ["--capabilities"], {
+        windowsHide: true,
+        timeout: 2500,
+        encoding: "utf8",
+        maxBuffer: 1024,
+        env: clientEnv(),
+      }).then(
+        ({ stdout }) => stdout.trim() === "cyrene-multiscreen-v1",
+        () => false,
+      ));
     return { installed: !!data, compatible, version: compatible ? "0.3.1" : undefined };
   }
   async prepare() {
@@ -157,19 +168,6 @@ export class FreefallRuntimeHost {
     if (!data || createHash("sha256").update(data).digest("hex") !== digest.trim())
       throw Error("绘图组件缺失或校验失败，请重新安装桌面组件");
     return exe;
-  }
-  async targets(): Promise<TargetApp[]> {
-    const { stdout } = await promisify(execFile)(await this.prepare(), ["--list"], {
-      windowsHide: true,
-      timeout: 7000,
-      encoding: "utf8",
-      maxBuffer: 512 * 1024,
-      env: clientEnv(),
-    });
-    const list: TargetApp[] = JSON.parse(stdout);
-    return list.filter(
-      (t) => /^\d+-\d+$/.test(t.id) && typeof t.name === "string" && typeof t.title === "string",
-    );
   }
   // Store action types, never the typed text, screenshots, titles or model output.
   async record(title: string, status: string, steps: string[]) {

@@ -41,7 +41,9 @@ export interface ShellDependencies {
   createTray(input: {
     requestActivation(request: WindowActivationRequest): void;
     togglePetWindow(): void;
+    watchPet(update: (visible: boolean) => void): void;
   }): Tray;
+  disposeTrayMenu?(tray: Tray): void;
   flushTokenUsage(): void;
   /** banner + 启动日志；测试可覆盖避免控制台噪声。 */
   writeStartupLog(): void;
@@ -114,6 +116,17 @@ export async function startShell(deps: ShellDependencies): Promise<ShellResult> 
   const tray = deps.createTray({
     requestActivation: (request) => activation.request(request),
     togglePetWindow: () => windowManager.togglePetWindow(),
+    watchPet(update) {
+      windowManager.onPetWindowReady(win => {
+        const sync = () => update(!win.isDestroyed() && win.isVisible() && !win.isMinimized());
+        win.on("show", sync);
+        win.on("hide", sync);
+        win.on("minimize", sync);
+        win.on("restore", sync);
+        sync();
+      });
+      windowManager.onPetWindowClosed(() => update(false));
+    },
   });
 
   // 9. 注册已创建资源的退出清理（固定阶段）
@@ -131,6 +144,7 @@ export async function startShell(deps: ShellDependencies): Promise<ShellResult> 
     id: "tray",
     phase: "stopLocalResources",
     dispose: async () => {
+      deps.disposeTrayMenu?.(tray);
       if (!tray.isDestroyed()) tray.destroy();
     },
   });

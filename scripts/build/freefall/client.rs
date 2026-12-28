@@ -3,10 +3,13 @@
 use data_encoding::BASE64;
 use freefall_client_core::{
     Client, ClientConfig,
+    backend::Capture,
     lines::{Line, parse},
     media,
     plan::Mapping,
-    privacy::{CaptureScope, TargetBinding, private_display},
+    privacy::{
+        CaptureScope, TargetBinding, hidden_rects, plan_capture, private_display, visible_parts,
+    },
     protocol::{Mode, encode, ev},
     transport::{Incoming, MemTransport, Transport, mem_pair},
 };
@@ -100,6 +103,67 @@ fn targets() -> Vec<(TargetBinding, String, String)> {
         .collect()
 }
 
+// Seeing the desktop never gives the input backend global access. A model can
+// switch only to an instance visible on the last frame. Every write still
+// requires a separately pinned, background-only Desktop and the usual gate.
+struct Workspace {
+    capture: win::capture::WinCapture,
+    offered: HashSet<(String, u32)>,
+}
+impl Workspace {
+    fn observe(&mut self, mut data: Value) -> Result<Value> {
+        self.offered.clear();
+        self.capture.refresh();
+        let apps = targets();
+        let mut screens = Vec::new();
+        let mut windows = Vec::new();
+        let mut bytes = 0;
+        for info in self.capture.displays() {
+            let display = info.id;
+            let region = self.capture.display_bounds(display).ok_or("capture")?;
+            let mut plan = plan_capture(&CaptureScope::FullScreen { display }, region, &[])
+                .map_err(|_| "capture")?;
+            plan.hide = hidden_rects(&probe::password_manager_windows_for(None), region);
+            plan.hide_password_managers = true;
+            let image = self.capture.grab(display, &plan)?;
+            bytes += image.jpeg.len();
+            if bytes > 10_000_000 {
+                return Err("capture".into());
+            }
+            screens.push(json!({"display":display,"size":[image.width,image.height],
+                "region":region,"jpeg":BASE64.encode(&image.jpeg)}));
+            let mut above = plan.hide;
+            for w in self.capture.windows().into_iter().filter(|w| w.on_screen) {
+                let Some(rect) = hidden_rects(&[w.rect], region).first().copied() else {
+                    continue;
+                };
+                if let Some((owner, name, _)) = apps.iter().find(|(owner, _, _)| *owner == w.owner)
+                {
+                    if let Some(part) = visible_parts(rect, &above)
+                        .into_iter()
+                        .max_by_key(|r| (r[2] * r[3]) as u64)
+                        && self.offered.insert((id(*owner), display))
+                    {
+                        let x =
+                            (part[0] + part[2] / 2. - region[0]) * image.width as f64 / region[2];
+                        let y =
+                            (part[1] + part[3] / 2. - region[1]) * image.height as f64 / region[3];
+                        windows.push(json!({"id":id(*owner),"name":name,"title":"",
+                            "display":display,"at":[x as u32,y as u32]}));
+                    }
+                }
+                above.push(rect);
+            }
+        }
+        if screens.is_empty() {
+            return Err("capture".into());
+        }
+        data["screens"] = Value::Array(screens);
+        data["windows"] = Value::Array(windows);
+        Ok(data)
+    }
+}
+
 struct Desktop {
     client: Client<MemTransport>,
     peer: MemTransport,
@@ -112,18 +176,21 @@ struct Desktop {
     pending: Option<(Value, Command, bool)>,
 }
 impl Desktop {
-    fn bind(target: &str) -> Result<Self> {
+    fn bind(target: &str, monitor: Option<u32>) -> Result<Self> {
         let (binding, name, _) = targets()
             .into_iter()
             .find(|(t, _, _)| id(*t) == target)
             .ok_or("target")?;
         let backends = win::backends(Some(binding), true)?;
-        let display = private_display(
-            binding,
-            &backends.capture.displays(),
-            &backends.capture.windows(),
-        )
-        .ok_or("target")?;
+        let display = monitor
+            .or_else(|| {
+                private_display(
+                    binding,
+                    &backends.capture.displays(),
+                    &backends.capture.windows(),
+                )
+            })
+            .ok_or("target")?;
         let mut cfg = ClientConfig::new(CLIENT_NAME);
         cfg.mode = Mode::Background;
         cfg.hide_password_managers = true;
@@ -210,6 +277,7 @@ impl Desktop {
         };
         Ok(
             json!({"frame":self.frame,"size":self.mapping.frame,"jpeg":jpeg.ok_or("capture")?,
+            "display":self.display,"region":self.mapping.region,
             "elements":self.table["elements"].as_array().map(|e|&e[..e.len().min(160)])}),
         )
     }
@@ -348,6 +416,10 @@ impl Desktop {
 }
 
 fn run() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--capabilities") {
+        println!("cyrene-multiscreen-v1");
+        return Ok(());
+    }
     win::init()?;
     if std::env::args().nth(1).as_deref() == Some("--list") {
         let rows = targets()
@@ -370,6 +442,7 @@ fn run() -> Result<()> {
         }
     });
     let mut desktop = None;
+    let mut workspace: Option<Workspace> = None;
     loop {
         if let Some(d) = &mut desktop {
             Desktop::check(d)?
@@ -380,18 +453,56 @@ fn run() -> Result<()> {
             Err(_) => return Ok(()),
         };
         let req: Value = serde_json::from_str(&request).map_err(|_| "invalid")?;
-        let data = if let Some(d) = &mut desktop {
+        let data = if req["op"] == "observe" {
+            let frame = match &mut desktop {
+                Some(d) => d.observe()?,
+                None => json!({"frame":0,"elements":null}),
+            };
+            match &mut workspace {
+                Some(ws) => ws.observe(frame)?,
+                None if desktop.is_some() => frame,
+                None => return Err("invalid".into()),
+            }
+        } else if req["op"] == "overview" {
+            let ws = workspace.as_mut().ok_or("target")?;
+            ws.offered.clear();
+            drop(desktop.take());
+            json!({"ready":true})
+        } else if req["op"] == "bind" {
+            let ws = workspace.as_mut().ok_or("target")?;
+            let key = req["id"].as_str().ok_or("target")?;
+            let display = req["display"]
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or("target")?;
+            if !ws.offered.contains(&(key.to_owned(), display)) {
+                return Err("target".into());
+            }
+            ws.offered.clear();
+            drop(desktop.take());
+            desktop = Some(Desktop::bind(key, Some(display))?);
+            json!({"ready":true})
+        } else if let Some(d) = &mut desktop {
             match req["op"].as_str() {
-                Some("observe") => d.observe()?,
                 Some("plan") if req["frame"] == d.frame => {
                     d.plan(req["line"].as_str().ok_or("invalid")?)?
                 }
                 Some("commit") if req["frame"] == d.frame => d.commit(req["approved"] == true)?,
                 _ => return Err("stale".into()),
             }
-        } else {
-            desktop = Some(Desktop::bind(req["target"].as_str().ok_or("target")?)?);
+        } else if workspace.is_none() {
+            let key = req["target"].as_str().ok_or("target")?;
+            if key == "desktop" {
+                workspace = Some(Workspace {
+                    capture: win::capture::WinCapture::new(None)?,
+                    offered: HashSet::new(),
+                });
+            } else {
+                desktop = Some(Desktop::bind(key, None)?);
+            }
             json!({"ready":true})
+        } else {
+            return Err("target".into());
         };
         emit(data);
     }

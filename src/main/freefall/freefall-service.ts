@@ -13,8 +13,10 @@ import { colorSession, paintSession, type Sketch } from "./pencil-session";
 import { validateEndpoint, type Endpoint, type FreefallRuntimeHost } from "./freefall-runtime";
 import { FreefallClient, type DesktopClient, type Frame, type Plan } from "./freefall-client";
 import { nextStep, type Decision, type Context } from "./freefall-model";
+import { resolveDesktopApp } from "./freefall-apps";
 
 type Step = Extract<Decision, { line: string }>;
+const overview: TargetApp = { id: "desktop", name: "所有屏幕", title: "" };
 type Approval = NonNullable<FreefallState["approval"]>;
 type Run = {
   abort: AbortController;
@@ -81,8 +83,8 @@ export function confirmation(
 }
 function signature(f: Frame) {
   return createHash("sha256")
-    .update(f.jpeg)
-    .update(JSON.stringify([f.size, f.elements]))
+    .update(f.frame ? f.jpeg : JSON.stringify(f.screens))
+    .update(JSON.stringify([f.size, f.elements, f.display, f.region]))
     .digest("hex");
 }
 function describe(err: unknown) {
@@ -162,8 +164,8 @@ export class FreefallService {
   }
   async start(task: string, signal?: AbortSignal, session?: string, previous?: string, sketch?: Sketch) {
     if (this.active) throw Error("已有桌面操作正在进行");
-    const { prefs, target } = this.state;
-    if (!target) throw Error("请先选择要操作的程序");
+    const { prefs } = this.state;
+    const target = this.state.target ?? overview;
     const run: Run = { abort: new AbortController(), target, pointer: new FreefallPointer(), steps: [] };
     const stop = () => {
       if (this.active === run) this.stop();
@@ -270,14 +272,21 @@ export class FreefallService {
       signal.throwIfAborted();
       const frame = await client.request<Frame>({ op: "observe" });
       signal.throwIfAborted();
-      if (!frame.jpeg || !frame.frame) throw Error("未能读取目标窗口");
+      if (run.target.id === "desktop") {
+        const first = frame.screens?.[0];
+        if (frame.frame !== 0 || !first?.jpeg) throw Error("未能读取屏幕");
+        frame.jpeg = first.jpeg;
+        frame.size = first.size;
+      } else if (!frame.jpeg || !frame.frame) throw Error("未能读取目标窗口");
       return frame;
     };
     let last = "",
       lastLine = "",
       unchanged = 0,
-      waits = 0;
+      waits = 0,
+      switches = 0;
     const seen = new Set<string>();
+    const launched = new Set<string>();
     for (let round = 0; round < 96; round++) {
       signal.throwIfAborted();
       this.set({
@@ -308,6 +317,67 @@ export class FreefallService {
         continue;
       }
       waits = 0;
+      if ("launch" in step) {
+        if (run.steps.length >= 80 || launched.size >= 4) throw Error("已到本次打开应用的上限");
+        const app = await resolveDesktopApp(step.launch, signal);
+        signal.throwIfAborted();
+        const key = app.target.toLowerCase();
+        if (launched.has(key)) throw Error("已请求打开这个应用，不重复启动");
+        launched.add(key);
+        const matches = (f: Frame) => f.windows?.some((w) => app.processes.includes(w.name.toLowerCase()));
+        if (matches(frame)) {
+          ctx.history.push(app.label + " 已有可见窗口，请在 windows 中定位，不要重复打开");
+          continue;
+        }
+        await this.ask(run, {
+          id: randomUUID(),
+          kinds: [],
+          target: "打开 " + app.label + " · " + app.target,
+          why: "应用可能切到前台。打开后会继续查看所有屏幕并执行当前任务。",
+        });
+        // Discard the previous window's input capability before the new app can take focus.
+        const reset = await client.request<{ ready: boolean }>({ op: "overview" });
+        signal.throwIfAborted();
+        if (!reset.ready) throw Error("无法切回桌面，已取消启动");
+        run.target = overview;
+        ctx.app = overview.name;
+        this.set({ phase: "acting", message: "正在打开 " + app.label });
+        await app.open();
+        signal.throwIfAborted();
+        run.steps.push("打开应用");
+        const until = Date.now() + 12000;
+        do {
+          await wait(450, undefined, { signal });
+          frame = await observe();
+          if (matches(frame)) break;
+        } while (Date.now() < until);
+        if (!matches(frame)) throw Error("已请求启动，但没有找到可操作的窗口，请检查应用是否打开");
+        ctx.history.push("已看到 " + app.label + " 的窗口，请继续原任务");
+        last = lastLine = "";
+        unchanged = 0;
+        continue;
+      }
+      if ("window" in step) {
+        const target = frame.windows?.[step.window - 1];
+        if (!target || !frame.screens?.some((s) => s.display === target.display))
+          throw Error("目标窗口不在当前屏幕画面中，已停止");
+        if (++switches > 16 || (run.target.id === target.id && frame.display === target.display))
+          throw Error("重复切换窗口，已停止");
+        const { ready } = await client.request<{ ready: boolean }>({
+          op: "bind",
+          id: target.id,
+          display: target.display,
+        });
+        signal.throwIfAborted();
+        if (!ready) throw Error("无法连接目标窗口");
+        run.target = target;
+        ctx.app = target.name;
+        ctx.history.push("定位到屏幕 " + target.display + " 上的 " + target.name);
+        last = lastLine = "";
+        unchanged = 0;
+        continue;
+      }
+      if (run.target.id === "desktop") throw Error("未定位到可操作的窗口，已停止");
       if (run.steps.length >= 80) throw Error("已到 80 步上限，未确认完成");
       const key = view + " " + step.line;
       if (seen.has(key) || (step.line === lastLine && view === last))
@@ -356,7 +426,7 @@ export class FreefallService {
           }
         }
         if (!drawn)
-          throw Error("系统画图没有出现可确认的笔迹。可在「选程序」中改用「独立画图」，不会操作系统鼠标。");
+          throw Error("系统画图没有出现可确认的笔迹。可在「绘图」中改用「独立画图」，不会操作系统鼠标。");
       }
       run.steps.push(verbs[planned.verb] ?? "操作");
       ctx.history.push(step.label + " · " + step.line.slice(0, 200));

@@ -10,7 +10,7 @@ import {
   Keyboard,
   MessageCirclePlus,
   Mic,
-  Monitor,
+  Paintbrush,
   SendHorizontal,
   ShieldAlert,
   X,
@@ -18,7 +18,7 @@ import {
 import { resolveAsset } from "../../shared/renderer-base";
 import type { FreefallAction, FreefallDesktopReply, FreefallState } from "../../shared/freefall";
 import "../ui/theme";
-import { TargetPicker, VoiceInput } from "./Controls";
+import { DrawingOptions, VoiceInput } from "./Controls";
 import "./style.css";
 
 const titles = { send: "发送", delete: "删除", pay: "付款" };
@@ -207,15 +207,11 @@ function Capsule() {
         </footer>
       </section>
     );
-  if (s.phase === "choosing") return <TargetPicker target={s.target} />;
+  if (s.phase === "choosing") return <DrawingOptions />;
   if (s.reply) return <DesktopReply reply={s.reply} above={s.replyAbove} />;
   const listen = s.phase === "listening";
   function submit() {
     if (sending.current || !text.trim()) return;
-    if (!s?.target) {
-      void run({ op: "chooseTarget" });
-      return;
-    }
     sending.current = true;
     void run({ op: "task", task: text.trim() }).finally(() => {
       sending.current = false;
@@ -228,12 +224,12 @@ function Capsule() {
         <>
           <button
             className="scope"
-            aria-label="选择程序"
-            title={s.target ? "更换程序 · " + s.target.title : "选择要操作的程序"}
-            onClick={() => void run({ op: "chooseTarget" })}
+            aria-label="绘图"
+            title="独立画图、参考图素描或系统画图彩铅"
+            onClick={() => void run({ op: "drawingOptions" })}
           >
-            <Monitor />
-            <span>{s.target?.name.replace(/\.exe$/i, "") || "选程序"}</span>
+            <Paintbrush />
+            <span>{s.target?.name || "绘图"}</span>
           </button>
           <div className="editor">
             {error && (
@@ -247,13 +243,8 @@ function Capsule() {
               value={text}
               maxLength={2000}
               onChange={(e) => write(e.target.value)}
-              placeholder={
-                s.target?.id === "pencil"
-                  ? "输入绘画要求，回车新建画纸"
-                  : s.target
-                    ? "输入指令，回车执行"
-                    : "先选择程序，再输入指令"
-              }
+              placeholder={s.target?.id === "pencil" ? "输入绘画要求，回车新建画纸" : "所有屏幕 · 输入指令"}
+              title={s.target ? s.target.title : "执行时会将所有屏幕的可见画面交给视觉模型，请先收起敏感内容"}
               onPointerDown={() => {
                 if (!document.hasFocus()) void run({ op: "edit" });
               }}

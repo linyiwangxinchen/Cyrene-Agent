@@ -259,7 +259,7 @@ export class FreefallOverlay {
     } else {
       this.reply = undefined;
       clearTimeout(this.timer);
-      this.resize(state.approval ? 246 : state.phase === "choosing" ? 354 : 82, false);
+      this.resize(state.approval ? 246 : state.phase === "choosing" ? 174 : 82, false);
       if (state.phase === "stopped") this.timer = setTimeout(() => this.hide(), 3000);
     }
     win.webContents.send(IPC.FREEFALL_STATE, this.snapshot(state));

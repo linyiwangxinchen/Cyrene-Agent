@@ -1,36 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Check, Keyboard, Monitor, MousePointer2, RefreshCw, Square } from "lucide-react";
-import type { TargetApp } from "../../shared/freefall";
+import { ArrowLeft, Keyboard, Square } from "lucide-react";
 
 const api = window.freefall!;
-export function TargetPicker({ target }: { target?: TargetApp }) {
-  const [targets, list] = useState<TargetApp[]>([]);
-  const [busy, setBusy] = useState(true);
+export function DrawingOptions() {
+  const [busy, setBusy] = useState(false);
   const [error, warn] = useState("");
-  async function refresh(app?: "paint" | "notepad") {
-    setBusy(true);
-    warn("");
-    try {
-      if (app) {
-        const launch = await api.run({ op: "openApp", app });
-        if (launch.error) {
-          warn(launch.error);
-          return;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 1200));
-      }
-      const reply = await api.run({ op: "targets" });
-      if (reply.error) warn(reply.error);
-      list(reply.targets ?? []);
-    } catch {
-      warn("未能读取程序列表");
-    } finally {
-      setBusy(false);
-    }
-  }
-  useEffect(() => {
-    void refresh();
-  }, []);
   async function draw(reference: boolean, color = false) {
     if (busy) return;
     setBusy(true);
@@ -43,31 +17,16 @@ export function TargetPicker({ target }: { target?: TargetApp }) {
       setBusy(false);
     }
   }
-  async function select(id: string) {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const r = await api.run({ op: "selectTarget", id });
-      if (r.error) warn(r.error);
-    } catch {
-      warn("选择失败，请刷新");
-    } finally {
-      setBusy(false);
-    }
-  }
   return (
     <section className="picker">
       <header>
-        <button aria-label="返回" onClick={() => void api.run({ op: "text" })}>
+        <button disabled={busy} onClick={() => void api.run({ op: "text" })}>
           <ArrowLeft />
+          返回所有屏幕
         </button>
-        <span>选择程序</span>
-        <button onClick={() => void refresh()} disabled={busy}>
-          <RefreshCw />
-          刷新
-        </button>
+        <span>绘图</span>
       </header>
-      <small role="status">{error || "发送后，所选窗口或画纸与参考图会交给视觉模型。请避开敏感内容。"}</small>
+      <small role="status">{error || "独立画图只发送画纸、指令和你选的参考图。"}</small>
       <div className="paint-options">
         <button type="button" disabled={busy} onClick={() => void draw(false)}>
           独立画图
@@ -83,37 +42,6 @@ export function TargetPicker({ target }: { target?: TargetApp }) {
         >
           系统画图彩铅
         </button>
-      </div>
-      <div className="apps">
-        {!targets.length && <p>{busy ? "正在读取窗口…" : "请先打开目标程序，保持窗口可见，再刷新。"}</p>}
-        {targets.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            disabled={busy}
-            onClick={() => void select(t.id)}
-            aria-pressed={target?.id === t.id}
-            title={t.title}
-          >
-            {target?.id === t.id ? <Check /> : <Monitor />}
-            <strong>{t.name.replace(/\.exe$/i, "")}</strong>
-            <span>{t.title}</span>
-          </button>
-        ))}
-      </div>
-      <div className="line">
-        <button disabled={busy} onClick={() => void refresh("paint")}>
-          系统画图
-        </button>
-        <button disabled={busy} onClick={() => void refresh("notepad")}>
-          打开记事本
-        </button>
-        {target && (
-          <button disabled={busy} onClick={() => void select("")}>
-            取消选择
-          </button>
-        )}
-        <MousePointer2 aria-hidden="true" />
       </div>
     </section>
   );

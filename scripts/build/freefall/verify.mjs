@@ -28,9 +28,17 @@ export async function verify(bin){
     const rows=JSON.parse(execFileSync(exe,["--list"],{...opts,encoding:"utf8"}));
     const target=rows.find(t=>t.name==="freefall-fixture.exe" && t.id.startsWith(app.pid+"-"));
     assert.ok(target && app.exitCode===null,"No test target");
-    assert.ok((await request({target:target.id})).ready);
+    assert.equal(execFileSync(exe,["--capabilities"],{...opts,encoding:"utf8"}).trim(),"cyrene-multiscreen-v1");
+    assert.ok((await request({target:"desktop"})).ready);
+    const overview=await request({op:"observe"});
+    assert.ok(overview.screens.length && overview.screens.every(s=>s.jpeg.startsWith("/9j/")));
+    const item=overview.windows.find(w=>w.id===target.id);
+    assert.ok(item && overview.screens.some(s=>s.display===item.display),"No visible test target");
+    console.log("Visible displays captured locally:",overview.screens.length);
+    assert.ok((await request({op:"bind",id:item.id,display:item.display})).ready);
     const act=async(role,verb)=>{
-      const {elements,jpeg,frame}=await request({op:"observe"});
+      const {elements,jpeg,frame,screens,display}=await request({op:"observe"});
+      assert.ok(display===item.display && screens.some(s=>s.display===display));
       assert.ok(jpeg?.startsWith("/9j/"));
       assert.ok(!JSON.stringify(elements).includes("fixture-secret"));
       assert.ok(elements.some(e=>e.role==="password" && !e.value));
@@ -43,6 +51,10 @@ export async function verify(bin){
       await wait(300);
     };
     await act("field","type");
+    assert.ok((await request({op:"overview"})).ready);
+    const next=await request({op:"observe"});
+    assert.ok(next.frame===0 && next.windows.some(w=>w.id===item.id));
+    assert.ok((await request({op:"bind",id:item.id,display:item.display})).ready);
     await act("button","press");
     assert.equal((await events.next()).value,"pressed name=Cyrene");
     await assert.rejects(()=>act("password","type"),/secure_field/);

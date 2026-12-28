@@ -1669,11 +1669,6 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
     try{
       const check=await api.run({op:"detect"});
       if(!check.state.runtime.compatible){openDesktopSettings();return;}
-      if(!check.state.target){
-        const result=await api.run({op:"chooseTarget"});
-        feedback.notice({tone:"info",message:result.error||"请在悬浮窗里选择程序，再发送这条指令"});
-        return;
-      }
       const session=activeSessionId||await ensureSession(mode);
       setDesktopScope(undefined);
       setDrafts(d=>d[scopeKey]===content?{...d,[scopeKey]:""}:d);
@@ -2443,7 +2438,7 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
           <ComposerSlot
             composer={<ChatComposer
             desktopActive={directDesktop}
-            desktopToggle={(typeof __CYRENE_WEB_ONLY__ === "undefined" || !__CYRENE_WEB_ONLY__) && desktopApi()&&<button type="button" aria-pressed={directDesktop} aria-label="桌面操控" title="桌面操控 · 仅下一条文字指令，屏幕内容会发给所选模型"
+            desktopToggle={(typeof __CYRENE_WEB_ONLY__ === "undefined" || !__CYRENE_WEB_ONLY__) && desktopApi()&&<button type="button" aria-pressed={directDesktop} aria-label="桌面操控" title="桌面操控 · 仅下一条文字指令，所有屏幕的可见画面会发给所选模型"
               className={"cy-composer__icon-button cy-desktop-toggle"+(directDesktop?" is-active":"")} disabled={isCurrentScopeRunning||Boolean(waitingHead||showLocalWait)}
               onClick={()=>setDesktopScope(directDesktop?undefined:scopeKey)}><MonitorPlay size={17}/>{directDesktop&&"桌面操控"}</button>}
               restoringSession={!bootstrapCompleted}

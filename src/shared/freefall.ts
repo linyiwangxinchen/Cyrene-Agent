@@ -57,24 +57,20 @@ export type FreefallState = {
 };
 export type FreefallAction =
   | { op: "overlayReady" | "compatText" }
-  | { op: "status" | "detect" | "chooseTarget" | "records" | "clear" }
+  | { op: "status" | "detect" | "drawingOptions" | "records" | "clear" }
   | { op: "show" | "text" | "voice" | "stop" | "pause" | "hide" | "edit" }
   | { op: "replyHover"; inside: boolean }
   | { op: "replyHeight"; height: number }
   | { op: "copyReply"; selection?: string }
   | { op: "followUp" }
-  | { op: "targets" }
-  | { op: "selectTarget"; id: string }
   | { op: "pencil"; reference: boolean; color?: boolean }
   | { op: "openDrawing" }
-  | { op: "openApp"; app: "paint" | "notepad" }
   | { op: "transcribe"; pcm: Uint8Array }
   | { op: "approve"; id: string; allow: boolean }
   | { op: "configure"; key: keyof FreefallPrefs; value: string | boolean }
   | { op: "task"; task: string; session?: string };
 export type FreefallReply = {
   state: FreefallState;
-  targets?: TargetApp[];
   records?: FreefallRecord[];
   error?: string;
   result?: string;

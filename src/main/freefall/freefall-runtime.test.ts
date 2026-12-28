@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
@@ -13,6 +13,11 @@ import {
   FreefallRuntimeHost,
 } from "./freefall-runtime";
 import { freefallDefaults } from "../../shared/freefall";
+const capability = vi.hoisted(() => vi.fn());
+vi.mock("node:child_process", async (original) => ({
+  ...(await original<typeof import("node:child_process")>()),
+  execFile: capability,
+}));
 
 describe("Windows 托管参数", () => {
   it("只保留有效的档案和模型标识，格式错误的指定来源不会改用主聊天", () => {
@@ -71,9 +76,21 @@ describe("Windows 托管参数", () => {
       await expect(host.prepare()).rejects.toThrow("校验");
       await writeFile(exe, "demo");
       await writeFile(path.join(root, "SHA256"), createHash("sha256").update("demo").digest("hex"));
+      capability.mockImplementationOnce((_exe, _args, _opts, cb) => cb(null, { stdout: "legacy" }));
+      expect(await host.detect()).toEqual({ installed: true, compatible: false });
+      capability.mockImplementationOnce((_exe, _args, _opts, cb) =>
+        cb(null, { stdout: "cyrene-multiscreen-v1\n" }),
+      );
       expect(await host.prepare()).toBe(exe);
+      expect(capability).toHaveBeenLastCalledWith(
+        exe,
+        ["--capabilities"],
+        expect.objectContaining({ windowsHide: true }),
+        expect.any(Function),
+      );
       await writeFile(exe, "different");
       await expect(host.prepare()).rejects.toThrow("校验");
+      expect(capability).toHaveBeenCalledTimes(2);
       await host.record("demo.exe", "已完成", ["单击"]);
       const other = path.join(host.runs, "important.json");
       await writeFile(other, "safe");

@@ -143,8 +143,8 @@ type Handler = (from: ReturnType<typeof event>, input: FreefallAction) => Promis
 const handlers = new Map<string, Handler>();
 const scope = { handle: (channel: string, fn: Handler) => handlers.set(channel, fn) };
 let dispose: ReturnType<typeof registerFreefall>;
-function setup() {
-  dispose = registerFreefall(scope as never, env.menu);
+function setup(missing?: () => void) {
+  dispose = registerFreefall(scope as never, env.menu, missing);
 }
 const call = (input: FreefallAction, sender = main.webContents) =>
   handlers.get(IPC.FREEFALL_CONTROL)!(event(sender), input);
@@ -163,12 +163,6 @@ const profile = {
   multimodal: true,
 };
 const target = { name: "Notes.exe", title: "Test", id: "123-456" };
-async function pickTarget() {
-  vi.spyOn(FreefallRuntimeHost.prototype, "targets").mockResolvedValue([target]);
-  await call({ op: "chooseTarget" });
-  await fromOverlay({ op: "selectTarget", id: target.id });
-  await fromOverlay({ op: "hide" });
-}
 async function setupProfiles() {
   setup();
   vi.spyOn(FreefallRuntimeHost.prototype, "detect").mockResolvedValue({
@@ -181,7 +175,6 @@ async function setupProfiles() {
   });
   await select("source", "profile");
   await select("profileId", "desktop");
-  await pickTarget();
 }
 function mockDesktopTask() {
   const child = Object.assign(new EventEmitter(), {
@@ -192,6 +185,7 @@ function mockDesktopTask() {
   });
   env.spawn.mockReturnValueOnce(child);
   const lines: unknown[] = [];
+  let bound = false;
   let frame = 0;
   let decide: (value: object) => void;
   const first = new Promise<object>((r) => {
@@ -208,13 +202,21 @@ function mockDesktopTask() {
   child.stdin.on("data", (chunk) => {
     const data = JSON.parse(String(chunk));
     lines.push(data);
-    const reply = data.target
-      ? { ready: true }
-      : data.op === "observe"
-        ? { frame: ++frame, size: [100, 100], elements: [], jpeg: "image" + frame }
-        : data.op === "plan"
-          ? { points: [], hint: "删除", verb: "el_press", confirm: true }
-          : { ok: true };
+    if (data.op === "bind") bound = true;
+    const reply =
+      data.target || data.op === "bind"
+        ? { ready: true }
+        : data.op === "observe"
+          ? bound
+            ? { frame: ++frame, size: [100, 100], elements: [], jpeg: "image" + frame }
+            : {
+                frame: 0,
+                screens: [{ display: 1, size: [100, 100], jpeg: "screen" }],
+                windows: [{ ...target, display: 1 }],
+              }
+          : data.op === "plan"
+            ? { points: [], hint: "删除", verb: "el_press", confirm: true }
+            : { ok: true };
     queueMicrotask(() => child.stdout.write(JSON.stringify(reply) + "\n"));
   });
   const result = fromOverlay({ op: "task", task: "查看日历" });
@@ -238,6 +240,7 @@ beforeEach(async () => {
   env.session.mockReset();
   env.root = await mkdtemp(join(tmpdir(), "cyrene-control-"));
   vi.clearAllMocks();
+  vi.spyOn(FreefallRuntimeHost.prototype, "detect").mockResolvedValue({ installed: true, compatible: true });
 });
 afterEach(async () => {
   vi.useRealTimers();
@@ -256,7 +259,7 @@ it("切档时原子改为档案默认模型，运行时锁定，密钥只交给�
   expect((await select("modelId", "chosen")).error).toMatch(/不在档案/);
   expect((await select("profileId", "desktop")).state.prefs.modelId).toBe("first");
   await select("modelId", "chosen");
-  wake();
+  await wake();
   const { lines, endpoint, complete } = await mockDesktopTask().ready();
   expect(endpoint).toMatchObject({ apiKey: profile.apiKey, model: "chosen" });
   expect((await select("profileId", "other")).error).toMatch(/先停止/);
@@ -300,15 +303,15 @@ it.each(["profile", "cyrene"])("无主窗时 %s 来源可使用 Responses，原�
   else await select("source", "cyrene");
   env.chat = false;
   main.webContents.send.mockClear();
-  if (source === "profile") wake();
-  else env.menu.mock.calls[0][0]!.open();
+  if (source === "profile") await wake();
+  else await env.menu.mock.calls[0][0]!.open();
   overlay.webContents.emit("did-finish-load");
   expect(overlay.setContentProtection).toHaveBeenCalledWith(true);
   expect(overlay.focus).toHaveBeenCalledOnce();
   const { lines, endpoint: resolved, complete } = await mockDesktopTask().ready();
   expect(resolved.model).toBe(source === "profile" ? "chosen" : "first");
   expect(resolved.apiKey).toBe(profile.apiKey);
-  expect(lines[0]).toEqual({ target: target.id });
+  expect(lines[0]).toEqual({ target: "desktop" });
   const value = await complete();
   expect(value.state.reply).toMatchObject({ kind: "done", steps: 0, text: "周一\n上午开会" });
   expect(overlay.focused).toBe(false);
@@ -329,7 +332,7 @@ it("托盘随快捷键更新，已失效的活跃会话回退默认模型，不�
   expect(entry.shortcut).toBe("Ctrl+Shift+U");
   env.active.mockReturnValue("gone");
   env.chat = false;
-  entry.open();
+  await entry.open();
   const { endpoint, complete } = await mockDesktopTask().ready();
   expect(endpoint.apiKey).toBe(profile.apiKey);
   await complete();
@@ -338,7 +341,7 @@ it("托盘随快捷键更新，已失效的活跃会话回退默认模型，不�
 it("悬停暂停并恢复剩余八秒，底边向上展开，复制和追问都不需要主窗", async () => {
   await setupProfiles();
   env.chat = false;
-  wake();
+  await wake();
   overlay.webContents.emit("did-finish-load");
   overlay.bounds.y = 710;
   const { complete } = await mockDesktopTask().ready();
@@ -361,7 +364,7 @@ it("悬停暂停并恢复剩余八秒，底边向上展开，复制和追问都�
   vi.advanceTimersByTime(1);
   expect(overlay.visible).toBe(false);
   vi.useRealTimers();
-  wake();
+  await wake();
   expect(overlay.bounds).toMatchObject({ y: 710, height: 82 });
   const next = await mockDesktopTask().ready();
   await next.complete("周二");
@@ -378,7 +381,7 @@ it("提前收起保留单次任务，完成后通知只一次，点击可恢复�
   env.active.mockReturnValue("original");
   env.session.mockResolvedValue({ mode: "chat" });
   const notify = vi.spyOn(toastEvents, "publishDesktopReply");
-  wake();
+  await wake();
   overlay.webContents.emit("did-finish-load");
   const task = mockDesktopTask();
   const { complete } = await task.ready();
@@ -409,12 +412,13 @@ it("提前收起保留单次任务，完成后通知只一次，点击可恢复�
 });
 it("后台需要审批时立即恢复非激活确认卡，拒绝后保持停手", async () => {
   await setupProfiles();
-  wake();
+  await wake();
   overlay.webContents.emit("did-finish-load");
   const task = mockDesktopTask();
   const { decide } = await task.ready();
   await fromOverlay({ op: "hide" });
-  decide({ line: "press #1", label: "删除", risk: "delete" });
+  env.next.mockResolvedValueOnce({ line: "press #1", label: "删除", risk: "delete" });
+  decide({ window: 1 });
   await vi.waitFor(() => expect(overlay.visible).toBe(true));
   expect(overlay.visible).toBe(true);
   expect(overlay.focused).toBe(false);
@@ -430,7 +434,7 @@ it("后台需要审批时立即恢复非激活确认卡，拒绝后保持停手"
 });
 it("只有确认卡可以答复，只有主窗可以改设置或清理", async () => {
   setup();
-  wake();
+  await wake();
   await expect(call({ op: "status" }, contents("unknown"))).rejects.toThrow();
   await expect(fromOverlay({ op: "clear" })).rejects.toThrow();
   await expect(call({ op: "copyReply" })).rejects.toThrow();
@@ -443,13 +447,13 @@ it("只有确认卡可以答复，只有主窗可以改设置或清理", async (
 });
 it("独立画图只接受可见悬浮窗选择，主聊天不能拿走未发送的画纸", async () => {
   setup();
-  wake();
+  await wake();
   vi.spyOn(FreefallRuntimeHost.prototype, "preparePencil").mockResolvedValue("local-painter");
   await expect(call({ op: "pencil", reference: false })).rejects.toThrow();
   await expect(call({ op: "pencil", reference: true, color: true })).rejects.toThrow();
-  expect((await fromOverlay({ op: "pencil", reference: false })).error).toContain("程序列表");
-  await fromOverlay({ op: "chooseTarget" });
-  expect((await fromOverlay({ op: "pencil", reference: false, color: true })).error).toContain("程序列表");
+  expect((await fromOverlay({ op: "pencil", reference: false })).error).toContain("绘图面板");
+  await fromOverlay({ op: "drawingOptions" });
+  expect((await fromOverlay({ op: "pencil", reference: false, color: true })).error).toContain("绘图面板");
   const selected = await fromOverlay({ op: "pencil", reference: false });
   expect(selected.state.target?.id).toBe("pencil");
   expect((await call({ op: "task", task: "画图" })).error).toContain("悬浮窗");
@@ -457,17 +461,39 @@ it("独立画图只接受可见悬浮窗选择，主聊天不能拿走未发送�
   expect((await call({ op: "status" })).state.target).toBeUndefined();
   expect(env.spawn).not.toHaveBeenCalled();
 });
-it("没有选定目标不会拍摄，程序选择只接受可见悬浮窗与实时列表", async () => {
+it("仅唤起不收集屏幕，旧的程序选择通道不再接受目标", async () => {
   setup();
-  wake();
-  expect((await fromOverlay({ op: "task", task: "查看" })).error).toContain("请先选择");
-  await call({ op: "chooseTarget" });
-  vi.spyOn(FreefallRuntimeHost.prototype, "targets").mockResolvedValue([target]);
-  await expect(call({ op: "targets" })).rejects.toThrow();
-  await expect(call({ op: "selectTarget", id: target.id })).rejects.toThrow();
-  expect((await fromOverlay({ op: "selectTarget", id: "123-457" })).error).toContain("刷新");
-  expect((await fromOverlay({ op: "selectTarget", id: target.id })).state.target).toEqual(target);
+  await wake();
+  await expect(call({ op: "drawingOptions" })).rejects.toThrow();
+  await expect(fromOverlay({ op: "selectTarget", id: "123-457" } as never)).rejects.toThrow();
+  expect(env.next).not.toHaveBeenCalled();
   expect(env.spawn).not.toHaveBeenCalled();
+});
+it("组件不兼容时快捷键和托盘都转到桌面操控设置", async () => {
+  const missing = vi.fn();
+  setup(missing);
+  vi.mocked(FreefallRuntimeHost.prototype.detect).mockResolvedValue({ installed: true, compatible: false });
+  await wake();
+  await env.menu.mock.calls.at(-1)![0]!.open();
+  expect(missing).toHaveBeenCalledTimes(2);
+  expect(env.spawn).not.toHaveBeenCalled();
+});
+it("托盘和快捷键共用停手逻辑，运行或暂停时点击立即停止", async () => {
+  await setupProfiles();
+  const current = () => env.menu.mock.calls.at(-1)![0]!;
+  await current().open();
+  const task = mockDesktopTask();
+  await task.ready();
+  expect(current().active).toBe(true);
+  current().open();
+  expect(task.child.kill).toHaveBeenCalledOnce();
+  await task.result;
+  expect(current().active).toBe(false);
+  await fromOverlay({ op: "pause" });
+  expect(current().active).toBe(true);
+  await current().open();
+  expect((await call({ op: "status" })).state.phase).toBe("stopped");
+  expect(current().active).toBe(false);
 });
 it("设置页的唤起始终显示小窗，连续点击和加载中重复点击都不会收起", async () => {
   setup();
@@ -486,7 +512,7 @@ it("设置页的唤起始终显示小窗，连续点击和加载中重复点击�
 });
 it("悬浮页崩溃后停止原任务，只恢复空白文字窗。重复崩溃时提示并停止重试", async () => {
   setup();
-  wake();
+  await wake();
   const first = overlay;
   first.webContents.emit("render-process-gone", {}, { reason: "crashed" });
   expect(overlay).not.toBe(first);
@@ -506,7 +532,7 @@ it("悬浮页崩溃后停止原任务，只恢复空白文字窗。重复崩溃�
 });
 it("渲染进程消失时中断正在执行的指令，不恢复审批或自动重试", async () => {
   await setupProfiles();
-  wake();
+  await wake();
   const task = mockDesktopTask();
   await task.ready();
   expect((await call({ op: "compatText" })).error).toContain("停止操控");
@@ -519,7 +545,7 @@ it("渲染进程消失时中断正在执行的指令，不恢复审批或自动�
 it("仅加载 HTML 而未挂载输入框会回退一次，正常挂载和主动收起均取消超时", async () => {
   vi.useFakeTimers();
   setup();
-  wake();
+  await wake();
   const first = overlay;
   first.webContents.emit("did-finish-load");
   vi.advanceTimersByTime(8000);
@@ -536,31 +562,31 @@ it("仅加载 HTML 而未挂载输入框会回退一次，正常挂载和主动�
 });
 it("首次文字唤起等到页面加载，收起后再唤起立即聚焦", async () => {
   setup();
-  wake();
+  await wake();
   expect(overlay.focus).not.toHaveBeenCalled();
   overlay.webContents.emit("did-finish-load");
   expect(overlay.setFocusable).toHaveBeenLastCalledWith(true);
   expect(overlay.focus).toHaveBeenCalledTimes(1);
-  wake();
+  await wake();
   expect(overlay.visible).toBe(false);
   expect(overlay.setFocusable).toHaveBeenLastCalledWith(false);
-  wake();
+  await wake();
   expect(overlay.focus).toHaveBeenCalledTimes(2);
   await fromOverlay({ op: "hide" });
   expect(overlay.setFocusable).toHaveBeenLastCalledWith(false);
   expect(overlay.visible).toBe(false);
 });
-it("加载期间收起小窗会取消待处理的聚焦", () => {
+it("加载期间收起小窗会取消待处理的聚焦", async () => {
   setup();
-  wake();
-  wake();
+  await wake();
+  await wake();
   overlay.webContents.emit("did-finish-load");
   expect(overlay.focus).not.toHaveBeenCalled();
   expect(overlay.visible).toBe(false);
 });
 it("加载期间切换到语音，页面就绪时不会再聚焦", async () => {
   setup();
-  wake();
+  await wake();
   const voice = fromOverlay({ op: "voice" });
   overlay.webContents.emit("did-finish-load");
   expect(overlay.visible).toBe(true);
@@ -571,7 +597,7 @@ it("加载期间切换到语音，页面就绪时不会再聚焦", async () => {
 });
 it("失焦后不会因状态刷新夺回焦点，点击输入框仍可编辑", async () => {
   setup();
-  wake();
+  await wake();
   overlay.webContents.emit("did-finish-load");
   overlay.blur();
   expect(overlay.setFocusable).toHaveBeenLastCalledWith(false);
@@ -583,12 +609,8 @@ it("失焦后不会因状态刷新夺回焦点，点击输入框仍可编辑", a
 });
 it("提交即释放焦点，改口恢复输入，切到语音再次释放", async () => {
   setup();
-  const detect = vi.spyOn(FreefallRuntimeHost.prototype, "detect").mockResolvedValue({
-    installed: false,
-    compatible: false,
-  });
-  await pickTarget();
-  wake();
+  await wake();
+  const detect = vi.mocked(FreefallRuntimeHost.prototype.detect).mockClear();
   overlay.webContents.emit("did-finish-load");
   const task = fromOverlay({ op: "task", task: "打开计算器" });
   expect(overlay.isFocused()).toBe(false);
@@ -606,7 +628,7 @@ it("提交即释放焦点，改口恢复输入，切到语音再次释放", asyn
 });
 it("暂停时让出焦点，恢复置顶后仍可见且不占键盘", async () => {
   setup();
-  wake();
+  await wake();
   overlay.webContents.emit("did-finish-load");
   overlay.setAlwaysOnTop.mockClear();
   await fromOverlay({ op: "pause" });

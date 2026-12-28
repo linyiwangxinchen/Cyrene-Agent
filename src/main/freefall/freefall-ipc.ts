@@ -1,7 +1,7 @@
 import { app, clipboard, dialog, globalShortcut, powerMonitor } from "electron";
 import { randomUUID } from "node:crypto";
-import { join, relative } from "node:path";
-import { readlinkSync } from "node:fs";
+import { join } from "node:path";
+import { paintPath } from "./freefall-apps";
 import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
 import { IPC } from "../../shared/ipc-channels";
 import { findSelectedModel, isSelectionId } from "../../shared/profile-selection";
@@ -43,19 +43,6 @@ import { drawingImage, loadReference, type Sketch } from "./pencil-session";
 import { writeFile } from "node:fs/promises";
 
 const stopKey = "Ctrl+Shift+F12";
-function appPath(app: "paint" | "notepad") {
-  const exe = app === "paint" ? "mspaint.exe" : "notepad.exe";
-  const classic = join(process.env.SystemRoot!, "System32", exe);
-  if (existsSync(classic)) return classic;
-  // Newer Paint ships as an MSIX app with an app execution alias.
-  if (app === "paint" && process.env.LOCALAPPDATA && process.env.ProgramFiles) {
-    const alias = join(process.env.LOCALAPPDATA, "Microsoft/WindowsApps/mspaint.exe");
-    const destination = relative(join(process.env.ProgramFiles, "WindowsApps"), readlinkSync(alias));
-    if (/^Microsoft\.Paint_[^\\]+__8wekyb3d8bbwe\\(?:PaintApp\\)?mspaint\.exe$/i.test(destination))
-      return alias;
-  }
-  throw Error("请自行打开程序，再刷新列表");
-}
 const names = { send: "发送", delete: "删除", pay: "付款" };
 const overlayActions = [
   "replyHover",
@@ -63,9 +50,7 @@ const overlayActions = [
   "copyReply",
   "followUp",
   "transcribe",
-  "targets",
-  "selectTarget",
-  "openApp",
+  "drawingOptions",
   "pencil",
   "openDrawing",
 ];
@@ -82,7 +67,11 @@ function desktopEndpoint({
   return { provider, baseUrl, apiKey, model, explicitTransport, multimodal, responsesClient };
 }
 
-export function registerFreefall(ipc: IpcScope, menu?: (entry?: DesktopControlMenu) => void) {
+export function registerFreefall(
+  ipc: IpcScope,
+  menu?: (entry?: DesktopControlMenu) => void,
+  onMissing?: () => void,
+) {
   if (!isWindowsHost(process.platform, process.arch, process.versions.electron)) return;
   const data = app.getPath("userData"),
     root = join(data, "desktop-control"),
@@ -133,6 +122,7 @@ export function registerFreefall(ipc: IpcScope, menu?: (entry?: DesktopControlMe
     shortcut = "",
     stopRegistered = false,
     configuring = false;
+  let menuActive = false;
   const service = new FreefallService(
     prefs,
     host,
@@ -150,6 +140,11 @@ export function registerFreefall(ipc: IpcScope, menu?: (entry?: DesktopControlMe
       if (stopRegistered && !running(state.phase) && state.phase !== "paused") {
         globalShortcut.unregister(stopKey);
         stopRegistered = false;
+      }
+      const active = running(state.phase) || state.phase === "paused";
+      if (active !== menuActive) {
+        menuActive = active;
+        if (!disposed) refreshMenu();
       }
       overlay.update(state);
       const reply = state.reply;
@@ -184,7 +179,6 @@ export function registerFreefall(ipc: IpcScope, menu?: (entry?: DesktopControlMe
     if (configuring || picking || signal?.aborted) throw Error("当前无法启动桌面操控");
     const painting = state.target?.id === "pencil";
     if (painting && (!follow || !sketch)) throw Error("独立画图只能从悬浮窗发起，请重新选择");
-    if (!state.target) throw Error("请先选择要操作的程序");
     if (running(state.phase)) throw Error("已有桌面操作正在进行");
     if (!stopRegistered) {
       stopRegistered = globalShortcut.register(stopKey, stop);
@@ -209,7 +203,7 @@ export function registerFreefall(ipc: IpcScope, menu?: (entry?: DesktopControlMe
       name: "桌面操控",
       category: "system",
       description:
-        "在当前 Windows 桌面完成一次明确的文字指令。仅可操作用户选定的程序，会读取该程序的窗口和控件，需要本人在本机批准。",
+        "在当前 Windows 桌面完成一次明确的文字指令。执行时会把所有屏幕的可见画面和目标窗口的控件交给视觉模型，需要本人在本机批准。",
       risk: "input-control",
       requiresApproval: true,
       needsContext: true,
@@ -299,19 +293,38 @@ export function registerFreefall(ipc: IpcScope, menu?: (entry?: DesktopControlMe
       overlay.update(state);
     } else activate();
   }
-  const refreshMenu = () => menu?.({ shortcut, open: showControl });
+  let checking = false;
+  async function trigger() {
+    if (disposed) return;
+    try {
+      if (running(state.phase) || state.phase === "paused" || overlay.visible) {
+        wake();
+        return;
+      }
+      if (checking) return;
+      checking = true;
+      try {
+        const runtime = await host.detect();
+        if (disposed || overlay.visible || menuActive) return;
+        if (!runtime.compatible) {
+          service.set({ runtime });
+          onMissing?.();
+          return;
+        }
+        wake();
+      } finally {
+        checking = false;
+      }
+    } catch {
+      service.set({ phase: "error", message: "未能唤起桌面操控" });
+    }
+  }
+  function refreshMenu() {
+    menu?.({ shortcut, active: menuActive, open: trigger });
+  }
   function bind(next: string) {
     if (next === shortcut) return;
-    if (
-      next === stopKey ||
-      !globalShortcut.register(next, () => {
-        try {
-          wake();
-        } catch {
-          service.set({ phase: "error", message: "快捷键不可用" });
-        }
-      })
-    )
+    if (next === stopKey || !globalShortcut.register(next, trigger))
       throw Error("快捷键被占用，请换一个组合");
     if (shortcut) globalShortcut.unregister(shortcut);
     shortcut = next;
@@ -400,18 +413,9 @@ export function registerFreefall(ipc: IpcScope, menu?: (entry?: DesktopControlMe
     if (
       from === "overlay" &&
       !(
-        [
-          "status",
-          "overlayReady",
-          "text",
-          "voice",
-          "stop",
-          "pause",
-          "hide",
-          "edit",
-          "task",
-          "chooseTarget",
-        ].includes(input.op) || overlayActions.includes(input.op)
+        ["status", "overlayReady", "text", "voice", "stop", "pause", "hide", "edit", "task"].includes(
+          input.op,
+        ) || overlayActions.includes(input.op)
       )
     )
       throw Error("请在设置中操作");
@@ -447,7 +451,7 @@ export function registerFreefall(ipc: IpcScope, menu?: (entry?: DesktopControlMe
           exporting = true;
           overlay.hover(true);
           try {
-            const paint = appPath("paint");
+            const paint = paintPath();
             const saved = await dialog.showSaveDialog({
               title: "另存完成时的画稿并用系统画图打开",
               defaultPath: join(app.getPath("pictures"), "素描-" + Date.now() + ".png"),
@@ -497,15 +501,12 @@ export function registerFreefall(ipc: IpcScope, menu?: (entry?: DesktopControlMe
           cancelSpeech();
           service.stop("paused", "已暂停");
           break;
-        case "chooseTarget":
+        case "drawingOptions":
           if (running(state.phase)) throw Error("请先停止操控");
           followUp = undefined;
           overlay.show();
           service.set({ phase: "choosing", reply: undefined, message: "" });
           break;
-        case "targets":
-          if (state.phase !== "choosing" || !overlay.visible) throw Error("请打开程序列表");
-          return { state, targets: await host.targets() };
         case "pencil": {
           if (
             state.phase !== "choosing" ||
@@ -515,12 +516,10 @@ export function registerFreefall(ipc: IpcScope, menu?: (entry?: DesktopControlMe
             (input.color !== undefined && typeof input.color !== "boolean") ||
             (input.color && !input.reference)
           )
-            throw Error("请在程序列表中选择画图方式");
+            throw Error("请在绘图面板选择画图方式");
           picking = true;
           try {
-            const color = input.color
-              ? { paint: appPath("paint"), folder: app.getPath("pictures") }
-              : undefined;
+            const color = input.color ? { paint: paintPath(), folder: app.getPath("pictures") } : undefined;
             if (color) await host.prepareColor();
             else await host.preparePencil();
             let reference: Electron.NativeImage | undefined;
@@ -554,30 +553,6 @@ export function registerFreefall(ipc: IpcScope, menu?: (entry?: DesktopControlMe
           }
           break;
         }
-        case "openApp": {
-          if (state.phase !== "choosing" || !overlay.visible || !["paint", "notepad"].includes(input.app))
-            throw Error("请先选择程序");
-          const path = appPath(input.app);
-          await new Promise<void>((ok, fail) => {
-            const child = spawn(path, [], { windowsHide: false, shell: false, stdio: "ignore" });
-            child.once("error", () => fail(Error("请先自行打开程序，再刷新列表")));
-            child.once("spawn", () => {
-              child.unref();
-              ok();
-            });
-          });
-          break;
-        }
-        case "selectTarget": {
-          if (state.phase !== "choosing" || !overlay.visible) throw Error("请重新选择程序");
-          const target = input.id ? (await host.targets()).find((t) => t.id === input.id) : undefined;
-          if (disposed || state.phase !== "choosing" || !overlay.visible || (input.id && !target))
-            throw Error("程序已关闭，请刷新列表");
-          sketch = undefined;
-          service.set({ target });
-          text();
-          break;
-        }
         case "hide":
           cancelSpeech();
           if (!running(state.phase)) clearSketch();
@@ -588,6 +563,7 @@ export function registerFreefall(ipc: IpcScope, menu?: (entry?: DesktopControlMe
           overlay.hide();
           break;
         case "text":
+          if (state.phase === "choosing") clearSketch();
           text();
           break;
         case "edit":
@@ -651,7 +627,7 @@ export function registerFreefall(ipc: IpcScope, menu?: (entry?: DesktopControlMe
             state.phase === "choosing" ||
             (from === "overlay" && (!overlay.visible || state.phase !== "text"))
           )
-            throw Error("请先返回输入框核对目标程序");
+            throw Error("请先返回输入框核对指令");
           if (
             typeof input.task !== "string" ||
             !input.task.trim() ||

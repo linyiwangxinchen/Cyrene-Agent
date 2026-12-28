@@ -21,7 +21,7 @@ import { getAppIconPath } from "../app-icon";
 import { installSingleInstanceGuard } from "../single-instance";
 import { migrateLegacyUserData } from "../user-data-migration";
 import { createWindowManager } from "../windows/window-manager";
-import { createTray } from "../tray";
+import { createTray, disposeTrayMenu } from "../tray";
 import { createSplashWindow } from "../startup/create-splash-window";
 import { revealStartupWindows } from "../startup/startup-window-reveal";
 import { createIpcScope } from "./ipc-scope";
@@ -101,10 +101,10 @@ export function createDefaultApplicationDependencies(): ApplicationDependencies 
         registerChatWindowIpc(ipc, chatHydrated);
       },
       createTray: (input) => createTray({
-        togglePetWindow: input.togglePetWindow,
-        requestActivation: input.requestActivation,
+        ...input,
         quit: () => app.quit(),
       }),
+      disposeTrayMenu,
       flushTokenUsage,
     }),
 

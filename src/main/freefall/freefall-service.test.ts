@@ -10,7 +10,10 @@ const m = vi.hoisted(() => ({
   dispose: vi.fn(),
   close: vi.fn(),
   bitmap: vi.fn(),
+  resolveApp: vi.fn(),
+  launch: vi.fn(),
 }));
+vi.mock("./freefall-apps", () => ({ resolveDesktopApp: m.resolveApp }));
 vi.mock("electron", () => ({ nativeImage: { createFromBuffer: m.bitmap } }));
 vi.mock("./freefall-model", () => ({ nextStep: m.next }));
 vi.mock("./freefall-client", () => ({
@@ -54,6 +57,106 @@ beforeEach(() => {
 afterEach(() => {
   s.dispose();
   vi.restoreAllMocks();
+});
+const overview = {
+  frame: 0,
+  elements: null,
+  screens: [
+    { display: 1, size: [1280, 720], jpeg: "main" },
+    { display: 2, size: [800, 600], jpeg: "side" },
+  ],
+  windows: [
+    { ...target, display: 2 },
+    { name: "notes.exe", id: "2-31", display: 1 },
+  ],
+};
+it("默认观察所有屏幕，按最新窗口列表跨屏重新绑定，不把选择留给下一次", async () => {
+  s.set({ target: undefined });
+  let display = 0;
+  m.request.mockImplementation(async (req) => {
+    if (req.target) return { ready: true };
+    if (req.op === "bind") {
+      display = req.display;
+      return { ready: true };
+    }
+    if (req.op === "observe") return display ? { ...overview, ...frame, display } : overview;
+    throw Error("不应发送操作");
+  });
+  m.next
+    .mockResolvedValueOnce({ window: 1 })
+    .mockResolvedValueOnce({ window: 2 })
+    .mockResolvedValue({ done: "已核对" });
+  expect(await s.start("对照两个窗口")).toBe("已核对");
+  expect(m.request.mock.calls[0][0]).toEqual({ target: "desktop" });
+  expect(m.request.mock.calls.filter(([r]) => r.op === "bind")).toEqual([
+    [{ op: "bind", id: target.id, display: 2 }],
+    [{ op: "bind", id: "2-31", display: 1 }],
+  ]);
+  expect(s.state.target).toBeUndefined();
+  expect(commit()).toHaveLength(0);
+});
+it.each([{ window: 3 }, step])("没有有效窗口绑定时拒绝输入 %o", async (action) => {
+  s.set({ target: undefined });
+  m.request.mockResolvedValueOnce({ ready: true }).mockResolvedValue(overview);
+  m.next.mockResolvedValue(action);
+  expect(await s.start("查看")).toContain("窗口");
+  expect(m.request.mock.calls.map(([req]) => req.op)).toEqual([undefined, "observe"]);
+  expect(commit()).toHaveLength(0);
+});
+it.each([true, false])("打开其他软件先核对路径，只在实际出现新窗口后继续原任务，允许 %s", async (allow) => {
+  s.set({ target: undefined });
+  m.resolveApp.mockResolvedValue({
+    label: "记事本",
+    target: "C:\\Windows\\System32\\notepad.exe",
+    processes: ["notepad.exe"],
+    open: m.launch,
+  });
+  let observations = 0;
+  m.request.mockImplementation(async (req) => {
+    if (req.op === "observe") {
+      observations++;
+      return observations === 1
+        ? overview
+        : {
+            ...overview,
+            windows: [{ name: "Notepad.exe", display: 1, id: "3-10" }],
+            ...(observations >= 4 ? { ...frame, display: 1 } : {}),
+          };
+    }
+    return { ready: true };
+  });
+  m.next
+    .mockResolvedValueOnce({ launch: "记事本" })
+    .mockResolvedValueOnce({ window: 1 })
+    .mockResolvedValue({ done: "核对完成" });
+  const result = s.start("查看记事本");
+  await vi.waitFor(() => expect(s.state.approval?.target).toContain("notepad.exe"));
+  expect(m.launch).not.toHaveBeenCalled();
+  s.approve(s.state.approval!.id, allow);
+  if (allow) {
+    expect(await result).toBe("核对完成");
+    expect(m.launch).toHaveBeenCalledOnce();
+    expect(m.request).toHaveBeenCalledWith({ op: "overview" });
+    expect(m.request).toHaveBeenCalledWith({ op: "bind", id: "3-10", display: 1 });
+    expect(s.state.reply?.steps).toBe(1);
+  } else {
+    expect(await result).toContain("未获允许");
+    expect(m.launch).not.toHaveBeenCalled();
+  }
+  expect(commit()).toHaveLength(0);
+});
+it("应用已有可见窗口时不重复启动", async () => {
+  s.set({ target: undefined });
+  m.resolveApp.mockResolvedValue({
+    label: "记事本",
+    target: "notes.exe",
+    processes: ["notes.exe"],
+    open: m.launch,
+  });
+  m.request.mockResolvedValueOnce({ ready: true }).mockResolvedValue(overview);
+  m.next.mockResolvedValue({ launch: "记事本" });
+  expect(await s.start("查看记事本")).toContain("不重复启动");
+  expect(m.launch).not.toHaveBeenCalled();
 });
 it.each([
   ["send", "发送"],

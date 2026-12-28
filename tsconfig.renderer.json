@@ -22,6 +22,7 @@
     "src/renderer/web/**/*.ts",
     "src/renderer/web/**/*.tsx",
     "src/renderer/freefall-overlay/**/*.tsx",
+    "src/renderer/tray-menu/**/*.tsx",
     "src/renderer/global.d.ts",
     "src/shared/**/*.ts"
   ],
