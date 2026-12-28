@@ -1,4 +1,5 @@
-import { kalinoApi } from "./kalino";
+import { freefallApi } from "./freefall";
+import { randomUUID } from "node:crypto";
 import { startupIpc as ipcRenderer } from "./startup-ipc";
 import { contextBridge, webUtils } from "electron";
 import { IPC } from "../shared/ipc-channels";
@@ -36,7 +37,7 @@ import type { LearnExamAnswerValue, LearnExamChangedEvent, LearnExamCreatedEvent
 
 // 渲染目标标识：preload 每次加载（即每次页面初始化/重新加载）生成一次，
 // 随活动会话一并上报主进程；同一页面内切换会话不改变该标识。
-const rendererTargetId = crypto.randomUUID();
+const rendererTargetId = randomUUID();
 
 const cyreneApi = {
   minimize: () => ipcRenderer.send(IPC.WINDOW_MINIMIZE),
@@ -1142,7 +1143,7 @@ const companionApi: import("../shared/companion").CompanionApi = {
 };
 contextBridge.exposeInMainWorld("companion", companionApi);
 
-// Web imports this bridge too. Its Vite build can omit Kalino entirely.
+// Web imports this bridge too. Its Vite build can omit Freefall entirely.
 declare const __CYRENE_WEB_ONLY__: boolean;
 if (
   (typeof __CYRENE_WEB_ONLY__ === "undefined" || !__CYRENE_WEB_ONLY__) &&
@@ -1151,7 +1152,7 @@ if (
   typeof location !== "undefined" && /\/react\/(?:index\.html)?$/.test(location.pathname) &&
   !new URLSearchParams(location.search).has("onboarding")
 ) {
-  contextBridge.exposeInMainWorld("kalino", kalinoApi(false));
+  contextBridge.exposeInMainWorld("freefall", freefallApi(false));
 }
 const ownerBackup:import("../shared/owner-backup").OwnerBackupApi={run:input=>ipcRenderer.invoke(IPC.OWNER_BACKUP,input)};
 contextBridge.exposeInMainWorld("ownerBackup",ownerBackup);

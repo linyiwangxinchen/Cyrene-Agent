@@ -13,41 +13,47 @@ const button = (name: string) =>
   Array.from(node.querySelectorAll("button")).find((b) => b.textContent?.trim() === name)!;
 import { afterEach, expect, it, vi } from "vitest";
 import { DesktopControlSettingsPanel, DesktopControlEntry } from "./DesktopControlSettingsPanel";
-import { kalinoDefaults, type KalinoApi, type KalinoState } from "../../../../shared/kalino";
+import { freefallDefaults, type FreefallApi, type FreefallState } from "../../../../shared/freefall";
 afterEach(() => {
   act(() => root.unmount());
-  delete window.kalino;
+  delete window.freefall;
   delete window.settings;
   delete window.__cyreneWeb;
 });
-const fixture = (patch: Partial<KalinoState> = {}) => {
-  const state: KalinoState = {
+const fixture = (patch: Partial<FreefallState> = {}) => {
+  const state: FreefallState = {
     phase: "stopped",
     message: "",
-    prefs: kalinoDefaults,
-    logs: [],
-    voice: false,
-    runtime: { installed: false, compatible: false, voice: false, configured: false, bridge: true },
+    prefs: freefallDefaults,
+    runtime: { installed: false, compatible: false },
     ...patch,
   };
-  const run = vi.fn<KalinoApi["run"]>(async action => {
+  const run = vi.fn<FreefallApi["run"]>(async (action) => {
     if (action.op === "configure") {
       state.prefs = { ...state.prefs, [action.key]: action.value };
-      if (action.key === "profileId") state.prefs.modelId = action.value === "b" ? "b2" : action.value === "d" ? "d1" : "a1";
+      if (action.key === "profileId")
+        state.prefs.modelId = action.value === "b" ? "b2" : action.value === "d" ? "d1" : "a1";
     }
     return { state: { ...state }, records: [] };
   });
-  window.kalino = { run, subscribe: () => () => {} };
+  window.freefall = { run, subscribe: () => () => {} };
   return run;
 };
 const profiles = [
   { id: "a", displayName: "通用档案", provider: "服务甲", model: "a1", textOnlyModels: [] },
-  { id: "b", displayName: "视觉档案", provider: "服务乙", model: "b2", models: ["b1","b2","b3"], textOnlyModels: ["b3"] },
+  {
+    id: "b",
+    displayName: "视觉档案",
+    provider: "服务乙",
+    model: "b2",
+    models: ["b1", "b2", "b3"],
+    textOnlyModels: ["b3"],
+  },
   { id: "c", provider: "服务丙", model: "c1", explicitTransport: "anthropic", textOnlyModels: [] },
   { id: "d", provider: "服务丁", model: "d1", explicitTransport: "responses", textOnlyModels: [] },
 ];
 function catalog(items = profiles) {
-  const api = {listModelProfiles: vi.fn(async () => ({ profiles: items })), openSection: vi.fn()};
+  const api = { listModelProfiles: vi.fn(async () => ({ profiles: items })), openSection: vi.fn() };
   window.settings = api as never;
   return api;
 }
@@ -58,6 +64,23 @@ async function pick(name: string, value: string) {
     select(name).dispatchEvent(new Event("change", { bubbles: true }));
   });
 }
+it("程序只从悬浮窗选择，后台操作不使用系统指针", async () => {
+  const run = fixture({ runtime: { installed: true, compatible: true } });
+  await render(<DesktopControlSettingsPanel />);
+  expect(node.textContent).toContain("Freefall");
+  expect(node.textContent).toContain("不移动系统鼠标");
+  expect(button("本地配置")).toBeUndefined();
+  await act(async () => button("选择程序").click());
+  expect(run).toHaveBeenCalledWith({ op: "chooseTarget" });
+});
+it("设置页可重新唤起，也可在透明窗不可见时直接打开兼容文字窗", async () => {
+  const run = fixture({ runtime: { installed: true, compatible: true } });
+  await render(<DesktopControlSettingsPanel />);
+  await act(async () => button("唤起").click());
+  expect(run).toHaveBeenCalledWith({ op: "show" });
+  await act(async () => button("打开兼容小窗").click());
+  expect(run).toHaveBeenCalledWith({ op: "compatText" });
+});
 it("只在指定模型时读取精简档案，换档时联动默认模型并提示不兼容选项", async () => {
   const run = fixture();
   const api = catalog();
@@ -80,27 +103,33 @@ it("只在指定模型时读取精简档案，换档时联动默认模型并提�
   expect(select("具体模型").textContent).not.toContain("a1");
   expect(select("具体模型").querySelector<HTMLOptionElement>('option[value="b3"]')!.disabled).toBe(true);
   await pick("具体模型", "b1");
-  expect(run).toHaveBeenLastCalledWith({op:"configure",key:"modelId",value:"b1"});
-  await act(async () => button("本地配置").click());
+  expect(run).toHaveBeenLastCalledWith({ op: "configure", key: "modelId", value: "b1" });
+  await act(async () => button("跟随当前模型").click());
   expect(select("模型档案")).toBeNull();
 });
-it.each([{phase:"acting"}, {phase:"paused"}, {installing:"program"}] as const)("忙碌时锁定来源和两个选择器 %o", async patch => {
-  fixture({ ...patch, prefs: { ...kalinoDefaults, source: "profile", profileId: "a" } });
-  catalog();
-  await render(<DesktopControlSettingsPanel />);
-  expect(button("跟随当前模型").disabled).toBe(true);
-  expect(select("模型档案").disabled).toBe(true);
-  expect(select("具体模型").disabled).toBe(true);
-});
-it.each([["gone","a1","档案已不存在"],["a","gone","不在档案"]])("失效选择保留提醒 %s %s",async(profileId,modelId,hint)=>{
-  fixture({ prefs: { ...kalinoDefaults, source: "profile", profileId, modelId } });
+it.each([{ phase: "acting" }, { phase: "paused" }, { phase: "choosing" }] as const)(
+  "忙碌时锁定来源和两个选择器 %o",
+  async (patch) => {
+    fixture({ ...patch, prefs: { ...freefallDefaults, source: "profile", profileId: "a" } });
+    catalog();
+    await render(<DesktopControlSettingsPanel />);
+    expect(button("跟随当前模型").disabled).toBe(true);
+    expect(select("模型档案").disabled).toBe(true);
+    expect(select("具体模型").disabled).toBe(true);
+  },
+);
+it.each([
+  ["gone", "a1", "档案已不存在"],
+  ["a", "gone", "不在档案"],
+])("失效选择保留提醒 %s %s", async (profileId, modelId, hint) => {
+  fixture({ prefs: { ...freefallDefaults, source: "profile", profileId, modelId } });
   catalog();
   await render(<DesktopControlSettingsPanel />);
   expect(node.textContent).toContain(hint);
   expect(select("具体模型").value).toBe("");
 });
-it("没有档案时跳转到模型设置",async()=>{
-  fixture({ prefs: { ...kalinoDefaults, source: "profile" } });
+it("没有档案时跳转到模型设置", async () => {
+  fixture({ prefs: { ...freefallDefaults, source: "profile" } });
   const api = catalog([]);
   await render(<DesktopControlSettingsPanel />);
   await act(async () => button("模型设置").click());
@@ -115,16 +144,15 @@ it("Linux 和 Web 不渲染入口，也不检测本机", async () => {
   expect(node.childElementCount).toBe(0);
   expect(run).not.toHaveBeenCalled();
 });
-it("默认文字和三项询问，按需安装", async () => {
+it("默认文字和三项询问，组件随安装包提供", async () => {
   const run = fixture();
   await render(<DesktopControlSettingsPanel />);
   expect(button("文字输入").getAttribute("aria-pressed")).toBe("true");
   expect(
     Array.from(node.querySelectorAll('[role="switch"]')).map((el) => el.getAttribute("aria-checked")),
   ).toEqual(["true", "true", "true", "false"]);
-  await act(async () => button("安装").click());
-  expect(run).toHaveBeenCalledWith({ op: "install", what: "program" });
-  expect(run).not.toHaveBeenCalledWith({ op: "install", what: "voice" });
+  expect(button("安装")).toBeUndefined();
+  expect(run).toHaveBeenCalledWith({ op: "detect" });
 });
 it("未安装时侧栏只跳转到设置", async () => {
   const run = fixture(),

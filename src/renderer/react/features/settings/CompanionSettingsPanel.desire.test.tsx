@@ -152,6 +152,19 @@ it("merges refreshed clean fields and saves only the dirty relationship field at
   expect(saved.relationship.sharedGoals).toEqual(["另一个窗口新增的目标"]);
 });
 
+it("独处入口和搜索均能直接到达花圃与小刊，切换分组后卸载手记", async () => {
+  const desk=vi.fn(async()=>({revision:2,policy:{enabled:false},today:0,workCount:0,readingCount:0}));
+  Object.assign(window.companion!, {getPersonalLife:desk,changePersonalLife:vi.fn()});
+  await mount();
+  expect(desk).not.toHaveBeenCalled();
+  await act(async()=>host.querySelector<HTMLButtonElement>(".cy-life-entry")!.click());
+  expect(host.querySelectorAll(".cy-life-cover")).toHaveLength(2);
+  await tab("相处与形象");
+  expect(host.querySelector(".cy-life")).toBeNull();
+  await act(async()=>root!.render(createElement(CompanionSettingsPanel,{searchTarget:{id:"companionContinuity.life"}})));
+  expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("独处时间");
+  expect(desk.mock.calls).toEqual([[false],[false]]);
+});
 it("reopens the relationship tab for each search without losing the draft", async () => {
   await mount();
   await enter("对你的称呼", "还没保存");

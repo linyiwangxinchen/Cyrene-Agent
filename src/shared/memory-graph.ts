@@ -5,6 +5,8 @@ export interface MemoryGraphNode {
   category?:"人物"|"事件"|"项目"|"偏好";
   label: string;
   detail?: string;
+  certainty?: "explicit" | "inferred" | "uncertain";
+  keywords?: string[];
   at?: number;
   url?: string;
   conversationId?: string;

@@ -26,7 +26,7 @@ it("starts the shared bridge in a browser without Node globals or desktop contro
   const api = await runtime();
   expect(api.chatStore).toBeDefined();
   expect(api.ownerBackup).toBeDefined();
-  expect(api.kalino).toBeUndefined();
+  expect(api.freefall).toBeUndefined();
 });
 it("loads the shared preload bridge on HTTP origins without native randomUUID", async () => {
   const originalCrypto = globalThis.crypto;

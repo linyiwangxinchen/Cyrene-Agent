@@ -16,5 +16,5 @@
     "sourceMap": true
   },
   "include": ["src/server/**/*.ts", "src/shared/**/*.ts"],
-  "exclude": ["src/server/**/*.test.ts", "src/shared/renderer-base.ts", "src/shared/kalino.ts"]
+  "exclude": ["src/server/**/*.test.ts", "src/shared/renderer-base.ts", "src/shared/freefall.ts"]
 }

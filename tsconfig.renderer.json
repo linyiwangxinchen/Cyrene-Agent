@@ -21,6 +21,7 @@
     "src/renderer/react-perf/**/*.tsx",
     "src/renderer/web/**/*.ts",
     "src/renderer/web/**/*.tsx",
+    "src/renderer/freefall-overlay/**/*.tsx",
     "src/renderer/global.d.ts",
     "src/shared/**/*.ts"
   ],

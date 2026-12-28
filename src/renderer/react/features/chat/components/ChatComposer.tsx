@@ -277,7 +277,7 @@ function WorkspaceFolderButton({
   const showMenu = projects.length > 0 && Boolean(onSelectRecentProject);
 
   const button = (
-    <button type="button" className="cy-composer__footer-button" aria-label={ariaLabel}
+    <button type="button" className="cy-composer__footer-button" aria-label={ariaLabel} title={label}
       onClick={showMenu ? undefined : onChooseWorkspace}>
       {icon}
       <span>{label}</span>
@@ -843,7 +843,7 @@ export function ChatComposer({
                 onSelect={selectConversationReference}
               />}
             </div>
-            <div className="cy-composer__options">
+            <div className="cy-composer__options cy-composer__scope">
               {supportsWorkFiles && workspaceSelectable && (
                 <WorkspaceFolderButton
                   icon={<FolderOpen />}
@@ -872,6 +872,8 @@ export function ChatComposer({
               {supportsPermission && (
                 <PermissionControl />
               )}
+            </div>
+            <div className="cy-composer__options cy-composer__models">
               {supportsStyle && <StyleControl />}
               {onSelectModelProfile && <ModelSelector hasSession={Boolean(conversationId)} activeProfileId={activeModelProfileId} sessionModel={activeSessionModel} onSelect={onSelectModelProfile} onSelectModel={onSelectSessionModel} />}
               <ReasoningControl sessionId={conversationId} modelProfileId={activeModelProfileId} model={activeSessionModel} />

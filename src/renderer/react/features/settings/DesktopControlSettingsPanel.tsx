@@ -1,8 +1,7 @@
 import { useState, useEffect, type ReactNode } from "react";
 import {
-  ArrowDownToLine,
   ChevronRight,
-  Cpu,
+  MousePointer2,
   History,
   Keyboard,
   Monitor,
@@ -13,18 +12,18 @@ import {
 } from "lucide-react";
 import {
   running,
-  type KalinoAction,
-  type KalinoPrefs,
-  type KalinoRecord,
-  type KalinoState,
-} from "../../../../shared/kalino";
+  type FreefallAction,
+  type FreefallPrefs,
+  type FreefallRecord,
+  type FreefallState,
+} from "../../../../shared/freefall";
 import { desktopApi } from "./desktop-control";
 import { ProfileModelPicker } from "./ProfileModelPicker";
 import "./desktop-control.css";
 
 function useDesktop() {
   const api = desktopApi();
-  const [state, setState] = useState<KalinoState>();
+  const [state, setState] = useState<FreefallState>();
   const [error, setError] = useState("");
   useEffect(() => {
     if (!api) return;
@@ -47,11 +46,11 @@ function useDesktop() {
       off();
     };
   }, [api]);
-  async function run(a: KalinoAction) {
+  async function run(a: FreefallAction) {
     setError("");
     try {
       const r = await api?.run(a);
-      if (r?.error) setError(r.error);
+      if (r) setError(r.error ?? "");
       if (r) setState(r.state);
       return r;
     } catch {
@@ -71,7 +70,7 @@ export function DesktopControlEntry({ settings }: { settings: () => void }) {
       return;
     }
     const r = await run({ op: "detect" });
-    if (!r?.state.runtime.compatible || !r.state.runtime.bridge) {
+    if (!r?.state.runtime.compatible) {
       settings();
       return;
     }
@@ -96,11 +95,10 @@ const choices = {
   source: [
     ["cyrene", "跟随当前模型"],
     ["profile", "指定模型"],
-    ["local", "本地配置"],
   ],
   activation: [
     ["text", "文字输入"],
-    ["voice", "语音对话"],
+    ["voice", "语音输入"],
   ],
   language: [
     ["zh", "中文"],
@@ -123,7 +121,7 @@ function Row({ name, children }: { name: string; children: ReactNode }) {
 }
 export function DesktopControlSettingsPanel() {
   const { api, state, error, run } = useDesktop();
-  const [records, setRecords] = useState<KalinoRecord[]>([]);
+  const [records, setRecords] = useState<FreefallRecord[]>([]);
   const [checking, setChecking] = useState(false);
   const [capturing, capture] = useState(false);
   useEffect(() => {
@@ -138,11 +136,11 @@ export function DesktopControlSettingsPanel() {
   }, [api, state?.phase === "stopped"]);
   if (!api) return null;
   if (!state) return <p role="status">{error || "正在检测桌面组件…"}</p>;
-  const { runtime: r, prefs: p, phase, installing } = state;
-  const ready = r.compatible && r.bridge;
+  const { runtime: r, prefs: p, phase } = state;
+  const ready = r.compatible;
   const active = running(phase) || phase === "paused";
-  const busy = active || !!installing;
-  function configure(key: keyof KalinoPrefs, value: string | boolean) {
+  const busy = active || phase === "choosing";
+  function configure(key: keyof FreefallPrefs, value: string | boolean) {
     void run({ op: "configure", key, value });
   }
   function options(key: keyof typeof choices, title: string) {
@@ -169,81 +167,57 @@ export function DesktopControlSettingsPanel() {
       <h1>桌面操控</h1>
       <section className={"kd-card kd-intro" + (ready ? " is-ready" : "")}>
         <div className="kd-top">
-          <strong title={r.path}>
+          <strong>
             <i />
-            Kalino · {ready ? "已就绪" : !r.installed ? "未安装" : !r.bridge ? "缺少桌面组件" : "需要适配版本"}
+            Freefall · {ready ? "已就绪" : !r.installed ? "缺少组件" : "校验失败"}
             {r.version && <small>v{r.version}</small>}
           </strong>
           <div className="kd-actions">
             <button
               type="button"
-              disabled={!!installing || checking}
+              disabled={busy || checking}
               onClick={async () => {
                 setChecking(true);
-                await run({ op: "update" });
+                await run({ op: "detect" });
                 setChecking(false);
               }}
             >
               <RefreshCw size={14} />
-              {checking ? "正在检测" : "检测更新"}
+              {checking ? "正在检测" : "重新检测"}
             </button>
-            {!r.compatible ? (
-              <button
-                className="kd-primary"
-                type="button"
-                disabled={busy}
-                onClick={() => void run({ op: "install", what: "program" })}
-              >
-                <ArrowDownToLine size={15} />
-                安装
-              </button>
-            ) : (
-              <button
-                className="kd-primary"
-                type="button"
-                disabled={!!installing || !ready}
-                onClick={() => void run({ op: active ? "stop" : "show" })}
-              >
-                {active ? "停止操控" : "唤起"}
-                <ChevronRight size={15} />
-              </button>
-            )}
+            <button
+              className="kd-primary"
+              type="button"
+              disabled={!active && !ready}
+              onClick={() => void run({ op: active ? "stop" : "show" })}
+            >
+              {active ? "停止操控" : "唤起"}
+              <ChevronRight size={15} />
+            </button>
           </div>
         </div>
         <div className="kd-meta">
           <span>
-            <Cpu size={14} />
-            {r.voice ? "语音模型已就绪" : "语音模型未下载 · 约 1 GB"}
+            <MousePointer2 size={15} />
+            {state.target?.name || "独立指针"}
           </span>
-          {ready && !r.voice && (
-            <button type="button" disabled={busy} onClick={() => void run({ op: "install", what: "voice" })}>
-              下载语音模型
-            </button>
-          )}
-          <span className="kd-wave" aria-hidden="true">
-            {[6, 10, 15, 28, 14, 20, 11, 7, 18, 31, 39, 26, 10, 6, 16, 24, 11, 6, 14, 22, 10, 5].map((h, i) => (
-              <i key={i} style={{ height: h }} />
-            ))}
-          </span>
+          <button type="button" disabled={busy || !ready} onClick={() => void run({ op: "chooseTarget" })}>
+            {state.target ? "更换程序" : "选择程序"}
+          </button>
         </div>
-        <p>{ready ? "文字指令无需麦克风。" : "安装程序约 9 MB，不含语音模型。"}屏幕截图和指令会发送给所选模型。</p>
-        {!r.bridge && <p className="kd-error">缺少桌面组件。开发版请先运行 pnpm run prepare:kalino。</p>}
-        {state.update && <p role="status">{state.update}</p>}
-        {state.logs.length > 0 &&
-          (installing || !["安装完成", "语音模型已就绪"].includes(state.logs.at(-1) ?? "")) && (
-            <div className="kd-progress">
-              <div role="log">
-                {state.logs.slice(-4).map((line, i) => (
-                  <div key={i}>{line}</div>
-                ))}
-              </div>
-              {installing && (
-                <button type="button" onClick={() => void run({ op: "cancelInstall" })}>
-                  取消
-                </button>
-              )}
-            </div>
-          )}
+        <p>
+          执行时把指令和所选窗口的画面、控件交给视觉模型。独立画图只发送指令、画纸和你选的参考图。黑色指针提示落笔位置，不移动系统鼠标。
+        </p>
+        {ready ? (
+          <div className="kd-meta">
+            <small>{state.windowNotice || "唤起后看不到悬浮窗时，可改用不透明小窗。"}</small>
+            <button type="button" disabled={busy} onClick={() => void run({ op: "compatText" })}>
+              打开兼容小窗
+            </button>
+          </div>
+        ) : (
+          <p className="kd-error">请重新安装昔涟。开发版请先运行 pnpm run prepare:freefall。</p>
+        )}
         {(error || phase === "error") && (
           <p className="kd-error" role="alert">
             {error || state.message}
@@ -268,24 +242,8 @@ export function DesktopControlSettingsPanel() {
             }}
           />
         )}
-        {p.source === "local" && (
-          <p>
-            {r.configured ? (
-              "已找到 Kalino 本地配置"
-            ) : r.compatible && r.path ? (
-              <>
-                请先在 PowerShell 运行{" "}
-                <code style={{ overflowWrap: "anywhere" }}>
-                  {"& '" + r.path.replaceAll("'", "''") + "' login"}
-                </code>{" "}
-                选择模型。
-              </>
-            ) : (
-              "请先安装 Kalino 并选择本地模型。"
-            )}
-          </p>
-        )}
         {options("activation", "默认唤起方式")}
+        <p>语音输入使用已配置的语音识别服务。转写后请核对文字再发送。</p>
         {options("language", "默认语言")}
         <Row name="全局唤起快捷键">
           <button
@@ -343,7 +301,10 @@ export function DesktopControlSettingsPanel() {
             </button>
           </Row>
         ))}
-        <p>工作和代码任务仍需逐次批准。请在操作前核对屏幕内容。</p>
+        <p>
+          工作和代码任务仍需逐次批准。按两次 Esc 或 Ctrl+Shift+F12 可停止任务。每次任务最多 80 步、10
+          分钟，按步调用视觉模型。
+        </p>
       </section>
       <section className="kd-card">
         <div className="kd-top">
@@ -367,8 +328,7 @@ export function DesktopControlSettingsPanel() {
         {records.map((rec) => (
           <details key={rec.id}>
             <summary>
-              <time>{rec.id.replace(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)$/, "$2/$3 $4:$5:$6")}</time>{" "}
-              {rec.title} · {rec.status}
+              <time>{new Date(Number(rec.id.slice(0, 13))).toLocaleString()}</time> {rec.title} · {rec.status}
             </summary>
             {rec.steps.length ? (
               <ol>

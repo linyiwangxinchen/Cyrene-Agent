@@ -1668,7 +1668,12 @@ export function ChatPage({ onOpenSettings, scheduledTasksNavigation = 0, workspa
     sendingDesktop.current=true;
     try{
       const check=await api.run({op:"detect"});
-      if(!check.state.runtime.compatible||!check.state.runtime.bridge){openDesktopSettings();return;}
+      if(!check.state.runtime.compatible){openDesktopSettings();return;}
+      if(!check.state.target){
+        const result=await api.run({op:"chooseTarget"});
+        feedback.notice({tone:"info",message:result.error||"请在悬浮窗里选择程序，再发送这条指令"});
+        return;
+      }
       const session=activeSessionId||await ensureSession(mode);
       setDesktopScope(undefined);
       setDrafts(d=>d[scopeKey]===content?{...d,[scopeKey]:""}:d);

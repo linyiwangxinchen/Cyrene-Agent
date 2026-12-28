@@ -24,6 +24,9 @@ asarUnpack:
 electronDist: node_modules/electron/dist
 files:
   - dist/**/*
+  # Exclude legacy desktop-control outputs left by incremental builds.
+  - "!dist/**/kalino*/**/*"
+  - "!dist/**/kalino*.js"
   # The native renderer uses file:// and never negotiates HTTP encodings.
   - "!dist/renderer/**/*.br"
   - "!dist/renderer/**/*.gz"
@@ -53,8 +56,8 @@ extraFiles:
   - from: skills
     to: skills
 extraResources:
-  - from: resources/bin/kalino
-    to: bin/kalino
+  - from: resources/bin/freefall
+    to: bin/freefall
   - from: resources/bin/mxc
     to: bin/mxc
   - from: resources/bin/cyrene-screenshot.exe

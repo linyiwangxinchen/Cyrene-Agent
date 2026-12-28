@@ -32,9 +32,9 @@ export interface SpeechInputCommitResult {
 // runner have no build-time define.
 declare global { const __CYRENE_WEB_ONLY__: boolean; }
 const desktopControlChannels = {
-  KALINO_CONTROL: "kalino:control",
-  KALINO_STATE: "kalino:state",
-  KALINO_APPROVE: "kalino:approve",
+  FREEFALL_CONTROL: "freefall:control",
+  FREEFALL_STATE: "freefall:state",
+  FREEFALL_APPROVE: "freefall:approve",
 } as const;
 
 export const IPC = {

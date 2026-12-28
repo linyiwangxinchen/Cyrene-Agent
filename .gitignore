@@ -46,6 +46,8 @@ resources/bin/*.exe
 # mpv binary is downloaded locally and staged for electron-builder.
 resources/bin/mpv/
 resources/bin/kalino/
+resources/bin/freefall/
+dist/renderer/freefall-overlay/
 .cache/mpv/
 
 # Native gamebot（暂只有本地 Rust 构建产物 target/，暂不进 git）

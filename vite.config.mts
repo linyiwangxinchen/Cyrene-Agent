@@ -189,7 +189,7 @@ export default defineConfig({
             music: resolve(import.meta.dirname, "src/renderer/music/index.html"),
             web: resolve(import.meta.dirname, "src/renderer/web/index.html"),
             ...(process.env.CYRENE_WEB_ONLY === "1" || process.platform !== "win32" || process.arch !== "x64" ? {} : {
-              "kalino-overlay": resolve(import.meta.dirname, "src/renderer/kalino-overlay/index.html"),
+              "freefall-overlay": resolve(import.meta.dirname, "src/renderer/freefall-overlay/index.html"),
             }),
             toast: resolve(import.meta.dirname, "src/renderer/toast/index.html"),
             "learn-exam": resolve(import.meta.dirname, "src/renderer/learn-exam.html"),

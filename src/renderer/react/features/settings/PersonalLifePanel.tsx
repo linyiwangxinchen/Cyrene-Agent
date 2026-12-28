@@ -5,6 +5,7 @@ import { LifeNotebook, dateLabel, type DeskAction } from "./LifeNotebook";
 import "./personal-life.css";
 import {DeskStatus, showDesk, setShowDesk} from "./DeskStatus";
 import { ProfileModelPicker } from "./ProfileModelPicker";
+import { LifeActivities, type Activity } from "./LifeActivities";
 
 const outcomeLabel:Record<LifeOutcome,string>={
   capacity:"这次没有存下，空间已满，自动独处已暂停",
@@ -47,6 +48,8 @@ function TimingControls({policy,pending,apply}:{policy:LifePolicy;pending:boolea
 export function PersonalLifePanel({revision}:{revision:number}){
   const api=window.companion;
   const [view,setView]=useState<LifeDeskView>();
+  const [target,setTarget]=useState<Activity>();
+  const desk=useRef<HTMLElement>(null);
   const [sidebar,setSidebar]=useState(showDesk);
   const [issue,setIssue]=useState("");
   const [pending,setPending]=useState<DeskAction["type"]>();
@@ -68,6 +71,7 @@ export function PersonalLifePanel({revision}:{revision:number}){
   },[api]);
   const closeNotebook=useCallback(()=>{
     opened.current=false;++token.current;
+    setTarget(undefined);
     setView(v=>v && {...v,works:undefined,readings:undefined,tendencies:undefined,inquiry:undefined,garden:undefined,press:undefined});
     setConfirmation(undefined);
   },[]);
@@ -82,7 +86,7 @@ export function PersonalLifePanel({revision}:{revision:number}){
   },[closeNotebook]);
   useEffect(()=>{
     opened.current=false;
-    setView(undefined);setConfirmation(undefined);setPending(undefined);
+    setTarget(undefined);setView(undefined);setConfirmation(undefined);setPending(undefined);
     void refresh(false);
     const conceal=()=>{
       if(document.hidden){
@@ -99,6 +103,16 @@ export function PersonalLifePanel({revision}:{revision:number}){
     },view.running?3000:45000);
     return ()=>window.clearInterval(timer);
   },[view?.running,!!view,pending,refresh,confirmation]);
+  useEffect(()=>{
+    if(!target || !view?.works)return;
+    const page=desk.current?.querySelector<HTMLDetailsElement>(".cy-life__"+target);
+    if(page){
+      page.open=true;
+      page.querySelector("summary")?.focus({preventScroll:true});
+      page.scrollIntoView?.({block:"start"});
+    }
+    setTarget(undefined);
+  },[target,view]);
   if(!api?.getPersonalLife || !api.changePersonalLife)return null;
   if(!view)return issue?<Alert type="warning" title={issue}
     action={<Button onClick={()=>{setIssue("");void refresh(false);}}>重试</Button>}/>:null;
@@ -132,7 +146,7 @@ export function PersonalLifePanel({revision}:{revision:number}){
   const requestConfirmation=(action:DeskAction,message:string)=>setConfirmation({action,message,revision:current});
   const full=!!view.works && !locked;
   const manualReady=policy.enabled && !!view.model && !locked && !disabled && !view.manualBlocked && today<policy.dailyCalls;
-  return <section className="cy-companion__block cy-life" aria-label="昔涟的独处时间" data-settings-search-id="companionContinuity.life">
+  return <section ref={desk} className="cy-companion__block cy-life" aria-label="昔涟的独处时间" data-settings-search-id="companionContinuity.life">
     <div className="cy-life__bar cy-life__heading">
       <h3>昔涟的独处时间</h3>
       <Switch aria-label="开启独处时间" checked={policy.enabled} disabled={disabled || locked && !policy.enabled}
@@ -143,7 +157,9 @@ export function PersonalLifePanel({revision}:{revision:number}){
       <label>合上手记<Switch aria-label="合上手记" checked={!full} disabled={locked}
         onChange={closed=>closed?closeEverywhere():void refresh(true)}/></label>
     </div>}
-    <p>给她留一处能回来的地方。她可以读点东西、试一试、改主意，也可以什么都不做。手记存在本机，开关即时生效。</p>
+    <LifeActivities view={view} full={full} locked={locked} disabled={disabled} configure={configure}
+      open={activity=>{setTarget(activity);if(!full)void refresh(true)}}/>
+    <p>她可以读点东西、试一试、改主意，也可以什么都不做。手记存在本机，开关即时生效。</p>
     <div className="cy-life__model">
       <div className="cy-life__bar cy-life__heading">
         <strong>独处模型</strong>
@@ -163,7 +179,7 @@ export function PersonalLifePanel({revision}:{revision:number}){
     <p>开启「私聊时回想原著经历」时，她也能带着后来做的东西重读往事。这些批注只在你问起同一段往事的新看法时才可能谈到。</p>
     {issue && <Alert type="warning" title={issue} closable onClose={()=>setIssue("")}/>}
     <div className="cy-life__status" role="status">
-      <span>{busy?"正在独处":view.manualBlocked?stateLabel[view.manualBlocked]:blocked?stateLabel[blocked]:"自动活动可用"}</span>
+      <span>{busy?"正在独处":view.manualBlocked?stateLabel[view.manualBlocked]:blocked?stateLabel[blocked]:!policy.enabled?"未开启":!policy.automatic?stateLabel.automatic_off:"自动活动可用"}</span>
       <span>今日 {today} / {policy.dailyCalls} 次 · 手记 {view.workCount} 件</span>
       {view.last && <small>{dateLabel(view.last.at)} · {outcomeLabel[view.last.outcome]}</small>}
     </div>
@@ -180,12 +196,6 @@ export function PersonalLifePanel({revision}:{revision:number}){
         <label>从自主选择中积累偏好<Switch aria-label="从自主选择中积累偏好" checked={policy.learnFromChoices!==false}
           disabled={disabled || locked && policy.learnFromChoices===false} onChange={learnFromChoices=>configure({learnFromChoices})}/></label>
         <p>她会偶尔回看自己的创作。隔几天还在意的问题，可能影响她接着做哪一件。这两次活动各用一次现有额度。平日的选择也会影响翻阅和双稿取舍。关闭会清掉当前问题，暂停积累和使用偏好，保留原稿。</p>
-        <label>三日小刊<Switch aria-label="三日小刊" checked={policy.littlePress!==false}
-          disabled={disabled || locked && policy.littlePress===false} onChange={littlePress=>configure({littlePress})}/></label>
-        <p>随自动独处和偏好积累运行。每期用三次不同日子的机会，续写就会错过新题。原稿私藏，排印后能回看得失。写作和回看都用现有额度。暂停保留记录。</p>
-        <label>潮汐花圃<Switch aria-label="潮汐花圃" checked={policy.tideGarden!==false}
-          disabled={disabled || locked && policy.tideGarden===false} onChange={tideGarden=>configure({tideGarden})}/></label>
-        <p>随自动独处和偏好积累一起运行，沿用现有次数。她能照料虚拟浮花，回看结果，重新考虑自己的打算。只有她愿意聊的新感受才可能进入本人私聊。暂停会保留花圃，可在手记中单独清除。</p>
         <label>用阅读中学到的接法试笔<Switch aria-label="阅读试笔" checked={policy.studyReading===true}
           disabled={disabled || locked && !policy.studyReading} onChange={studyReading=>requestConfirmation(
             {type:"configure",patch:{studyReading}},studyReading?

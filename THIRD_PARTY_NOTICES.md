@@ -1,5 +1,11 @@
 # Third-party notices
 
+## Windows 桌面操控
+
+Windows x64 版包含 [Freefall 0.3.1](https://github.com/walidboulanouar/freefall/tree/9c899c04a16f013cac4e5ec325580dcf4c4253e4) 的 Windows 后端、客户端核心与安全规则。Copyright (c) 2026 Freefall contributors。随附 MIT 许可全文见 `resources/bin/freefall/LICENSE.txt`。昔涟使用自有进程入口和模型请求，关闭了主动切换焦点的操作。
+
+独立画图使用 [Independent ReactOS Paint](https://github.com/katahiromz/RPaint/tree/825ab84c3f23400c084f310e8b492b654ab064f6) 的独立可执行程序，保留 Benedikt Freisen、Stanislav Motylkov、Katayama Hirofumi MZ 和其他作者的版权声明。2026-12-28 的修改加入私有笔画管道、文档读回和独立指针，禁用自动激活和原程序注册表读写。按 LGPL-2.0-or-later 发布，许可见 `resources/bin/freefall/RPaint-LICENSE.txt`。同目录的 `RPaint-source.tar.gz` 包含对应的完整修改源码与 `compile-paint.ps1`，可使用 MSVC、ATL 和 Windows SDK 在解压目录重新编译。替换独立可执行程序时，请将新文件的 SHA-256 十六进制摘要写入同目录的 `RPaint-SHA256`。
+
 ## Bundled UI code fonts
 
 JetBrains Mono 2.304 (normal weights 400 and 500) is bundled from the [official JetBrains repository](https://github.com/JetBrains/JetBrainsMono/tree/cd5227bd1f61dff3bbd6c814ceaf7ffd95e947d9), Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono), under the SIL Open Font License 1.1. The upstream WOFF2 files are unmodified.

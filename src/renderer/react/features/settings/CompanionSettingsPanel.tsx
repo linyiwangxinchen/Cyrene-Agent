@@ -7,6 +7,7 @@ import { useTranslation } from "../../i18n";
 import { useCompanionSettings } from "./use-companion-settings";
 import { CompanionDesireControls } from "./CompanionDesireControls";
 import { PersonalLifePanel } from "./PersonalLifePanel";
+import { ArrowRight, Flower2, NotebookPen } from "lucide-react";
 
 import type { DesireSample } from "../../../../shared/companion";
 
@@ -74,7 +75,9 @@ export function CompanionSettingsPanel({ searchTarget }: { searchTarget?: { id: 
   const avatar = useCyreneAvatar();
   const { t } = useTranslation();
   const [isNarrowScreen, setIsNarrowScreen] = useState(false);
-  const requestedTab = searchTarget?.id === "settingsFind.followups" ? "followups"
+  const hasLife = !!(window.companion?.getPersonalLife && window.companion.changePersonalLife);
+  const requestedTab = hasLife && searchTarget?.id === "companionContinuity.life" ? "life"
+    : searchTarget?.id === "settingsFind.followups" ? "followups"
     : searchTarget?.id === "settingsFind.history" ? "history"
     : /^(?:settingsFind\.(?:permissions|approval|blocked|experience))$/.test(searchTarget?.id ?? "") ? "permissions" : "relationship";
   const [activeTab, setActiveTab] = useState(requestedTab);
@@ -158,10 +161,16 @@ export function CompanionSettingsPanel({ searchTarget }: { searchTarget?: { id: 
         <Button size="small" disabled={busy} onClick={() => void reload()}>刷新状态</Button>
       </header>
       <Tabs activeKey={activeTab} onChange={setActiveTab} renderTabBar={isNarrowScreen ? () => <label className="cy-companion__mobile-tabs">设置分组<Select aria-label="昔涟设置分组" value={activeTab} onChange={setActiveTab} options={[
-        { value: "relationship", label: "相处与形象" }, { value: "followups", label: "具体跟进" },
+        { value: "relationship", label: "相处与形象" },
+        ...(hasLife ? [{value:"life", label:"独处时间"}] : []),
+        { value: "followups", label: "具体跟进" },
         { value: "permissions", label: "能力与权限" }, { value: "history", label: "记录与修复" },
       ]} /></label> : undefined} items={[
         { key: "relationship", label: "相处与形象", children: <div className="cy-companion__stack">
+          {hasLife && <button type="button" className="cy-companion__wide cy-life-entry" onClick={()=>setActiveTab("life")}>
+            <Flower2 size={18}/>潮汐花圃<NotebookPen size={17}/>三日小刊
+            <span>独处时间<ArrowRight size={15}/></span>
+          </button>}
           <section className="cy-companion__block cy-companion__form">
             <h3 className="cy-companion__wide">{t("settingsFind.how")}</h3>
             <label data-settings-search-id="settingsFind.address">对你的称呼<Input aria-label="对你的称呼" maxLength={80} value={draft.userLabel} onChange={e => field("userLabel", e.target.value)} /></label>
@@ -216,7 +225,7 @@ export function CompanionSettingsPanel({ searchTarget }: { searchTarget?: { id: 
             </label>
             <label className="cy-companion__wide" data-settings-search-id="settingsFind.interests">昔涟的兴趣与品味<Input.TextArea aria-label="昔涟的兴趣与品味" autoSize={{ minRows: 2, maxRows: 6 }} value={draft.tasteNotes.join("\n")} onChange={e => field("tasteNotes", e.target.value.split("\n"))} placeholder="每行一项，最多 30 项，每项 120 字；例如：喜欢雨天、蓝色和把复杂问题讲清楚" /></label>
             <label data-settings-search-id="settingsFind.journal" className="cy-companion__switch cy-companion__wide">虚构角色小记<Switch aria-label="虚构角色小记" checked={draft.innerLifeEnabled} onChange={value => field("innerLifeEnabled", value)} /></label>
-            <p className="cy-companion__wide">保存后，可在下方单独开启「昔涟的独处时间」。开启独处后，原来每天最多一条的虚构小记会停写，旧记录保留。</p>
+            <p className="cy-companion__wide">保存后，可在「独处时间」里单独开启。开启独处后，原来每天最多一条的虚构小记会停写，旧记录保留。</p>
           </section>
           <details className="cy-companion__block">
             <summary data-settings-search-id="settingsFind.intimacy">{t("settingsFind.intimacy")}</summary>
@@ -233,7 +242,6 @@ export function CompanionSettingsPanel({ searchTarget }: { searchTarget?: { id: 
             </div>
           </details>
           <div className="cy-companion__actions cy-companion__save-holder"><Button type="primary" loading={busy} onClick={() => void command({ type: "preferences", patch: { ...draft, sharedGoals: lines(draft.sharedGoals.join("\n")), milestones: lines(draft.milestones.join("\n")), boundaries: lines(draft.boundaries.join("\n")), tasteNotes: lines(draft.tasteNotes.join("\n")) } })}>保存相处偏好</Button><Button danger disabled={busy} onClick={() => setConfirm({ type: "reset_relationship" })}>重置关系</Button></div>
-          {activeTab==="relationship" && <PersonalLifePanel revision={snapshot.revision}/>}
           <section className="cy-companion__block" aria-labelledby="cy-companion-learned-preferences">
             <h3 data-settings-search-id="settingsFind.learned" id="cy-companion-learned-preferences">已记住的聊天偏好</h3>
             <p>{t("companionLearning.scopeHelp")}</p>
@@ -261,6 +269,7 @@ export function CompanionSettingsPanel({ searchTarget }: { searchTarget?: { id: 
             }) : <p>暂时还没有记住聊天偏好。</p>}
           </section>
         </div> },
+        ...(hasLife ? [{key:"life", label:"独处时间", children:activeTab==="life" && <PersonalLifePanel revision={snapshot.revision}/>}] : []),
         { key: "followups", label: "具体跟进", children: <div className="cy-companion__form">
           <p className="cy-companion__wide">把希望昔涟之后关心的一件事记在这里。到达最早时间后，还会遵守主动聊天开关、评分、勿扰和渠道设置；不是精确定时提醒。微信或飞书只跟进当前绑定会话的事项。</p>
           {(!draft.proactiveLifeEnabled || draft.paused) && <Alert className="cy-companion__wide" type="info" title="当前未开启具体事项关怀。请在“相处与形象”开启主动关怀，并在“聊天与主动消息”中启用主动聊天。" />}

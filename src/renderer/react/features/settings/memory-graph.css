@@ -1,82 +1,380 @@
-.cy-memory-graph header,
-.cy-memory-graph-controls {
+.cy-memory-graph {
+  container: graph / inline-size;
+  --star-light: var(--rb-text-on-accent);
+  --star-glass: color-mix(in srgb, var(--rb-surface-elevated) 88%, transparent);
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--rb-border-default);
+  border-radius: 18px;
+  box-shadow: var(--rb-shadow-workspace);
+  background: var(--rb-surface-elevated);
+  color: var(--rb-text-primary);
+  font: var(--rb-text-small);
+  scroll-margin: 16px;
+}
+[data-ui-theme="charcoal-pink"] .cy-memory-graph {
+  --star-light: var(--rb-text-strong);
+}
+.cy-memory-graph button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  color: var(--rb-text-secondary);
+  font: var(--rb-text-caption);
+  padding: 0 8px;
+  min-height: 32px;
+  min-width: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+}
+.cy-memory-graph button:hover,
+.cy-memory-graph button[aria-pressed="true"] {
+  background: var(--rb-surface-hover);
+  color: var(--rb-text-primary);
+}
+.cy-memory-graph button:focus-visible {
+  outline: 2px solid var(--rb-border-focus);
+  outline-offset: 1px;
+}
+.cy-memory-graph button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.cy-graph-head,
+.cy-graph-head h3,
+.cy-graph-detail__top,
+.cy-graph-search {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
+  gap: 8px;
+}
+.cy-graph-head,
+.cy-graph-search {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--rb-border-subtle);
+}
+.cy-graph-head {
   flex-wrap: wrap;
+  gap: 3px;
 }
-.cy-memory-graph header {
-  justify-content: space-between;
+.cy-graph-head h3 {
+  font: var(--rb-text-small-em);
+  font-weight: 600;
+  margin: 0 auto 0 0;
 }
-.cy-memory-graph-controls .ant-input {
-  flex: 1;
-  min-width: 10rem;
+.cy-graph-head h3 svg {
+  box-sizing: content-box;
+  padding: 6px;
+  background: linear-gradient(135deg, var(--rb-pink-300), var(--rb-accent));
+  border-radius: 9px;
+  color: var(--rb-text-on-accent);
+  box-shadow: var(--rb-shadow-bubble-accent);
 }
-.cy-memory-graph svg {
+.cy-graph-head small {
+  font: var(--rb-text-caption);
+  color: var(--rb-text-secondary);
+  margin-right: 6px;
+}
+.cy-graph-search .ant-select {
+  min-width: 92px;
+}
+.cy-graph-canvas {
+  background:
+    radial-gradient(ellipse at 34% 44%, var(--rb-violet-mist), transparent 62%),
+    radial-gradient(color-mix(in srgb, var(--rb-text-secondary) 19%, transparent) 0.8px, transparent 1px) 0
+      0/16px 16px,
+    var(--rb-surface-workspace);
+  padding: 16px 16px 14px;
+}
+.cy-graph-segment,
+.cy-graph-detail,
+.cy-stars__hint {
+  border: 1px solid var(--rb-border-default);
+  background: var(--star-glass);
+  box-shadow: var(--rb-shadow-bubble-neutral);
+  backdrop-filter: blur(14px);
+}
+.cy-graph-segment {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 11px;
+}
+.cy-graph-head .cy-graph-segment button {
+  min-height: 28px;
+}
+.cy-graph-tabs {
+  margin: 0 auto 6px;
+}
+.cy-graph-tabs button {
+  padding-inline: clamp(8px, 2cqw, 18px);
+}
+.cy-graph-tabs button[aria-pressed="true"] {
+  background: linear-gradient(135deg, var(--rb-pink-300), var(--rb-accent));
+  color: var(--rb-text-on-accent);
+  box-shadow: var(--rb-shadow-bubble-accent);
+  font-weight: 600;
+}
+.cy-graph-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+.cy-graph-layout:has(.cy-graph-detail) {
+  grid-template-columns: minmax(0, 1fr) clamp(218px, 30%, 320px);
+}
+.cy-stars {
+  position: relative;
+  min-width: 0;
+}
+.cy-stars__sky {
+  display: block;
   width: 100%;
-  max-height: 24rem;
+  height: clamp(280px, 39cqw, 450px);
   touch-action: none;
   cursor: grab;
 }
-.cy-memory-graph svg g {
-  cursor: pointer;
+.cy-stars__sky:active {
+  cursor: grabbing;
 }
-.cy-memory-graph svg line {
+.cy-star--rose {
+  color: var(--rb-accent);
+}
+.cy-star--iris {
+  color: var(--rb-violet-400);
+}
+.cy-star--honey {
+  color: color-mix(in srgb, var(--rb-warning) 80%, var(--star-light));
+}
+.cy-stars__arc {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  opacity: 0.76;
+}
+.cy-stars__arc.is-glow {
+  stroke-width: 4;
+  filter: blur(3px);
+  opacity: 0.32;
+}
+.cy-stars__glint {
+  fill: color-mix(in srgb, currentColor 74%, var(--star-light));
+  filter: drop-shadow(0 0 5px currentColor);
+}
+.cy-stars__point {
+  cursor: pointer;
+  outline: none;
+}
+.cy-stars__pearl {
+  stroke: color-mix(in srgb, currentColor 42%, var(--star-light));
+  stroke-width: 2;
+  filter: drop-shadow(0 0 5px color-mix(in srgb, currentColor 72%, transparent));
+}
+.cy-stars__ring {
+  fill: none;
+  stroke: var(--rb-text-primary);
+  stroke-width: 2;
+  opacity: 0;
+}
+.cy-stars__point:is(:focus-visible, :hover) .cy-stars__ring {
+  opacity: 0.68;
+}
+.cy-stars__point:is(:focus-visible, :hover) .cy-stars__pearl {
+  transform: scale(1.1);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cy-stars__pearl,
+  .cy-stars__ring {
+    transition:
+      transform 0.18s,
+      opacity 0.18s;
+  }
+  .cy-stars__glint {
+    animation: cy-graph-shimmer 3.6s ease-in-out infinite alternate;
+  }
+  .cy-stars__glint:nth-child(odd) {
+    animation-delay: -2s;
+  }
+  @keyframes cy-graph-shimmer {
+    from {
+      opacity: 0.55;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}
+.cy-stars__hint {
+  position: absolute;
+  top: 1%;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 93%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   pointer-events: none;
+  border-radius: 10px;
+  padding: 4px 10px;
+  font: var(--rb-text-caption);
 }
-.cy-memory-graph svg text {
-  font-size: 11px;
-  fill: currentColor;
+.cy-stars__controls {
+  margin-top: -8px;
 }
-.cy-memory-graph-results {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  max-height: 15rem;
+.cy-stars__controls span {
+  text-align: center;
+  color: var(--rb-text-secondary);
+  font: var(--rb-text-caption);
+  min-width: 56px;
+  font-variant-numeric: tabular-nums;
+  border-inline: 1px solid var(--rb-border-default);
+}
+.cy-graph-detail {
+  min-width: 0;
+  padding: 14px 16px;
+  border-radius: 16px;
+  max-height: clamp(320px, 41cqw, 460px);
   overflow: auto;
-  padding: 0.6rem 0;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
 }
-.cy-memory-graph button:not(.ant-btn) {
-  color: inherit;
-  background: transparent;
-  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-  border-radius: 0.4rem;
-  padding: 0.25rem 0.5rem;
-  cursor: pointer;
+.cy-graph-detail__top {
+  justify-content: space-between;
+  margin: -6px -8px 4px 0;
 }
-.cy-memory-graph button[aria-pressed="true"] {
-  border-color: currentColor;
+.cy-graph-detail__top,
+.cy-graph-detail time,
+.cy-graph-detail dl,
+.cy-graph-detail summary {
+  font: var(--rb-text-caption);
+  color: var(--rb-text-secondary);
 }
-.cy-memory-graph aside {
-  border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent);
-  padding: 0.6rem 0;
+.cy-graph-detail h4 {
+  margin: 0 0 2px;
+  font: var(--rb-text-small-em);
+  font-weight: 650;
 }
-.cy-memory-graph aside p {
+.cy-graph-detail p {
   white-space: pre-wrap;
+  margin: 6px 0;
+  line-height: 1.65;
+}
+.cy-graph-detail dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 9px;
+  margin: 12px 0 6px;
+}
+.cy-graph-detail dd {
+  margin: 0;
+  color: var(--rb-text-primary);
+}
+.cy-graph-detail dd span {
+  display: inline-block;
+  background: var(--rb-surface-soft);
+  border: 1px solid var(--rb-border-subtle);
+  border-radius: 9px;
+  margin: 0 4px 2px 0;
+  padding: 0 6px;
+}
+.cy-graph-detail summary {
+  cursor: pointer;
+  padding-top: 6px;
+  margin-top: 6px;
+  border-top: 1px solid var(--rb-border-subtle);
+}
+.cy-graph-detail > :is(a, button) {
+  color: var(--rb-rose-ink);
+  padding: 0;
+}
+.cy-graph-detail details button,
+.cy-graph-list button {
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
   overflow-wrap: anywhere;
 }
-.cy-memory-graph aside button {
-  margin: 0.2rem;
+.cy-graph-list {
+  display: grid;
+  max-height: 350px;
+  overflow: auto;
+  gap: 4px;
+  scrollbar-width: thin;
 }
-.cy-memory-graph h3,
-.cy-memory-graph h4 {
-  margin: 0.4rem 0;
+.cy-graph-list button {
+  gap: 12px;
+  background: var(--star-glass);
+  padding: 6px 10px;
+  color: var(--rb-text-primary);
 }
-
-.cy-memory-graph{position:relative;isolation:isolate;min-width:0}
-.cy-memory-graph>svg{background:radial-gradient(circle at 50% 42%,color-mix(in srgb,var(--rb-accent) 8%,transparent),transparent 62%),radial-gradient(var(--rb-border-default) 1px,transparent 1px) 0 0 / 17px 17px,var(--rb-surface-workspace);border-radius:18px}
-.cy-memory-graph svg circle{filter:drop-shadow(0 0 4px color-mix(in srgb,var(--rb-accent) 47%,transparent))}
-.cy-memory-graph .cy-graph-tabs {display:flex;flex-wrap:wrap;gap:4px;padding:5px;margin:10px auto;width:fit-content;border-radius:14px;background:var(--rb-surface-soft)}
-.cy-memory-graph .cy-graph-tabs button {border:1px solid transparent;font:var(--rb-text-caption);min-height:32px}
-.cy-memory-graph button[aria-pressed=true]{border-color:var(--rb-accent);background:var(--rb-surface-active)}
-.cy-memory-graph svg+.cy-memory-graph-controls{position:relative;width:fit-content;margin:-48px 8px 10px;padding:6px 10px;border-radius:14px;background:var(--rb-sheet);box-shadow:var(--rb-lift)}
-.cy-memory-graph aside{padding:14px;border-radius:14px;overflow:auto;max-height:310px;overflow-wrap:anywhere;background:color-mix(in srgb,var(--rb-surface-elevated) 86%,transparent);backdrop-filter:blur(18px);border:1px solid var(--rb-border-default);box-shadow:var(--rb-lift)}
-@container settings-content (min-width:760px){
-  .cy-memory-graph:has(>svg) aside{position:absolute;z-index:1;right:12px;top:170px;width:30%}
-  .cy-wiki-spread.is-reading{display:grid;grid-template-columns:minmax(240px,32%) minmax(0,1fr);gap:16px;align-items:start}
-  .cy-wiki-spread.is-reading>div{max-height:76vh;overflow:auto}
+.cy-graph-list time {
+  color: var(--rb-text-secondary);
+  font-variant-numeric: tabular-nums;
+  flex: none;
 }
-.cy-wiki-spread>*{min-width:0;overflow-wrap:anywhere}
-.cy-wiki-conflicts .cy-memory-record{border-left:3px solid var(--rb-warning)}
-.cy-memory-graph svg g[role=button]{cursor:pointer;outline:none}
-.cy-memory-graph svg g[role=button]:focus-visible circle{stroke:var(--rb-border-focus);stroke-width:3}
+.cy-graph-empty {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  min-height: 320px;
+  color: var(--rb-text-secondary);
+}
+@container graph (max-width: 660px) {
+  .cy-graph-layout:has(.cy-graph-detail) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cy-stars__sky {
+    height: clamp(200px, 57cqw, 340px);
+  }
+  .cy-graph-canvas {
+    padding: 12px 8px;
+  }
+  .cy-graph-head,
+  .cy-graph-search {
+    padding: 8px;
+  }
+  .cy-graph-detail {
+    max-height: none;
+  }
+  .cy-graph-head small {
+    order: 1;
+    width: 100%;
+    margin-left: 4px;
+  }
+  .cy-graph-tabs button {
+    flex: 1;
+    padding: 0 6px;
+    white-space: nowrap;
+    min-height: 36px;
+  }
+  .cy-stars__controls {
+    margin-top: 0;
+  }
+}
+@container settings-content (min-width:760px) {
+  .cy-wiki-spread.is-reading {
+    display: grid;
+    grid-template-columns: minmax(240px, 32%) minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+  }
+  .cy-wiki-spread.is-reading > div {
+    max-height: 76vh;
+    overflow: auto;
+  }
+}
+.cy-wiki-spread > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cy-wiki-conflicts .cy-memory-record {
+  border-left: 3px solid var(--rb-warning);
+}

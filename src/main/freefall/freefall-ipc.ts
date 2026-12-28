@@ -1,0 +1,719 @@
+import { app, clipboard, dialog, globalShortcut, powerMonitor } from "electron";
+import { randomUUID } from "node:crypto";
+import { join, relative } from "node:path";
+import { readlinkSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
+import { IPC } from "../../shared/ipc-channels";
+import { findSelectedModel, isSelectionId } from "../../shared/profile-selection";
+import {
+  approvals,
+  running,
+  type FreefallAction,
+  type FreefallPrefs,
+  type FreefallReply,
+} from "../../shared/freefall";
+import type { IpcScope } from "../application/ipc-scope";
+import { getActiveChatSessionId } from "../chats/chat-ui-ipc";
+import { getSessionRecord } from "../chats/chats-store";
+import { ConversationJournalService } from "../orchestrator/conversation-journal-service";
+import { getConversationTranscriptStore } from "../orchestrator/conversation-transcript-store";
+import { toolRegistry } from "../orchestrator/tools/registry/tool-registry";
+import { loadGeneralSettings } from "../settings/settings-facade";
+import {
+  loadModelSettings,
+  resolveSelectedModel,
+  resolveSessionModelSettings,
+} from "../settings/model-settings";
+import { reactChatWindow } from "../windows/window-state";
+import { FreefallOverlay } from "../windows/freefall-overlay";
+import { spawn } from "node:child_process";
+import { getAsrConfig } from "../asr/asr-config";
+import { createAsrStream, type AsrStreamSession } from "../asr/asr-dispatcher";
+import { toastEvents } from "../toast/toast-events";
+import type { DesktopControlMenu } from "../tray";
+import {
+  FreefallRuntimeHost,
+  isWindowsHost,
+  localRecords,
+  parsePrefs,
+  type Endpoint,
+} from "./freefall-runtime";
+import { FreefallService } from "./freefall-service";
+import { drawingImage, loadReference, type Sketch } from "./pencil-session";
+import { writeFile } from "node:fs/promises";
+
+const stopKey = "Ctrl+Shift+F12";
+function appPath(app: "paint" | "notepad") {
+  const exe = app === "paint" ? "mspaint.exe" : "notepad.exe";
+  const classic = join(process.env.SystemRoot!, "System32", exe);
+  if (existsSync(classic)) return classic;
+  // Newer Paint ships as an MSIX app with an app execution alias.
+  if (app === "paint" && process.env.LOCALAPPDATA && process.env.ProgramFiles) {
+    const alias = join(process.env.LOCALAPPDATA, "Microsoft/WindowsApps/mspaint.exe");
+    const destination = relative(join(process.env.ProgramFiles, "WindowsApps"), readlinkSync(alias));
+    if (/^Microsoft\.Paint_[^\\]+__8wekyb3d8bbwe\\(?:PaintApp\\)?mspaint\.exe$/i.test(destination))
+      return alias;
+  }
+  throw Error("请自行打开程序，再刷新列表");
+}
+const names = { send: "发送", delete: "删除", pay: "付款" };
+const overlayActions = [
+  "replyHover",
+  "replyHeight",
+  "copyReply",
+  "followUp",
+  "transcribe",
+  "targets",
+  "selectTarget",
+  "openApp",
+  "pencil",
+  "openDrawing",
+];
+// Keep unrelated profiles and their credentials out of the run's lifetime.
+function desktopEndpoint({
+  provider,
+  baseUrl,
+  apiKey,
+  model,
+  explicitTransport,
+  multimodal,
+  responsesClient,
+}: Endpoint): Endpoint {
+  return { provider, baseUrl, apiKey, model, explicitTransport, multimodal, responsesClient };
+}
+
+export function registerFreefall(ipc: IpcScope, menu?: (entry?: DesktopControlMenu) => void) {
+  if (!isWindowsHost(process.platform, process.arch, process.versions.electron)) return;
+  const data = app.getPath("userData"),
+    root = join(data, "desktop-control"),
+    file = join(root, "settings.json");
+  let saved: unknown;
+  try {
+    if (existsSync(file)) saved = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    /* safe defaults */
+  }
+  const prefs = parsePrefs(saved, loadGeneralSettings().language);
+  const host = new FreefallRuntimeHost(
+    root,
+    join(
+      app.isPackaged ? process.resourcesPath : join(app.getAppPath(), "resources"),
+      "bin/freefall/cyrene-freefall.exe",
+    ),
+  );
+  let speech: AsrStreamSession | undefined;
+  function cancelSpeech() {
+    speech?.cancel?.();
+    speech = undefined;
+  }
+  const stop = () => {
+    cancelSpeech();
+    followUp = undefined;
+    service.stop();
+  };
+  const overlay = new FreefallOverlay((problem, retry) => {
+    // Losing the approval surface must always stop the old task. Recovery
+    // only opens an empty editor, never replays an instruction or enables audio.
+    stop();
+    if (!problem || disposed) return;
+    if (retry) {
+      try {
+        openCompatibleText(problem);
+        return;
+      } catch {
+        /* Leave a visible diagnostic even if BrowserWindow creation fails. */
+      }
+    }
+    service.set({ windowNotice: problem + "。请完全退出后重新打开昔涟，或重新安装当前版本。" });
+  });
+  let followUp: { text: string; session?: string } | undefined;
+  let origin: { session?: string; prefs: FreefallPrefs } | undefined;
+  let background = false;
+  let disposed = false,
+    shortcut = "",
+    stopRegistered = false,
+    configuring = false;
+  const service = new FreefallService(
+    prefs,
+    host,
+    async (id, prefs) => {
+      const settings = loadModelSettings();
+      if (prefs.source === "profile") {
+        const selected = resolveSelectedModel(settings, prefs);
+        if (selected.error) throw Error(selected.error);
+        return desktopEndpoint(selected.settings);
+      }
+      const session = id ? await getSessionRecord(id) : undefined;
+      return desktopEndpoint(resolveSessionModelSettings(settings, session ?? {}));
+    },
+    (state) => {
+      if (stopRegistered && !running(state.phase) && state.phase !== "paused") {
+        globalShortcut.unregister(stopKey);
+        stopRegistered = false;
+      }
+      overlay.update(state);
+      const reply = state.reply;
+      if (state.approval) background = false;
+      if (background && reply) {
+        background = false;
+        if (!disposed && !overlay.visible && reply.kind !== "stopped") {
+          toastEvents.publishDesktopReply({
+            title: reply.kind === "done" ? "桌面操控已完成" : "桌面操控未完成",
+            summary: reply.text.replace(/\s+/g, " ").slice(0, 88),
+            open: () => {
+              if (disposed || service.state.reply !== reply) return;
+              overlay.show();
+              overlay.update(service.state);
+            },
+          });
+        }
+      }
+    },
+  );
+  const state = service.state;
+  let sketch: Sketch | undefined;
+  let picking = false;
+  let exporting = false;
+  function clearSketch() {
+    sketch = undefined;
+    if (state.target?.id === "pencil") service.set({ target: undefined });
+  }
+  function begin(task: string, session?: string, signal?: AbortSignal, follow = false) {
+    if (disposed) throw Error("程序正在退出");
+    if (!task.trim() || task.length > 2000 || task.includes("\0")) throw Error("请输入 1 到 2000 字的指令");
+    if (configuring || picking || signal?.aborted) throw Error("当前无法启动桌面操控");
+    const painting = state.target?.id === "pencil";
+    if (painting && (!follow || !sketch)) throw Error("独立画图只能从悬浮窗发起，请重新选择");
+    if (!state.target) throw Error("请先选择要操作的程序");
+    if (running(state.phase)) throw Error("已有桌面操作正在进行");
+    if (!stopRegistered) {
+      stopRegistered = globalShortcut.register(stopKey, stop);
+      if (!stopRegistered) throw Error("终止快捷键 Ctrl+Shift+F12 被占用，请先释放");
+    }
+    background = false;
+    origin = { session: session ?? getActiveChatSessionId() ?? undefined, prefs: state.prefs };
+    const previous = follow && followUp?.session === origin.session ? followUp?.text : undefined;
+    followUp = undefined;
+    overlay.show();
+    const drawing = painting ? sketch : undefined;
+    sketch = undefined;
+    return service.start(task, signal, origin.session, previous, drawing);
+  }
+  function tools() {
+    if (!state.prefs.tools) {
+      toolRegistry.unregister("desktop_control");
+      return;
+    }
+    toolRegistry.register({
+      id: "desktop_control",
+      name: "桌面操控",
+      category: "system",
+      description:
+        "在当前 Windows 桌面完成一次明确的文字指令。仅可操作用户选定的程序，会读取该程序的窗口和控件，需要本人在本机批准。",
+      risk: "input-control",
+      requiresApproval: true,
+      needsContext: true,
+      enabled: true,
+      modes: ["work", "code"],
+      restrictToModes: true,
+      effectKind: "external_side_effect",
+      isConcurrencySafe: () => false,
+      sensitiveArgs: true,
+      sensitiveOutput: true,
+      inputSchema: {
+        type: "object",
+        properties: { task: { type: "string", description: "要执行的单次桌面任务" } },
+        required: ["task"],
+      },
+      execute: async (args, ctx) => {
+        if (
+          !state.prefs.tools ||
+          !ctx?.conversationId ||
+          !["work", "code"].includes(ctx.mode ?? "") ||
+          ctx.readOnly ||
+          ctx.writeRoot ||
+          ctx.channelContext ||
+          ctx.privateChannelChat ||
+          ctx.securityContext ||
+          ctx.allowUserInteraction === false ||
+          ctx.permissionMode === "allow_all" ||
+          ctx.signal?.aborted ||
+          typeof args.task !== "string"
+        )
+          throw Error("仅支持本机前台的工作或代码任务");
+        const session = await getSessionRecord(ctx.conversationId);
+        if (!session || session.mode !== ctx.mode || !state.prefs.tools) throw Error("桌面任务已失效");
+        const outcome = await begin(args.task, ctx.conversationId, ctx.signal);
+        if (state.phase !== "stopped" || !service.succeeded) throw Error(outcome);
+        return outcome;
+      },
+    });
+  }
+  function text() {
+    cancelSpeech();
+    followUp = undefined;
+    background = false;
+    overlay.show();
+    service.stop("text", "");
+    overlay.edit();
+  }
+  function openCompatibleText(problem?: string) {
+    overlay.useCompatibleWindow();
+    text();
+    service.set({
+      windowNotice: (problem ? problem + "，" : "") + "本次运行使用不透明小窗，已切回文字输入。",
+    });
+  }
+  function wake() {
+    if (disposed) return;
+    if (running(state.phase) || state.phase === "paused") {
+      stop();
+      return;
+    }
+    if (overlay.visible) {
+      if (state.phase === "choosing") service.stop();
+      clearSketch();
+      overlay.hide();
+      return;
+    }
+    activate();
+  }
+  function activate() {
+    if (state.prefs.activation === "voice") voice();
+    else text();
+  }
+  function voice() {
+    stop();
+    overlay.show();
+    if (!getAsrConfig()) {
+      service.set({ phase: "error", message: "请先在设置中配置语音识别，或改用文字" });
+      return;
+    }
+    service.set({ phase: "listening", message: "正在听", reply: undefined });
+  }
+  function showControl() {
+    if (disposed) return;
+    if (running(state.phase) || (state.phase === "choosing" && overlay.visible)) {
+      background = false;
+      overlay.show();
+      overlay.update(state);
+    } else activate();
+  }
+  const refreshMenu = () => menu?.({ shortcut, open: showControl });
+  function bind(next: string) {
+    if (next === shortcut) return;
+    if (
+      next === stopKey ||
+      !globalShortcut.register(next, () => {
+        try {
+          wake();
+        } catch {
+          service.set({ phase: "error", message: "快捷键不可用" });
+        }
+      })
+    )
+      throw Error("快捷键被占用，请换一个组合");
+    if (shortcut) globalShortcut.unregister(shortcut);
+    shortcut = next;
+    service.set({ shortcutError: undefined });
+  }
+  try {
+    bind(prefs.shortcut);
+  } catch {
+    service.set({ shortcutError: "唤起快捷键被占用，请更换" });
+  }
+  refreshMenu();
+  tools();
+  powerMonitor.on("lock-screen", stop);
+  powerMonitor.on("suspend", stop);
+  app.on("before-quit", stop);
+  const confirm = async (message: string, detail: string) => {
+    const w = reactChatWindow;
+    if (!w || w.isDestroyed() || disposed) return false;
+    const result = await dialog.showMessageBox(w, {
+      type: "warning",
+      buttons: ["取消", "确认"],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      message,
+      detail,
+    });
+    return !disposed && result.response === 1;
+  };
+  async function configure(key: keyof FreefallPrefs, value: unknown) {
+    if (configuring || running(state.phase) || state.phase === "paused") throw Error("请先停止操控");
+    if (typeof key !== "string" || !Object.hasOwn(state.prefs, key)) throw Error("未知选项");
+    const next = parsePrefs({
+      engine: "freefall",
+      ...state.prefs,
+      [key]: value,
+      ...(key === "profileId" ? { modelId: undefined } : {}),
+    });
+    if (next[key] !== value) throw Error("请选择有效的设置或快捷键");
+    if (key === "profileId" || key === "modelId") {
+      if (!isSelectionId(value) || next.source !== "profile") throw Error("请先选择指定模型");
+      const match = findSelectedModel(loadModelSettings().modelProfiles ?? [], next);
+      if (match.error) throw Error(match.error);
+      next.modelId = match.model;
+    }
+    configuring = true;
+    try {
+      if ((approvals as readonly string[]).includes(key) && value === false && state.prefs[key] === true) {
+        const title = names[key as keyof typeof names];
+        if (
+          !(await confirm(
+            "关闭" + title + "前询问？",
+            "之后的桌面任务将不再单独询问是否" + title + "。目标不明或触发安全规则时仍需确认。",
+          ))
+        )
+          return;
+      }
+      if (disposed || running(state.phase)) throw Error("设置已失效，请重试");
+      const old = shortcut;
+      if (key === "shortcut") bind(next.shortcut);
+      try {
+        mkdirSync(root, { recursive: true });
+        writeFileSync(file + ".tmp", JSON.stringify({ ...next, engine: "freefall" }), "utf8");
+        renameSync(file + ".tmp", file);
+      } catch {
+        if (old && old !== shortcut) bind(old);
+        throw Error("无法保存桌面操控设置");
+      }
+      service.set({ prefs: next });
+      followUp = undefined;
+      if (key === "shortcut") refreshMenu();
+      if (key === "tools") tools();
+    } finally {
+      configuring = false;
+    }
+  }
+  ipc.handle(IPC.FREEFALL_APPROVE, (event, input: FreefallAction) => {
+    if (overlay.identify(event) !== "overlay" || input?.op !== "approve" || typeof input.allow !== "boolean")
+      throw Error("无效确认");
+    service.approve(input.id, input.allow);
+    return { state };
+  });
+  ipc.handle(IPC.FREEFALL_CONTROL, async (event, input: FreefallAction): Promise<FreefallReply> => {
+    const from = overlay.identify(event);
+    if (!input || typeof input !== "object" || disposed) throw Error("无效请求");
+    if (
+      from === "overlay" &&
+      !(
+        [
+          "status",
+          "overlayReady",
+          "text",
+          "voice",
+          "stop",
+          "pause",
+          "hide",
+          "edit",
+          "task",
+          "chooseTarget",
+        ].includes(input.op) || overlayActions.includes(input.op)
+      )
+    )
+      throw Error("请在设置中操作");
+    if (from !== "overlay" && overlayActions.includes(input.op)) throw Error("请在桌面气泡中操作");
+    try {
+      switch (input.op) {
+        case "overlayReady":
+          if (from !== "overlay") throw Error("仅限悬浮窗确认");
+          overlay.ready();
+          break;
+        case "compatText":
+          if (running(state.phase) || state.phase === "paused") throw Error("请先停止操控");
+          openCompatibleText();
+          break;
+        case "status":
+          return { state: from === "overlay" ? overlay.snapshot(state) : state };
+        case "replyHover":
+          if (typeof input.inside === "boolean") overlay.hover(input.inside);
+          break;
+        case "replyHeight":
+          overlay.measure(input.height);
+          break;
+        case "copyReply": {
+          const value = state.reply?.text;
+          if (!value || !overlay.visible) throw Error("回复已经收起");
+          const part = input.selection;
+          clipboard.writeText(typeof part === "string" && part && value.includes(part) ? part : value);
+          break;
+        }
+        case "openDrawing": {
+          const data = service.currentDrawing();
+          if (!data || exporting || !overlay.visible) throw Error("画稿已失效");
+          exporting = true;
+          overlay.hover(true);
+          try {
+            const paint = appPath("paint");
+            const saved = await dialog.showSaveDialog({
+              title: "另存完成时的画稿并用系统画图打开",
+              defaultPath: join(app.getPath("pictures"), "素描-" + Date.now() + ".png"),
+              filters: [{ name: "PNG 图片", extensions: ["png"] }],
+            });
+            if (saved.canceled || !saved.filePath) break;
+            const path = saved.filePath;
+            if (disposed || data !== service.currentDrawing() || !/^[A-Za-z]:\\.*\.png$/i.test(path))
+              throw Error("请选择本机上的新 PNG 文件");
+            await writeFile(path, drawingImage(data).toPNG(), { flag: "wx" }).catch(() => {
+              throw Error("需要可写的新文件名");
+            });
+            await new Promise<void>((ok, fail) => {
+              const p = spawn(paint, [path], { windowsHide: false, shell: false, stdio: "ignore" });
+              p.once("spawn", () => {
+                p.unref();
+                ok();
+              });
+              p.once("error", () => fail(Error("已保存，请自行打开")));
+            });
+          } finally {
+            exporting = false;
+            if (!disposed) overlay.hover(false);
+          }
+          break;
+        }
+        case "followUp": {
+          const reply = state.reply;
+          if (!reply || !overlay.visible) throw Error("回复已经收起");
+          text();
+          if (reply.kind === "done" && origin?.prefs === state.prefs)
+            followUp = { text: reply.text, session: origin.session };
+          break;
+        }
+        case "detect":
+          await service.detect();
+          break;
+        case "show":
+          // A button can be clicked twice, including while the renderer is still loading.
+          // Only the global shortcut toggles visibility.
+          showControl();
+          break;
+        case "stop":
+          stop();
+          break;
+        case "pause":
+          cancelSpeech();
+          service.stop("paused", "已暂停");
+          break;
+        case "chooseTarget":
+          if (running(state.phase)) throw Error("请先停止操控");
+          followUp = undefined;
+          overlay.show();
+          service.set({ phase: "choosing", reply: undefined, message: "" });
+          break;
+        case "targets":
+          if (state.phase !== "choosing" || !overlay.visible) throw Error("请打开程序列表");
+          return { state, targets: await host.targets() };
+        case "pencil": {
+          if (
+            state.phase !== "choosing" ||
+            !overlay.visible ||
+            picking ||
+            typeof input.reference !== "boolean" ||
+            (input.color !== undefined && typeof input.color !== "boolean") ||
+            (input.color && !input.reference)
+          )
+            throw Error("请在程序列表中选择画图方式");
+          picking = true;
+          try {
+            const color = input.color
+              ? { paint: appPath("paint"), folder: app.getPath("pictures") }
+              : undefined;
+            if (color) await host.prepareColor();
+            else await host.preparePencil();
+            let reference: Electron.NativeImage | undefined;
+            if (input.reference) {
+              const result = await dialog.showOpenDialog({
+                title: color
+                  ? "彩铅参考图 · 发送给视觉模型，画稿存到图片文件夹，请保持画图在前台"
+                  : "选择参考图 · 发送时会交给视觉模型",
+                properties: ["openFile"],
+                filters: [{ name: "图片", extensions: ["png", "jpeg", "jpg"] }],
+              });
+              if (result.canceled || !result.filePaths[0]) break;
+              reference = await loadReference(result.filePaths[0]);
+            }
+            if (disposed || state.phase !== "choosing" || !overlay.visible) throw Error("绘图选择已失效");
+            sketch = { reference, color };
+            service.set({
+              target: {
+                id: "pencil",
+                name: color ? "彩铅" : reference ? "参考图" : "独立画图",
+                title: color
+                  ? "保持画图在前台，画稿存入图片文件夹"
+                  : reference
+                    ? "按参考图画素描"
+                    : "新建空白画纸",
+              },
+            });
+            text();
+          } finally {
+            picking = false;
+          }
+          break;
+        }
+        case "openApp": {
+          if (state.phase !== "choosing" || !overlay.visible || !["paint", "notepad"].includes(input.app))
+            throw Error("请先选择程序");
+          const path = appPath(input.app);
+          await new Promise<void>((ok, fail) => {
+            const child = spawn(path, [], { windowsHide: false, shell: false, stdio: "ignore" });
+            child.once("error", () => fail(Error("请先自行打开程序，再刷新列表")));
+            child.once("spawn", () => {
+              child.unref();
+              ok();
+            });
+          });
+          break;
+        }
+        case "selectTarget": {
+          if (state.phase !== "choosing" || !overlay.visible) throw Error("请重新选择程序");
+          const target = input.id ? (await host.targets()).find((t) => t.id === input.id) : undefined;
+          if (disposed || state.phase !== "choosing" || !overlay.visible || (input.id && !target))
+            throw Error("程序已关闭，请刷新列表");
+          sketch = undefined;
+          service.set({ target });
+          text();
+          break;
+        }
+        case "hide":
+          cancelSpeech();
+          if (!running(state.phase)) clearSketch();
+          followUp = undefined;
+          if (from === "overlay" && (state.phase === "starting" || state.phase === "acting")) {
+            background = true;
+          } else if (!state.reply) await service.stop();
+          overlay.hide();
+          break;
+        case "text":
+          text();
+          break;
+        case "edit":
+          if (from === "overlay" && state.phase === "text" && !state.approval) overlay.edit();
+          break;
+        case "voice":
+          voice();
+          break;
+        case "transcribe": {
+          const cfg = getAsrConfig();
+          if (
+            !cfg ||
+            !overlay.visible ||
+            state.phase !== "listening" ||
+            speech ||
+            !(input.pcm instanceof Uint8Array) ||
+            !input.pcm.length ||
+            input.pcm.length > 960000 ||
+            input.pcm.length % 2
+          )
+            throw Error("录音无效，请重试");
+          let transcript = "";
+          const stream = (speech = createAsrStream(
+            cfg,
+            () => {},
+            (t) => {
+              transcript = t;
+            },
+          ));
+          try {
+            await stream.start();
+            if (speech !== stream) throw Error();
+            stream.sendAudio(Buffer.from(input.pcm));
+            const result = (await stream.stop()) || transcript;
+            if (speech !== stream || disposed || state.phase !== "listening") throw Error();
+            speech = undefined;
+            text();
+            return {
+              state,
+              result: result.trim().slice(0, 2000),
+              error: result.trim() ? undefined : "没有听清，请再试一次",
+            };
+          } catch {
+            if (speech === stream) text();
+            throw Error("语音识别未完成，请检查语音设置");
+          }
+        }
+        case "configure":
+          await configure(input.key, input.value);
+          break;
+        case "records":
+          return { state, records: await localRecords(host.runs) };
+        case "clear":
+          if (await confirm("清理最近 14 天操控记录？", "将删除 Freefall 的本地步骤记录，无法恢复。")) {
+            if (running(state.phase) || state.phase === "paused") throw Error("请先停止操控");
+            await localRecords(host.runs, true);
+          }
+          return { state, records: await localRecords(host.runs) };
+        case "task": {
+          if (
+            state.phase === "choosing" ||
+            (from === "overlay" && (!overlay.visible || state.phase !== "text"))
+          )
+            throw Error("请先返回输入框核对目标程序");
+          if (
+            typeof input.task !== "string" ||
+            !input.task.trim() ||
+            input.task.length > 2000 ||
+            input.task.includes("\0")
+          )
+            throw Error("请输入 1 到 2000 字的指令");
+          const id = input.session;
+          if (
+            id !== undefined &&
+            (from !== "main" ||
+              typeof id !== "string" ||
+              !id ||
+              id.length > 160 ||
+              !(await getSessionRecord(id)))
+          )
+            throw Error("无法核对会话");
+          const session = id ?? getActiveChatSessionId() ?? undefined;
+          const result = await begin(input.task, session, undefined, from === "overlay");
+          if (session && !disposed && (await getSessionRecord(session))) {
+            const journal = new ConversationJournalService(getConversationTranscriptStore(data));
+            const messageId = randomUUID(),
+              summary =
+                "桌面操控 · " +
+                (state.reply?.kind === "done" ? "已完成" : "已停止") +
+                (state.reply?.steps ? " · 已执行 " + state.reply.steps + " 步" : "") +
+                " · " +
+                result.slice(0, 180);
+            await journal.appendBridgeNotification(session, {
+              runId: "desktop-" + randomUUID(),
+              assistantTurnId: messageId,
+              text: summary,
+            });
+            return { state, result: summary, messageId };
+          }
+          return { state, result };
+        }
+        default:
+          throw Error("不支持该操作");
+      }
+      return { state };
+    } catch (e) {
+      return {
+        state,
+        error:
+          e instanceof Error && /[\u4e00-\u9fa5]/.test(e.message)
+            ? e.message
+            : "未能完成操作，请检查连接和本机权限",
+      };
+    }
+  });
+  return async () => {
+    disposed = true;
+    cancelSpeech();
+    menu?.();
+    powerMonitor.off("lock-screen", stop);
+    powerMonitor.off("suspend", stop);
+    app.off("before-quit", stop);
+    if (shortcut) globalShortcut.unregister(shortcut);
+    if (stopRegistered) globalShortcut.unregister(stopKey);
+    toolRegistry.unregister("desktop_control");
+    overlay.dispose();
+    await service.dispose();
+  };
+}

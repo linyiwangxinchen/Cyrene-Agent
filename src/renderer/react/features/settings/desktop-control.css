@@ -115,16 +115,9 @@
   cursor: default;
   color: var(--rb-text-secondary);
 }
-.cy-desktop-settings .kd-meta .kd-wave {
-  gap: 3px;
-  margin-left: auto;
-  color: var(--rb-accent);
-  opacity: 0.36;
-}
-.kd-wave i {
-  background: currentColor;
-  width: 3px;
-  border-radius: 4px;
+.cy-desktop-settings .kd-meta > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .cy-desktop-settings :is(button, summary):focus-visible {
   outline: 2px solid var(--rb-border-focus);
@@ -240,8 +233,5 @@ html[data-ui-theme="charcoal-pink"] .cy-desktop-settings {
 @media (max-width: 920px) {
   .cy-desktop-settings .kd-card {
     padding: 14px;
-  }
-  .cy-desktop-settings .kd-meta .kd-wave {
-    display: none;
   }
 }

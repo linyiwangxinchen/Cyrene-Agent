@@ -323,6 +323,21 @@ it("shows the real grid and stops audio on closing the notebook",async()=>{
   expect(close).toHaveBeenCalledTimes(1);
 });
 
+it("首次使用时就能看到花圃和小刊，不读取正文或自动打开开关",async()=>{
+  view.policy={...DEFAULT_LIFE_POLICY};
+  view.workCount=0;
+  await show();
+  expect([...panel.querySelectorAll(".cy-life-cover h4")].map(n=>n.textContent)).toEqual(["潮汐花圃","三日小刊"]);
+  expect(panel.textContent).toContain("独处未开启");
+  expect(panel.querySelector(".cy-life__pond,.cy-life__press")).toBeNull();
+  expect(get.mock.calls).toEqual([[false]]);
+  expect(change).not.toHaveBeenCalled();
+  view.policy={...DEFAULT_LIFE_POLICY,enabled:true,automatic:true};
+  await show(2);
+  expect(panel.textContent).toContain("还没有停留");
+  expect(panel.textContent).toContain("还没有开刊");
+  expect(panel.textContent).not.toContain(work.title);
+});
 it("keeps the pond private while closed and shows the exact earlier state on request",async()=>{
   const first={id:"g1",at:work.createdAt,aim:"只留给她自己的一圈",intention:"起头的一朵",pond:Array(9).fill(null)};
   const second={...first,id:"g2",at:work.createdAt+10,intention:"后来的一朵",pond:[{color:"杏",age:0},...Array(8).fill(null)]};
@@ -330,7 +345,8 @@ it("keeps the pond private while closed and shows the exact earlier state on req
     garden:{visits:[first,second],outlooks:[],dispositions:[{at:work.createdAt+20,line:"新的理解",from:[]}]}}:{...view,hasGarden:true});
   await show();
   expect(panel.textContent).not.toContain(first.aim);
-  await click("查看手记与材料");
+  await click("查看花圃");
+  expect(panel.querySelector<HTMLDetailsElement>(".cy-life__garden")?.open).toBe(true);
   expect(panel.textContent).toContain(second.intention);
   expect(panel.textContent).toContain("新的理解");
   expect(panel.querySelector(".cy-life__pond")?.getAttribute("aria-label")).toContain("1杏余6");
@@ -359,7 +375,8 @@ it("opens the private press separately, distinguishes a sunk draft from the prin
     {...view,workCount:0,hasPress:true});
   await show();
   expect(panel.textContent).not.toContain("月亮又爬回");
-  await click("查看手记与材料");
+  await click("翻开小刊");
+  expect(panel.querySelector<HTMLDetailsElement>(".cy-life__press")?.open).toBe(true);
   expect(panel.textContent).toContain("收入成刊");
   expect(panel.textContent).toContain("只留原稿");
   expect(panel.textContent).toContain("接着写 1 次");

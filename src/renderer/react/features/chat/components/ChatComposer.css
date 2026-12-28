@@ -737,8 +737,14 @@
   background: linear-gradient(transparent, var(--rb-violet-mist));
 }
 .cy-composer__footer .cy-composer__prefix-actions { grid-area: tools; min-width: 0; }
+.cy-composer__scope { grid-area: scope; }
+.cy-composer__scope:empty { display: none; }
+.cy-composer__models { grid-area: options; }
+.cy-composer__footer:has(.cy-composer__scope:not(:empty)) {
+  grid-template-columns: auto minmax(0, 2fr) minmax(0, 3fr) auto;
+  grid-template-areas: "tools scope options submit";
+}
 .cy-composer__options {
-  grid-area: options;
   display: flex;
   align-items: center;
   min-width: 0;
@@ -813,8 +819,18 @@
   height: 13px;
 }
 
-/* Keep all selectors on one line beside the conversation tools when possible.
-   Compact docks give the entire selector group its own row. */
+/* The welcome composer is at most 770px wide. Keep workspace permissions
+   next to the tools and give the model selectors their own line. */
+@container composer (max-width: 1080px) {
+  .cy-composer__footer:has(.cy-composer__scope:not(:empty)) {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "tools scope scope" "options options submit";
+    row-gap: 6px;
+  }
+  .cy-composer__scope > button:not(:first-child) { flex-shrink: 0; }
+  .cy-composer__footer:has(.cy-composer__running-actions) .cy-composer__scope { flex-wrap: wrap; }
+  .cy-composer__models:has(.cy-model-selector--model) > .cy-reasoning-control { flex-shrink: 0; }
+}
 @container composer (max-width: 730px) {
   .cy-composer__footer {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -822,7 +838,16 @@
     padding: 6px 10px 10px;
     gap: 6px;
   }
-  .cy-composer__options > button { justify-content: center; flex: 1 1 auto; }
+  .cy-composer__models > button { justify-content: center; flex: 1 1 auto; }
+}
+@container composer (max-width: 620px) {
+  .cy-composer__footer:has(.cy-composer__scope:not(:empty)) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "tools submit" "scope scope" "options options";
+  }
+  .cy-composer__scope > button { justify-content:center; flex:1 1 auto; }
+  .cy-composer__models:has(.cy-model-selector--model) > .cy-reasoning-control,
+  .cy-composer__scope > button:not(:first-child) { flex-shrink:1; }
 }
 .cy-reasoning-short { display: none; }
 @container composer (max-width: 550px) {
@@ -833,7 +858,6 @@
   .cy-composer__option-label { display: none; }
   .cy-composer__options:has(> button:nth-of-type(4)) { flex-wrap: wrap; }
   .cy-composer__options:has(> button:nth-of-type(4)) > button { flex: 1 1 45%; }
-  .cy-composer__options:has(> button:nth-of-type(5)) > button { flex: 1 1 30%; }
   .cy-composer__submit { gap: 4px; }
   .cy-composer__footer .cy-composer__icon-button { width: 35px; height: 38px; }
   .cy-composer__footer:has(.cy-composer__running-actions) .cy-composer__prefix-actions button > span { display: none; }
@@ -855,7 +879,7 @@
 .cy-model-selector__menu button:hover { background: var(--rb-surface-hover); }
 .cy-model-selector__menu small { color: var(--rb-text-secondary); }
 /* 模型子下拉：档案下拉旁的会话级当前模型；单模型档案不渲染（外观零变化） */
-.cy-model-selector--model code { font-size: 12px; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cy-model-selector--model code { font-size: 12px; max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cy-model-selector__models { min-width: 180px; }
 .cy-model-selector__models button code { font-size: 12.5px; }
 .cy-model-selector__models button[data-current] { background: var(--rb-surface-active); font-weight: 600; }

@@ -213,7 +213,7 @@ interface BrowserPanelApi {
 
 declare global {
   interface Window {
-    kalino?: import("../shared/kalino").KalinoApi;
+    freefall?: import("../shared/freefall").FreefallApi;
     ownerBackup?:import("../shared/owner-backup").OwnerBackupApi;
     memoryGovernance: import("../shared/memory-governance").MemoryGovernanceApi;
     companion: import("../shared/companion").CompanionApi;

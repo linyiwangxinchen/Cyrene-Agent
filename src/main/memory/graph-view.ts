@@ -58,6 +58,10 @@ export async function loadMemoryGraph() {
         kind: "记忆",
         category:m.basis?.stability==="one_off"?"事件":m.basis?.stability==="stable" && /喜欢|偏好/.test(m.content)?"偏好":/项目/.test(m.content)?"项目":undefined,
         label: m.slug || m.content.slice(0, 30),
+        certainty: m.basis?.certainty,
+        // The index can retain terms from earlier evidence. Only show words
+        // still present in the visible text, never a removed quote or trigger.
+        keywords: m.keywords?.filter(word => word && m.content.includes(word)).slice(0, 4),
         detail:
           ({
             active: "当前",

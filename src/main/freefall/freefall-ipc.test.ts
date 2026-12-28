@@ -1,0 +1,646 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { EventEmitter } from "node:events";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { PassThrough } from "node:stream";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { IPC } from "../../shared/ipc-channels";
+import type { FreefallAction, FreefallReply } from "../../shared/freefall";
+import { registerFreefall } from "./freefall-ipc";
+import { FreefallRuntimeHost } from "./freefall-runtime";
+import { toastEvents } from "../toast/toast-events";
+import type { DesktopControlMenu } from "../tray";
+
+const env = vi.hoisted(() => ({
+  root: "",
+  windows: true,
+  chat: true,
+  active: vi.fn(),
+  session: vi.fn(),
+  append: vi.fn(),
+  copy: vi.fn(),
+  menu: vi.fn<(entry?: DesktopControlMenu) => void>(),
+  settings: vi.fn(),
+  spawn: vi.fn(),
+  next: vi.fn(),
+  confirm: vi.fn(async () => ({ response: 0 })),
+  register: vi.fn(),
+  unregister: vi.fn(),
+  bind: vi.fn((_key: string, _callback: () => void) => true),
+  unbind: vi.fn(),
+}));
+vi.mock("./freefall-model", () => ({ nextStep: env.next }));
+vi.mock("electron", () => ({
+  get BrowserWindow() {
+    return TestWindow;
+  },
+  screen: {
+    getCursorScreenPoint: () => ({ x: 0, y: 0 }),
+    getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 800 } }),
+    getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 800 } }),
+  },
+  app: { getPath: () => env.root, getAppPath: () => env.root, on: vi.fn(), off: vi.fn() },
+  net: {},
+  clipboard: { writeText: env.copy },
+  dialog: { showMessageBox: env.confirm },
+  globalShortcut: { register: env.bind, unregister: env.unbind },
+  powerMonitor: { on: vi.fn(), off: vi.fn() },
+}));
+vi.mock("../chats/chat-ui-ipc", () => ({ getActiveChatSessionId: env.active }));
+vi.mock("../chats/chats-store", () => ({ getSessionRecord: env.session }));
+vi.mock("../orchestrator/conversation-journal-service", () => ({
+  ConversationJournalService: class {
+    appendBridgeNotification = env.append;
+  },
+}));
+vi.mock("../orchestrator/conversation-transcript-store", () => ({ getConversationTranscriptStore: vi.fn() }));
+vi.mock("../orchestrator/tools/registry/tool-registry", () => ({
+  toolRegistry: { register: env.register, unregister: env.unregister },
+}));
+vi.mock("../settings/settings-facade", () => ({ loadGeneralSettings: () => ({ language: "zh" }) }));
+vi.mock("../settings/model-settings", async (original) => ({
+  ...(await original<typeof import("../settings/model-settings")>()),
+  loadModelSettings: env.settings,
+}));
+vi.mock("node:child_process", async (original) => ({
+  ...(await original<typeof import("node:child_process")>()),
+  spawn: env.spawn,
+}));
+vi.mock("../env", () => ({ isDev: true }));
+vi.mock("../windows/window-state", () => ({
+  get reactChatWindow() {
+    return env.chat ? main : null;
+  },
+}));
+vi.mock("./freefall-runtime", async (original) => ({
+  ...(await original<typeof import("./freefall-runtime")>()),
+  isWindowsHost: () => env.windows,
+}));
+function contents(page: string) {
+  return Object.assign(new EventEmitter(), {
+    mainFrame: {},
+    isDestroyed: () => false,
+    getURL: () => "http://localhost:5173/" + page + "/",
+    setWindowOpenHandler: vi.fn(),
+    send: vi.fn(),
+  });
+}
+const main = { isDestroyed: () => false, webContents: contents("react") };
+let overlay: TestWindow;
+class TestWindow extends EventEmitter {
+  webContents = contents("freefall-overlay");
+  visible = false;
+  focused = false;
+  focus = vi.fn(() => {
+    this.focused = true;
+  });
+  blur = vi.fn(() => {
+    this.focused = false;
+    this.emit("blur");
+  });
+  setFocusable = vi.fn();
+  constructor() {
+    super();
+    overlay = this;
+  }
+  isVisible() {
+    return this.visible;
+  }
+  isFocused() {
+    return this.focused;
+  }
+  isDestroyed() {
+    return false;
+  }
+  showInactive() {
+    this.visible = true;
+  }
+  hide() {
+    this.visible = false;
+    this.focused = false;
+  }
+  destroy() {
+    this.emit("closed");
+  }
+  setAlwaysOnTop = vi.fn();
+  setContentProtection = vi.fn();
+  bounds = { x: 200, y: 50, width: 520, height: 82 };
+  getBounds() {
+    return { ...this.bounds };
+  }
+  setBounds(bounds: typeof this.bounds) {
+    this.bounds = bounds;
+  }
+  setPosition(x: number, y: number) {
+    Object.assign(this.bounds, { x, y });
+  }
+  setResizable = vi.fn();
+  setMinimumSize = vi.fn();
+  async loadURL() {}
+}
+const event = (sender = main.webContents) => ({ sender, senderFrame: sender.mainFrame });
+type Handler = (from: ReturnType<typeof event>, input: FreefallAction) => Promise<FreefallReply>;
+const handlers = new Map<string, Handler>();
+const scope = { handle: (channel: string, fn: Handler) => handlers.set(channel, fn) };
+let dispose: ReturnType<typeof registerFreefall>;
+function setup() {
+  dispose = registerFreefall(scope as never, env.menu);
+}
+const call = (input: FreefallAction, sender = main.webContents) =>
+  handlers.get(IPC.FREEFALL_CONTROL)!(event(sender), input);
+const fromOverlay = (input: FreefallAction) => call(input, overlay.webContents);
+const wake = () => env.bind.mock.calls.find(([key]) => key === "Ctrl+Shift+K")![1]();
+const select = (key: "source" | "profileId" | "modelId", value: string) =>
+  call({ op: "configure", key, value });
+const profile = {
+  id: "desktop",
+  provider: "custom",
+  apiKey: "private-test-key",
+  baseUrl: "https://desktop.example/v1",
+  model: "first",
+  models: ["first", "chosen"],
+  explicitTransport: "openai",
+  multimodal: true,
+};
+const target = { name: "Notes.exe", title: "Test", id: "123-456" };
+async function pickTarget() {
+  vi.spyOn(FreefallRuntimeHost.prototype, "targets").mockResolvedValue([target]);
+  await call({ op: "chooseTarget" });
+  await fromOverlay({ op: "selectTarget", id: target.id });
+  await fromOverlay({ op: "hide" });
+}
+async function setupProfiles() {
+  setup();
+  vi.spyOn(FreefallRuntimeHost.prototype, "detect").mockResolvedValue({
+    installed: true,
+    compatible: true,
+  });
+  vi.spyOn(FreefallRuntimeHost.prototype, "prepare").mockResolvedValue("mock-freefall.exe");
+  env.settings.mockReturnValue({
+    modelProfiles: [profile, { ...profile, id: "other", model: "second", models: ["last", "second"] }],
+  });
+  await select("source", "profile");
+  await select("profileId", "desktop");
+  await pickTarget();
+}
+function mockDesktopTask() {
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    kill: vi.fn(),
+  });
+  env.spawn.mockReturnValueOnce(child);
+  const lines: unknown[] = [];
+  let frame = 0;
+  let decide: (value: object) => void;
+  const first = new Promise<object>((r) => {
+    decide = r;
+  });
+  env.next
+    .mockReset()
+    .mockImplementationOnce((_e, _f, _c, signal: AbortSignal) =>
+      Promise.race([
+        first,
+        new Promise((_, reject) => signal.addEventListener("abort", () => reject(Error("中止")))),
+      ]),
+    );
+  child.stdin.on("data", (chunk) => {
+    const data = JSON.parse(String(chunk));
+    lines.push(data);
+    const reply = data.target
+      ? { ready: true }
+      : data.op === "observe"
+        ? { frame: ++frame, size: [100, 100], elements: [], jpeg: "image" + frame }
+        : data.op === "plan"
+          ? { points: [], hint: "删除", verb: "el_press", confirm: true }
+          : { ok: true };
+    queueMicrotask(() => child.stdout.write(JSON.stringify(reply) + "\n"));
+  });
+  const result = fromOverlay({ op: "task", task: "查看日历" });
+  const ready = async () => {
+    await vi.waitFor(() => expect(env.next).toHaveBeenCalled());
+    const [endpoint, , context] = env.next.mock.calls[0];
+    const complete = (label = "周一\n上午开会") => {
+      const done = { done: label.trim() };
+      env.next.mockResolvedValue(done);
+      decide(done);
+      return result;
+    };
+    return { lines, endpoint, context, complete, decide };
+  };
+  return { ready, child, result };
+}
+beforeEach(async () => {
+  env.windows = true;
+  env.chat = true;
+  env.active.mockReset();
+  env.session.mockReset();
+  env.root = await mkdtemp(join(tmpdir(), "cyrene-control-"));
+  vi.clearAllMocks();
+});
+afterEach(async () => {
+  vi.useRealTimers();
+  await dispose?.();
+  vi.restoreAllMocks();
+  handlers.clear();
+  await rm(env.root, { recursive: true, force: true });
+});
+it("切档时原子改为档案默认模型，运行时锁定，密钥只交给主进程视觉请求", async () => {
+  await setupProfiles();
+  expect((await select("modelId", "chosen")).state.prefs.modelId).toBe("chosen");
+  expect((await select("profileId", "other")).state.prefs).toMatchObject({
+    profileId: "other",
+    modelId: "second",
+  });
+  expect((await select("modelId", "chosen")).error).toMatch(/不在档案/);
+  expect((await select("profileId", "desktop")).state.prefs.modelId).toBe("first");
+  await select("modelId", "chosen");
+  wake();
+  const { lines, endpoint, complete } = await mockDesktopTask().ready();
+  expect(endpoint).toMatchObject({ apiKey: profile.apiKey, model: "chosen" });
+  expect((await select("profileId", "other")).error).toMatch(/先停止/);
+  const reply = await complete("已打开日历");
+  expect(reply.result).toContain("已打开日历");
+  expect(JSON.stringify(lines)).not.toMatch(/private-test-key|desktop\.example/);
+  const saved = await readFile(join(env.root, "desktop-control", "settings.json"), "utf8");
+  expect(JSON.parse(saved)).toMatchObject({ source: "profile", profileId: "desktop", modelId: "chosen" });
+  expect(saved + JSON.stringify(reply)).not.toMatch(/private-test-key|desktop\.example/);
+});
+it("每次启动重查档案，删除、模型下架及不兼容接口均不启动进程", async () => {
+  await setupProfiles();
+  await select("modelId", "chosen");
+  const run = async (modelProfiles: unknown[]) => {
+    env.settings.mockReturnValue({ ...profile, modelProfiles });
+    return (await call({ op: "task", task: "打开日历" })).result;
+  };
+  expect(await run([])).toContain("档案已不存在");
+  expect(await run([{ ...profile, models: ["first"] }])).toContain("不在档案");
+  expect(await run([{ ...profile, model: "", models: [] }])).toContain("没有可用模型");
+  expect(await run([{ ...profile, explicitTransport: "anthropic" }])).toContain("Anthropic");
+  expect(await run([{ ...profile, modelOptions: { chosen: { multimodal: false } } }])).toContain("图片输入");
+  expect(env.spawn).not.toHaveBeenCalled();
+});
+it("非 Windows 主机不注册通道、快捷键或工具", () => {
+  env.windows = false;
+  setup();
+  expect(handlers.size).toBe(0);
+  expect(env.bind).not.toHaveBeenCalled();
+  expect(env.register).not.toHaveBeenCalled();
+  expect(env.menu).not.toHaveBeenCalled();
+});
+it.each(["profile", "cyrene"])("无主窗时 %s 来源可使用 Responses，原生进程不接触密钥", async (source) => {
+  await setupProfiles();
+  const endpoint =
+    source === "profile"
+      ? { ...profile, explicitTransport: "responses" }
+      : { ...profile, baseUrl: profile.baseUrl + "/responses" };
+  env.settings.mockReturnValue({ ...endpoint, modelProfiles: [endpoint], defaultModelProfileId: profile.id });
+  if (source === "profile") await select("modelId", "chosen");
+  else await select("source", "cyrene");
+  env.chat = false;
+  main.webContents.send.mockClear();
+  if (source === "profile") wake();
+  else env.menu.mock.calls[0][0]!.open();
+  overlay.webContents.emit("did-finish-load");
+  expect(overlay.setContentProtection).toHaveBeenCalledWith(true);
+  expect(overlay.focus).toHaveBeenCalledOnce();
+  const { lines, endpoint: resolved, complete } = await mockDesktopTask().ready();
+  expect(resolved.model).toBe(source === "profile" ? "chosen" : "first");
+  expect(resolved.apiKey).toBe(profile.apiKey);
+  expect(lines[0]).toEqual({ target: target.id });
+  const value = await complete();
+  expect(value.state.reply).toMatchObject({ kind: "done", steps: 0, text: "周一\n上午开会" });
+  expect(overlay.focused).toBe(false);
+  expect(overlay.focus).toHaveBeenCalledOnce();
+  expect(overlay.visible).toBe(true);
+  expect(main.webContents.send).not.toHaveBeenCalled();
+  expect(env.session).not.toHaveBeenCalled();
+  expect(env.append).not.toHaveBeenCalled();
+  const outside = JSON.stringify([value, env.spawn.mock.calls, overlay.webContents.send.mock.calls]);
+  expect(outside + JSON.stringify(lines)).not.toMatch(/private-test-key|desktop\.example/);
+});
+it("托盘随快捷键更新，已失效的活跃会话回退默认模型，不创建聊天或写入孤立摘要", async () => {
+  await setupProfiles();
+  env.settings.mockReturnValue(profile);
+  await select("source", "cyrene");
+  await call({ op: "configure", key: "shortcut", value: "Ctrl+Shift+U" });
+  const entry = env.menu.mock.calls.at(-1)![0]!;
+  expect(entry.shortcut).toBe("Ctrl+Shift+U");
+  env.active.mockReturnValue("gone");
+  env.chat = false;
+  entry.open();
+  const { endpoint, complete } = await mockDesktopTask().ready();
+  expect(endpoint.apiKey).toBe(profile.apiKey);
+  await complete();
+  expect(env.append).not.toHaveBeenCalled();
+});
+it("悬停暂停并恢复剩余八秒，底边向上展开，复制和追问都不需要主窗", async () => {
+  await setupProfiles();
+  env.chat = false;
+  wake();
+  overlay.webContents.emit("did-finish-load");
+  overlay.bounds.y = 710;
+  const { complete } = await mockDesktopTask().ready();
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  await complete();
+  await fromOverlay({ op: "replyHeight", height: 650 });
+  expect(overlay.bounds).toMatchObject({ y: 492, height: 300 });
+  expect((await fromOverlay({ op: "status" })).state.replyAbove).toBe(true);
+  vi.advanceTimersByTime(5300);
+  await fromOverlay({ op: "replyHover", inside: true });
+  vi.advanceTimersByTime(30_000);
+  expect(overlay.visible).toBe(true);
+  await fromOverlay({ op: "copyReply" });
+  expect(env.copy).toHaveBeenCalledWith("周一\n上午开会");
+  await fromOverlay({ op: "copyReply", selection: "上午" });
+  expect(env.copy).toHaveBeenLastCalledWith("上午");
+  await fromOverlay({ op: "replyHover", inside: false });
+  vi.advanceTimersByTime(2699);
+  expect(overlay.visible).toBe(true);
+  vi.advanceTimersByTime(1);
+  expect(overlay.visible).toBe(false);
+  vi.useRealTimers();
+  wake();
+  expect(overlay.bounds).toMatchObject({ y: 710, height: 82 });
+  const next = await mockDesktopTask().ready();
+  await next.complete("周二");
+  await fromOverlay({ op: "followUp" });
+  expect(overlay.focused).toBe(true);
+  const follow = await mockDesktopTask().ready();
+  expect(follow.context.previous).toContain("周二");
+  expect(follow.context.previous).not.toContain("周一");
+  expect((await fromOverlay({ op: "status" })).state.message).toContain("正在查看");
+  await follow.complete();
+});
+it("提前收起保留单次任务，完成后通知只一次，点击可恢复回复且会话摘要只写回原会话", async () => {
+  await setupProfiles();
+  env.active.mockReturnValue("original");
+  env.session.mockResolvedValue({ mode: "chat" });
+  const notify = vi.spyOn(toastEvents, "publishDesktopReply");
+  wake();
+  overlay.webContents.emit("did-finish-load");
+  const task = mockDesktopTask();
+  const { complete } = await task.ready();
+  await fromOverlay({ op: "hide" });
+  expect(task.child.kill).not.toHaveBeenCalled();
+  env.active.mockReturnValue("different");
+  const full = "日程\n".repeat(120);
+  await complete(full);
+  expect(overlay.visible).toBe(false);
+  expect(env.append).toHaveBeenCalledWith(
+    "original",
+    expect.objectContaining({ text: expect.stringContaining("已完成") }),
+  );
+  expect(env.append.mock.calls[0][1].text).not.toContain(full);
+  expect(notify).toHaveBeenCalledOnce();
+  const notice = notify.mock.calls[0][0];
+  expect(notice.summary.length).toBeLessThanOrEqual(88);
+  notice.open();
+  expect(overlay.visible).toBe(true);
+  expect(overlay.focused).toBe(false);
+  expect((await fromOverlay({ op: "status" })).state.reply?.text).toBe(full.trim());
+  await fromOverlay({ op: "followUp" });
+  const next = await mockDesktopTask().ready();
+  expect(next.context.task).toBe("查看日历");
+  await next.complete();
+  await fromOverlay({ op: "hide" });
+  expect(notify).toHaveBeenCalledOnce();
+});
+it("后台需要审批时立即恢复非激活确认卡，拒绝后保持停手", async () => {
+  await setupProfiles();
+  wake();
+  overlay.webContents.emit("did-finish-load");
+  const task = mockDesktopTask();
+  const { decide } = await task.ready();
+  await fromOverlay({ op: "hide" });
+  decide({ line: "press #1", label: "删除", risk: "delete" });
+  await vi.waitFor(() => expect(overlay.visible).toBe(true));
+  expect(overlay.visible).toBe(true);
+  expect(overlay.focused).toBe(false);
+  const { state } = await fromOverlay({ op: "status" });
+  expect(state.phase).toBe("waiting_approval");
+  await handlers.get(IPC.FREEFALL_APPROVE)!(event(overlay.webContents), {
+    op: "approve",
+    id: state.approval!.id,
+    allow: false,
+  });
+  expect((await task.result).state.reply?.kind).toBe("error");
+  expect(task.child.kill).toHaveBeenCalledOnce();
+});
+it("只有确认卡可以答复，只有主窗可以改设置或清理", async () => {
+  setup();
+  wake();
+  await expect(call({ op: "status" }, contents("unknown"))).rejects.toThrow();
+  await expect(fromOverlay({ op: "clear" })).rejects.toThrow();
+  await expect(call({ op: "copyReply" })).rejects.toThrow();
+  await expect(call({ op: "replyHeight", height: 900 })).rejects.toThrow();
+  await expect(fromOverlay({ op: "configure", key: "pay", value: false })).rejects.toThrow();
+  expect(() =>
+    handlers.get(IPC.FREEFALL_APPROVE)!(event(), { op: "approve", id: "old", allow: true }),
+  ).toThrow();
+  expect(env.confirm).not.toHaveBeenCalled();
+});
+it("独立画图只接受可见悬浮窗选择，主聊天不能拿走未发送的画纸", async () => {
+  setup();
+  wake();
+  vi.spyOn(FreefallRuntimeHost.prototype, "preparePencil").mockResolvedValue("local-painter");
+  await expect(call({ op: "pencil", reference: false })).rejects.toThrow();
+  await expect(call({ op: "pencil", reference: true, color: true })).rejects.toThrow();
+  expect((await fromOverlay({ op: "pencil", reference: false })).error).toContain("程序列表");
+  await fromOverlay({ op: "chooseTarget" });
+  expect((await fromOverlay({ op: "pencil", reference: false, color: true })).error).toContain("程序列表");
+  const selected = await fromOverlay({ op: "pencil", reference: false });
+  expect(selected.state.target?.id).toBe("pencil");
+  expect((await call({ op: "task", task: "画图" })).error).toContain("悬浮窗");
+  await fromOverlay({ op: "hide" });
+  expect((await call({ op: "status" })).state.target).toBeUndefined();
+  expect(env.spawn).not.toHaveBeenCalled();
+});
+it("没有选定目标不会拍摄，程序选择只接受可见悬浮窗与实时列表", async () => {
+  setup();
+  wake();
+  expect((await fromOverlay({ op: "task", task: "查看" })).error).toContain("请先选择");
+  await call({ op: "chooseTarget" });
+  vi.spyOn(FreefallRuntimeHost.prototype, "targets").mockResolvedValue([target]);
+  await expect(call({ op: "targets" })).rejects.toThrow();
+  await expect(call({ op: "selectTarget", id: target.id })).rejects.toThrow();
+  expect((await fromOverlay({ op: "selectTarget", id: "123-457" })).error).toContain("刷新");
+  expect((await fromOverlay({ op: "selectTarget", id: target.id })).state.target).toEqual(target);
+  expect(env.spawn).not.toHaveBeenCalled();
+});
+it("设置页的唤起始终显示小窗，连续点击和加载中重复点击都不会收起", async () => {
+  setup();
+  await call({ op: "show" });
+  const first = overlay;
+  await call({ op: "show" });
+  expect(overlay).toBe(first);
+  expect(overlay.visible).toBe(true);
+  overlay.webContents.emit("did-finish-load");
+  await fromOverlay({ op: "overlayReady" });
+  overlay.blur();
+  await call({ op: "show" });
+  expect(overlay.visible && overlay.focused).toBe(true);
+  expect((await call({ op: "overlayReady" })).error).toBeTruthy();
+  await expect(fromOverlay({ op: "compatText" })).rejects.toThrow();
+});
+it("悬浮页崩溃后停止原任务，只恢复空白文字窗。重复崩溃时提示并停止重试", async () => {
+  setup();
+  wake();
+  const first = overlay;
+  first.webContents.emit("render-process-gone", {}, { reason: "crashed" });
+  expect(overlay).not.toBe(first);
+  expect(overlay.visible).toBe(true);
+  expect(overlay.setContentProtection).toHaveBeenCalledWith(true);
+  expect((await call({ op: "status" })).state).toMatchObject({
+    phase: "text",
+    windowNotice: expect.stringContaining("不透明"),
+  });
+  const second = overlay;
+  first.webContents.emit("render-process-gone");
+  expect(overlay).toBe(second);
+  second.webContents.emit("render-process-gone");
+  expect(overlay).toBe(second);
+  expect((await call({ op: "status" })).state.windowNotice).toContain("重新打开");
+  expect(env.spawn).not.toHaveBeenCalled();
+});
+it("渲染进程消失时中断正在执行的指令，不恢复审批或自动重试", async () => {
+  await setupProfiles();
+  wake();
+  const task = mockDesktopTask();
+  await task.ready();
+  expect((await call({ op: "compatText" })).error).toContain("停止操控");
+  overlay.webContents.emit("render-process-gone", {}, { reason: "crashed" });
+  await task.result;
+  expect(task.child.kill).toHaveBeenCalledOnce();
+  expect(env.spawn).toHaveBeenCalledTimes(1);
+  expect((await call({ op: "status" })).state).toMatchObject({ phase: "text", approval: undefined });
+});
+it("仅加载 HTML 而未挂载输入框会回退一次，正常挂载和主动收起均取消超时", async () => {
+  vi.useFakeTimers();
+  setup();
+  wake();
+  const first = overlay;
+  first.webContents.emit("did-finish-load");
+  vi.advanceTimersByTime(8000);
+  expect(overlay).not.toBe(first);
+  const second = overlay;
+  await fromOverlay({ op: "overlayReady" });
+  vi.advanceTimersByTime(8100);
+  expect(overlay).toBe(second);
+  expect(overlay.visible).toBe(true);
+  await call({ op: "compatText" });
+  await fromOverlay({ op: "hide" });
+  vi.advanceTimersByTime(9000);
+  expect(overlay.visible).toBe(false);
+});
+it("首次文字唤起等到页面加载，收起后再唤起立即聚焦", async () => {
+  setup();
+  wake();
+  expect(overlay.focus).not.toHaveBeenCalled();
+  overlay.webContents.emit("did-finish-load");
+  expect(overlay.setFocusable).toHaveBeenLastCalledWith(true);
+  expect(overlay.focus).toHaveBeenCalledTimes(1);
+  wake();
+  expect(overlay.visible).toBe(false);
+  expect(overlay.setFocusable).toHaveBeenLastCalledWith(false);
+  wake();
+  expect(overlay.focus).toHaveBeenCalledTimes(2);
+  await fromOverlay({ op: "hide" });
+  expect(overlay.setFocusable).toHaveBeenLastCalledWith(false);
+  expect(overlay.visible).toBe(false);
+});
+it("加载期间收起小窗会取消待处理的聚焦", () => {
+  setup();
+  wake();
+  wake();
+  overlay.webContents.emit("did-finish-load");
+  expect(overlay.focus).not.toHaveBeenCalled();
+  expect(overlay.visible).toBe(false);
+});
+it("加载期间切换到语音，页面就绪时不会再聚焦", async () => {
+  setup();
+  wake();
+  const voice = fromOverlay({ op: "voice" });
+  overlay.webContents.emit("did-finish-load");
+  expect(overlay.visible).toBe(true);
+  expect(overlay.focus).not.toHaveBeenCalled();
+  expect(overlay.setFocusable).not.toHaveBeenCalledWith(true);
+  await fromOverlay({ op: "stop" });
+  await voice;
+});
+it("失焦后不会因状态刷新夺回焦点，点击输入框仍可编辑", async () => {
+  setup();
+  wake();
+  overlay.webContents.emit("did-finish-load");
+  overlay.blur();
+  expect(overlay.setFocusable).toHaveBeenLastCalledWith(false);
+  await call({ op: "configure", key: "language", value: "en" });
+  await call({ op: "edit" });
+  expect(overlay.focus).toHaveBeenCalledTimes(1);
+  await fromOverlay({ op: "edit" });
+  expect(overlay.focus).toHaveBeenCalledTimes(2);
+});
+it("提交即释放焦点，改口恢复输入，切到语音再次释放", async () => {
+  setup();
+  const detect = vi.spyOn(FreefallRuntimeHost.prototype, "detect").mockResolvedValue({
+    installed: false,
+    compatible: false,
+  });
+  await pickTarget();
+  wake();
+  overlay.webContents.emit("did-finish-load");
+  const task = fromOverlay({ op: "task", task: "打开计算器" });
+  expect(overlay.isFocused()).toBe(false);
+  expect(overlay.setFocusable).toHaveBeenLastCalledWith(false);
+  expect(detect).not.toHaveBeenCalled();
+  await fromOverlay({ op: "text" });
+  await task;
+  expect(overlay.setFocusable).toHaveBeenLastCalledWith(true);
+  expect(overlay.focus).toHaveBeenCalledTimes(2);
+  await fromOverlay({ op: "voice" });
+  expect(overlay.isFocused()).toBe(false);
+  expect(overlay.setFocusable).toHaveBeenLastCalledWith(false);
+  await fromOverlay({ op: "edit" });
+  expect(overlay.focus).toHaveBeenCalledTimes(2);
+});
+it("暂停时让出焦点，恢复置顶后仍可见且不占键盘", async () => {
+  setup();
+  wake();
+  overlay.webContents.emit("did-finish-load");
+  overlay.setAlwaysOnTop.mockClear();
+  await fromOverlay({ op: "pause" });
+  expect(overlay.setAlwaysOnTop.mock.calls).toEqual([[false], [true, "screen-saver"]]);
+  expect(overlay.visible).toBe(true);
+  expect(overlay.isFocused()).toBe(false);
+  expect(overlay.setFocusable).toHaveBeenLastCalledWith(false);
+});
+it("取消二次确认会保留原设置，同意时只更改选中的一项", async () => {
+  setup();
+  const action = { op: "configure", key: "delete", value: false } as const;
+  expect((await call(action)).state.prefs.delete).toBe(true);
+  env.confirm.mockResolvedValueOnce({ response: 1 });
+  expect((await call(action)).state.prefs).toMatchObject({ send: true, delete: false, pay: true });
+  expect(env.confirm).toHaveBeenCalledTimes(2);
+});
+it("默认不注册桌面工具，启用仍要求前台批准并拒绝远端和只读任务", async () => {
+  setup();
+  expect(env.register).not.toHaveBeenCalled();
+  await call({ op: "configure", key: "tools", value: true });
+  const tool = env.register.mock.calls[0][0];
+  expect(tool).toMatchObject({ id: "desktop_control", modes: ["work", "code"], requiresApproval: true });
+  for (const scope of [
+    { readOnly: true },
+    { mode: "chat" },
+    { channelContext: {} },
+    { securityContext: {} },
+    { allowUserInteraction: false },
+  ]) {
+    await expect(
+      tool.execute({ task: "核对" }, { conversationId: "a", mode: "work", ...scope }),
+    ).rejects.toThrow();
+  }
+  await call({ op: "configure", key: "tools", value: false });
+  await expect(tool.execute({ task: "核对" }, { conversationId: "a", mode: "work" })).rejects.toThrow();
+  expect(env.unregister).toHaveBeenCalledWith("desktop_control");
+});

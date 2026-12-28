@@ -138,6 +138,18 @@ describe("ChatComposer Code sticker policy", () => {
     expect(html).toContain("计划模式 · off");
     expect(html).toContain("cy-plan-control");
   });
+  it("keeps workspace controls and model choices in separate groups on a new task", () => {
+    const html=renderToStaticMarkup(createElement(ChatComposer,{
+      ...baseProps, mode:"work", docked:false, workspaceName:"Get-started-with-Cyrene",
+      onSelectModelProfile:vi.fn(),
+    }));
+    const scope=html.indexOf("cy-composer__scope");
+    const models=html.indexOf("cy-composer__models");
+    expect(scope).toBeGreaterThan(0);
+    expect(models).toBeGreaterThan(scope);
+    expect(html.slice(scope, models)).toContain('title="Get-started-with-Cyrene"');
+    expect(html.slice(models)).toContain("cy-model-selector");
+  });
 });
 
 describe("ChatComposer workspace switch lock", () => {

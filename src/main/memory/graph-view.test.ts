@@ -17,6 +17,16 @@ describe("evidence projected from the selected memory engine",()=>{
     expect(await loadMemoryGraph()).toEqual({nodes:[],edges:[]});
     for(const fn of Object.values(f)) expect(fn).not.toHaveBeenCalled();
   });
+  it("shows the stated basis and visible tags without exposing missing or faded source terms",async()=>{
+    setMemoryMode("vector");
+    f.vector.mockResolvedValue({l2:[
+      {id:"one",content:"一起修花架",status:"active",basis:{certainty:"explicit"},keywords:["花架","已删除的词"]},
+      {id:"old",content:"旧事原文",status:"active",recall:{visibility:"faded",cues:["晚霞"]},keywords:["旧事原文"]},
+    ]});
+    const graph=await loadMemoryGraph();
+    expect(graph.nodes.find(n=>n.id==="memory:one")).toMatchObject({certainty:"explicit",keywords:["花架"]});
+    expect(JSON.stringify(graph)).not.toMatch(/已删除的词|旧事原文/);
+  });
   it("only links existing records and excludes deleted evidence text",async()=>{
     setMemoryMode("vector");
     f.vector.mockResolvedValue({l2:[{id:"first",content:"当前文字",status:"merged",mergedInto:"second",sourceQuote:"已删原话"},{id:"second",content:"更正后的记忆",status:"active",supersededBy:"missing"}],evidence:[{id:"gone",memoryId:"first",sourceStatus:"deleted",quoteSnippet:"已删原话"},{id:"real",memoryId:"second",sourceStatus:"active",quoteSnippet:"保留的证据",conversationId:"abc"}]});
