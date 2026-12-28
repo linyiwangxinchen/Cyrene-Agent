@@ -1,5 +1,4 @@
 import { freefallApi } from "./freefall";
-import { randomUUID } from "node:crypto";
 import { startupIpc as ipcRenderer } from "./startup-ipc";
 import { contextBridge, webUtils } from "electron";
 import { IPC } from "../shared/ipc-channels";
@@ -37,7 +36,11 @@ import type { LearnExamAnswerValue, LearnExamChangedEvent, LearnExamCreatedEvent
 
 // 渲染目标标识：preload 每次加载（即每次页面初始化/重新加载）生成一次，
 // 随活动会话一并上报主进程；同一页面内切换会话不改变该标识。
-const rendererTargetId = randomUUID();
+// Web 在加载本模块前补齐 HTTP 环境的 randomUUID。只有缺少 Web Crypto
+// 的 Electron 预加载环境才需要 Node 内置模块，避免将它打进浏览器产物。
+const rendererTargetId = typeof globalThis.crypto?.randomUUID === "function"
+  ? globalThis.crypto.randomUUID()
+  : process.getBuiltinModule("crypto").randomUUID();
 
 const cyreneApi = {
   minimize: () => ipcRenderer.send(IPC.WINDOW_MINIMIZE),

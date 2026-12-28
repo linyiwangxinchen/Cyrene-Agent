@@ -23,7 +23,12 @@ async function runtime() {
 }
 it("starts the shared bridge in a browser without Node globals or desktop controls", async () => {
   vi.stubGlobal("process", undefined);
+  // Vite externalizes Node built-ins. A real Node crypto import in Vitest
+  // would hide failures that prevent the authenticated workspace from mounting.
+  const randomUUID = vi.fn(() => "00112233-4455-4677-8899-aabbccddeeff");
+  vi.stubGlobal("crypto", { randomUUID });
   const api = await runtime();
+  expect(randomUUID).toHaveBeenCalledOnce();
   expect(api.chatStore).toBeDefined();
   expect(api.ownerBackup).toBeDefined();
   expect(api.freefall).toBeUndefined();
