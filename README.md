@@ -18,8 +18,7 @@
 
 本分支保留 Windows 桌面版，新增 **Linux 无桌面服务 + Web/手机浏览器** 入口。两端共享原 Agent 业务核心；Web 登录后使用服务器的工作区、模型、工具、记忆、渠道和语音能力。原项目与资源版权声明继续适用。
 
-- [Windows 桌面版 2.0.14 安装与升级说明](./docs/releases/2026-12-29-v2.0.14.md)
-- [Windows 桌面版 2.0.13 下载、安装与升级](./docs/releases/2026-12-29-v2.0.13.md)
+- [Windows 桌面版 2.0.14 下载、安装与升级](./docs/releases/2026-12-29-v2.0.14.md)
 - [Linux Web 2.0.11 下载与部署（Ubuntu、CentOS 7.9）](./docs/releases/2026-12-28-v2.0.11.md)
 - [模型目录、表达学习、记忆和自主技能](./docs/guides/cyrene-2.md) · [昔涟的独处时间](./docs/guides/cyrene-personal-life.md)
 - [Windows 桌面操控、前台输入与后台独立指针](./docs/guides/freefall-desktop.md)
