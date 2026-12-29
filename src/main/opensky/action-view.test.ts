@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { sameTarget, stablePatch } from "./action-view";
+import { sameTarget, stablePatch, caretOnly } from "./action-view";
 import type { Frame } from "../freefall/freefall-client";
 import type { Input } from "./agent";
 
@@ -73,4 +73,16 @@ it("控件编号不变但文案改变时丢弃，列表别处刷新不影响同�
   expect(sameTarget(f, { ...f, elements: [control, { ...control, x: 90, n: 9 }] }, step, "test", true)).toBe(
     true,
   );
+});
+
+it("编辑框内的一条闪烁光标可以忽略，文案替换和框外变化不可以", () => {
+  const old = Buffer.alloc(100 * 90 * 4),
+    fresh = Buffer.from(old);
+  for (let i = 25; i <= 48; i++) fresh[(i * 100 + 47) * 4] = 255;
+  mock.mockImplementation((buf: Buffer) => ({ toBitmap: () => (buf.toString() === "a" ? old : fresh) }));
+  const other = { ...base, jpeg: "Yg==" };
+  expect(caretOnly(base, other, [-190, 40, -70, 160])).toBe(true);
+  expect(caretOnly(base, other, [-190, 40, -130, 160])).toBe(false);
+  fresh[(20 * 100 + 58) * 4] = 255;
+  expect(caretOnly(base, other, [-190, 40, -70, 160])).toBe(false);
 });

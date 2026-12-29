@@ -4,7 +4,9 @@ export const approvals = ["send", "delete", "pay"] as const;
 export type ApprovalKind = (typeof approvals)[number];
 export type FreefallPrefs = Record<ApprovalKind, boolean> &
   ProfileSelection & {
+    execution: "foreground" | "background";
     tools: boolean;
+    browserHelp: boolean;
     allowPaintFocus: boolean;
     generateReference: boolean;
     source: "cyrene" | "profile";
@@ -13,6 +15,7 @@ export type FreefallPrefs = Record<ApprovalKind, boolean> &
     shortcut: string;
   };
 export const freefallDefaults: FreefallPrefs = {
+  execution: "background",
   source: "cyrene",
   language: "zh",
   activation: "text",
@@ -21,6 +24,7 @@ export const freefallDefaults: FreefallPrefs = {
   delete: true,
   pay: true,
   tools: false,
+  browserHelp: true,
   allowPaintFocus: false,
   generateReference: false,
 };
@@ -32,6 +36,7 @@ export type FreefallRuntime = {
 export type FreefallRecord = { id: string; title: string; steps: string[]; status: string };
 export type FreefallDesktopReply = {
   drawing?: boolean;
+  retryForeground?: boolean;
   kind: "done" | "error" | "stopped";
   text: string;
   steps?: number;
@@ -66,7 +71,7 @@ export type FreefallAction =
   | { op: "replyHover"; inside: boolean }
   | { op: "replyHeight"; height: number }
   | { op: "copyReply"; selection?: string }
-  | { op: "followUp" }
+  | { op: "followUp" | "retryForeground" }
   | { op: "pencil"; reference: boolean; color?: boolean }
   | { op: "openDrawing" }
   | { op: "transcribe"; pcm: Uint8Array }

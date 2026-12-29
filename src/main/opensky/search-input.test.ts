@@ -1,10 +1,24 @@
 import { it, expect, vi } from "vitest";
-import { browserQuery, searchTerm } from "./search-input";
+import { browserQuery, helpQuery, searchTerm } from "./search-input";
 import type { Input } from "./agent";
 vi.mock("electron", () => ({}));
 it("默认浏览器只接收原指令中唯一明确的公开查询", () => {
   expect(browserQuery("打开浏览器，搜索“画纸 尺寸”，核对可见标题。")).toBe("画纸 尺寸");
   expect(browserQuery('Use the browser to search for "water lilies"')).toBe("water lilies");
+  expect(browserQuery("打开浏览器搜索纸张 型号，看看有哪几种")).toBe("纸张 型号");
+  expect(browserQuery("用浏览器搜索彩铅然后打开日历")).toBeUndefined();
+  expect(helpQuery("用绘图软件绘制水彩效果", "水彩效果")).toBe("水彩效果");
+});
+it.each([
+  ["从屏幕上查资料", "查资料"],
+  ["打开日历", "内部日志"],
+  ["打开日历，不要联网", "日历"],
+  ["打开日历，保密", "日历"],
+  ["用 Studio 打开 C:\\work\\file", "Studio"],
+  ["仅后台打开画图", "画图"],
+  ["打开日历，账号 a123456", "日历"],
+])("自主检索拒绝屏幕内容和受限任务 %s", (task, topic) => {
+  expect(helpQuery(task, topic)).toBeUndefined();
 });
 it.each([
   "在收藏夹里搜索“日历”",

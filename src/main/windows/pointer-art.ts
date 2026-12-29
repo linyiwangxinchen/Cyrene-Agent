@@ -34,7 +34,12 @@ export const pointerSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="96" he
 </g></svg>`;
 
 export const pointerStyle = `
+[data-edge="x"] svg{transform:scaleX(-1)}
+[data-edge="y"] svg{transform:scaleY(-1)}
+[data-edge="xy"] svg{transform:scale(-1)}
 .arrow{filter:drop-shadow(0 1px 1.2px #72244e80);transform-origin:48px 48px}
+@media(prefers-reduced-motion:no-preference){.arrow use[filter]{animation:glimmer 2.6s ease-in-out infinite alternate}}
+@keyframes glimmer{from{opacity:.35}to{opacity:.85}}
 .trail{opacity:0}
 .moving .trail{animation:trail .5s both}
 .clicked .pulse{transform-origin:48px 48px;animation:spark .30s ease-out both}
@@ -42,7 +47,7 @@ export const pointerStyle = `
 @keyframes spark{0%{opacity:1;transform:scale(.26)}40%{opacity:1}100%{opacity:0;transform:scale(1.25)}}
 @keyframes press{35%{transform:scale(.84)}75%{transform:scale(1.04)}}
 @keyframes trail{0%{opacity:0;transform:translate(-5px,-6px)}32%{opacity:1}100%{opacity:0;transform:translate(3px,4px)}}
-@media(prefers-reduced-motion:reduce){.trail{display:none}.clicked .arrow,.clicked .pulse{animation:none}.clicked .pulse{opacity:.8}}
+@media(prefers-reduced-motion:reduce){.trail{display:none}.clicked .arrow,.clicked .pulse{animation:none}}
 `;
 export const pointerDocument = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <style>body{margin:0;overflow:hidden}${pointerStyle}</style><body>${pointerSvg}</body>`;

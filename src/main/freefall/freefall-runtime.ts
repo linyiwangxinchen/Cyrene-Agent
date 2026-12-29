@@ -32,6 +32,7 @@ export function parsePrefs(raw: unknown, language = "zh"): FreefallPrefs {
     (p.modelId === undefined || isSelectionId(p.modelId));
   return {
     ...freefallDefaults,
+    execution: p.engine === "opensky" && p.execution === "foreground" ? "foreground" : "background",
     language: p.language === "en" || (p.language == null && language.startsWith("en")) ? "en" : "zh",
     activation: !migrated && p.activation === "voice" ? "voice" : "text",
     source: p.source === "local" || p.source === "profile" ? "profile" : "cyrene",
@@ -42,6 +43,7 @@ export function parsePrefs(raw: unknown, language = "zh"): FreefallPrefs {
         ? p.shortcut
         : freefallDefaults.shortcut,
     tools: !migrated && p.tools === true,
+    browserHelp: p.browserHelp === undefined ? freefallDefaults.browserHelp : p.browserHelp === true,
     allowPaintFocus: p.engine === "opensky" && p.allowPaintFocus === true,
     generateReference: p.engine === "opensky" && p.generateReference === true,
     send: migrated || p.send !== false,
@@ -152,13 +154,13 @@ export class FreefallRuntimeHost {
         maxBuffer: 1024,
         env: clientEnv(),
       }).then(
-        ({ stdout }) => stdout.trim() === "cyrene-multiscreen-v2",
+        ({ stdout }) => stdout.trim() === "cyrene-dual-input-v3",
         () => false,
       ));
     return { installed: !!data, compatible, version: compatible ? openSkyVersion : undefined };
   }
   async prepare() {
-    if (!(await this.detect()).compatible) throw Error("后台输入组件缺失或校验失败，请重新安装昔涟");
+    if (!(await this.detect()).compatible) throw Error("桌面输入组件缺失或校验失败，请重新安装昔涟");
     return this.exe;
   }
   async preparePencil() {

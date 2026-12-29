@@ -89,3 +89,15 @@ it.each([
   await expect(client.reset()).rejects.toThrow();
   expect(m.request).not.toHaveBeenCalled();
 });
+
+it("前台要求原生组件明确支持，物理鼠标接管事件不重连", async () => {
+  const client = new DesktopWorkspace("demo", true, new AbortController().signal, m.lost, true);
+  m.request.mockResolvedValueOnce({ ready: true });
+  await expect(client.request({ target: "desktop" })).rejects.toThrow("版本过旧");
+  expect(m.request).toHaveBeenCalledWith({ target: "desktop", foreground: true });
+  const stopped = error("takeover");
+  m.disconnect!(stopped);
+  expect(m.lost).toHaveBeenCalledWith(stopped);
+  await expect(client.reset()).rejects.toThrow();
+  client.close();
+});

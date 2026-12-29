@@ -73,7 +73,11 @@ try {
     ),
   );
   await edit("core/src/privacy.rs", "pub(crate) fn private_display(", "pub fn private_display(");
-  await edit("windows/Cargo.toml", '"Win32_System_Threading",', '"Win32_System_Threading",\n    "Win32_System_StationsAndDesktops",');
+  await edit(
+    "windows/Cargo.toml",
+    '"Win32_System_Threading",',
+    '"Win32_System_Threading",\n    "Win32_System_StationsAndDesktops",',
+  );
   // A press on an edit control can otherwise be translated to UIA SetFocus.
   await edit(
     "windows/src/win/ax.rs",
@@ -81,6 +85,31 @@ try {
     'UiaAct::Focus => return Err("unsupported: focus".into()),',
   );
   await copyFile(join(import.meta.dirname, "client.rs"), join(cwd, "windows/src/bin/cyrene.rs"));
+  await copyFile(join(import.meta.dirname, "input_guard.rs"), join(cwd, "windows/src/bin/input_guard.rs"));
+  await copyFile(join(import.meta.dirname, "foreground.rs"), join(cwd, "windows/src/bin/foreground.rs"));
+  await edit(
+    "windows/Cargo.toml",
+    '"Win32_System_Memory",',
+    '"Win32_System_Memory",\n    "Win32_System_DataExchange",',
+  );
+  // Cancel between paced UTF-16 characters, including when the pipe is closed.
+  await edit(
+    "windows/src/win/input.rs",
+    "impl WinInput {\n    fn drive(",
+    "pub static CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);\nimpl WinInput {\n    fn drive(",
+  );
+  await edit(
+    "windows/src/win/input.rs",
+    "                watch.check(held)",
+    '                if CANCEL.load(std::sync::atomic::Ordering::Acquire) { return Err("takeover".into()) }\n                watch.check(held)',
+  );
+  // Use the same validated Store frame -> CoreWindow identity as the
+  // capture/selection code. A frame host alone is never a valid target.
+  await edit(
+    "windows/src/win/input.rs",
+    "probe::pid_of(h) == target.pid && probe::start_time(target.pid)",
+    "probe::owner_of(h).0 == target.pid && probe::start_time(target.pid)",
+  );
   const cargo = (args) =>
     execFileSync("cargo", args, {
       cwd,
@@ -96,7 +125,23 @@ try {
     await edit(
       "windows/src/bin/fixture.rs",
       "WS_POPUP | WS_BORDER | WS_VISIBLE,\n                120,",
-      'WS_POPUP | WS_BORDER | WS_VISIBLE,\n                if std::env::args().nth(1).as_deref() == Some("--offset") { 300 } else { 120 },',
+      'WS_POPUP | WS_BORDER,\n                if std::env::args().nth(1).as_deref() == Some("--offset") { 300 } else { 120 },',
+    );
+    // A newly started background process need not get the foreground.
+    // Establish the test's actual z-order before reporting ready. Show only
+    // this disposable HWND and leave focus and the normal window band intact.
+    await edit(
+      "windows/src/bin/fixture.rs",
+      "let _ = ShowWindow(hwnd, SW_SHOW);",
+      `{
+                use windows::Win32::UI::WindowsAndMessaging::{
+                    SetWindowPos, HWND_TOPMOST, HWND_NOTOPMOST,
+                    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW
+                };
+                let flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW;
+                SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags)?;
+                SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags)?;
+            }`,
     );
     cargo(["build", "--locked", "--release", "-p", "freefall-windows", "--bin", "freefall-fixture"]);
     const { verify } = await import("./verify.mjs");

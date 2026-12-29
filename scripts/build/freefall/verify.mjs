@@ -28,7 +28,15 @@ export async function verify(bin){
       return reply;
     };
     assert.ok((await request({target:"desktop"})).ready);
-    assert.ok((await request({op:"overview"})).canReveal);
+    // Cargo has just closed its compiler processes. During the foreground
+    // transition GetForegroundWindow can be null. Wait for the precondition
+    // before creating either fixture. Never force or mock the foreground.
+    let ready = false;
+    for (let attempt = 0; attempt < 10 && !ready; attempt++) {
+      await wait(attempt ? 180 : 500);
+      ready = (await request({op:"overview"})).canReveal;
+    }
+    assert.ok(ready, "A visible, unlocked desktop is required");
     app=spawn(fixture,[],opts);
     const events=createInterface({input:app.stdout})[Symbol.asyncIterator]();
     assert.equal((await events.next()).value,"ready pid="+app.pid);
@@ -36,7 +44,7 @@ export async function verify(bin){
     const rows=JSON.parse(execFileSync(exe,["--list"],{...opts,encoding:"utf8"}));
     const target=rows.find(t=>t.name==="freefall-fixture.exe" && t.id.startsWith(app.pid+"-"));
     assert.ok(target && app.exitCode===null,"No test target");
-    assert.equal(execFileSync(exe,["--capabilities"],{...opts,encoding:"utf8"}).trim(),"cyrene-multiscreen-v2");
+    assert.equal(execFileSync(exe,["--capabilities"],{...opts,encoding:"utf8"}).trim(),"cyrene-dual-input-v3");
     // Both test windows have identical bounds. Exercise the real compositor:
     // a successful Win32 call alone does not prove the window became visible.
     await copyFile(fixture,coverPath);
@@ -44,9 +52,18 @@ export async function verify(bin){
     closed=once(cover,"close");
     const covered=createInterface({input:cover.stdout})[Symbol.asyncIterator]();
     assert.equal((await covered.next()).value,"ready pid="+cover.pid);
-    await wait(450);
-    const obstructed=await request({op:"observe"});
-    assert.ok(obstructed.windows.some(w=>w.id.startsWith(cover.pid+"-")) && !obstructed.windows.some(w=>w.id===target.id));
+    // Ready means the window was created. A cold launch can still be
+    // animating, so wait for the actual occlusion before requesting reveal.
+    let coverVisible = false, targetVisible = true;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      await wait(attempt ? 180 : 450);
+      const {windows} = await request({op:"observe"});
+      coverVisible = windows.some(w=>w.id.startsWith(cover.pid+"-"));
+      targetVisible = windows.some(w=>w.id===target.id);
+      if (coverVisible && !targetVisible) break;
+    }
+    assert.ok(coverVisible, "Cover did not reach the desktop");
+    assert.ok(!targetVisible, "Underlying fixture remained visible");
     const reveal={op:"reveal_new",executable:fixture,processes:["freefall-fixture.exe"]};
     assert.equal((await request(reveal)).raised,true);
     await wait(450);

@@ -29,22 +29,31 @@ export type Plan = {
   hint: string;
   verb: string;
   check: boolean;
+  missingFocus?: boolean;
+  focusToken?: string;
+  editor?: boolean;
+  focusBox?: [number, number, number, number] | null;
   searchBox?: [number, number, number, number] | null;
   unverifiedSearch?: boolean;
   drag?: [number, number, number, number];
 };
 const problems: Record<string, string> = {
+  takeover: "检测到鼠标移动，已停止并交还控制权",
+  clipboard_restore: "已发出粘贴，但剪贴板正被占用，还原未完成。请检查输入结果，不要重复提交",
+  monitor: "无法启用鼠标接管保护，未开始前台操作",
+  focus: "目标窗口未在前台或输入焦点已改变，未继续输入",
+  not_delivered: "Windows 未接受本次输入，请检查窗口权限和按键状态",
   target: "目标窗口已关闭、被遮挡或不可用，请保持窗口可见后重试",
   capture: "无法读取屏幕或窗口，请检查屏幕捕获权限和显示器状态",
   moved: "窗口位置已变化，已取消这一步",
-  denied: "后台输入组件禁止这项操作",
+  denied: "桌面输入组件禁止这项操作",
   secure_field: "不能操作密码框或受保护的控件",
   secure_desktop: "Windows 正在请求系统授权，或当前桌面已锁定。请本人处理后再继续。",
   off_target_window: "目标位置已被遮挡或属于其他程序，已停止",
-  type_not_delivered: "程序没有接受后台输入，已停止",
+  type_not_delivered: "窗口未响应后台输入，请核对输入框内容",
   stale_element: "控件已变化，已停止",
   stop: "桌面操控已停止",
-  unsupported: "后台模式不支持这项操作",
+  unsupported: "当前模式不支持这项操作",
   bad_command: "无法识别这一步操作",
   disabled: "目标控件不可用",
 };
@@ -57,6 +66,7 @@ export class FreefallClient implements DesktopClient {
   private child: ChildProcessWithoutNullStreams;
   private pending?: { resolve: (data: unknown) => void; reject: (reason: Error) => void };
   private closed = false;
+  private foreground = false;
   constructor(
     exe: string,
     private lost: (reason: Error) => void,
@@ -68,7 +78,7 @@ export class FreefallClient implements DesktopClient {
       env: clientEnv(),
     }));
     child.stderr.resume();
-    const fail = () => this.fail(Error("后台输入组件已退出，请检查目标程序后重试"));
+    const fail = () => this.fail(Error("桌面输入组件已退出，请检查目标程序后重试"));
     child.on("error", fail);
     child.stdin.on("error", fail);
     child.stdout.on("error", fail);
@@ -79,7 +89,7 @@ export class FreefallClient implements DesktopClient {
         const data = JSON.parse(line);
         if (data.error)
           return this.fail(
-            Object.assign(Error(problems[data.error] || "程序不支持这一步后台操作，已停止"), {
+            Object.assign(Error(problems[data.error] || "程序不支持这一步操作，已停止"), {
               desktopCode: data.error,
             }),
           );
@@ -99,6 +109,7 @@ export class FreefallClient implements DesktopClient {
   }
   async request<T>(input: object): Promise<T> {
     if (this.pending || this.closed) throw Error("桌面连接已失效");
+    if ("target" in input) this.foreground = "foreground" in input && input.foreground === true;
     const timer = setTimeout(() => this.fail(Error("目标程序没有响应，已停止")), 15000);
     try {
       return await new Promise<T>((resolve, reject) => {
@@ -114,7 +125,16 @@ export class FreefallClient implements DesktopClient {
     this.closed = true;
     this.pending?.reject(Error("桌面操控已停止"));
     this.pending = undefined;
-    this.child.stdin.destroy();
-    this.child.kill();
+    if (this.foreground) {
+      // EOF cancels the native driver immediately. Let a pending paste put the
+      // original clipboard back before the bounded hard-kill fallback.
+      this.child.stdin.end();
+      const kill = setTimeout(() => this.child.kill(), 750);
+      kill.unref();
+      this.child.once("close", () => clearTimeout(kill));
+    } else {
+      this.child.stdin.destroy();
+      this.child.kill();
+    }
   }
 }

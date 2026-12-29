@@ -151,7 +151,11 @@ it("默认文字和三项询问，组件随安装包提供", async () => {
   expect(button("文字输入").getAttribute("aria-pressed")).toBe("true");
   expect(
     Array.from(node.querySelectorAll('[role="switch"]')).map((el) => el.getAttribute("aria-checked")),
-  ).toEqual(["true", "true", "true", "false", "false", "false"]);
+  ).toEqual(["true", "true", "true", "false", "true", "false", "false"]);
+  expect(node.textContent).toContain("桌面任务会在 Work 中单独记录");
+  expect(
+    node.querySelector('[aria-label="遇到困难时可用默认浏览器查公开资料"]')?.getAttribute("aria-checked"),
+  ).toBe("true");
   await act(async () =>
     node.querySelector<HTMLButtonElement>('[aria-label="后台画纸无法启动时允许切到系统画图"]')!.click(),
   );
@@ -166,4 +170,12 @@ it("未安装时侧栏只跳转到设置", async () => {
   await act(async () => button("桌面操控").click());
   expect(settings).toHaveBeenCalled();
   expect(run).not.toHaveBeenCalledWith({ op: "show" });
+});
+
+it("旧配置不接管鼠标，明确选择前台后才发出配置请求", async () => {
+  const run = fixture();
+  await render(<DesktopControlSettingsPanel />);
+  expect(button("后台独立指针").getAttribute("aria-pressed")).toBe("true");
+  await act(async () => button("前台真实操控（推荐）").click());
+  expect(run).toHaveBeenCalledWith({ op: "configure", key: "execution", value: "foreground" });
 });

@@ -22,6 +22,7 @@ export class DesktopWorkspace implements DesktopClient {
     private readonly allScreens: boolean,
     private signal: AbortSignal,
     private lost: (reason: Error) => void,
+    readonly foreground = false,
   ) {
     this.connect();
   }
@@ -46,6 +47,11 @@ export class DesktopWorkspace implements DesktopClient {
     this.observing = "op" in input && input.op === "observe";
     try {
       if (this.expired) throw this.expired;
+      if (this.foreground && "target" in input) {
+        const ready = await this.client.request<T & { foreground?: boolean }>({ ...input, foreground: true });
+        if (!ready.foreground) throw Error("桌面组件版本过旧，未进入前台模式");
+        return ready;
+      }
       return await this.client.request<T>(input);
     } catch (error) {
       this.signal.throwIfAborted();

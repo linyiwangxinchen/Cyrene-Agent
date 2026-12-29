@@ -21,6 +21,7 @@ export type SkyAction = {
   index?: number;
 };
 export type Input = {
+  thenType?: Input;
   line: string;
   label: string;
   risk: "none" | "send" | "delete" | "pay" | "other";
@@ -32,6 +33,7 @@ export type Decision =
   | { launch: string }
   | { startMenu: boolean }
   | { browserSearch: true }
+  | { finding: string }
   | { lookup: string }
   | { sketch: number }
   | { wait: true }
@@ -84,7 +86,10 @@ export class Observation {
   verified?: number[];
   private buttons = new Map<string, Button>();
   private fields = new Map<string, number>();
-  constructor(private frame?: Frame) {}
+  constructor(
+    private frame?: Frame,
+    private foreground = false,
+  ) {}
   observe() {
     this.buttons.clear();
     this.fields.clear();
@@ -134,6 +139,14 @@ export class Observation {
     }
     if (!obj || typeof obj !== "object" || Array.isArray(obj)) return invalid();
     if (Object.keys(obj).length === 1) {
+      if (
+        this.frame?.screens?.length &&
+        typeof obj.finding === "string" &&
+        obj.finding.trim() &&
+        obj.finding.length <= 240 &&
+        !/[\x00-\x1f\x7f]/.test(obj.finding)
+      )
+        return { finding: obj.finding.trim() };
       if (obj.startMenu === false && this.frame?.screens?.length && this.frame.startVisible)
         return { startMenu: false };
       if (obj.startMenu === true || obj.browserSearch === true) {
@@ -195,6 +208,20 @@ export class Observation {
     // The pointer animation already moves to the click. Collapse an explicit
     // approach to the same spot, but never queue another mutation.
     const [first, second] = actions;
+    const [click, type] = decisions;
+    // A proposal only. The host checks the actual focused field after clicking.
+    if (
+      this.foreground &&
+      actions.length === 2 &&
+      first.action === "click" &&
+      second.action === "type" &&
+      !second.field &&
+      first.effect === "none" &&
+      second.effect === "none" &&
+      "line" in click &&
+      "line" in type
+    )
+      return { ...click, thenType: type };
     if (
       safe.length > 1 &&
       first.action === "move" &&
@@ -258,6 +285,13 @@ export class Observation {
       }
       return input("type " + (n ? "#" + n + " " : "") + JSON.stringify(text), "填写文字");
     }
+    if (
+      this.foreground &&
+      action === "press" &&
+      text &&
+      /^(?:ctrl\+[aflc]|shift\+tab|home|end|pageup|pagedown|escape|enter)$/.test(text)
+    )
+      return input("press " + text, "按键 " + text);
     if (action === "press" && text === "enter" && effect === "none") return input("press enter", "搜索");
     if (action === "press" && typeof text === "string" && /^(?:tab|left|right|up|down)$/.test(text))
       return input("press " + text, "移动选择");

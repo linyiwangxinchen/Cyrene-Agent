@@ -99,7 +99,7 @@ describe("Windows 托管参数", () => {
       capability.mockImplementationOnce((_exe, _args, _opts, cb) => cb(null, { stdout: "legacy" }));
       expect(await host.detect()).toEqual({ installed: true, compatible: false });
       capability.mockImplementationOnce((_exe, _args, _opts, cb) =>
-        cb(null, { stdout: "cyrene-multiscreen-v2\n" }),
+        cb(null, { stdout: "cyrene-dual-input-v3\n" }),
       );
       expect(await host.prepare()).toBe(exe);
       expect(capability).toHaveBeenLastCalledWith(
@@ -122,5 +122,16 @@ describe("Windows 托管参数", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+it("新旧配置均需明确选择前台，保持默认高危确认", () => {
+  expect(parsePrefs({ engine: "freefall", execution: "foreground" }).execution).toBe("background");
+  expect(parsePrefs({ engine: "opensky", execution: true }).execution).toBe("background");
+  expect(parsePrefs({ engine: "opensky", execution: "foreground" })).toMatchObject({
+    execution: "foreground",
+    send: true,
+    delete: true,
+    pay: true,
   });
 });

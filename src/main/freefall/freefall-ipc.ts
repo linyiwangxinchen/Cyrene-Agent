@@ -39,6 +39,7 @@ import {
   type Endpoint,
 } from "./freefall-runtime";
 import { OpenSkyService } from "../opensky/service";
+import { desktopWorkTurn, type DesktopThread } from "../opensky/work-turn";
 import { referenceRenderer } from "../opensky/reference-image";
 import type { ImageGenerationSettings } from "../../shared/image-generation";
 import { findMaterial, type Research } from "../opensky/desktop-research";
@@ -52,6 +53,7 @@ const overlayActions = [
   "replyHeight",
   "copyReply",
   "followUp",
+  "retryForeground",
   "transcribe",
   "drawingOptions",
   "pencil",
@@ -141,8 +143,8 @@ export function registerFreefall(
     }
     service.set({ windowNotice: problem + "。请完全退出后重新打开昔涟，或重新安装当前版本。" });
   });
-  let followUp: { text: string; session?: string } | undefined;
-  let origin: { session?: string; prefs: FreefallPrefs } | undefined;
+  let followUp: { text: string; session?: string; thread?: DesktopThread } | undefined;
+  let origin: { task?: string; session?: string; prefs: FreefallPrefs; thread?: DesktopThread } | undefined;
   let background = false;
   let disposed = false,
     shortcut = "",
@@ -199,32 +201,42 @@ export function registerFreefall(
     sketch = undefined;
     if (state.target?.id === "pencil") service.set({ target: undefined });
   }
-  function materials(session: string | undefined, original: string, workRoot?: string): Research {
+  async function researchAccess(mode: "work" | "code") {
+    const settings = loadGeneralSettings();
+    const { currentToolPermission } = await import("../permission.js");
+    const enabled = (id: string) =>
+      toolRegistry.getEnabledToolsForMode(mode, settings.toolModeOverrides).find((tool) => tool.id === id);
+    const allowed = (id: string) => {
+      const tool = enabled(id);
+      return (
+        !!tool &&
+        !tool.requiresDeviceElevation &&
+        tool.effectKind === "read" &&
+        currentToolPermission({
+          toolId: id,
+          risk: tool.risk ?? "safe",
+          effect: "read",
+          requireApproval: tool.requiresApproval,
+        }).policy === "allow"
+      );
+    };
+    return { enabled, allowed, settings };
+  }
+  function materials(
+    session: string | undefined,
+    original: string,
+    workRoot?: string,
+    thread?: DesktopThread,
+  ): Research {
     return async (topic, drawing, signal) => {
-      const record = session ? await getSessionRecord(session) : undefined;
+      const source = thread?.id ?? session;
+      const record = source ? await getSessionRecord(source) : undefined;
       const mode = record?.mode === "code" ? "code" : "work";
       const workspace =
         record?.mode === "code" || record?.mode === "work"
           ? record.workspaceBinding?.workspaceRoot
           : undefined;
-      const settings = loadGeneralSettings();
-      const { currentToolPermission } = await import("../permission.js");
-      const enabled = (id: string) =>
-        toolRegistry.getEnabledToolsForMode(mode, settings.toolModeOverrides).find((tool) => tool.id === id);
-      const allowed = (id: string) => {
-        const tool = enabled(id);
-        return (
-          !!tool &&
-          !tool.requiresDeviceElevation &&
-          tool.effectKind === "read" &&
-          currentToolPermission({
-            toolId: id,
-            risk: tool.risk ?? "safe",
-            effect: "read",
-            requireApproval: tool.requiresApproval,
-          }).policy === "allow"
-        );
-      };
+      const { enabled, allowed, settings } = await researchAccess(mode);
       signal.throwIfAborted();
       return findMaterial(
         original,
@@ -253,6 +265,8 @@ export function registerFreefall(
     follow = false,
     original = task,
     workRoot?: string,
+    standalone = false,
+    retry = false,
   ) {
     if (disposed) throw Error("程序正在退出");
     if (!task.trim() || task.length > 2000 || task.includes("\0")) throw Error("请输入 1 到 2000 字的指令");
@@ -265,8 +279,18 @@ export function registerFreefall(
       if (!stopRegistered) throw Error("终止快捷键 Ctrl+Shift+F12 被占用，请先释放");
     }
     background = false;
-    origin = { session: session ?? getActiveChatSessionId() ?? undefined, prefs: state.prefs };
-    const previous = follow && followUp?.session === origin.session ? followUp?.text : undefined;
+    const source = session ?? getActiveChatSessionId() ?? undefined;
+    const continuation = follow && (followUp?.thread || followUp?.session === source) ? followUp : undefined;
+    const thread = standalone && !painting ? (continuation?.thread ?? {}) : undefined;
+    origin = {
+      task: standalone && !painting ? task : undefined,
+      session: continuation?.thread ? continuation.session : source,
+      prefs: state.prefs,
+      thread,
+    };
+    const previous = continuation?.thread?.lastTask
+      ? "上一轮指令 · " + continuation.thread.lastTask + "\n上次结果 · " + continuation.text
+      : continuation?.text;
     followUp = undefined;
     overlay.show();
     const drawing = painting ? sketch : undefined;
@@ -275,10 +299,28 @@ export function registerFreefall(
       task,
       signal,
       origin.session,
-      previous,
+      retry ? "后台输入未得到响应。重新观察当前状态，只完成缺少的步骤，禁止重复已经生效的输入。" : previous,
       drawing,
-      materials(origin.session, original, workRoot),
+      materials(origin.session, original, workRoot, thread),
       original,
+      thread
+        ? desktopWorkTurn(
+            thread,
+            state.prefs,
+            data,
+            app.getPath("documents"),
+            async () => {
+              const { allowed, settings } = await researchAccess("work");
+              const ok = allowed("web_search");
+              return { api: ok && settings.searchEngine !== "off", browser: ok && state.prefs.browserHelp };
+            },
+            () => {
+              if (reactChatWindow && !reactChatWindow.isDestroyed())
+                reactChatWindow.webContents.send(IPC.CHATS_CHANGED);
+            },
+          )
+        : undefined,
+      retry,
     );
   }
   function tools() {
@@ -469,6 +511,16 @@ export function registerFreefall(
     }
     configuring = true;
     try {
+      if (
+        key === "execution" &&
+        value === "foreground" &&
+        state.prefs.execution !== "foreground" &&
+        !(await confirm(
+          "允许使用系统鼠标和键盘？",
+          "会激活目标窗口，输入中文时可能暂用剪贴板。移动鼠标或按 Ctrl+Shift+F12 可停止。此设置也适用于已允许的工作和代码任务。",
+        ))
+      )
+        return;
       if ((approvals as readonly string[]).includes(key) && value === false && state.prefs[key] === true) {
         const title = names[key as keyof typeof names];
         if (
@@ -568,12 +620,34 @@ export function registerFreefall(
           }
           break;
         }
+        case "retryForeground": {
+          const prior = origin;
+          if (
+            !overlay.visible ||
+            !prior?.task ||
+            state.reply?.kind !== "error" ||
+            !state.reply.retryForeground ||
+            prior.prefs !== state.prefs ||
+            running(state.phase)
+          )
+            throw Error("本次无法切换，请重新下达指令");
+          followUp = { text: state.reply.text, session: prior.session, thread: prior.thread };
+          await begin(prior.task, prior.session, undefined, true, prior.task, undefined, true, true);
+          break;
+        }
         case "followUp": {
           const reply = state.reply;
           if (!reply || !overlay.visible) throw Error("回复已经收起");
           text();
-          if (reply.kind === "done" && origin?.prefs === state.prefs)
-            followUp = { text: reply.text, session: origin.session };
+          if (
+            origin?.prefs === state.prefs &&
+            (reply.kind === "done" || (reply.kind === "error" && origin.thread?.id))
+          )
+            followUp = {
+              text: reply.text,
+              session: origin.session,
+              thread: origin.thread?.id ? origin.thread : undefined,
+            };
           break;
         }
         case "detect":
@@ -736,13 +810,25 @@ export function registerFreefall(
           )
             throw Error("无法核对会话");
           const session = id ?? getActiveChatSessionId() ?? undefined;
-          const result = await begin(input.task, session, undefined, from === "overlay");
-          if (session && !disposed && (await getSessionRecord(session))) {
+          const result = await begin(
+            input.task,
+            session,
+            undefined,
+            from === "overlay",
+            input.task,
+            undefined,
+            true,
+          );
+          if (from === "main" && session && !disposed && (await getSessionRecord(session))) {
             const journal = new ConversationJournalService(getConversationTranscriptStore(data));
             const messageId = randomUUID(),
               summary =
                 "桌面操控 · " +
-                (state.reply?.kind === "done" ? "已完成" : "已停止") +
+                (state.reply?.kind === "done"
+                  ? "已完成"
+                  : state.reply?.kind === "error"
+                    ? "未完成"
+                    : "已停止") +
                 (state.reply?.steps ? " · 已执行 " + state.reply.steps + " 步" : "") +
                 " · " +
                 result.slice(0, 180);

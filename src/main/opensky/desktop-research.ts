@@ -10,6 +10,7 @@ export type ResearchResult = {
   notes: string[];
   images: NativeImage[];
   sources?: string[];
+  hasResults?: boolean;
   origin?: "publisher" | "generated";
 };
 export type Research = (topic: string, drawing: boolean, signal: AbortSignal) => Promise<ResearchResult>;
@@ -182,7 +183,8 @@ export async function findMaterial(
     if (drawing && (text.toLowerCase().includes(subject.toLowerCase()) || /官方|official/i.test(text)))
       urls.push(url);
   }
-  if (!notes.length) notes.push("未检索到相关资料。");
+  const hasResults = notes.length > 0;
+  if (!hasResults) notes.push("未检索到相关资料。");
   if (urls.length && access.allowed("read_image_url")) {
     const canReadPage = access.allowed("fetch_url");
     const previews = await Promise.all(
@@ -203,5 +205,5 @@ export async function findMaterial(
       }
     });
   }
-  return { notes, images, sources };
+  return { notes, images, sources, hasResults };
 }

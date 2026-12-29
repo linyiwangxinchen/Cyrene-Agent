@@ -1,5 +1,7 @@
 //! Cyrene's private Windows entry for Freefall 0.3.1. No network, credentials,
-//! global input backend, or persisted screen frames in this executable.
+//! or persisted screen frames. Foreground control requires explicit opt-in.
+mod foreground;
+mod input_guard;
 use data_encoding::BASE64;
 use freefall_client_core::{
     Client, ClientConfig,
@@ -539,6 +541,7 @@ fn only_verified_launch_paths_can_be_revealed() {
 // its search box and the desktop are never general input targets.
 struct Workspace {
     capture: win::capture::WinCapture,
+    points: HashMap<(String, u32), [i32; 2]>,
     offered: HashMap<(String, u32), Option<Fragment>>,
     start: Option<([i32; 2], bool)>,
     launch: Option<LaunchView>,
@@ -546,6 +549,7 @@ struct Workspace {
 impl Workspace {
     fn observe(&mut self, mut data: Value) -> Result<Value> {
         self.offered.clear();
+        self.points.clear();
         self.capture.refresh();
         let apps = targets();
         let mut screens = Vec::new();
@@ -565,27 +569,82 @@ impl Workspace {
             }
             screens.push(json!({"display":display,"size":[image.width,image.height],
                 "region":region,"jpeg":BASE64.encode(&image.jpeg)}));
-            let mut above = plan.hide;
+            let mut above = plan.hide.clone();
             for w in self.capture.windows().into_iter().filter(|w| w.on_screen) {
                 let Some(rect) = hidden_rects(&[w.rect], region).first().copied() else {
                     continue;
                 };
                 if let Some((owner, name, _)) = apps.iter().find(|(owner, _, _)| *owner == w.owner)
                 {
-                    let parts = visible_parts(rect, &above);
+                    let mut parts = visible_parts(rect, &above);
+                    // A click-through HUD may span the entire virtual desktop.
+                    // A bounding box alone does not prove occlusion. Recover a
+                    // *real* hit, never a window hidden behind another owner.
+                    // Keep the vault mask and the captured images unchanged.
+                    let mut exposed = false;
+                    if parts.is_empty() {
+                        for safe in visible_parts(rect, &plan.hide) {
+                            let [left, top, width, height] = safe;
+                            let mut first = None;
+                            // Only a hint for whether to offer a non-activating
+                            // reveal. Never use this to expand the sampled point
+                            // into a region, grant input or remove a mask.
+                            let mut clear = safe == rect;
+                            // The centre may also be behind a real window.
+                            // Recover a *point*, not the entire bounding box.
+                            for (dx, dy) in [
+                                (0.5, 0.5),
+                                (0.96, 0.5),
+                                (0.04, 0.5),
+                                (0.5, 0.04),
+                                (0.5, 0.96),
+                                (0.04, 0.04),
+                                (0.96, 0.96),
+                                (0.04, 0.96),
+                                (0.96, 0.04),
+                            ] {
+                                let sample = [
+                                    (left + dx * width).floor(),
+                                    (top + dy * height).floor(),
+                                    1.,
+                                    1.,
+                                ];
+                                if Fragment::capture(sample, *owner).is_some() {
+                                    first.get_or_insert(sample);
+                                } else {
+                                    clear = false;
+                                }
+                                if !clear && first.is_some() {
+                                    break;
+                                }
+                            }
+                            if let Some(sample) = first {
+                                parts.push(sample);
+                                exposed = clear;
+                                break;
+                            }
+                        }
+                    }
                     if let Some(part) = parts.iter().copied().max_by_key(|r| (r[2] * r[3]) as u64)
                         && let std::collections::hash_map::Entry::Vacant(slot) =
                             self.offered.entry((id(*owner), display))
                     {
                         let fraction =
                             parts.iter().map(|r| r[2] * r[3]).sum::<f64>() / (rect[2] * rect[3]);
-                        let hint = if fraction < 0.96 {
+                        let hint = if !exposed && fraction < 0.96 {
                             Fragment::capture(part, *owner)
                         } else {
                             None
                         };
                         let covered = hint.is_some();
                         slot.insert(hint);
+                        self.points.insert(
+                            (id(*owner), display),
+                            [
+                                (part[0] + part[2] / 2.).floor() as i32,
+                                (part[1] + part[3] / 2.).floor() as i32,
+                            ],
+                        );
                         let x =
                             (part[0] + part[2] / 2. - region[0]) * image.width as f64 / region[2];
                         let y =
@@ -618,6 +677,8 @@ struct Desktop {
     table: Value,
     rules: Rules,
     pending: Option<(Value, Command, bool)>,
+    hit: Option<[i32; 2]>,
+    focused: Option<foreground::Focus>,
     search: Option<([i32; 4], String)>,
 }
 impl Desktop {
@@ -670,6 +731,8 @@ impl Desktop {
             table: Value::Null,
             rules: Rules::new(Platform::Windows),
             pending: None,
+            hit: None,
+            focused: None,
             search: None,
         })
     }
@@ -745,7 +808,7 @@ impl Desktop {
         let mut hint = String::new();
         let mut point = |x, y| -> Result<()> {
             let (a, b) = self.mapping.to_global(x, y)?;
-            points.push([a.round() as i32, b.round() as i32]);
+            points.push([a.floor() as i32, b.floor() as i32]);
             Ok(())
         };
         let action = parse(line)?;
@@ -809,6 +872,83 @@ impl Desktop {
             // Focus, shell/open, arbitrary holds and unbound actions are out of scope.
             _ => return Err("unsupported".into()),
         };
+        self.hit = if element.is_null() {
+            None
+        } else {
+            points.first().copied()
+        };
+        self.focused = if foreground::enabled() && matches!(verb, "type" | "press") {
+            if verb == "press"
+                && !matches!(
+                    line,
+                    "press enter"
+                        | "press tab"
+                        | "press left"
+                        | "press right"
+                        | "press up"
+                        | "press down"
+                        | "press home"
+                        | "press end"
+                        | "press pageup"
+                        | "press pagedown"
+                        | "press ctrl+a"
+                        | "press ctrl+f"
+                        | "press ctrl+l"
+                        | "press ctrl+c"
+                        | "press shift+tab"
+                        | "press escape"
+                )
+            {
+                return Err("unsupported".into());
+            }
+            let Some(focus) = foreground::focus(self.binding, verb == "type", None) else {
+                return Ok(json!({"missingFocus":true}));
+            };
+            Some(focus)
+        } else {
+            None
+        };
+        if matches!(verb, "click" | "double")
+            && let Some([x, y]) = points.first().copied()
+        {
+            // Do not let a coordinate sidestep a high-risk named button.
+            let hit = self.table["elements"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|e| {
+                    let Some(l) = e["x"].as_i64() else {
+                        return false;
+                    };
+                    let Some(t) = e["y"].as_i64() else {
+                        return false;
+                    };
+                    let (a, b) = (
+                        (x as f64 - self.mapping.region[0]) * self.mapping.frame[0] as f64
+                            / self.mapping.region[2],
+                        (y as f64 - self.mapping.region[1]) * self.mapping.frame[1] as f64
+                            / self.mapping.region[3],
+                    );
+                    a >= l as f64
+                        && a < (l + e["w"].as_i64().unwrap_or(0)) as f64
+                        && b >= t as f64
+                        && b < (t + e["h"].as_i64().unwrap_or(0)) as f64
+                });
+            for e in hit {
+                if e["role"] == "password" {
+                    return Err("secure_field".into());
+                }
+                if e["role"] == "button" {
+                    for name in ["title", "label", "dialog"]
+                        .into_iter()
+                        .filter_map(|key| e[key].as_str())
+                    {
+                        hint.push_str(name);
+                        hint.push(' ');
+                    }
+                }
+            }
+        }
         cmd.verb = verb.into();
         if let Some(q) = query
             .filter(|s| !s.is_empty() && s.chars().count() <= 96 && !s.contains(['\r', '\n', '\0']))
@@ -821,21 +961,22 @@ impl Desktop {
             self.search =
                 search_box(self.binding, expected).map(|rect| (rect, expected.to_owned()));
         }
-        if line == "press enter" && self.search.is_none() {
+        if line == "press enter" && self.search.is_none() && !foreground::enabled() {
             return Ok(json!({"unverifiedSearch":true}));
         }
         let verdict = self.rules.rule_check(&cmd, &[]);
         if verdict.as_ref().is_some_and(|v| v.action == Action::Deny) {
             return Err("denied".into());
         }
-        let ask = verdict.is_some_and(|v| v.action == Action::Confirm)
+        let ask = (line == "press enter" && self.search.is_none())
+            || verdict.is_some_and(|v| v.action == Action::Confirm)
             || self.rules.closes(&cmd, &[]).is_some();
         let wire = json!({"cmd_id":format!("step_{}",self.frame),"mode":"background","frame_seq":self.frame,
             "line":line,"element":element});
         let check = self.rules.needs_risk_check(&cmd, &[]);
         self.pending = Some((wire, cmd, ask));
         Ok(
-            json!({"points":points,"hint":hint.chars().take(300).collect::<String>(),"confirm":ask,"verb":verb,
+            json!({"focusBox": self.focused.map(|v|v.rect),"focusToken":self.focused.map(|v|v.token.to_string()), "editor":self.focused.is_some_and(|v|v.editor),"points":points,"hint":hint.chars().take(300).collect::<String>(),"confirm":ask,"verb":verb,
                 "check": check,"drag":drag,"searchBox":self.search.as_ref().map(|(r,_)|r)}),
         )
     }
@@ -865,6 +1006,29 @@ impl Desktop {
             self.frame = 0;
             return Ok(json!({"notDispatched":true}));
         }
+        if foreground::enabled() {
+            let sent = foreground::dispatch(
+                self.binding,
+                &self.mapping,
+                wire["line"].as_str().ok_or("invalid")?,
+                self.hit,
+                self.focused,
+            );
+            // A plain key or text plan has no preliminary click. Only a
+            // focus refusal before WinInput::post is safe to observe again.
+            // A driver error or a partially executed field action is final.
+            if self.focused.is_some()
+                && self.hit.is_none()
+                && matches!(&sent, Err(reason) if reason == "focus")
+            {
+                self.frame = 0;
+                return Ok(json!({"notDispatched":true}));
+            }
+            sent?;
+            self.rules.note_ran(&cmd);
+            self.frame = 0;
+            return Ok(json!({"ok":true}));
+        }
         let n = self.client.results.len();
         self.peer.send_text(encode(
             ev::COMMANDS,
@@ -886,7 +1050,7 @@ impl Desktop {
 
 fn run() -> Result<()> {
     if std::env::args().nth(1).as_deref() == Some("--capabilities") {
-        println!("cyrene-multiscreen-v2");
+        println!("cyrene-dual-input-v3");
         return Ok(());
     }
     win::init()?;
@@ -909,6 +1073,7 @@ fn run() -> Result<()> {
                 break;
             }
         }
+        foreground::cancel();
     });
     let mut desktop = None;
     let mut workspace: Option<Workspace> = None;
@@ -924,7 +1089,13 @@ fn run() -> Result<()> {
         let req: Value = serde_json::from_str(&request).map_err(|_| "invalid")?;
         interactive_desktop()?;
         let planned_start = workspace.as_mut().and_then(|ws| ws.start.take());
-        let data = if req["op"] == "start_plan" && desktop.is_none() {
+        if foreground::enabled() && req["op"] != "approval" {
+            foreground::check()?;
+        }
+        let data = if req["op"] == "approval" && foreground::enabled() {
+            foreground::pause(req["waiting"] == true);
+            json!({"ok":true})
+        } else if req["op"] == "start_plan" && desktop.is_none() {
             let ws = workspace.as_mut().ok_or("target")?;
             let dismiss = req["dismiss"] == true;
             let visible = menu_visible();
@@ -977,7 +1148,16 @@ fn run() -> Result<()> {
             ws.launch = None;
             drop(desktop.take());
             let bound = Desktop::bind(key, Some(display))?;
-            let raised = req["reveal"] == true
+            if foreground::enabled() {
+                foreground::activate(
+                    bound.binding,
+                    ws.points
+                        .remove(&(key.to_owned(), display))
+                        .ok_or("target")?,
+                )?;
+            }
+            let raised = !foreground::enabled()
+                && req["reveal"] == true
                 && fragment
                     .and_then(|f| f.reveal(bound.binding))
                     .unwrap_or(false);
@@ -995,7 +1175,11 @@ fn run() -> Result<()> {
         } else if workspace.is_none() {
             let key = req["target"].as_str().ok_or("target")?;
             if key == "desktop" {
+                if req["foreground"] == true {
+                    foreground::start()?;
+                }
                 workspace = Some(Workspace {
+                    points: HashMap::new(),
                     capture: win::capture::WinCapture::new(None)?,
                     offered: HashMap::new(),
                     start: None,
@@ -1004,7 +1188,7 @@ fn run() -> Result<()> {
             } else {
                 desktop = Some(Desktop::bind(key, None)?);
             }
-            json!({"ready":true})
+            json!({"ready":true,"foreground":foreground::enabled()})
         } else {
             return Err("target".into());
         };
@@ -1014,14 +1198,19 @@ fn run() -> Result<()> {
 fn main() {
     if let Err(e) = run() {
         let why = [
+            "clipboard_restore",
+            "takeover",
+            "focus",
+            "monitor",
+            "type_not_delivered",
+            "not_delivered",
+            "off_target_window",
             "target",
             "capture",
             "denied",
             "moved",
             "secure_field",
             "secure_desktop",
-            "off_target_window",
-            "type_not_delivered",
             "stale_element",
             "stop",
             "unsupported",

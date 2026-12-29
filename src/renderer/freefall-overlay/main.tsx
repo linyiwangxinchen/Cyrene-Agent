@@ -100,6 +100,18 @@ function DesktopReply({ reply, above }: { reply: FreefallDesktopReply; above?: b
             <Clock3 />
             {saveError || (failed ? "复制失败，请重试" : copied ? "已复制" : "悬停保持 · 自动收起")}
           </small>
+          {reply.retryForeground && (
+            <button
+              className="paint-handoff"
+              title="仅本次使用系统鼠标和键盘，移动鼠标或按 Ctrl+Shift+F12 停止"
+              onClick={async () => {
+                const result = await send({ op: "retryForeground" });
+                if (result?.error) setSaveError(result.error);
+              }}
+            >
+              前台重试
+            </button>
+          )}
           {reply.drawing && (
             <button
               className="paint-handoff"

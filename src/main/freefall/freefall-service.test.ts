@@ -9,6 +9,7 @@ const m = vi.hoisted(() => ({
   next: vi.fn(),
   request: vi.fn(),
   show: vi.fn(),
+  begin: vi.fn(),
   pulse: vi.fn(),
   disconnect: vi.fn(),
   dispose: vi.fn(),
@@ -49,6 +50,7 @@ vi.mock("./freefall-client", () => ({
 }));
 vi.mock("../windows/freefall-pointer", () => ({
   FreefallPointer: class {
+    begin = m.begin;
     show = m.show;
     pulse = m.pulse;
     dispose = m.dispose;
@@ -132,7 +134,6 @@ it("必要的已签名关联应用和可见导航逐项核实，不弹窗也不�
     identityForReview: identity,
   });
   m.assessApp.mockResolvedValue("proceed");
-  m.assessClick.mockResolvedValue("proceed");
   m.next
     .mockResolvedValueOnce({ launch: "Studio" })
     .mockResolvedValueOnce({ launch: identity.name })
@@ -158,20 +159,12 @@ it("必要的已签名关联应用和可见导航逐项核实，不弹窗也不�
     "已核对",
   );
   expect(m.assessApp).toHaveBeenCalledWith(expect.anything(), user, identity, expect.any(AbortSignal));
-  expect(m.assessClick).toHaveBeenCalledWith(
-    expect.anything(),
-    user,
-    expect.any(AbortSignal),
-    expect.objectContaining({ frame: 1 }),
-    target.name,
-    [10, 8],
-  );
+  expect(m.assessClick).not.toHaveBeenCalled();
   expect(m.state).not.toHaveBeenCalledWith("waiting_approval");
   expect(m.launch).toHaveBeenCalledOnce();
   expect(commit()).toEqual([[{ op: "commit", approved: false, frame: 2 }]]);
 });
 it("指针移动后目标位置变化，丢弃旧坐标，重新观察并执行在新画面核实的操作", async () => {
-  m.assessClick.mockResolvedValue("proceed");
   m.next
     .mockResolvedValueOnce(click)
     .mockResolvedValueOnce({ ...click, line: "click 8 9", sky: { ...click.sky, x: 500, y: 562 } })
@@ -183,14 +176,13 @@ it("指针移动后目标位置变化，丢弃旧坐标，重新观察并执行�
     return { ready: true, ok: true };
   });
   expect(await s.start("查看详情")).toBe("已核对新位置");
-  expect(m.assessClick).toHaveBeenCalledTimes(2);
+  expect(m.assessClick).not.toHaveBeenCalled();
   expect(m.state).not.toHaveBeenCalledWith("waiting_approval");
   expect(commit()).toEqual([[{ op: "commit", approved: false, frame: 4 }]]);
   expect(s.state.reply?.steps).toBe(1);
 });
 it("单击后旧窗口无法取景，重连总览并继续查看新程序，不补点", async () => {
   s.set({ target: undefined });
-  m.assessClick.mockResolvedValue("proceed");
   m.next
     .mockResolvedValueOnce({ window: 1 })
     .mockResolvedValueOnce(click)
@@ -305,38 +297,41 @@ it("总览使用系统给出的开始按钮位置，重新观察而不向系统�
   expect(m.pulse).toHaveBeenCalledOnce();
   expect(commit()).toHaveLength(0);
 });
-it.each([true, false])("开始菜单挡住要打开的窗口时先收起再观察，不向全局发送 Esc，按钮仍在 %s", async (same) => {
-  s.set({ target: undefined });
-  let visible = true;
-  m.request.mockImplementation(async (req) => {
-    if (req.op === "observe")
-      return {
-        ...overview,
-        startVisible: visible,
-        windows: [{ ...target, display: 2, covered: visible }],
-      };
-    if (req.op === "start_plan") {
-      expect(req.dismiss).toBe(true);
-      return { point: [22, 35] };
-    }
-    if (req.op === "start_open") {
-      visible = false;
-      return same ? { ok: true } : { changed: true };
-    }
-    if (!req.target) throw Error("不应复用选择或发送键盘指令");
-    return { ready: true };
-  });
-  m.next.mockResolvedValueOnce({ window: 1 }).mockResolvedValue({ done: "已查看" });
-  expect(await s.start("打开 demo，查看内容")).toBe("已查看");
-  expect(m.request.mock.calls.slice(1, 5).map(([r]) => r.op)).toEqual([
-    "observe",
-    "start_plan",
-    "start_open",
-    "observe",
-  ]);
-  expect(m.pulse).toHaveBeenCalledTimes(same ? 1 : 0);
-  expect(commit()).toHaveLength(0);
-});
+it.each([true, false])(
+  "开始菜单挡住要打开的窗口时先收起再观察，不向全局发送 Esc，按钮仍在 %s",
+  async (same) => {
+    s.set({ target: undefined });
+    let visible = true;
+    m.request.mockImplementation(async (req) => {
+      if (req.op === "observe")
+        return {
+          ...overview,
+          startVisible: visible,
+          windows: [{ ...target, display: 2, covered: visible }],
+        };
+      if (req.op === "start_plan") {
+        expect(req.dismiss).toBe(true);
+        return { point: [22, 35] };
+      }
+      if (req.op === "start_open") {
+        visible = false;
+        return same ? { ok: true } : { changed: true };
+      }
+      if (!req.target) throw Error("不应复用选择或发送键盘指令");
+      return { ready: true };
+    });
+    m.next.mockResolvedValueOnce({ window: 1 }).mockResolvedValue({ done: "已查看" });
+    expect(await s.start("打开 demo，查看内容")).toBe("已查看");
+    expect(m.request.mock.calls.slice(1, 5).map(([r]) => r.op)).toEqual([
+      "observe",
+      "start_plan",
+      "start_open",
+      "observe",
+    ]);
+    expect(m.pulse).toHaveBeenCalledTimes(same ? 1 : 0);
+    expect(commit()).toHaveLength(0);
+  },
+);
 it("指针移动时接管，不能再打开开始菜单", async () => {
   s.set({ target: undefined });
   m.next.mockResolvedValue({ startMenu: true });
@@ -411,6 +406,141 @@ it("回复只保留可读的实际障碍，不暴露提示模型的重试说明"
   const result = await s.start("查找窗口");
   expect(result).toBe("未完成 · 仍没有可见窗口。已停止重复尝试。");
 });
+function workTask() {
+  const work = {
+    open: vi.fn().mockResolvedValue(undefined),
+    access: vi.fn().mockResolvedValue({ api: false, browser: true }),
+    plan: vi
+      .fn()
+      .mockResolvedValueOnce({ approach: "检查菜单", checks: ["预览页出现网格"], requiresChange: true })
+      .mockResolvedValue({
+        approach: "先查帮助，回到原文档",
+        checks: ["看到搜索结果"],
+        requiresChange: false,
+        publicTopic: "网格预览",
+      }),
+    finish: vi.fn().mockResolvedValue(undefined),
+  };
+  const start = (task = "在 Studio 启用网格预览") =>
+    s.start(task, undefined, undefined, undefined, undefined, undefined, task, work);
+  s.set({ target: undefined });
+  let bound = "";
+  m.openExternal.mockResolvedValue(undefined);
+  m.request.mockImplementation(async (r) => {
+    if (r.op === "bind") bound = r.id;
+    if (r.op === "overview") bound = "";
+    if (r.op === "plan") return { ...plan, hint: "预览", confirm: false };
+    if (r.op === "commit") return { ok: true };
+    if (r.op !== "observe") return { ready: true };
+    const page = m.openExternal.mock.calls.length
+      ? {
+          ...overview,
+          screens: [{ ...overview.screens[0], jpeg: "results" }, overview.screens[1]],
+          windows: [{ ...target, display: 2, covered: true }, overview.windows[1]],
+        }
+      : overview;
+    return bound
+      ? {
+          ...page,
+          ...frame,
+          jpeg: commit().length ? "updated" : frame.jpeg,
+          display: bound === target.id ? 2 : 1,
+        }
+      : page;
+  });
+  return { work, start };
+}
+it("Work 在受阻时规划一次公开搜索，读完返回原窗口复核原目标，搜索本身不算完成", async () => {
+  const { work, start } = workTask();
+  m.next
+    .mockResolvedValueOnce({ window: 1 })
+    .mockResolvedValueOnce({ blocked: "不知道在哪切换显示方式" })
+    .mockResolvedValueOnce({ window: 2 })
+    .mockResolvedValueOnce({ finding: "在视图菜单中核对网格" })
+    .mockResolvedValueOnce({ done: "已打开帮助" })
+    .mockResolvedValueOnce({ window: 1 })
+    .mockResolvedValueOnce({ done: "已经启用网格" })
+    .mockResolvedValueOnce({ ...step, label: "预览" })
+    .mockResolvedValue({ done: "已检查原文档，网格可见" });
+  expect(await start()).toBe("已检查原文档，网格可见");
+  expect(m.begin).toHaveBeenCalledOnce();
+  expect(m.dispose).toHaveBeenCalledOnce();
+  expect(work.plan).toHaveBeenCalledTimes(2);
+  expect(work.plan.mock.calls[1][1].obstacle).toContain("不知道");
+  expect(m.goal).not.toHaveBeenCalled();
+  expect(m.openExternal).toHaveBeenCalledOnce();
+  expect(commit()).toHaveLength(1);
+  const url = new URL(m.openExternal.mock.calls[0][0]);
+  expect(url.host).toBe("www.bing.com");
+  expect(url.searchParams.get("q")).toBe("网格预览 使用方法");
+  expect(m.next.mock.calls.at(-1)![2].goal.checks).toEqual(["预览页出现网格"]);
+  expect(m.next.mock.calls.at(-1)![2].browserHelp).toMatchObject({
+    resumeApp: target.name,
+    finding: "在视图菜单中核对网格",
+  });
+  expect(m.request.mock.calls.filter(([r]) => r.op === "bind").map(([r]) => r.id)).toEqual([
+    target.id,
+    "2-31",
+    target.id,
+  ]);
+  expect(m.request.mock.calls).toContainEqual([{ op: "bind", display: 2, id: target.id, reveal: true }]);
+  expect(work.finish).toHaveBeenCalledWith(expect.objectContaining({ kind: "done" }));
+});
+it("要求改变界面时，规划调整和两次口头确认不能代替原窗口的实际变化", async () => {
+  const { work, start } = workTask();
+  work.access.mockResolvedValue({ api: false, browser: false });
+  m.next
+    .mockResolvedValueOnce({ window: 1 })
+    .mockResolvedValueOnce({ blocked: "没有找到菜单" })
+    .mockResolvedValue({ done: "已经启用网格" });
+  expect(await start()).toContain("目标窗口仍和遇到障碍时一样");
+  expect(s.succeeded).toBe(false);
+  expect(commit()).toHaveLength(0);
+});
+it("默认浏览器不可用时不声称取得资料，回到原窗口继续且不反复打开", async () => {
+  const { start } = workTask();
+  m.openExternal.mockRejectedValueOnce(Error("missing browser"));
+  m.next
+    .mockResolvedValueOnce({ window: 1 })
+    .mockResolvedValueOnce({ blocked: "找不到对应入口" })
+    .mockResolvedValueOnce({ window: 1 })
+    .mockResolvedValueOnce({ ...step, label: "预览" })
+    .mockResolvedValue({ done: "在原窗口核对了预览" });
+  expect(await start()).toBe("在原窗口核对了预览");
+  expect(m.openExternal).toHaveBeenCalledOnce();
+  expect(m.next.mock.calls.at(-1)![2].browserHelp).toBeUndefined();
+  expect(commit()).toHaveLength(1);
+  expect(s.state.reply?.summary).not.toContain("在浏览器搜索");
+});
+it.each(["权限", "离线", "撤回", "屏幕"])("受限时不会自动打开浏览器或重复执行 %s", async (mode) => {
+  const { work, start } = workTask();
+  if (mode === "撤回")
+    work.access
+      .mockResolvedValueOnce({ api: false, browser: true })
+      .mockResolvedValueOnce({ api: false, browser: true })
+      .mockResolvedValue({ api: false, browser: false });
+  if (mode === "屏幕")
+    work.plan.mockResolvedValue({ approach: "查资料", checks: ["核实结果"], publicTopic: "陌生窗口内容" });
+  m.next.mockResolvedValue({ blocked: mode === "权限" ? "需要用户登录" : "没找到菜单" });
+  await start((mode === "离线" ? "不要联网，" : "") + "在 Studio 启用网格预览");
+  expect(s.succeeded).toBe(false);
+  expect(m.openExternal).not.toHaveBeenCalled();
+  expect(commit()).toHaveLength(0);
+  if (mode === "权限") expect(work.plan).toHaveBeenCalledOnce();
+});
+it("重新规划时接管，迟到的方案不会触发搜索和输入", async () => {
+  const { work, start } = workTask();
+  m.next.mockResolvedValue({ blocked: "菜单里没找到入口" });
+  work.plan.mockImplementation(async () => {
+    s.stop();
+    return { approach: "查网页", checks: ["核实结果"], publicTopic: "网格预览" };
+  });
+  expect(await start()).toBe("已停止");
+  expect(work.finish).toHaveBeenCalledWith(expect.objectContaining({ kind: "stopped" }));
+  expect(m.openExternal).not.toHaveBeenCalled();
+  expect(commit()).toHaveLength(0);
+  expect(m.dispose).toHaveBeenCalledOnce();
+});
 it("两次无效指令后只根据第三次新取景定位，不派发之前的动作", async () => {
   s.set({ target: undefined });
   let seq = 0;
@@ -442,7 +572,6 @@ it("连续三次无效动作就停止，不能无限询问模型", async () => {
 it("按钮外的内容不断刷新也不能重发同一次单击", async () => {
   let seq = 0;
   m.next.mockResolvedValue(click);
-  m.assessClick.mockResolvedValue("proceed");
   m.request.mockImplementation(async (req) => {
     if (req.op === "observe")
       return { ...boundFrame, frame: ++seq, elements: [{ n: seq + 100, x: 0, y: 0, w: 2, h: 2 }] };
@@ -451,7 +580,7 @@ it("按钮外的内容不断刷新也不能重发同一次单击", async () => {
   });
   expect(await s.start("查看详情")).toContain("重复");
   expect(commit()).toHaveLength(1);
-  expect(m.assessClick).toHaveBeenCalledOnce();
+  expect(m.assessClick).not.toHaveBeenCalled();
 });
 const userTerm = "绘画 色彩";
 const termStep = {
@@ -505,7 +634,6 @@ it("没有本轮搜索输入凭据不能按回车", async () => {
 });
 it("图像未变但本机计划转为需要审批时，旧动作不得派发", async () => {
   let plans = 0;
-  m.assessClick.mockResolvedValue("proceed");
   m.next.mockResolvedValueOnce(click).mockResolvedValue({ blocked: "需要用户授权" });
   m.request.mockImplementation(async (req) => {
     if (req.op === "observe") return boundFrame;
@@ -1223,4 +1351,124 @@ it("忽略画布外变化，沿笔画检查图像", () => {
   expect(changed()).toBe(false);
   after.fill(255, 512, 576);
   expect(changed()).toBe(true);
+});
+
+it("普通导航不生成文字方案，不为无名称的单击再请求视觉模型", async () => {
+  s.set({ target: undefined });
+  let bound = false;
+  const work = {
+    open: vi.fn(),
+    access: vi.fn(),
+    finish: vi.fn().mockResolvedValue(undefined),
+    plan: vi.fn(),
+  };
+  m.request.mockImplementation(async (r) => {
+    if (r.op === "bind") bound = true;
+    if (r.op === "observe")
+      return !bound ? overview : { ...boundFrame, jpeg: commit().length ? "page2" : "page1" };
+    if (r.op === "plan") return clickPlan;
+    return { ready: true, ok: true };
+  });
+  m.next
+    .mockResolvedValueOnce({ window: 1 })
+    .mockResolvedValueOnce(click)
+    .mockResolvedValue({ done: "第二页" });
+  await s.start("查看下一页", undefined, undefined, undefined, undefined, undefined, "查看下一页", work);
+  expect(s.state.reply).toMatchObject({ text: "第二页", kind: "done", steps: 1 });
+  expect(m.next).toHaveBeenCalledTimes(3);
+  expect(commit()).toHaveLength(1);
+  expect(work.plan).not.toHaveBeenCalled();
+  expect(m.goal).not.toHaveBeenCalled();
+  expect(m.assessClick).not.toHaveBeenCalled();
+});
+it("前台计划阶段检测到物理鼠标移动立即释放控制，迟到的动作不能执行", async () => {
+  s.set({ target: undefined, prefs: { ...freefallDefaults, execution: "foreground" } });
+  m.request.mockImplementation(async (r) =>
+    r.target ? { ready: true, foreground: r.foreground } : overview,
+  );
+  m.next.mockImplementation(async () => {
+    m.disconnect(Object.assign(Error("已检测到鼠标接管"), { desktopCode: "takeover" }));
+    return { window: 1 };
+  });
+  await s.start("看一眼当前窗口");
+  expect(s.state.reply?.kind).toBe("stopped");
+  expect(m.request).toHaveBeenCalledWith({ target: "desktop", foreground: true });
+  expect(m.dispose).toHaveBeenCalled();
+  expect(m.close).toHaveBeenCalled();
+  expect(commit()).toHaveLength(0);
+});
+it.each(["matched", "moved", "lost-before-keys"])(
+  "点击后只向匹配的输入框连带输入中文 %s",
+  async (condition) => {
+    const same = condition !== "moved";
+    s.set({ target: undefined, prefs: { ...freefallDefaults, execution: "foreground" } });
+    let bound = false;
+    m.request.mockImplementation(async (r) => {
+      if (r.target) return { ready: true, foreground: true };
+      if (r.op === "bind") bound = true;
+      if (r.op === "observe") return bound ? { ...boundFrame, jpeg: "step" + commit().length } : overview;
+      if (r.op === "plan")
+        return r.line.startsWith("type")
+          ? {
+              verb: "type",
+              points: [],
+              check: true,
+              confirm: false,
+              hint: "",
+              focusBox: same ? [2, 2, 15, 14] : [1, 1, 5, 5],
+            }
+          : clickPlan;
+      if (r.op === "commit" && condition === "lost-before-keys" && commit().length === 2)
+        return { notDispatched: true };
+      return { ready: true, ok: true };
+    });
+    const thenType = {
+      line: 'type "你好"',
+      label: "输入文字",
+      risk: "none",
+      sky: { action: "type", text: "你好", effect: "none" },
+    };
+    m.next
+      .mockResolvedValueOnce({ window: 1 })
+      .mockResolvedValueOnce({ ...click, thenType })
+      .mockResolvedValue({ done: "已核对" });
+    await s.start("在窗口输入你好");
+    expect(commit()).toHaveLength(same ? 2 : 1);
+    expect(m.next).toHaveBeenCalledTimes(3);
+    expect(s.state.reply?.steps).toBe(condition === "matched" ? 2 : 1);
+    if (!same)
+      expect(m.request.mock.calls.some(([r]) => r.op === "plan" && r.line === thenType.line)).toBe(true);
+  },
+);
+
+it("后台无响应可在本轮前台重试，先看画面，不改设置，不重放上一步", async () => {
+  s.set({ target: undefined });
+  const work = {
+    open: vi.fn(),
+    access: vi.fn().mockResolvedValue({ browser: false, api: false }),
+    finish: vi.fn().mockResolvedValue(undefined),
+    plan: vi.fn(),
+  };
+  let bound = false;
+  m.request.mockImplementation(async (r) => {
+    if (r.target) {
+      bound = false;
+      return { ready: true, foreground: !!r.foreground };
+    }
+    if (r.op === "bind") bound = true;
+    if (r.op === "observe") return bound ? boundFrame : overview;
+    if (r.op === "plan") return clickPlan;
+    return { ready: true, ok: true };
+  });
+  m.next.mockResolvedValueOnce({ window: 1 }).mockResolvedValue(click);
+  const task = "查看详情";
+  await s.start(task, undefined, undefined, undefined, undefined, undefined, task, work);
+  expect(s.state.reply).toMatchObject({ kind: "error", retryForeground: true });
+  expect(commit()).toHaveLength(1);
+  m.next.mockResolvedValue({ done: "已看到详情" });
+  await s.start(task, undefined, undefined, undefined, undefined, undefined, task, work, true);
+  expect(m.request).toHaveBeenCalledWith({ target: "desktop", foreground: true });
+  expect(s.state.prefs.execution).toBe("background");
+  expect(s.state.reply).toMatchObject({ kind: "done", steps: 0 });
+  expect(commit()).toHaveLength(1);
 });

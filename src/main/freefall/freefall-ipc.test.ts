@@ -17,6 +17,10 @@ const env = vi.hoisted(() => ({
   chat: true,
   active: vi.fn(),
   session: vi.fn(),
+  create: vi.fn(),
+  workspace: vi.fn(),
+  user: vi.fn(),
+  plan: vi.fn(),
   append: vi.fn(),
   copy: vi.fn(),
   menu: vi.fn<(entry?: DesktopControlMenu) => void>(),
@@ -34,6 +38,15 @@ const env = vi.hoisted(() => ({
   unbind: vi.fn(),
 }));
 vi.mock("../opensky/model", () => ({ nextStep: env.next, planTask: async () => undefined }));
+vi.mock("../opensky/work-planner.js", () => ({ planWithWork: env.plan }));
+vi.mock("../windows/freefall-pointer", () => ({
+  FreefallPointer: class {
+    begin = vi.fn();
+    show = vi.fn();
+    pulse = vi.fn();
+    dispose = vi.fn();
+  },
+}));
 vi.mock("electron", () => ({
   get BrowserWindow() {
     return TestWindow;
@@ -51,9 +64,14 @@ vi.mock("electron", () => ({
   powerMonitor: { on: vi.fn(), off: vi.fn() },
 }));
 vi.mock("../chats/chat-ui-ipc", () => ({ getActiveChatSessionId: env.active }));
-vi.mock("../chats/chats-store", () => ({ getSessionRecord: env.session }));
+vi.mock("../chats/chats-store", () => ({
+  getSessionRecord: env.session,
+  createSession: env.create,
+  setWorkspaceBinding: env.workspace,
+}));
 vi.mock("../orchestrator/conversation-journal-service", () => ({
   ConversationJournalService: class {
+    appendUser = env.user;
     appendBridgeNotification = env.append;
   },
 }));
@@ -246,7 +264,17 @@ beforeEach(async () => {
   env.windows = true;
   env.chat = true;
   env.active.mockReset();
-  env.session.mockReset();
+  env.spawn.mockReset();
+  env.session
+    .mockReset()
+    .mockImplementation(async (id: string) =>
+      id === "desktop-work"
+        ? { mode: "work", workspaceBinding: env.workspace.mock.calls.at(-1)?.[1] }
+        : undefined,
+    );
+  env.create.mockResolvedValue({ id: "desktop-work" });
+  env.workspace.mockResolvedValue({ id: "desktop-work" });
+  env.plan.mockResolvedValue({ approach: "查看现有窗口", checks: ["核对日期"] });
   env.root = await mkdtemp(join(tmpdir(), "cyrene-control-"));
   vi.clearAllMocks();
   vi.spyOn(FreefallRuntimeHost.prototype, "detect").mockResolvedValue({ installed: true, compatible: true });
@@ -329,10 +357,44 @@ it.each(["profile", "cyrene"])("无主窗时 %s 来源可使用 Responses，原�
   expect(overlay.visible).toBe(true);
   expect(main.webContents.send).not.toHaveBeenCalled();
   expect(env.session).not.toHaveBeenCalled();
-  expect(env.append).not.toHaveBeenCalled();
+  expect(env.create).toHaveBeenCalledWith(expect.objectContaining({ mode: "work" }));
+  expect(env.workspace).toHaveBeenCalledWith(
+    "desktop-work",
+    expect.objectContaining({ workspaceRoot: expect.stringContaining(join("Cyrene", "桌面操控")) }),
+  );
+  expect(env.user).toHaveBeenCalledWith("desktop-work", expect.objectContaining({ text: "查看日历" }));
+  expect(env.append).toHaveBeenCalledWith(
+    "desktop-work",
+    expect.objectContaining({ text: expect.stringContaining("周一") }),
+  );
+  expect(env.plan).not.toHaveBeenCalled();
+  expect(env.next.mock.calls[0][0].responsesClient).toEqual(endpoint.responsesClient);
+  expect(
+    JSON.stringify([
+      env.create.mock.calls,
+      env.workspace.mock.calls,
+      env.user.mock.calls,
+      env.append.mock.calls,
+    ]),
+  ).not.toContain(profile.apiKey);
   const outside = JSON.stringify([value, env.spawn.mock.calls, overlay.webContents.send.mock.calls]);
   expect(outside + JSON.stringify(lines)).not.toMatch(/private-test-key|desktop\.example/);
 });
+it.each(["allow", "deny", "ask", "disabled"])(
+  "搜索服务未配置时，浏览器助手仍遵守本机权限和开关 %s",
+  async (mode) => {
+    await setupProfiles();
+    env.enabled.mockReturnValue([{ id: "web_search", effectKind: "read", risk: "network" }]);
+    env.policy.mockReturnValue({ policy: mode === "disabled" ? "allow" : mode });
+    if (mode === "disabled") await call({ op: "configure", key: "browserHelp", value: false });
+    await wake();
+    const { complete } = await mockDesktopTask(() =>
+      fromOverlay({ op: "task", task: "对照日历并总结日程" }),
+    ).ready();
+    await complete();
+    expect(env.plan.mock.calls[0][0].access).toEqual({ api: false, browser: mode === "allow" });
+  },
+);
 it("任务开始前绑定停止组合键，接管时关闭输入进程并释放快捷键", async () => {
   await setupProfiles();
   await wake();
@@ -347,7 +409,7 @@ it("任务开始前绑定停止组合键，接管时关闭输入进程并释放�
   expect(env.unbind).toHaveBeenCalledWith("Ctrl+Shift+F12");
   expect(env.bind.mock.calls.some(([key]) => key === "Escape")).toBe(false);
 });
-it("托盘随快捷键更新，已失效的活跃会话回退默认模型，不创建聊天或写入孤立摘要", async () => {
+it("托盘随快捷键更新，失效的会话回退默认模型，任务写进独立 Work 对话", async () => {
   await setupProfiles();
   env.settings.mockReturnValue(profile);
   await select("source", "cyrene");
@@ -360,7 +422,8 @@ it("托盘随快捷键更新，已失效的活跃会话回退默认模型，不�
   const { endpoint, complete } = await mockDesktopTask().ready();
   expect(endpoint.apiKey).toBe(profile.apiKey);
   await complete();
-  expect(env.append).not.toHaveBeenCalled();
+  expect(env.append).toHaveBeenCalledWith("desktop-work", expect.anything());
+  expect(env.append).not.toHaveBeenCalledWith("gone", expect.anything());
 });
 it("悬停暂停并恢复剩余八秒，底边向上展开，复制和追问都不需要主窗", async () => {
   await setupProfiles();
@@ -400,7 +463,7 @@ it("悬停暂停并恢复剩余八秒，底边向上展开，复制和追问都�
   expect((await fromOverlay({ op: "status" })).state.message).toContain("正在查看");
   await follow.complete();
 });
-it("提前收起保留单次任务，完成后通知只一次，点击可恢复回复且会话摘要只写回原会话", async () => {
+it("提前收起保留单次任务，完成后只通知一次，追问复用独立的 Work 对话", async () => {
   await setupProfiles();
   env.active.mockReturnValue("original");
   env.session.mockResolvedValue({ mode: "chat" });
@@ -416,10 +479,11 @@ it("提前收起保留单次任务，完成后通知只一次，点击可恢复�
   await complete(full);
   expect(overlay.visible).toBe(false);
   expect(env.append).toHaveBeenCalledWith(
-    "original",
+    "desktop-work",
     expect.objectContaining({ text: expect.stringContaining("已完成") }),
   );
-  expect(env.append.mock.calls[0][1].text).not.toContain(full);
+  expect(env.append.mock.calls[0][1].text).toContain(full.trim());
+  expect(env.append).toHaveBeenCalledOnce();
   expect(notify).toHaveBeenCalledOnce();
   const notice = notify.mock.calls[0][0];
   expect(notice.summary.length).toBeLessThanOrEqual(88);
@@ -427,10 +491,14 @@ it("提前收起保留单次任务，完成后通知只一次，点击可恢复�
   expect(overlay.visible).toBe(true);
   expect(overlay.focused).toBe(false);
   expect((await fromOverlay({ op: "status" })).state.reply?.text).toBe(full.trim());
+  env.session.mockResolvedValue({ mode: "work", workspaceBinding: env.workspace.mock.calls[0][1] });
   await fromOverlay({ op: "followUp" });
   const next = await mockDesktopTask().ready();
   expect(next.context.task).toBe("查看日历");
   await next.complete();
+  expect(env.create).toHaveBeenCalledOnce();
+  expect(env.user).toHaveBeenCalledTimes(2);
+  expect(env.plan.mock.calls.at(-1)![0]).toMatchObject({ id: "desktop-work", previousTask: "查看日历" });
   await fromOverlay({ op: "hide" });
   expect(notify).toHaveBeenCalledOnce();
 });
@@ -703,6 +771,27 @@ it("暂停时让出焦点，恢复置顶后仍可见且不占键盘", async () =
   expect(overlay.isFocused()).toBe(false);
   expect(overlay.setFocusable).toHaveBeenLastCalledWith(false);
 });
+it("只有设置页通过系统确认后才能启用前台，不能伪造气泡重试", async () => {
+  await setupProfiles();
+  const action = { op: "configure", key: "execution", value: "foreground" } as const;
+  expect((await call(action)).state.prefs.execution).toBe("background");
+  await expect(call({ op: "retryForeground" })).rejects.toThrow(/气泡/);
+  await wake();
+  overlay.webContents.emit("did-finish-load");
+  await expect(fromOverlay(action)).rejects.toThrow(/设置/);
+  expect((await fromOverlay({ op: "retryForeground" })).error).toMatch(/重新下达/);
+  expect(env.spawn).not.toHaveBeenCalled();
+  env.confirm.mockResolvedValueOnce({ response: 1 });
+  expect((await call(action)).state.prefs).toMatchObject({
+    execution: "foreground",
+    send: true,
+    delete: true,
+    pay: true,
+  });
+  expect(env.confirm).toHaveBeenCalledTimes(2);
+  expect((await call({ ...action, value: "background" })).state.prefs.execution).toBe("background");
+  expect(env.confirm).toHaveBeenCalledTimes(2);
+});
 it("取消二次确认会保留原设置，同意时只更改选中的一项", async () => {
   setup();
   const action = { op: "configure", key: "delete", value: false } as const;
@@ -726,6 +815,8 @@ it.each(["work", "code"])("授权后的本机 %s 任务沿用模型和工作区�
   expect(context.task).toBe("查看日历");
   expect((await complete("核对完成")).result).toBe("核对完成");
   expect(env.confirm).not.toHaveBeenCalled();
+  expect(env.create).not.toHaveBeenCalled();
+  expect(env.plan).not.toHaveBeenCalled();
 });
 it("默认不注册桌面工具，启用后跟随工作区审批且拒绝远端和只读任务", async () => {
   setup();

@@ -1,5 +1,6 @@
 import { nativeImage } from "electron";
 import type { Frame } from "../freefall/freefall-client";
+import { physicalPoint, imagePoint } from "./coordinates";
 import type { Input } from "./agent";
 
 type Point = [number, number];
@@ -26,8 +27,8 @@ const controls = (frame: Frame) =>
 // coordinates. A newly visible dialog over the same point invalidates it.
 export function clickTarget(frame: Frame, step: Input) {
   const rows = controls(frame);
-  const match = /^click (\d+) (\d+)$/.exec(step.line);
-  const ref = /^press #(\d+)$/.exec(step.line);
+  const match = /^(?:click|move|scroll) (\d+) (\d+)(?: 0 -?\d+)?$/.exec(step.line);
+  const ref = /^(?:press|type) #(\d+)(?: |$)/.exec(step.line);
   const button = ref && rows.find((c) => c.n === Number(ref[1]));
   if (!match && !button) return;
   const point: Point = button
@@ -113,10 +114,47 @@ export function sameTarget(a: Frame, b: Frame, step: Input, id: string, local: b
   const sa = active(a),
     sb = active(b);
   if (!sa || !sb || !a.region) return exact && !a.screens && !b.screens;
-  const [left, top, w, h] = sa.region;
-  const [ax, ay, aw, ah] = a.region;
-  const x = Math.floor(((ax - left + (before.point[0] * aw) / a.size[0]) * sa.size[0]) / w);
-  const y = Math.floor(((ay - top + (before.point[1] * ah) / a.size[1]) * sa.size[1]) / h);
-  if (!(x >= 0 && x < sa.size[0] && y >= 0 && y < sa.size[1])) return false;
-  return samePatch(sa.jpeg, sb.jpeg, sa.size, [x, y]);
+  const screen = physicalPoint(a, before.point);
+  const pixel = screen && imagePoint(sa, screen);
+  return !!pixel && samePatch(sa.jpeg, sb.jpeg, sa.size, pixel);
+}
+
+// Only accept a narrow vertical caret inside the same native edit control.
+// The caller also compares the helper's opaque field identity/value token.
+// Never use this tolerance for a send, delete or payment authorization.
+export function caretOnly(a: Frame, b: Frame, box: [number, number, number, number]) {
+  if (!sameGeometry(a, b) || !equal(a.elements, b.elements)) return false;
+  const from = imagePoint(a, [box[0], box[1]]),
+    to = imagePoint(a, [box[2] - 1, box[3] - 1]);
+  if (!from || !to) return false;
+  if (a.jpeg === b.jpeg) return true;
+  const [w, h] = a.size;
+  const bytes = (frame: Frame) => nativeImage.createFromBuffer(Buffer.from(frame.jpeg, "base64")).toBitmap();
+  try {
+    const before = bytes(a),
+      after = bytes(b);
+    if (before.length !== w * h * 4 || before.length !== after.length) return false;
+    let left = w,
+      top = h,
+      right = 0,
+      bottom = 0;
+    for (let i = 0; i < before.length; i += 4) {
+      if (
+        Math.abs(before[i] - after[i]) <= 40 &&
+        Math.abs(before[i + 1] - after[i + 1]) <= 40 &&
+        Math.abs(before[i + 2] - after[i + 2]) <= 40
+      )
+        continue;
+      const x = (i / 4) % w,
+        y = Math.floor(i / (4 * w));
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+      if (right - left > 3 || bottom - top > 60) return false;
+    }
+    return left >= from[0] && right <= to[0] && top >= from[1] && bottom <= to[1] && bottom - top >= 5;
+  } catch {
+    return false;
+  }
 }

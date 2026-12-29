@@ -92,6 +92,10 @@ export function DesktopControlEntry({ settings }: { settings: () => void }) {
   );
 }
 const choices = {
+  execution: [
+    ["foreground", "前台真实操控（推荐）"],
+    ["background", "后台独立指针"],
+  ],
   source: [
     ["cyrene", "跟随当前模型"],
     ["profile", "指定模型"],
@@ -110,6 +114,7 @@ const switches = [
   ["delete", "删除前询问"],
   ["pay", "付款前询问"],
   ["tools", "允许 Work / Code 自动调用"],
+  ["browserHelp", "遇到困难时可用默认浏览器查公开资料"],
   ["allowPaintFocus", "后台画纸无法启动时允许切到系统画图"],
   ["generateReference", "全身绘画可先生成参考图"],
 ] as const;
@@ -201,11 +206,22 @@ export function DesktopControlSettingsPanel() {
         <div className="kd-meta">
           <span>
             <MousePointer2 size={15} />
-            所有屏幕 · 独立指针
+            所有屏幕 · {p.execution === "foreground" ? "前台操控" : "独立指针"}
           </span>
         </div>
+        {options("execution", "执行方式")}
         <p>
-          操作应用时，模型能看到所有屏幕的可见画面，请先收起敏感内容。粉色指针用尖端标记落点，不移动系统鼠标。切换屏幕或应用时会重新观察。打开开始菜单或程序可能改变焦点。新建独立素描只查看参考和画纸。
+          {p.execution === "foreground"
+            ? "会激活目标窗口，使用系统鼠标和键盘。中文输入可暂用剪贴板。移动鼠标超过 8 像素即可接管。"
+            : "不移动系统鼠标，仅支持能响应后台输入的程序。打开菜单或启动应用可能改变焦点。"}
+          按 Ctrl+Shift+F12 可立即停止。
+        </p>
+        <p>
+          模型能看到所有屏幕的可见画面，请先收起敏感内容。粉色指针的尖端标记落点。新建独立素描只查看参考和画纸。
+        </p>
+        <p>
+          悬浮条发起的桌面任务会在 Work 中单独记录，工作目录位于「文档 / Cyrene /
+          桌面操控」。用「再说一句」可以接着上次的任务做。自动查资料只使用指令里的公开主题词。
         </p>
         {ready ? (
           <div className="kd-meta">

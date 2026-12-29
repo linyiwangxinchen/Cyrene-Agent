@@ -3,6 +3,16 @@ import { inputEffect, nearRepeat, Observation, type Input } from "./agent";
 import type { Frame, Plan } from "../freefall/freefall-client";
 vi.mock("electron", () => ({ shell: {} }));
 const button = { n: 7, role: "button", title: "下一页", x: 20, y: 12, w: 30, h: 20 };
+it("网页线索只允许单条短文本，不能同时下发操作", () => {
+  const obs = new Observation({ screens: [{}] } as Frame);
+  expect(obs.decide('{"finding":"查看视图菜单"}')).toEqual({ finding: "查看视图菜单" });
+  for (const raw of [
+    { finding: "a".repeat(241) },
+    { finding: "提示", window: 1 },
+    { finding: "列表\n另一行" },
+  ])
+    expect(() => obs.decide(JSON.stringify(raw))).toThrow();
+});
 const frame: Frame = {
   frame: 8,
   jpeg: "local",
@@ -104,4 +114,24 @@ describe("OpenSky 后台适配", () => {
     expect(() => view.decide(JSON.stringify({ line: "press #7", label: "下一步", risk: "none" }))).toThrow();
     expect(() => view.decide(act(...Array(9).fill({ action: "wait", effect: "none" })))).toThrow();
   });
+});
+
+it("仅前台接受常用快捷键与点击后输入，不接受危险组合", () => {
+  const bg = new Observation(frame),
+    fg = new Observation(frame, true);
+  const press = (text: string) => JSON.stringify({ steps: [{ action: "press", text, effect: "none" }] });
+  for (const key of ["ctrl+a", "ctrl+f", "ctrl+l", "shift+tab", "pagedown"]) {
+    expect(fg.decide(press(key))).toMatchObject({ line: "press " + key });
+    expect(() => bg.decide(press(key))).toThrow();
+  }
+  for (const key of ["alt+f4", "ctrl+v", "win+r", "ctrl+shift+f12"])
+    expect(() => fg.decide(press(key))).toThrow();
+  const pair = JSON.stringify({
+    steps: [
+      { action: "click", x: 420, y: 505, effect: "none" },
+      { action: "type", text: "昔涟", effect: "none" },
+    ],
+  });
+  expect(fg.decide(pair)).toMatchObject({ thenType: { line: 'type "昔涟"' } });
+  expect(bg.decide(pair)).not.toHaveProperty("thenType");
 });
